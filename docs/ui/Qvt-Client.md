@@ -2184,8 +2184,12 @@ mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message 
 - The names belong to the screen that asks for them: grep `mount.hide` and `ScreenMount.js`. basic-comms has `publicRooms` (Browse rooms,
   the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization),
   `mailRequests` (a request made from a message), `mailboxes` (an app's mailboxes that several people read), `mailShared` (a mail account of
-  several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts), and
-  the words `chatStart` and `chatPanelStart`.
+  several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts),
+  `phoneForms` (the forms and keys of phone calls, and Voicemail, for who has no phone number), `callBoardId` (the board of a call link
+  by its id), `outsideLinks` (the making of a link into a call or a room), and the words `chatStart`, `chatPanelStart`, `callsOff`,
+  `phoneOff`, `phoneNoNumber`, `callLinksOff`, `callLinkConfirm` (a link asks for a recent sign-in, which the terminal then has a form
+  for), `boardsChanged` (the boards of others that the user changed lately are listed at once) and `inviteOutside` (beside a room's
+  people for who moderates it; the root has the transition `inviteOutside`, given `thing=room:<chatRoomId>`).
 - The map is data, never authority. It hides and renames, and the service of a hidden part answers whoever may call it: what a
   person must not do or read is the service's to refuse. The root of an app whose screens are all its own sets the map to null, so that a
   request parameter of the name is no policy, as does a screen that an app puts under another's root; a value that is not a map leaves
