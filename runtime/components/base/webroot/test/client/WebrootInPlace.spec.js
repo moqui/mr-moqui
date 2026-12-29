@@ -403,14 +403,14 @@ feature("a component that changed something itself has the page drawn in place (
 // order's name, which no value of the row tells of. The rows of a view are asked of the page's address, those of the board and the calendar
 // that are not on its page of /all, and a move waits for held[n]() while holding.
 const VIEWS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", "taskList()+'<m-dynamic-container id=\"Panel\"")
-    .replace("window.asked=[];", `window.asked=[];window.shown='board';window.held=[];window.holding=false;window.apart=false;
+    .replace("window.asked=[];", `window.asked=[];window.shown='board';window.held=[];window.holding=false;window.apart=false;window.rowsUrl='/apps/Order';
     window.tasks=[{id:'T1',name:'One',stage:'todo',at:'2026-12-01 09:00:00'},{id:'T2',name:'Two',stage:'todo',at:'2026-12-02 09:00:00'},{id:'T3',name:'Three',stage:'todo',at:'2026-12-03 09:00:00',far:true}];
     const lit=(value)=>JSON.stringify(value).replace(/"/g,'&quot;');
     const slots=(view)=>tasks.filter((task)=>!task.far).map((task,at)=>'<template v-slot:'+({board:'card',calendar:'card',tree:'tree'})[view]+'_'+at+'="slot"><div class="td"><b class="cell" data-task="'+task.id+'">'+task.name+' of '+order.name+'</b>'+
         '<m-form id="Card_'+at+'" name="Card_'+at+'" action="/note" :fields-initial="{taskId:\\''+task.id+'\\',remark:\\'\\'}" v-slot="f"><m-text-line name="remark" label="Remark" v-model="f.fields.remark"></m-text-line></m-form></div></template>').join('');
     const settings=()=>' :rows="'+lit(tasks.filter((task)=>!task.far))+'" :board="'+lit({groupField:'stage',titleField:'name',keyFields:['id'],transition:'/move',columns:[{value:'todo',label:'To do'},{value:'done',label:'Done'}],allRows:apart,rowsUrl:apart?'/all':null})+
-        '" :calendar="'+lit({startField:'at',titleField:'name',keyFields:['id'],transition:'/move',createTransition:'/create',rangeFind:apart,rangeUrl:apart?'/all':null})+'" :tree="'+lit({parentField:'up',keyFields:['id'],columns:[{fields:['name'],label:'Name'}],rollups:[]})+'"';
-    window.taskList=()=>'<m-list-views id="Tasks_views" form-name="Tasks" form-location="/T#T" :views="[&quot;list&quot;,&quot;board&quot;,&quot;calendar&quot;,&quot;tree&quot;]" shown="'+shown+'" chosen="'+shown+'" rows-url="/apps/Order" rows-form="Tasks" :peek="{url:&quot;/apps/Task&quot;,keyField:&quot;id&quot;}"'+settings()+'>'+
+        '" :calendar="'+lit({startField:'at',titleField:'name',keyFields:['id'],transition:'/move',createTransition:'/create',rangeFind:apart,rangeUrl:apart?'/all':null})+'" :tree="'+lit({parentField:'up',keyFields:['id'],columns:[{fields:['name'],label:'Name'}],rollups:[],transition:'/move',parentParameter:'up'})+'"';
+    window.taskList=()=>'<m-list-views id="Tasks_views" form-name="Tasks" form-location="/T#T" :views="[&quot;list&quot;,&quot;board&quot;,&quot;calendar&quot;,&quot;tree&quot;]" shown="'+shown+'" chosen="'+shown+'" rows-url="'+rowsUrl+'" rows-form="Tasks" :peek="{url:&quot;/apps/Task&quot;,keyField:&quot;id&quot;}"'+settings()+'>'+
         '<p id="ListText">'+tasks.map((task)=>task.name).join()+'</p>'+(shown==='list'?'':slots(shown))+'</m-list-views>';
     window.taskRows=(view)=>'<m-list-view-rows view="'+view+'"'+settings()+'>'+slots(view)+'</m-list-view-rows>';`)
     .replace("'/apps/Order.qvt':()=>", "'/apps/Order.qvt':()=>/moquiListRows/.test(asked[asked.length-1])?taskRows(asked[asked.length-1].split('Tasks.')[1]):")
@@ -424,7 +424,7 @@ const VIEWS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", "taskList()+'<m
     window.list=()=>{let found=null;const look=(node)=>{if(!node||found)return;if(node.component){if(node.component.type.name==='mListViews')found=node.component.proxy;else look(node.component.subTree);}else if(Array.isArray(node.children))node.children.forEach(look);if(node.dynamicChildren)node.dynamicChildren.forEach(look);};look(vm.$.subTree);return found;};window.vm=moqui`)
 const viewsPage = (setup) => {
     const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
-    page.setContent(VIEWS.replace("window.apart=false;", "window.apart=false;" + (setup || "")))
+    page.setContent(VIEWS.replace("window.rowsUrl='/apps/Order';", "window.rowsUrl='/apps/Order';" + (setup || "")))
     page.waitFor(() => text("PanelText") === "Open" && idle() && !!list())
     page.evaluate(() => { asked.length = 0; return true })
     return page
@@ -497,6 +497,75 @@ feature("a card moved while the page is on its way stays where it was put, and t
     then({ waits, moved }) {
         waits == ["First", "todo:Two of First done:One of First"]
         moved == [2, "todo:Two of Second done:One of Second"]
+    }
+})
+
+feature("a page on its way is drawn after a drag whose end does not come: its view was left, the button was let go elsewhere, or it lasts too long", {
+    when() {
+        const page = viewsPage()
+        page.waitFor(() => (list().sortables || []).length === 2)
+        const seen = []
+        const save = (name, setup) => {
+            page.evaluate(setup)
+            page.evaluate((name) => { asked.length = 0; type("Edit", name); return true }, name)
+            page.evaluate(() => { named("Save").click(); return true })
+            page.waitFor((name) => text("Title") === name && idle(), { arg: name, timeout: 5 })
+            seen.push(name)
+        }
+        save("Left", () => {
+            const [first] = list().sortables
+            first.options.onStart({ item: document.querySelector(".m-board-card"), from: first.el })
+            list().setView("tree")
+            return true
+        })
+        page.waitFor(() => !!document.querySelector(".m-list-tree"))
+        const press = () => {
+            list().setView("calendar")
+            list().onEventDown({ button: 0, clientX: 5, clientY: 5, target: document.body, currentTarget: document.body }, list().events[0], "move")
+            return true
+        }
+        page.evaluate(press)
+        save("Elsewhere", () => { window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", buttons: 0 })); return true })
+        page.evaluate(() => { moqui.inPlace.WAIT = 150; return true })
+        page.evaluate(press)
+        save("Long", () => true)
+        return { seen, waited: page.evaluate(() => list().underWay()) }
+    },
+    then({ seen, waited }) {
+        seen == ["Left", "Elsewhere", "Long"]
+        waited == false
+    }
+})
+
+feature("a row moved in a tree while the page is on its way does not hold it up until the user leaves the field they are in: a move that is saved is in the page asked for again, one that waits for the list's rows goes on from the page's", {
+    when() {
+        const out = {}
+        for (const by of ["told", "saved"]) {
+            const page = viewsPage("window.rowsUrl='';")
+            page.evaluate(() => { list().setView("tree"); return true })
+            page.waitFor(() => !!list().$refs.tree && list().$refs.tree.whole)
+            page.evaluate((by) => {
+                window.hold = new Promise((done) => { window.release = done })
+                order.name = "Second"
+                if (by === "told") moqui.inPlace.reload(vm.activeContainers.Panel); else { type("Edit", "Second"); named("Save").click() }
+                return true
+            }, by)
+            page.waitFor(() => asked.some((one) => one.startsWith("Order")))
+            page.evaluate(() => { hold = null; holding = true; type("Note", "half a note"); list().treeChange({ view: "tree", key: "T2", parent: "T1", above: [] }); return true })
+            // posted at once, or once the page has the rows after the save
+            if (by === "told") page.waitFor(() => held.length === 1)
+            page.evaluate(() => { release(); return new Promise((done) => setTimeout(() => done(true), 80)) })
+            page.waitFor(() => held.length === 1, { timeout: 5 })
+            const waits = page.evaluate(() => { const now = text("Title"); tasks[1].up = "T1"; holding = false; held[0](); return now })
+            page.waitFor(() => text("Title") === "Second" && !list().posts, { timeout: 5 })
+            out[by] = page.evaluate((waits) => [waits, input("Note").value, document.activeElement === input("Note"), went.join(), asked.filter((one) => one.startsWith("Order")).length, (list().laneQueue ? list().laneQueue.changes : []).length], waits)
+        }
+        return out
+    },
+    then({ told, saved }) {
+        told == ["First", "half a note", true, "", 2, 0]
+        // the page is read for the move once the user pauses
+        saved == ["Second", "half a note", true, "", 1, 1]
     }
 })
 

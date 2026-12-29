@@ -319,8 +319,8 @@ save adds or removes something before it.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
   the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
-  `m-list-views`). A page's answer waits while a card or an event is dragged or its move is on its way, and is asked for again when
-  that was saved meanwhile (`inPlace.saves`). The open card of an event follows its event.
+  `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
+  asked for again when that was saved meanwhile (`inPlace.saves`). A move in a tree that waits for its list's rows goes on from the page's. The open card of an event follows its event.
 - **What is given once** (a link just made, a code): an answer with the class `m-shown-once` in it, or the header `X-Moqui-Watch: once`, is
   drawn whatever was saved since it was asked for. While it shows, a newer answer that no save of the user's asked for since (another save
   that crossed it, `moqui.inPlace.reload`, a panel's or a list's own reload) is held (`inPlace.hold`). It is drawn when the user applies it

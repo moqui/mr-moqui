@@ -1252,6 +1252,8 @@
         asks: 0,
         // how often it is looked whether a value given once is still shown (tests set it)
         LOOK: 1000,
+        // how long an answer waits for a card or an event that is dragged, or whose move is not answered
+        WAIT: 15000,
         // Whether an answer shows what the server gives only once (a link just made, a code), which asking again would lose: the server
         // says so, or the value is marked.
         gives: (text, headers) => (!!headers && headers.get("X-Moqui-Watch") === "once") || /\bm-shown-once\b/.test(text),
@@ -1421,6 +1423,7 @@
                 if (dialog && "isShown" in dialog) dialog.isShown = true;
             };
             rootVm_.loading++;
+            let since = 0;
             const take = (now) => {
                 const next = now && now.mqInPlace;
                 const once = !!next && next.once;
@@ -1428,9 +1431,11 @@
                 const late = vm.inPlaceAsked_ !== mine;
                 if (!there() || (late && !once)) { over(false); return; }
                 // a card or an event is being dragged, or its save is not answered yet: the page asked for may be from before that
-                if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.changes.length))) {
-                    setTimeout(() => take(now), 50);
-                    return;
+                if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.sending()))) {
+                    since = since || Date.now();
+                    if (Date.now() - since < inPlace.WAIT) { setTimeout(() => take(now), 50); return; }
+                    // a drag whose end was missed holds up no other
+                    listViewsShown.forEach((list) => list.waitedFor());
                 }
                 const behind = inPlace.saves !== saves;
                 if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, unasked); if (again) again(); return; }
@@ -9739,6 +9744,12 @@
                 this.freshen();
                 // what is typed in the cards goes on in those made in their place
                 if (this.ask) this.ask.keeps = true;
+                // a list without lanes has a queue until the page has its moves
+                if (this.laneQueue) this.$nextTick(() => {
+                    if (!this.laneQueue || this.gone) return;
+                    this.laneQueue.drawn();
+                    if (!this.viewList.includes("lanes") && this.laneQueue.idle()) { this.laneQueue.leftBy(this); this.laneQueue = null; }
+                });
             },
             // The views draw from other rows, also the one shown (all): what was moved is in them. The rows asked for apart are read again
             // now, or when their view is picked.
@@ -9784,7 +9795,13 @@
                 });
             },
             // whether rows are being moved, by the user or on their way to the server
-            underWay() { return !!this.dragging || !!this.drag || this.posts > 0; },
+            underWay() { const drag = this.dragging || this.drag; return (!!drag && drag !== this.waited) || this.posts > 0; },
+            waitedFor() { this.waited = this.dragging || this.drag; },
+            // A drag ends with its view, also when its last event does not come.
+            endDrag() {
+                if (this.dragging) { this.dragging = null; this.dragEnded = Date.now(); }
+                if (this.drag) this.pointerCancel();
+            },
             // What Entity Watch (WebrootWatch.js) knows the rows of a kind by that were asked for on their own: told of a change
             // they are asked for again, at once for the view shown, else when it is picked.
             rowsPart(kind) {
@@ -9891,7 +9908,7 @@
                 this.pop.open = false;
                 if (this.current === "board") this.$nextTick(this.bindSortables);
                 else this.unbindSortables();
-                if (this.current === "calendar") { this.$nextTick(this.scrollToMorning); this.loadRange(false); }
+                if (this.current === "calendar") { this.$nextTick(this.scrollToMorning); this.loadRange(false); } else if (this.drag) this.endDrag();
                 if (this.current === "board") this.loadAll(false);
                 this.$nextTick(this.markPeekRow);
             },
@@ -10195,7 +10212,7 @@
                 const board = this.$refs.board;
                 if (!board || !this.conf.board || !this.conf.board.transition) return;
                 const lists = Array.from(board.querySelectorAll(".m-board-cards"));
-                this.sortables = (this.sortables || []).filter((sortable) => lists.includes(sortable.el) || (sortable.destroy(), false));
+                this.sortables = (this.sortables || []).filter((sortable) => lists.includes(sortable.el) || (sortable.destroy(), this.endDrag(), false));
                 const bind = () => {
                     lists.forEach((el) => {
                         if (this.sortables.some((sortable) => sortable.el === el)) return;
@@ -10230,6 +10247,7 @@
             unbindSortables() {
                 (this.sortables || []).forEach((sortable) => { try { sortable.destroy(); } catch (err) { /* gone with its element */ } });
                 this.sortables = [];
+                if (this.dragging) this.endDrag();
             },
             moveCard(index, to) {
                 const item = this.boardItems.find((entry) => entry.index === index);
@@ -10496,6 +10514,8 @@
             onPointerMove(event) {
                 const drag = this.drag;
                 if (!drag) return;
+                // let go where the page did not learn of it
+                if (event.pointerType === "mouse" && event.buttons === 0) { this.endDrag(); return; }
                 if (!drag.moved && Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) < 5) return;
                 if (drag.kind !== "create" && !this.canMove) return;
                 drag.moved = true;
@@ -12151,6 +12171,15 @@
                     if (queue.changes.length) stale = true;
                 }
                 if (moqui.watch) moqui.watch.cursorBack();
+                run();
+            },
+            sending: () => queue.changes.some((change) => change.state === "sent"),
+            // The page was drawn in place, asked for after all that was saved: the rows have it, and what waits goes on from them.
+            drawn() {
+                if (page || reading) return;
+                queue.changes = rules.loaded(queue.changes);
+                stale = false;
+                if (!wanted && !queue.changes.length) due = behind = reread = false;
                 run();
             },
             // whether nothing is left to do, for a list that has a queue only while something is
