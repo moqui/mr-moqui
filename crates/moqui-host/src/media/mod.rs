@@ -319,6 +319,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
         state: status.state,
         reason: status.reason,
         tags: hello.takes_tags(),
+        strips: hello.strips(),
         helper: hello.helper,
         helper_version: hello.helper_version,
         ffmpeg: hello.ffmpeg,

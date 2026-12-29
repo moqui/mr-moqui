@@ -456,6 +456,7 @@ fn status_value(status: &MediaStatus) -> Value {
         map.insert(key.to_string(), strings(value));
     }
     map.insert("tags".to_string(), Value::Bool(pool.tags));
+    map.insert("strips".to_string(), Value::Bool(pool.strips));
     for (key, value) in [
         ("workers", pool.workers),
         ("readyWorkers", pool.ready_workers),
