@@ -957,7 +957,7 @@ video), `download`, and `problem` (why it cannot be shown, in words).
 **The grid.** `groups()` answers `[{id, count, label, year, version}]`, so that the page has its height at once: months, newest first,
 whose id is `2026-07` and needs no label or year, or one group without a label. `items(group, {from, count, signal})` answers the items of
 one, at most 500 at a time, when they come near the view. Functions given anew by the page are not a change; another `source-key`
-(the filters as text) starts over. Days of a few photos share a row, each with its day above it.
+(the filters as text) starts over, with nothing selected (`update:selected` with an empty list). Days of a few photos share a row, each with its day above it.
 
 - `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `fit` `cover` or `contain`, `lines` the
   height of the text below (2), and the slot `card` (`item`, `selected`, `active`) what is in it. A button of a card's own does not open the item;
@@ -966,12 +966,17 @@ one, at most 500 at a time, when they come near the view. Functions given anew b
   `empty` is shown when there is nothing. On a phone there are three in a row, and two with large text. Two fingers, the buttons at the top,
   `+` and `-` change `size` (-2 to 2), which a page can keep as a preference.
 - **Selecting.** `selected` holds the ids. A check on each, with shift for a range; on a phone a finger that stays. A range goes over months that are
-  not loaded: they are read first, `selecting` is emitted with true and then false, and the ids are given out when all are there, or none of them.
+  not loaded: `selecting` is emitted with true and then false while they are read. It is what lies between the two items, by their ids, or
+  nothing: what is loaded is taken as the grid shows it, and anything else is read anew with the groups before and after. When an end is not in its group any
+  more, or the groups changed meanwhile, nothing is selected and the person is told. A `version` that changes with every change of a group makes that sure; by the
+  count alone, one gone and another come is not seen.
 - **Keys.** The grid is one stop of the Tab key (a `listbox` whose active item is `aria-activedescendant`): the arrows by item and row, Home, End,
   Page up and Page down, Enter opens, X or space selects (with shift from the last one), shift with an arrow extends, Ctrl+A selects all, F emits
   `favorite`, Escape ends the selection. The strip of months at the edge is a stop of its own (a `slider`): arrows by month, Page up and Page down by year.
 - **After a change** call `refresh({removed: ids})`: the groups are read again, and the items in view of those whose `version` or `count` changed (all,
-  with no `version`). What is in view, the active item (the one after it, when it is gone) and the selection stay; `removed` leaves the selection. `update(items)`
+  with no `version`). What is in view, the active item (the one after it, when it is gone) and the selection stay; `removed` leaves the selection.
+  So does an item whose group is gone, or was read whole again without it (moved to another month that is loaded, it stays). Not known, and so still
+  selected, is one of a group that is read in part, and an id the page gave itself that no group has shown: a service that acts on the ids must allow for one that is gone. `update(items)`
   puts new fields (`{id, isFavorite}`) on items that are loaded.
 - `neighbor(item, by)` answers the item so many places on, or null past the ends; `focusItem(item)` goes to one and focuses it.
 
@@ -982,13 +987,14 @@ time from then on for ten seconds. Until a picture is there its placeholder is s
 **The viewer** is a dialog on a dark ground: `v-model` is the item shown, or null. `neighbor(item, by)` is asked for the next two, which are loaded ahead, and
 the one before, so it goes on past what the grid has loaded. Escape, Back and Close end it; `closed` gives the item shown last.
 
+- The addresses of an item (`pictures`, `original`, `video`, `motion`, `download`) are of this site, http(s), `blob:` or `data:`; any other counts as none.
 - It shows the derived picture that fits the screen (960 pixels at least), and asks for `original` only when a zoom needs more, or when there is no
   other. A small one lies under it meanwhile. Zoom by the wheel, two fingers, a double click, the buttons, `+`, `-` and `0`.
 - The left and right arrows go on, and move a zoomed picture; Page up and Page down always go on, as a swipe does on a phone. `I` shows the
   slot `details`, `F` emits `favorite`, `S` starts and stops the slideshow.
 - The slideshow has 3 to 30 seconds for each (`v-model:seconds`), counted once the picture is there, plays a video to its end, waits while the page is hidden,
   and stops at the last one.
-- What cannot be shown is said by its name, with `problem` or why, and Download; what is only not ready yet, with Try again.
+- What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download; what is only not ready yet, with Try again.
 - `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
   the grid's `refresh`. The slots are `title`, `actions` and `details`, each with `item`.
 

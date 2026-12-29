@@ -41,9 +41,9 @@ const show = async (given) => {
     host.id = "host";
     document.body.appendChild(host);
     app = Vue.createApp({
-        data: () => ({ selected: [], item: null, last: null }),
-        methods: { groups: () => data.groups(), items: (group, span) => data.items(group, span), near(item, by) { return this.$refs.grid.neighbor(item, by); }, back(item) { this.last = item.id; this.$refs.grid.focusItem(item); } },
-        template: '<button id="other">Another</button><m-media-grid ref="grid" height="600px" :groups="groups" :items="items" v-model:selected="selected" @open="item = $event"></m-media-grid>' +
+        data: () => ({ selected: [], item: null, last: null, filter: "", other: null }),
+        methods: { groups: () => data.groups(), items: (group, span) => data.items(group, span), near(item, by) { return this.other ? (item.id === "raw" && by === 1 ? this.other : null) : this.$refs.grid.neighbor(item, by); }, back(item) { this.last = item.id; this.$refs.grid.focusItem(item); } },
+        template: '<button id="other">Another</button><m-media-grid ref="grid" height="600px" :groups="groups" :items="items" :source-key="filter" v-model:selected="selected" @open="item = $event"></m-media-grid>' +
             '<m-media-viewer ref="viewer" v-model="item" :neighbor="near" @closed="back"></m-media-viewer>'
     });
     app.use(Quasar);
@@ -98,6 +98,70 @@ test("a range goes over months that are not loaded, and is given out whole or no
     press(list(), "Escape");
     await settled();
     assert.deepEqual(vm.selected, []);
+});
+
+test("a range is what lies between the two photos chosen, also when others came and the first is read anew, or nothing", async () => {
+    await show(library(3, 60));
+    const july = data.list[0], source = async () => (await Promise.all(data.list.map((month) => data.items({ id: month.id }, { from: 0, count: 100 })))).flat().map((item) => item.id);
+    const chosen = async (index) => { await grid().moveTo(index); await settled(); return active(); };
+    const first = await chosen(20);
+    press(list(), "x");
+    // a photo comes before it, and its month is not loaded any more
+    july.ids.unshift(july.id + ".112");
+    const last = await chosen(130);
+    await grid().refresh();
+    grid().drop(grid().m.groups[0].pages[0]);
+    assert.equal(active(), last);
+    press(list(), "X", { shiftKey: true });
+    await until(() => vm.selected.length > 1, "the range");
+    const all = await source();
+    assert.deepEqual(vm.selected, all.slice(all.indexOf(first), all.indexOf(last) + 1));
+    // the first one is gone: nothing is chosen in its place
+    grid().clearSelection();
+    await chosen(20);
+    const gone = active();
+    press(list(), "x");
+    await grid().moveTo(130);
+    grid().drop(grid().m.groups[0].pages[0]);
+    july.ids = july.ids.filter((id) => id !== gone);
+    harness.allowProblems();
+    press(list(), "X", { shiftKey: true });
+    await until(() => !grid().selecting && !grid().anchor, "the answer");
+    await settled();
+    assert.deepEqual(vm.selected, []);
+});
+
+test("nothing stays selected that the source has no more, and other filters start with nothing selected", async () => {
+    await show(library(3, 40));
+    await grid().moveTo(0);
+    const ids = [0, 1, 2].map((index) => grid().itemAt(index).id);
+    ids.forEach((id) => document.querySelector('[data-media-id="' + id + '"] .m-media-check').click());
+    await settled();
+    assert.deepEqual(vm.selected, ids);
+    data.list[0].ids = data.list[0].ids.filter((id) => id !== ids[1]);
+    await grid().refresh();
+    await settled();
+    assert.deepEqual(vm.selected, [ids[0], ids[2]]);
+    vm.filter = "favorites";
+    await until(() => !vm.selected.length && $(".m-media-cell"), "nothing selected");
+});
+
+test("a file with no picture is named, with its reason and Download, and a slideshow goes on past it", async () => {
+    await show(library(1, 3));
+    const file = { id: "raw", title: "IMG_2041.CR2", problem: "A raw file cannot be shown here.", download: "/files/IMG_2041.CR2", pictures: {} };
+    const next = grid().itemAt(0);
+    vm.other = next;
+    vm.item = file;
+    const problem = await until(() => $("[data-media-problem]"), "the reason");
+    assert.ok(problem.textContent.includes(file.title) && problem.textContent.includes(file.problem));
+    assert.equal(problem.querySelector("a").getAttribute("href"), file.download);
+    vm.$refs.viewer.pace = 0.01;
+    press($(".m-media-viewer"), "s");
+    await until(() => vm.item.id === next.id, "the next one");
+    vm.item = null;
+    await until(() => !$(".m-media-viewer"), "the grid");
+    // the addresses that a page gives
+    ["/m/1.jpg", "m/1.jpg", location.origin + "/m/1.jpg", "https://example.com/1.jpg", PIXEL, "blob:" + location.origin + "/1"].forEach((url) => assert.equal(views.pictureFor({ pictures: { 320: url } }, 100).url, url));
 });
 
 test("the viewer goes on past what is loaded, and gives the focus back at the photo shown last", async () => {

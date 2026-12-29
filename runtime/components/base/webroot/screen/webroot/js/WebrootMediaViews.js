@@ -99,9 +99,18 @@
         return url;
     };
 
+    // An address of an item as it is, when it is one of this site, http(s), blob: or data:, else empty
+    views.addressOf = (url) => {
+        if (!url) return "";
+        try {
+            const at = new URL(url, root.location.href), here = root.location;
+            return ["http:", "https:", "blob:", "data:"].includes(at.protocol) || (at.protocol === here.protocol && at.host === here.host) ? url : "";
+        } catch (err) { return ""; }
+    };
+
     // The address of the smallest picture that is large enough for a longest side of `need` pixels of the screen, else the largest
     views.pictureFor = (item, need) => {
-        const sizes = Object.keys((item && item.pictures) || {}).map(Number).filter((size) => size > 0 && item.pictures[size]).sort((a, b) => a - b);
+        const sizes = Object.keys((item && item.pictures) || {}).map(Number).filter((size) => size > 0 && views.addressOf(item.pictures[size])).sort((a, b) => a - b);
         const size = sizes.find((one) => one >= need * 0.8) || sizes[sizes.length - 1];
         return size ? { size, url: item.pictures[size] } : null;
     };
@@ -354,8 +363,11 @@
             this.given = this.selected || null;
             this.look = null;
             this.active = null;
-            this.anchorIndex = null;
+            // the item a range starts from: { id, group, index (where it was, to look there first), isOn }
+            this.anchor = null;
             this.rangeBase = null;
+            // the groups of the selected ones
+            this.homes = new Map();
             this.known = new Map();
             this.cells = new Map();
             this.learned = 0;
@@ -389,7 +401,8 @@
             this.offs.forEach((off) => off());
             root.cancelAnimationFrame(this.frame);
             [this.settleTimer, this.idleTimer, this.holdTimer, this.staleTimer].forEach((timer) => root.clearTimeout(timer));
-            this.moves++; this.ranges++; this.refreshes++;
+            this.moves++; this.refreshes++;
+            this.stopRange();
             this.pagesOf(this.m).forEach((page) => this.drop(page));
             pictures.isHeld = false;
         },
@@ -448,6 +461,7 @@
                     this.put(this.m, page, list);
                     // fewer than were counted: the count is old
                     if (page.items.length < page.count) this.staleSoon();
+                    this.unselect(this.lost());
                     this.forgetFar();
                     this.arrange();
                     return page;
@@ -688,8 +702,8 @@
                 this.pagesOf(this.m).forEach((page) => this.drop(page));
                 this.m = this.modelOf([]);
                 this.active = null;
-                this.anchorIndex = null;
                 this.known.clear();
+                this.clearSelection();
                 this.state = "loading";
                 this.$refs.scroller.scrollTop = 0;
                 return this.refresh();
@@ -756,13 +770,11 @@
                 let anchor = null;
                 if (old.total && top > 0) { const now = follow(this.anchorOf(0).index); anchor = { index: now.index, by: this.boxOf(now.was).top - top }; }
                 if (this.active) this.active.index = ofItem(this.active.id, this.active.index);
-                if (this.anchorIndex !== null) this.anchorIndex = follow(this.anchorIndex).index;
                 Array.from(this.known).forEach(([id, index]) => this.known.set(id, ofItem(id, index)));
                 this.pagesOf(old).forEach((page) => { if (page.control) page.control.abort(); page.asked = page.control = null; });
                 this.m = model;
                 if (this.active) this.active.id = (this.itemAt(this.active.index) || {}).id;
-                this.rangeBase = null;
-                if (removed && removed.some((id) => this.chosen.has(id))) { removed.forEach((id) => this.chosen.delete(id)); this.giveSelected(); }
+                this.unselect((removed || []).concat(this.lost()));
                 const isFirst = this.state !== "ready";
                 this.state = "ready";
                 this.place(model);
@@ -797,20 +809,21 @@
             // makes an item the active one, once its page is there; answers whether it is
             async moveTo(index, how) {
                 if (!this.m.total) return false;
-                const options = how || {}, turn = ++this.moves, before = this.active;
+                const options = how || {}, turn = ++this.moves, before = this.active, model = this.m;
                 const to = clamp(index, 0, this.m.total - 1);
                 if (!this.itemAt(to)) {
                     this.reveal(to, true);
                     const page = this.pageAt(to);
                     page.isWanted = true;
                     try { await this.loadPage(page); } catch (err) { return false; } finally { page.isWanted = false; }
-                    if (turn !== this.moves || this.gone) return false;
+                    // other data meanwhile: another item is at that place
+                    if (turn !== this.moves || this.gone || model !== this.m) return false;
                 }
                 const item = this.itemAt(to);
                 if (!item) return false;
                 this.active = { index: to, id: item.id };
                 if (!options.keepLine) this.goal = null;
-                if (options.isRange) this.range(before ? before.index : to, to);
+                if (options.isRange) this.range(before || this.active, this.active);
                 this.tick++;
                 this.reveal(to, options.toMiddle);
                 return true;
@@ -841,10 +854,10 @@
                 const next = by > 0 ? box.row.to : box.row.from - 1;
                 if (next < 0 || next >= this.m.total) return false;
                 if (!this.itemAt(next)) {
-                    const turn = ++this.moves, page = this.pageAt(next);
+                    const turn = ++this.moves, page = this.pageAt(next), model = this.m;
                     page.isWanted = true;
                     try { await this.loadPage(page); } catch (err) { return false; } finally { page.isWanted = false; }
-                    if (turn !== this.moves || this.gone) return false;
+                    if (turn !== this.moves || this.gone || model !== this.m) return false;
                 }
                 const row = this.rowOf(next);
                 let least = Infinity, to = next;
@@ -872,9 +885,9 @@
                 else if (key === "PageDown" || key === "PageUp") {
                     const box = this.boxOf(at), by = (this.look.view * 0.9) * (key === "PageDown" ? 1 : -1);
                     this.moveTo(this.pointIndex(box.start + box.width / 2, clamp(box.top + box.height / 2 + by, 0, this.m.height - 1)), { isRange });
-                } else if (isCommand && key === "a" && this.selectable) this.selectSpan(0, this.m.total - 1, new Set(), true);
+                } else if (isCommand && key === "a" && this.selectable) this.selectAll();
                 else if (key === "Enter" && item) this.open(at);
-                else if ((key === "x" || key === " ") && item && this.selectable) { if (isRange && this.anchorIndex !== null) this.range(this.anchorIndex, at); else this.toggle(at); }
+                else if ((key === "x" || key === " ") && item && this.selectable) { if (isRange && this.anchor) this.range(this.active, this.active); else this.toggle(at); }
                 else if (key === "f" && item) this.$emit("favorite", item);
                 else if ((key === "+" || key === "=") && !isCommand) this.changeSize(1);
                 else if (key === "-" && !isCommand) this.changeSize(-1);
@@ -899,11 +912,11 @@
                 // a control of the page's own card
                 if (!item || (event.target.closest("a, button") && !event.target.closest(".m-media-check"))) return;
                 const isRange = event.shiftKey && this.selectable;
-                const before = this.anchorIndex !== null ? this.anchorIndex : this.active ? this.active.index : index;
+                const before = this.active;
                 this.active = { index, id: item.id };
                 this.goal = null;
                 this.tick++;
-                if (isRange) { root.getSelection().removeAllRanges(); this.range(before, index); }
+                if (isRange) { root.getSelection().removeAllRanges(); this.range(before || this.active, this.active); }
                 else if (this.selectable && (this.chosen.size || event.ctrlKey || event.metaKey || event.target.closest(".m-media-check"))) this.toggle(index);
                 else this.open(index);
             },
@@ -917,13 +930,15 @@
                 const index = this.indexOfEvent(event);
                 if (event.pointerType === "mouse" || !this.selectable || index < 0) return;
                 this.holdFrom = [event.clientX, event.clientY];
+                const id = (this.itemAt(index) || {}).id;
                 this.holdTimer = root.setTimeout(() => {
-                    const item = this.itemAt(index);
-                    if (!item) return;
+                    // the one that was pressed, which may have moved on since
+                    const now = this.indexIn(this.m, id);
+                    if (now < 0) return;
                     this.isHeld = true;
-                    this.active = { index, id: item.id };
+                    this.active = { index: now, id };
                     if (root.navigator.vibrate) root.navigator.vibrate(10);
-                    this.toggle(index);
+                    this.toggle(now);
                 }, HOLD_MS);
             },
             onPointermove(event) { if (this.holdTimer && this.holdFrom && Math.hypot(event.clientX - this.holdFrom[0], event.clientY - this.holdFrom[1]) > 10) root.clearTimeout(this.holdTimer); },
@@ -940,62 +955,136 @@
             // ---- the selection ----
             takeSelected(ids) { this.chosen = new Set(ids || []); this.rangeBase = null; this.tick++; },
             giveSelected() { this.given = Array.from(this.chosen); this.$emit("update:selected", this.given); this.tick++; },
+            unselect(ids) {
+                if (this.rangeBase) ids.forEach((id) => this.rangeBase.delete(id));
+                if (ids.filter((id) => this.chosen.delete(id)).length) this.giveSelected();
+            },
+            // The selected ones that the source has no more: their group is gone, or read whole and without them. Of a group that is read in
+            // part it is not known yet, nor of an id the page gave that no group has shown.
+            lost() {
+                if (!this.chosen.size) return [];
+                const read = new Map(this.m.groups.map((group) => [group.id, group.pages.every((page) => page.items)]));
+                return Array.from(this.chosen).filter((id) => {
+                    const at = this.m.where.get(id);
+                    if (at) { this.homes.set(id, at[0].group.id); return false; }
+                    const home = this.homes.get(id);
+                    return home !== undefined && read.get(home) !== false;
+                });
+            },
             toggle(index) {
                 const item = this.itemAt(index);
                 if (!item) return;
-                this.ranges++;
+                this.stopRange();
                 if (this.chosen.has(item.id)) this.chosen.delete(item.id); else this.chosen.add(item.id);
-                this.anchorIndex = index;
-                this.anchorOn = this.chosen.has(item.id);
+                this.homes.set(item.id, this.groupAt(index).id);
+                this.anchor = this.endOf({ id: item.id, index }, this.chosen.has(item.id));
                 this.rangeBase = null;
                 this.giveSelected();
             },
-            // from the item last selected by itself (or where the keys started) to this one. Another range from there takes the place of the last
+            endOf(at, isOn) { return { id: at.id, index: at.index, group: this.groupAt(at.index).id, isOn }; },
+            // From the item last selected by itself (or where the keys started) to this one. Another range from there takes the place of
+            // the last.
             range(from, to) {
-                if (this.anchorIndex === null) { this.anchorIndex = from; this.anchorOn = true; }
+                if (!this.anchor) this.anchor = this.endOf(from, true);
                 if (!this.rangeBase) this.rangeBase = new Set(this.chosen);
-                return this.selectSpan(this.anchorIndex, to, this.rangeBase, this.anchorOn !== false);
+                return this.selectSpan([this.anchor, this.endOf(to)], this.rangeBase, this.anchor.isOn);
             },
-            // Selects what is from one index to another beside base. The ids of pages not loaded are asked for first, and the selection
-            // changes only when all are there: a part of a range is never given out.
-            async selectSpan(one, other, base, isOn) {
-                const from = Math.min(one, other), to = Math.max(one, other), turn = ++this.ranges, model = this.m;
-                const spans = [], missing = [];
-                for (let index = from; index <= to;) {
-                    const page = this.pageAt(index), start = page.group.start + page.from;
-                    const span = { page, from: index - start, to: Math.min(to - start + 1, page.count), items: page.items };
-                    spans.push(span);
-                    if (!span.items) missing.push(span);
-                    index = start + page.count;
-                }
-                if (missing.length) {
-                    this.selecting = to - from + 1;
+            selectAll() { this.anchor = null; this.rangeBase = null; return this.selectSpan(null, new Set(), true); },
+            // Selects what lies between two items, both by their ids, or with no ends all, beside base. A delete may follow, so it is
+            // exactly that or nothing: what is loaded without a gap is taken as it is seen, anything else is read anew.
+            async selectSpan(ends, base, isOn) {
+                this.stopRange();
+                const turn = this.ranges;
+                let found = this.loadedSpan(ends);
+                if (!found) {
+                    const control = this.rangeControl = new root.AbortController();
+                    this.selecting = ends ? Math.abs(ends[0].index - ends[1].index) + 1 : this.m.total;
                     this.$emit("selecting", true);
-                    const control = new root.AbortController();
-                    let isWhole = true;
-                    const work = async () => { while (missing.length && turn === this.ranges) { const span = missing.shift(); span.items = (await this.fetchPage(span.page, control.signal)).map((item) => ({ id: item.id })); } };
-                    const all = this.rangeDone = Promise.all([work(), work(), work(), work()]).catch((err) => { isWhole = false; control.abort(); if (turn === this.ranges) console.warn("m-media-grid: a range did not load", err); });
-                    await all;
-                    if (this.rangeDone === all) this.rangeDone = null;
+                    let isRead = true, gone = [];
+                    const done = this.rangeDone = this.readSpan(ends, control.signal).then((answer) => { found = answer.rows; gone = answer.gone || []; }, (err) => { isRead = false; if (turn === this.ranges) console.warn("m-media-grid: a range did not load", err); });
+                    await done;
                     if (turn !== this.ranges) return false;
-                    this.selecting = 0;
-                    this.$emit("selecting", false);
-                    if (!isWhole || model !== this.m) { this.say(L("They could not all be selected. Try again.")); return false; }
+                    this.stopRange();
+                    if (!found) {
+                        if (isRead) {
+                            this.anchor = this.rangeBase = null;
+                            this.unselect(gone);
+                            this.say(L("The pictures have changed, so nothing was selected. Choose the first and the last one again."));
+                            this.refresh();
+                        } else this.say(L("They could not all be selected. Try again."));
+                        return false;
+                    }
                 }
                 this.chosen = new Set(base);
-                spans.forEach((span) => { for (let at = span.from; at < span.to; at++) { const item = span.items[at]; if (item) { if (isOn) this.chosen.add(item.id); else this.chosen.delete(item.id); } } });
+                found.forEach(([id, group]) => { if (isOn) { this.chosen.add(id); this.homes.set(id, group); } else this.chosen.delete(id); });
                 this.giveSelected();
                 return true;
+            },
+            // [[id, group], ...] of the items from one index to another of lists by page, or null when one is missing or there twice
+            spanOf(model, from, to, listOf) {
+                const rows = [], seen = new Set();
+                for (let index = from; index <= to;) {
+                    const page = this.pageAt(index, model), start = page.group.start + page.from, list = listOf(page);
+                    if (!list || list.length !== page.count) return null;
+                    for (; index <= to && index < start + page.count; index++) {
+                        const item = list[index - start];
+                        if (!item || seen.has(item.id)) return null;
+                        seen.add(item.id);
+                        rows.push([item.id, page.group.id]);
+                    }
+                }
+                return rows;
+            },
+            loadedSpan(ends) {
+                const at = ends ? ends.map((end) => this.indexIn(this.m, end.id)) : [0, this.m.total - 1];
+                return at[0] < 0 || at[1] < 0 ? null : this.spanOf(this.m, Math.min(...at), Math.max(...at), (page) => page.items);
+            },
+            // The same as rows, read from the source: null when an end is not in its group any more (gone), or the groups changed while they
+            // were read
+            async readSpan(ends, signal) {
+                const given = await this.groups(), model = this.modelOf(given), lists = new Map(), places = new Map();
+                const read = async (pages) => {
+                    const left = pages.filter((page) => !lists.has(page));
+                    const work = async () => {
+                        while (left.length && !signal.aborted) {
+                            const page = left.shift(), list = await this.fetchPage(page, signal);
+                            lists.set(page, list.map((item) => ({ id: item.id })));
+                            list.forEach((item, at) => places.set(item.id, page.group.start + page.from + at));
+                        }
+                    };
+                    await Promise.all([work(), work(), work(), work()]);
+                    if (signal.aborted) throw new Error("given up");
+                };
+                const between = (from, to) => this.pagesOf(model).filter((page) => page.group.start + page.from <= to && page.group.start + page.from + page.count > from);
+                let at = [0, model.total - 1];
+                if (ends) {
+                    const groups = ends.map((end) => model.groups.find((group) => group.id === end.group));
+                    if (!groups[0] || !groups[1]) return { rows: null, gone: ends.filter((end, n) => !groups[n]).map((end) => end.id) };
+                    // where they were first, and the rest of their groups if they are elsewhere by now
+                    const near = ends.map((end, n) => { const was = this.m.groups.find((group) => group.id === end.group); return groups[n].start + clamp(was ? end.index - was.start : 0, 0, groups[n].count - 1); });
+                    await read(between(Math.min(...near), Math.max(...near)));
+                    for (const n of [0, 1]) if (!places.has(ends[n].id)) await read(groups[n].pages);
+                    const gone = ends.map((end) => end.id).filter((id) => !places.has(id));
+                    if (gone.length) return { rows: null, gone };
+                    at = ends.map((end) => places.get(end.id));
+                }
+                const from = Math.min(...at), to = Math.max(...at);
+                await read(between(from, to));
+                const sign = (list) => JSON.stringify(list.map((group) => [String(group.id), Number(group.count), group.version]));
+                if (sign(given) !== sign(await this.groups())) return { rows: null };
+                return { rows: this.spanOf(model, from, to, (page) => lists.get(page)) };
             },
             // a range that is still being read is given up, and the selection stays as it was
             stopRange() {
                 this.ranges++;
+                if (this.rangeControl) this.rangeControl.abort();
+                this.rangeControl = this.rangeDone = null;
                 if (this.selecting) { this.selecting = 0; this.$emit("selecting", false); }
             },
             clearSelection() {
                 this.stopRange();
-                this.anchorIndex = null;
-                this.rangeBase = null;
+                this.anchor = this.rangeBase = null;
+                this.homes.clear();
                 if (this.chosen.size) { this.chosen = new Set(); this.giveSelected(); }
             },
             say(text) { if (moqui.notifyMessages) moqui.notifyMessages([{ type: "warning", message: text }]); else console.warn(text); },
@@ -1176,6 +1265,8 @@
         data() { return { large: false, original: false, natural: null, bad: "", tries: 0, hasBegun: this.mayLoad, isSlow: false }; },
         watch: {
             mayLoad(may) { if (may) this.hasBegun = true; },
+            // the page may have its address only now
+            item() { if (this.bad === "none") { this.bad = ""; this.begin(); } },
             by(by) { if (by === 0) this.begin(); else if (this.$refs.video) this.$refs.video.pause(); }
         },
         mounted() { this.begin(); },
@@ -1191,6 +1282,7 @@
                 return { width: its.width * fit, height: its.height * fit };
             },
             isVideo() { return this.item.kind === "video"; },
+            files() { return Object.fromEntries(["original", "video", "motion", "download"].map((name) => [name, views.addressOf(this.item[name])])); },
             picture() { return views.pictureFor(this.item, Math.max(960, this.by === 0 ? this.need : 0, Math.max(this.size.width, this.size.height) * (root.devicePixelRatio || 1))); },
             // the file itself, once a pixel of the largest picture is larger than one of the screen
             wantsOriginal() {
@@ -1198,7 +1290,7 @@
                 return this.by === 0 && !!largest && this.need > largest.size * 1.15 && !(Math.max(this.item.width || Infinity, this.item.height || 0) <= largest.size);
             },
             // of a photo with no derived picture, the file itself, if the browser can
-            source() { return this.picture ? this.picture.url : this.isVideo ? "" : this.item.original || ""; },
+            source() { return this.picture ? this.picture.url : this.isVideo ? "" : this.files.original; },
             low() { const least = views.pictureFor(this.item, 1); return least && this.picture && least.size < this.picture.size ? least.url : ""; }
         },
         methods: {
@@ -1207,7 +1299,7 @@
                 this.hasBegun = true;
                 root.clearTimeout(this.slowTimer);
                 this.slowTimer = root.setTimeout(() => { this.isSlow = true; }, 500);
-                if (this.isVideo && !this.item.video) this.bad = "none";
+                if (!this.bad && !(this.isVideo ? this.files.video : this.source)) this.bad = "none";
                 if (this.large || this.bad || (this.isVideo && !this.source)) this.$emit("ready", this.item.id, !!this.bad);
             },
             rank() { return -1000 + Math.abs(this.by); },
@@ -1216,7 +1308,7 @@
                 // a larger one for the zoom, while there is one to see
                 if (this.large) return;
                 // the browser may know the file that the server could make no picture of
-                if (this.picture && this.item.original && !this.isVideo && reason !== "busy" && reason !== "network" && !this.original) { this.original = true; return; }
+                if (this.picture && this.files.original && !this.isVideo && reason !== "busy" && reason !== "network" && !this.original) { this.original = true; return; }
                 if (this.isVideo) { this.large = true; this.$emit("ready", this.item.id); return; }
                 this.fail(reason);
             },
@@ -1226,29 +1318,29 @@
             quiet() { const video = this.$refs.video; if (video) { video.pause(); video.removeAttribute("src"); video.load(); } },
             play() { const video = this.$refs.video; if (video) return video.play(); return Promise.reject(new Error("no video")); },
             drawProblem() {
-                const item = this.item, isLater = this.bad === "busy" || this.bad === "network";
+                const item = this.item, download = this.files.download, isLater = this.bad === "busy" || this.bad === "network";
                 const text = isLater ? L("This is not ready yet.") : item.problem || (this.isVideo ? L("This video cannot be played here.") : L("This file cannot be shown here."));
                 return h("div", { class: "m-media-problem", role: "alert", "data-media-problem": this.bad }, [icon(isLater ? "hourglass_top" : "hide_image"), h("div", { class: "m-media-problem-name" }, item.title || views.labelOf(item)), h("div", text),
-                    !isLater && item.download ? h("div", L("Download it to open it with another program.")) : null,
+                    !isLater && download ? h("div", L("Download it to open it with another program.")) : null,
                     h("div", { class: "row justify-center q-gutter-sm q-mt-sm" }, [
                         isLater ? h(part("q-btn"), { unelevated: true, noCaps: true, color: "primary", label: L("Try again"), onClick: () => this.retry() }) : null,
-                        item.download ? h(part("q-btn"), { unelevated: !isLater, flat: isLater, noCaps: true, color: isLater ? undefined : "primary", icon: "sym_o_download", label: L("Download"), href: item.download, download: "" }) : null])]);
+                        download ? h(part("q-btn"), { unelevated: !isLater, flat: isLater, noCaps: true, color: isLater ? undefined : "primary", icon: "sym_o_download", label: L("Download"), href: download, download: "" }) : null])]);
             }
         },
         render() {
-            const item = this.item, isCurrent = this.by === 0;
+            const item = this.item, files = this.files, isCurrent = this.by === 0;
             if (this.bad && isCurrent) return this.drawProblem();
-            const isVideo = this.isVideo && isCurrent && !!item.video;
+            const isVideo = this.isVideo && isCurrent && !!files.video;
             const box = { width: this.size.width + "px", height: this.size.height + "px" };
-            const wantsOriginal = !this.isVideo && (this.original || (this.wantsOriginal && this.large && !!item.original && item.original !== this.source));
+            const wantsOriginal = !this.isVideo && (this.original || (this.wantsOriginal && this.large && !!files.original && files.original !== this.source));
             return h("div", { class: "m-media-frame", key: this.tries, style: box }, [
                 this.hasBegun && isCurrent && this.low && !this.large ? h(Picture, { key: "low", src: this.low, placeholder: item.placeholder, rank: this.rank }) : null,
                 h(Picture, { key: "large", src: this.hasBegun ? this.source : "", placeholder: item.placeholder && !this.low ? item.placeholder : "", rank: this.rank, onLoaded: this.onLarge, onFailed: this.onLargeFailed,
                     class: this.large ? "" : "m-media-picture--over" }),
-                wantsOriginal ? h(Picture, { key: "original", src: item.original, rank: this.rank, onFailed: this.onOriginalFailed, onLoaded: (img) => { if (!this.large) this.onLarge(img); }, "data-media-original": "" }) : null,
-                isVideo ? h("video", { ref: "video", key: "video", class: "m-media-video", src: item.video, poster: this.source || undefined, controls: true, playsinline: true, preload: "metadata", "aria-label": views.labelOf(item),
+                wantsOriginal ? h(Picture, { key: "original", src: files.original, rank: this.rank, onFailed: this.onOriginalFailed, onLoaded: (img) => { if (!this.large) this.onLarge(img); }, "data-media-original": "" }) : null,
+                isVideo ? h("video", { ref: "video", key: "video", class: "m-media-video", src: files.video, poster: this.source || undefined, controls: true, playsinline: true, preload: "metadata", "aria-label": views.labelOf(item),
                     onError: () => this.fail("unreadable"), onEnded: () => this.$emit("ended") }) : null,
-                !this.isVideo && isCurrent && this.isMotion && item.motion ? h("video", { ref: "video", key: "motion", class: "m-media-video", src: item.motion, autoplay: true, playsinline: true, muted: true, "aria-hidden": "true",
+                !this.isVideo && isCurrent && this.isMotion && files.motion ? h("video", { ref: "video", key: "motion", class: "m-media-video", src: files.motion, autoplay: true, playsinline: true, muted: true, "aria-hidden": "true",
                     onError: () => this.$emit("ended"), onEnded: () => this.$emit("ended") }) : null,
                 isCurrent && !this.large && !this.isVideo && this.isSlow ? h("div", { class: "m-media-wait", role: "status", "aria-label": L("Loading") }, [h(part("q-spinner"), { size: "40px", color: "white" })]) : null
             ]);
@@ -1492,7 +1584,7 @@
             plan() {
                 root.clearTimeout(this.timer);
                 if (!this.isPlaying || !this.isOpen || !this.item || root.document.hidden || !this.ready[this.item.id]) return;
-                if (this.item.kind === "video" && this.item.video) {
+                if (this.item.kind === "video" && views.addressOf(this.item.video)) {
                     // to its end
                     const slide = this.$refs.current;
                     if (slide && slide.play) { slide.play().catch(() => { this.timer = root.setTimeout(() => this.go(), this.pace * 1000); }); return; }
@@ -1529,7 +1621,6 @@
                 if (this.sized) this.sized.disconnect();
                 this.sized = new root.ResizeObserver(measure);
                 this.sized.observe(stage);
-                stage.addEventListener("wheel", (event) => this.onWheel(event), { passive: false });
                 measure();
             },
             drawPace() {
@@ -1549,7 +1640,7 @@
                 return h("div", { class: "m-media-bar row items-center no-wrap" }, [button("close", L("Close"), () => this.close(), { "data-media-close": "" }),
                     h("div", { class: "col m-media-name" }, slots.title ? slots.title({ item }) : [h("div", { class: "ellipsis" }, item.title || views.labelOf(item)), item.line ? h("div", { class: "ellipsis m-media-line" }, item.line) : null]),
                     slots.actions ? slots.actions({ item }) : null,
-                    isPicture && item.motion ? button("motion_photos_on", L("Play the motion"), () => { this.zoomTo(1); this.isMotion = !this.isMotion; }, { "aria-pressed": String(this.isMotion), "data-media-motion": "" }) : null,
+                    isPicture && views.addressOf(item.motion) ? button("motion_photos_on", L("Play the motion"), () => { this.zoomTo(1); this.isMotion = !this.isMotion; }, { "aria-pressed": String(this.isMotion), "data-media-motion": "" }) : null,
                     this.isNarrow ? null : zoom, slideshow, this.isNarrow ? null : full,
                     this.hasDetails ? button("info", L("Details"), () => this.toggleDetails(), { "aria-pressed": String(this.showDetails), "data-media-details": "" }) : null]);
             },
@@ -1570,7 +1661,7 @@
                     h("div", { class: "m-media-main" }, [
                         h("div", { class: "m-media-theater" }, [
                             h("div", { ref: "stage", class: "m-media-stage", tabindex: -1, "data-autofocus": "", role: item.kind === "video" ? "group" : "img", "aria-label": views.labelOf(item), onPointerdown: this.onPointerdown, onPointermove: this.onPointermove,
-                                onPointerup: this.onPointerup, onPointercancel: this.onPointerup, onDblclick: this.onDblclick }, slides.map(([by, one]) => this.drawSlide(by, one))),
+                                onPointerup: this.onPointerup, onPointercancel: this.onPointerup, onDblclick: this.onDblclick, onWheel: this.onWheel }, slides.map(([by, one]) => this.drawSlide(by, one))),
                             side(-1, "chevron_left", L("Previous")), side(1, "chevron_right", L("Next")),
                             this.isWaiting ? h("div", { class: "m-media-wait" }, [h(part("q-spinner"), { size: "40px", color: "white" })]) : null
                         ]),
