@@ -17385,13 +17385,16 @@
             if (root.matchMedia && !(root.Quasar && root.Quasar.Platform.is.mobile)) {
                 this.phoneQuery = root.matchMedia("(max-width: 600px)");
                 // a reload of the target too when it is a cached (server-static) screen, whose data the _uiType selects
-                this.onPhoneWidth = () => { this.reloadTarget = true; formFocus.reload(); this.reloadSubscreens(); };
+                this.phoneWidth = qvt.phoneWidth(this.phoneQuery, () => this.activeSubscreens.map((level) => level.asked_),
+                    () => { this.reloadTarget = true; formFocus.reload(); this.reloadSubscreens(); });
+                this.onPhoneWidth = () => this.phoneWidth.change();
                 if (this.phoneQuery.addEventListener) this.phoneQuery.addEventListener("change", this.onPhoneWidth);
                 else if (this.phoneQuery.addListener) this.phoneQuery.addListener(this.onPhoneWidth);
             }
         },
         unmounted() {
             if (this.phoneQuery) {
+                this.phoneWidth.stop();
                 if (this.phoneQuery.removeEventListener) this.phoneQuery.removeEventListener("change", this.onPhoneWidth);
                 else if (this.phoneQuery.removeListener) this.phoneQuery.removeListener(this.onPhoneWidth);
             }
@@ -17411,6 +17414,31 @@
             clearTimeout(this.leftResizeTimer);
         }
     });
+
+    // What the page does as the window crosses phone width (query, a MediaQueryList): it is loaded again (reload), but not while it shows
+    // what a second load would not have, marked m-shown-once (an invitation's link, a code). When that is gone the page follows the width,
+    // unless one of its levels was loaded meanwhile (loads: what each was asked by), which came in the width it has.
+    qvt.phoneWidth = (query, loads, reload) => {
+        const holds = () => !!root.document.querySelector(".m-shown-once");
+        let wait = null;
+        const stop = () => { if (wait) wait.observer.disconnect(); wait = null; };
+        const gone = () => {
+            if (!wait || holds()) return;
+            const { drawnAt, before } = wait;
+            stop();
+            const now = loads();
+            if (query.matches !== drawnAt && now.length === before.length && now.every((load, i) => load === before[i])) reload();
+        };
+        return {
+            stop,
+            change() {
+                if (wait) return;
+                if (!holds()) { reload(); return; }
+                wait = { drawnAt: !query.matches, before: loads(), observer: new root.MutationObserver(gone) };
+                wait.observer.observe(root.document.body, { childList: true, subtree: true });
+            }
+        };
+    };
 
     qvt.rootMethods = { t(text) { return moqui.t(text); } };
     qvt.rootOptions = rootOptions;

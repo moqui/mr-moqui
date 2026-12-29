@@ -2746,7 +2746,8 @@ user-specific permission decisions.
   `<template v-if="_uiType === 'mobile'">` and the default under `v-else`: the client shows the one of the `_uiType` its request carries
   (`moqui.loadComponent` sends `mobile` below 600 px, and the screen package has the parameter), as the merged render picks it on the server.
   The shell's `matchMedia("(max-width: 600px)")` listener loads the screen again when the window crosses 600 px (not on a Quasar mobile
-  platform, which is mobile at any width), so a resize shows the other set.
+  platform, which is mobile at any width), so a resize shows the other set. A page that shows something only once (an invitation's link, a
+  code) has the class `m-shown-once` on it: the page is then not loaded again until that is gone.
 - **An editable select's lookups.** The options of an `editable` select's `list-options` and `entity-options` are in the package by its id
   (`mqOpt_editable_{id}`; a form-single's in its `mqExtra_{form}`), and the template adds them to its `option` elements. It needs a plain id, and
   not in a form-list row (the report notes `editable-options` there).
