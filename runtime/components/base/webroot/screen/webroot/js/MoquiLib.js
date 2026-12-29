@@ -44,6 +44,100 @@
     };
     if (root.document && root.addEventListener && root.crypto) moqui.tab = moqui.tabOf(root);
 
+    // One sound at a time, on a page and across the tabs of an account (docs/ui/Qvt-Client.md, One sound at a time). Who starts to
+    // sound claims it, and who sounded is paused:
+    //     const sound = moqui.sound.claim({ kind, pause(by), resume() });    kind: "music", "video", "voice", "ring" or "call"
+    //     sound.release();                                               it ended; release(false): the person stopped it
+    // Music that a voice message or a ring paused comes back by resume() when that ends, if nothing else sounded meanwhile. A
+    // call wins: what is claimed while one goes on is paused at once, by "call", and what a call paused does not come back.
+    // An element with data-sound="<kind>" (<audio>, <video>) needs no script.
+    const BRIEF = ["voice", "ring"];
+    const SOUND_LEFT = 10000;
+    moqui.soundOf = (channel, page = root) => {
+        // the claims of this page that sound, or wait for a brief one of any tab to end
+        const claims = new Set();
+        const say = (message) => { if (channel) channel.postMessage(message); };
+        const end = (claim) => { claim.isHeld = false; claim.waitsFor = null; claims.delete(claim); };
+        const other = (kind, id) => claims.forEach((claim) => {
+            if (claim.id === id) return;
+            const comesBack = BRIEF.includes(kind) && !!claim.resume;
+            if (claim.waitsFor) {
+                if (comesBack) claim.waitsFor = id; else end(claim);
+                return;
+            }
+            // a call is not paused, and it tells the claimer, in whatever tab, that it goes on
+            if (claim.kind === "call") { if (kind !== "call") say({ id: claim.id, kind: "call" }); return; }
+            claim.isHeld = false;
+            if (comesBack) claim.waitsFor = id; else end(claim);
+            claim.pause(kind);
+        });
+        const ended = (id) => claims.forEach((claim) => {
+            if (claim.waitsFor !== id) return;
+            claim.waitsFor = null;
+            claim.isHeld = true;
+            say({ id: claim.id, kind: claim.kind });
+            claim.resume();
+        });
+        const sound = {
+            claim({ kind = "music", pause = () => null, resume = null } = {}) {
+                const claim = { id: Array.from(page.crypto.getRandomValues(new Uint32Array(2)), String).join("."), kind, pause, resume, isHeld: true, waitsFor: null,
+                    release(comesBack = true) {
+                        if (!claims.has(claim)) return;
+                        const wasHeld = claim.isHeld;
+                        end(claim);
+                        if (!wasHeld || !BRIEF.includes(kind)) return;
+                        if (comesBack) { ended(claim.id); say({ id: claim.id, ended: true }); }
+                        else { stopped(claim.id); say({ id: claim.id, stopped: true }); }
+                    } };
+                const isInCall = kind !== "call" && Array.from(claims).some((one) => one.kind === "call");
+                if (isInCall) { claim.isHeld = false; pause("call"); return claim; }
+                other(kind, claim.id);
+                claims.add(claim);
+                say({ id: claim.id, kind });
+                return claim;
+            },
+            // The claims of an element: from when it is heard until it ended. Paused by the person for a while, nothing comes back.
+            watch(el) {
+                if (el.moquiSound) return;
+                const its = el.moquiSound = { claim: null, timer: 0 };
+                const heard = () => !el.paused && !el.muted;
+                const take = () => {
+                    page.clearTimeout(its.timer);
+                    if (!heard() || (its.claim && its.claim.isHeld)) return;
+                    const kind = el.dataset.sound, began = Date.now();
+                    if (its.claim) its.claim.release(false);
+                    its.claim = sound.claim({ kind, resume: kind === "music" ? () => { const played = el.play(); if (played) played.catch(() => null); } : null,
+                        pause: (by) => {
+                            el.pause();
+                            if (by === "call" && Date.now() - began < 1000 && moqui.notifyMessages) moqui.notifyMessages([{ message: moqui.t("This does not play during a call"), type: "info" }]);
+                        } });
+                };
+                const left = (comesBack) => { page.clearTimeout(its.timer); if (its.claim) its.claim.release(comesBack); its.claim = null; };
+                el.addEventListener("play", take);
+                el.addEventListener("volumechange", take);
+                el.addEventListener("ended", () => left(true));
+                el.addEventListener("pause", () => {
+                    page.clearTimeout(its.timer);
+                    // a pause while the person moves along the bar is short, and one by another sound is no end
+                    if (!el.ended && its.claim && its.claim.isHeld) its.timer = page.setTimeout(() => { if (el.paused) left(false); }, SOUND_LEFT);
+                });
+                take();
+            }
+        };
+        const stopped = (id) => claims.forEach((claim) => { if (claim.waitsFor === id) end(claim); });
+        if (channel) {
+            channel.onmessage = ({ data }) => {
+                if (!data || !data.id) return;
+                if (data.ended) ended(data.id);
+                else if (data.stopped) stopped(data.id);
+                else other(data.kind, data.id);
+            };
+        }
+        // a page that goes sounds no more
+        page.addEventListener("pagehide", () => Array.from(claims).forEach((claim) => claim.release()));
+        return sound;
+    };
+
     // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as
     // if scrolled to the start. A float, a reserved page or a framed one scrolls locally, independently of the document.
     // The page as its own scroller: room reserved for windows beside it (floats.layout), or framed over what a
@@ -1673,4 +1767,9 @@
             this.containsKey = (key) => !!this.valueMap.get(key);
         }
     });
+
+    if (root.document && root.addEventListener && root.crypto) {
+        moqui.sound = moqui.soundOf(root.BroadcastChannel ? new root.BroadcastChannel(moqui.scopedKey("moqui.sound")) : null);
+        root.document.addEventListener("play", (event) => { if (event.target.dataset && event.target.dataset.sound) moqui.sound.watch(event.target); }, true);
+    }
 });

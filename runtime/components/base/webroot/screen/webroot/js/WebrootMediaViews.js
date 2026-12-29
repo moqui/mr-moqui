@@ -1347,7 +1347,7 @@
                 h(Picture, { key: "large", src: this.hasBegun ? this.source : "", placeholder: item.placeholder && !this.low ? item.placeholder : "", rank: this.rank, onLoaded: this.onLarge, onFailed: this.onLargeFailed,
                     class: this.large ? "" : "m-media-picture--over" }),
                 wantsOriginal ? h(Picture, { key: "original", src: files.original, rank: this.rank, onFailed: this.onOriginalFailed, onLoaded: (img) => { if (!this.large) this.onLarge(img); }, "data-media-original": "" }) : null,
-                isVideo ? h("video", { ref: "video", key: "video", class: "m-media-video", src: files.video, poster: this.source || undefined, controls: true, playsinline: true, preload: "metadata", "aria-label": views.labelOf(item),
+                isVideo ? h("video", { ref: "video", key: "video", class: "m-media-video", "data-sound": "video", src: files.video, poster: this.source || undefined, controls: true, playsinline: true, preload: "metadata", "aria-label": views.labelOf(item),
                     onError: () => this.fail("unreadable"), onEnded: () => this.$emit("ended") }) : null,
                 !this.isVideo && isCurrent && this.isMotion && files.motion ? h("video", { ref: "video", key: "motion", class: "m-media-video", src: files.motion, autoplay: true, playsinline: true, muted: true, "aria-hidden": "true",
                     onError: () => this.$emit("ended"), onEnded: () => this.$emit("ended") }) : null,

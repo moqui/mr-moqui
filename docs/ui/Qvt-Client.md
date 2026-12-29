@@ -2579,6 +2579,34 @@ layout may have no `moqui.tab`; everything works without it.
 Send the id only to the server and in the body of a request, never in an address: addresses are logged. Other people are
 shown the label at most, and only where a user has more than one tab in the same thing. `moqui.watch.tab` is another id.
 
+## One sound at a time
+
+Who starts to sound on a page claims it (`moqui.sound`, `MoquiLib.js`), and who sounded before is paused, in the user's other
+tabs of this browser too. A player in markup needs only the attribute:
+
+```html
+<audio data-sound="voice" :src="url" controls></audio>
+```
+
+`data-sound` is the kind: `music`, `video`, or `voice` for a message. The element claims while it is heard (not muted), is paused by the next sound, and as
+music plays on by itself after a message. One that sounds in another way claims from a script:
+
+```js
+const sound = moqui.sound.claim({kind: "music", pause: by => player.pause(), resume: () => player.play()})
+sound.release()        // it ended; release(false): the person stopped it, and nothing comes back
+```
+
+| Who starts | What happens to the others |
+|---|---|
+| `music`, `video` | They are paused (`pause(by)`, `by` the kind that took the sound) and stay so |
+| `voice`, `ring` | They are paused. One that gave `resume` hears it when the message or the ring has ended, if nothing else sounded meanwhile and the message was not stopped halfway |
+| `call` | They are paused and stay so: a player shows how to go on (`by` is `"call"`). While the call goes on in any tab, whoever claims is paused at once; an element with `data-sound` then says why |
+
+`isHeld` of a claim is whether it is the one that sounds. Claim at each start, and release at the end only: a claim that was paused for good is over. Claimed by: calls and
+their ring (`WebrootCall.js`), Chat's messages and videos, voicemail, Files' preview and `m-media-viewer`. Not yet: a call recording's page, speech read aloud and
+[talking in a place](#talking-in-a-place). The tabs hear one another on a `BroadcastChannel` of the account; the desktop app's
+shell and its app windows are two origins, so each has a sound of its own. The phone app also pauses a page's media for a call by itself ([Mobile-Client](Mobile-Client.md)).
+
 ## Calls on a page of your own
 
 `moqui.call` (`WebrootCall.js`) is the page's one call: its `state` (Vue reactive) and the functions the Comms app's call
