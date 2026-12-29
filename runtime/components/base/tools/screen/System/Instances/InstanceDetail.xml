@@ -28,7 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
     runs now or goes to the lease dialog, and one the manager cannot change is refused with what to do by hand. -->
 <!-- hemp: tools:outline/ManagedInstances -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Instance" default-menu-include="false">
+        default-menu-title="Instance" default-menu-include="false" update-in-place="false">
+    <!-- not updated in place: a new pairing code is shown once, and asking for the page again loses it -->
 
     <parameter name="appInstanceId" required="true"/>
 
@@ -210,7 +211,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NewPairingCode" condition="newPairing"><widgets>
                 <container-box type="success"><box-header title="Pairing code"/><box-body>
                     <label type="p" text="Enter it on the instance with this manager's address and link key fingerprint (pair#Manager). It pairs this instance, once, within ${newPairing.expiresMinutes} minutes. It is shown only this once; make another if you lose it."/>
-                    <section name="NewPairingCodeShown" ai-opt-out="true"><widgets><label type="pre" text="${newPairing.code}" style="text-h6"/></widgets></section>
+                    <section name="NewPairingCodeShown" ai-opt-out="true"><widgets><label type="pre" text="${newPairing.code}" style="m-shown-once text-h6"/></widgets></section>
                     <label type="div" text="Manager: ${newPairing.managerUrl || '(manage@link-url is not set: give the address the instance reaches this server at)'}"/>
                     <label type="div" text="Manager link key: ${newPairing.managerFingerprint}"/>
                 </box-body></container-box>
