@@ -23,20 +23,24 @@
 //!   storage answers, never what a caller says: with the tag of another's file anybody would get its picture.
 //! - **In a build without the `image` feature** the access is checked and the answer is `notAvailable`.
 
+pub(super) mod name;
 #[cfg(feature = "image")]
 mod pictures;
-#[cfg(feature = "image")]
-mod store;
+pub(super) mod store;
 #[cfg(feature = "image")]
 mod turns;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use moqui_lib::object::{to_plain_string, Value};
 
+use self::name::{content_key, Name};
+use self::store::Store;
 use super::photo::{authz_disabled, location, refuse, values, Out, Parameters};
 use super::util::param_text;
+use crate::context::{ExecutionContext, ResourceFacade};
 use crate::entity::EntityFacade;
 
 /// The sizes: the longest side of a picture, in pixels.
@@ -57,10 +61,13 @@ pub(in crate::service) fn register(
 /// `expire#MediaVariants`.
 #[must_use]
 pub fn sweep() -> usize {
-    #[cfg(feature = "image")]
-    return pictures::sweep();
-    #[cfg(not(feature = "image"))]
-    0
+    match Store::open() {
+        Ok(store) => store.sweep(),
+        Err(why) => {
+            tracing::error!("There is no store of derived pictures: {why}");
+            0
+        }
+    }
 }
 
 /// Of what a picture is asked, its access checked.
@@ -72,17 +79,23 @@ struct Asked {
 
 /// Why there is no picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Why {
-    code: String,
-    message: String,
+pub(super) struct Why {
+    pub(super) code: String,
+    pub(super) message: String,
 }
 
 impl Why {
-    fn new(code: &str, message: &str) -> Self {
+    pub(super) fn new(code: &str, message: &str) -> Self {
         Self {
             code: code.to_string(),
             message: message.to_string(),
         }
+    }
+
+    /// The server could not, and the log says why.
+    pub(super) fn failed(why: impl std::fmt::Display) -> Self {
+        tracing::warn!("Nothing was made of a file: {why}");
+        Self::new("failed", "The picture could not be made")
     }
 
     #[cfg(not(feature = "image"))]
@@ -166,6 +179,40 @@ fn make_derived_pictures(parameters: &Parameters, _facade: &EntityFacade) -> Out
     }
 }
 
+/// `work` with the store and the storages.
+pub(super) fn with_store<T>(work: impl FnOnce(&Store, &ResourceFacade) -> Result<T, Why>) -> Result<T, Why> {
+    let store = Store::open().map_err(|why| {
+        tracing::error!("There is no store of derived pictures: {why}");
+        Why::new("notAvailable", "Pictures are not kept by this server")
+    })?;
+    ExecutionContext::with_current(|ctx| Arc::clone(ctx.factory()))
+        .ok_or_else(|| Why::failed("no execution context is entered"))
+        .and_then(|factory| work(&store, factory.resource()))
+}
+
+/// Take away what is kept of the file, or of the content that had the `tag`. The files removed.
+fn remove(asked: &Asked, tag: &str) -> Result<usize, Why> {
+    with_store(|store, resources| {
+        let key = match Name::of(&asked.location, resources, store) {
+            Ok(name) => name.key,
+            // the file went first: its content by the hash that the caller kept
+            Err(why) if why.code == "notFound" => match tag.strip_prefix("sha256-") {
+                Some(digest) => content_key(store, digest),
+                None => return Err(why),
+            },
+            Err(why) => return Err(why),
+        };
+        #[cfg(feature = "image")]
+        let content = match store.entry(&key) {
+            Some(store::Entry::Of(content)) => store.forget(&content),
+            _ => 0,
+        };
+        #[cfg(not(feature = "image"))]
+        let content = 0;
+        Ok(content + store.forget(&key))
+    })
+}
+
 /// `remove#DerivedPictures`: what is kept of one content taken away, for a photo that is deleted for good.
 fn remove_derived_pictures(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     if !authz_disabled() {
@@ -179,15 +226,9 @@ fn remove_derived_pictures(parameters: &Parameters, _facade: &EntityFacade) -> O
         Err(refused) => return refused,
     };
     let tag = param_text(parameters, "contentTag");
-    #[cfg(feature = "image")]
-    let removed = match pictures::remove(&asked, tag.trim()) {
+    let removed = match remove(&asked, tag.trim()) {
         Ok(removed) => removed,
         Err(why) => return why.answer(),
-    };
-    #[cfg(not(feature = "image"))]
-    let removed = {
-        let _ = (asked, tag);
-        0_usize
     };
     Ok(values([(
         "removedCount",

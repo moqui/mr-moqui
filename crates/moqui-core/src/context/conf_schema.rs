@@ -476,6 +476,8 @@ pub static CATALOG: &[Unit] = &[
         keyed("preset", &["name"], Class::Live),
         // the store of derived pictures (service::derived)
         single("derived-pictures", Class::Live),
+        // the limits of e-books (service::book)
+        single("books", Class::Live),
     ]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         // csv-formula-guard: read for each CSV that is given

@@ -358,6 +358,8 @@ or copy. MediaServices.xml has each parameter.
 
 ## Derived pictures
 
+What is read of an e-book's package ([Books](Books.md)) is kept in the same store, by the same names and limit.
+
 `crates/moqui-core/src/service/derived/`, in every package that reads images, with no helper but for a video's poster: the
 pictures that a page of many photos, videos or covers shows. `get#DerivedPicture` answers where the picture of a file is that
 fits 320, 960 or 2048 pixels, with its width and height, a `placeholder` to paint before it is there, and the file's own size.

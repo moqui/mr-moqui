@@ -5444,6 +5444,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "calamine",
+ "cssparser",
  "csv",
  "encoding_rs",
  "flate2",
@@ -5496,6 +5497,7 @@ dependencies = [
  "tar",
  "tracing",
  "unicode-normalization",
+ "url",
  "zeroize",
  "zip",
 ]
