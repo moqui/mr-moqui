@@ -1,0 +1,23 @@
+{
+    "mod": "example-yard",
+    "title": "Example yard",
+    "api": 1,
+    "world": "millrace",
+    "app": "exampleYard",
+    "requires": {"components": ["example"], "mods": []},
+    "optional": "user",
+    "static": "/exampleyardstatic",
+    "client": ["js/yard.mjs"],
+    "houses": [
+        {
+            "id": "exampleyard",
+            "title": "Example yard",
+            "meeting": "Yard table",
+            "district": "guild",
+            "emblem": "hammer",
+            "build": {"walls": "plank", "roof": "gable", "eaves": 3.2, "chimneys": 0}
+        }
+    ],
+    "sources": ["exampleyard.hud.open"],
+    "words": {"cheer": {"spaces": ["exampleyard"], "text": true, "seconds": 5}}
+}
