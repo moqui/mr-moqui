@@ -11,16 +11,21 @@
  *
  * moqui.uploads.add({
  *     url,         the start transition of the screen, which says where the files go and calls UploadServices.start#Upload
- *     params,      what it is sent beside the file's own (uploadId, fileName, relativePath, totalSize, contentType, modifiedDate)
- *     files,       File objects, or {file, relativePath} for those of a folder
+ *     params,      what it is sent beside the file's own (uploadId, uploadGroupId, fileName, relativePath, totalSize, contentType, modifiedDate)
+ *     files,       File objects, or {file, relativePath, params} for those of a folder, with params of one file's own
  *     target,      text that says where they go, for the name of each upload: params without conflictPolicy and versionNote if none
  *     onFile(item) each file that is there, with item.result ({driveId, path, name, outcome, versionName, more})
  * }) answers a promise of {isWhole, items} once none of them is under way: isWhole when every one is there. An item has id,
- * name, relativePath, size, received, state (waiting, sending, finishing, retrying, paused, needsFile, failed, done or
+ * name, relativePath, size, received, state (waiting, sending, finishing, retrying, held, paused, needsFile, failed, done or
  * cancelled), message and result.
  *
+ * The files of one add are a group (uploadGroupId). On a drive kept in git, where they are one commit, each that is whole is
+ * held until the others are too, but for those that failed or were cancelled; the person may have those that are here saved
+ * without one that is paused or was interrupted (saveGroups), and the server does so after a while.
+ *
  * The same file for the same target has the same id, so choosing it again goes on where the server is. The server lists what
- * a user left unfinished (/qapps/uploadList); the browser keeps only that there is something. Loaded after MoquiLib.js and
+ * a user left unfinished (/qapps/uploadList); the browser keeps only that there is something, and how many were not begun.
+ * What is whole after a reload is saved when the person says so (saveHeld), as it may be old by then. Loaded after MoquiLib.js and
  * before WebrootVue.qvt.js (qapps.xml), for a signed-in user. Its tests are test/client/WebrootUploads.spec.js.
  */
 (function (root) {
@@ -40,7 +45,7 @@
     const STALL_MS = 60000;
     const DONE_MS = 8000;
     const UNDER_WAY = ["waiting", "sending", "finishing", "retrying"];
-    const PENDING = UNDER_WAY.concat("paused");
+    const PENDING = UNDER_WAY.concat("held", "paused");
     const STOPPED = { stopped: true };
 
     // by item id: what is not shown (the file, the target, the request under way, turn: another number once it is stopped)
@@ -49,6 +54,10 @@
     let batches = [];
     let lastRequest = 0;
     let clearTimer = null;
+    // groups found after a reload, not saved until the person acts on them
+    const asks = new Set();
+    // another number once the page forgot its uploads (a sign-out)
+    let session = 0;
 
     // 53 bits of a text (cyrb53), for an id that only has to differ among one user's own files
     const hash = (text, seed) => {
@@ -76,13 +85,13 @@
         : (err && err.json && (Array.isArray(err.json.errors) ? err.json.errors.join("\n") : err.json.errors)) || L("The upload failed"));
 
     const uploads = moqui.uploads = {
-        state: reactive({ items: [], collapsed: false, announce: "" }),
+        state: reactive({ items: [], saving: [], notBegun: 0, collapsed: false, announce: "" }),
         account: "",
         base: "/qapps/",
 
         get(id) { return uploads.state.items.find((item) => item.id === id) || null; },
         // whether one is under way, which closing the tab would stop
-        isBusy: () => uploads.state.items.some((item) => UNDER_WAY.includes(item.state)),
+        isBusy: () => uploads.state.saving.length > 0 || uploads.state.items.some((item) => UNDER_WAY.includes(item.state)),
         sizeText,
 
         add(options) {
@@ -90,7 +99,9 @@
             const { conflictPolicy, versionNote, ...where } = params;
             const target = options.target || JSON.stringify([options.url, where]);
             const items = [];
-            Array.from(options.files || []).forEach((given) => {
+            const given = Array.from(options.files || []);
+            const groupId = given.length > 1 ? idOf([uploads.account, target, Date.now(), Math.random()]).replace("f-", "g-") : "";
+            given.forEach((given) => {
                 const file = given.file || given;
                 const relativePath = given.relativePath || file.name;
                 const id = idOf([uploads.account, target, relativePath, file.size, file.lastModified]);
@@ -98,9 +109,9 @@
                 if (item && items.includes(item)) return;
                 if (item && PENDING.includes(item.state)) { items.push(item); return; }
                 if (item) uploads.state.items.splice(uploads.state.items.indexOf(item), 1);
-                uploads.state.items.push({ id, name: file.name, relativePath, size: file.size, received: 0, loaded: 0, state: "waiting", message: "", result: null });
+                uploads.state.items.push({ id, groupId, name: file.name, relativePath, size: file.size, received: 0, loaded: 0, state: "waiting", message: "", result: null });
                 item = uploads.get(id);
-                works.set(id, { item, file, turn: 0, failures: 0, partSize: FIRST_PART, url: options.url, params, onFile: options.onFile });
+                works.set(id, { item, file, turn: 0, failures: 0, partSize: FIRST_PART, url: options.url, params: Object.assign({}, params, given.params), onFile: options.onFile });
                 items.push(item);
             });
             if (!items.length) return Promise.resolve({ isWhole: true, items });
@@ -122,6 +133,7 @@
                 uploads.halt(item);
                 item.state = "paused";
             });
+            uploads.settle();
             uploads.pump();
         },
         // go on with a paused one, or try a failed one again
@@ -138,16 +150,34 @@
         },
         cancel(id) {
             uploads.state.items.filter((item) => (id ? item.id === id : item.state !== "done")).forEach((item) => {
-                // the server is putting it in its place
-                if (item.state === "finishing") return;
+                // the server is putting it in its place; a start under way is dropped once it is answered, or it would leave one behind
+                if (item.state === "finishing" || (item.state === "held" && uploads.state.saving.includes(item.groupId))) return;
+                const work = works.get(item.id);
                 uploads.halt(item);
                 item.state = "cancelled";
                 works.delete(item.id);
-                uploads.post("uploadCancel", { uploadId: item.id }).catch(() => { /* it expires */ });
+                Promise.resolve(work && work.starting).catch(() => { /* the row may be there */ })
+                    .then(() => uploads.post("uploadCancel", { uploadId: item.id })).catch(() => { /* it expires */ });
             });
             uploads.state.items = uploads.state.items.filter((item) => item.state !== "cancelled");
             uploads.settle();
             uploads.pump();
+        },
+        // Save the files that are held: groups without what is paused or was interrupted, and what was whole before a reload
+        saveHeld() {
+            asks.clear();
+            uploads.heldGroups().forEach((id) => { if (id) uploads.finishGroup(id); });
+            uploads.state.items.filter((item) => item.state === "held" && !item.isChecked).forEach((item) => { item.state = "waiting"; });
+            uploads.pump();
+        },
+        // the groups with a file that is held and none under way
+        heldGroups() {
+            const held = new Set(), busy = new Set();
+            uploads.state.items.forEach((item) => {
+                if (item.state === "held" && item.isChecked) held.add(item.groupId);
+                else if (UNDER_WAY.includes(item.state)) busy.add(item.groupId);
+            });
+            return Array.from(held).filter((id) => !busy.has(id) && !uploads.state.saving.includes(id));
         },
         // take what is done or failed off the card
         clear(states) {
@@ -167,6 +197,7 @@
                 found++;
                 works.set(item.id, { item, file, turn: 0, failures: 0, partSize: FIRST_PART });
                 item.state = "waiting";
+                asks.delete(item.groupId);
             });
             uploads.pump();
             return found;
@@ -241,11 +272,16 @@
                     if (!answer.found) throw { message: L("What was sent of it is not there any more. Upload it again") };
                     return answer;
                 }
-                return take(await steady(() => uploads.post(work.url, Object.assign({}, work.params, { uploadId: item.id, fileName: item.name,
-                    relativePath: item.relativePath, totalSize: item.size, contentType: work.file.type || "", modifiedDate: work.file.lastModified || "" }))));
+                const answer = take(await steady(() => work.starting = uploads.post(work.url, Object.assign({}, work.params, { uploadId: item.id, uploadGroupId: item.groupId,
+                    fileName: item.name, relativePath: item.relativePath, totalSize: item.size, contentType: work.file.type || "", modifiedDate: work.file.lastModified || "",
+                    isContinued: work.isBegun ? "true" : "" }))));
+                work.isBegun = true;
+                uploads.keepFlag();
+                return answer;
             };
             try {
-                let answer = await start();
+                // why it was not put in its place before is not why it is not now
+                let answer = Object.assign(await start(), { message: null });
                 let restarts = 0;
                 while (answer.status === "open" && item.received < item.size) {
                     const from = item.received;
@@ -261,7 +297,7 @@
                     if (Date.now() - began < FAST_MS) work.partSize = Math.min(work.mostPart || FIRST_PART, work.partSize * 2);
                 }
                 item.state = "finishing";
-                while (answer.status !== "finished") {
+                while (answer.status !== "finished" && answer.status !== "waiting") {
                     if (answer.status === "refused") throw { message: answer.message };
                     // the last part's answer has what the finish said
                     if (answer.status === "open" && answer.message) throw { message: answer.message };
@@ -271,20 +307,66 @@
                     item.state = "finishing";
                 }
                 item.received = item.size;
-                item.result = answer.result || null;
-                item.state = "done";
-                [work.onFile].concat(Array.from(watchers)).filter((told) => told).forEach((told) => {
-                    try { told(item); } catch (err) { console.error("What a page does with an uploaded file failed", err); }
-                });
+                if (answer.status === "waiting") { item.isChecked = true; item.state = "held"; }
+                else uploads.isThere(item, answer.result);
             } catch (err) {
                 if (err === STOPPED) return;
-                item.loaded = 0;
-                item.state = "failed";
-                item.message = messageOf(err);
-                uploads.state.announce = L("The upload of {name} failed", { name: item.name }) + ": " + item.message;
+                uploads.isNot(item, messageOf(err));
             }
             uploads.settle();
             uploads.pump();
+        },
+        isThere(item, result) {
+            item.result = result || null;
+            item.message = "";
+            item.state = "done";
+            const work = works.get(item.id);
+            [work && work.onFile].concat(Array.from(watchers)).filter((told) => told).forEach((told) => {
+                try { told(item); } catch (err) { console.error("What a page does with an uploaded file failed", err); }
+            });
+        },
+        isNot(item, message) {
+            item.loaded = 0;
+            item.state = "failed";
+            item.message = message;
+            uploads.state.announce = L("The upload of {name} failed", { name: item.name }) + ": " + message;
+        },
+        // Have the server put the files of a group that are held in their place, as one commit; asked again until it says how each
+        // of them is
+        async finishGroup(id) {
+            if (uploads.state.saving.includes(id)) return;
+            const now = session;
+            const held = () => uploads.state.items.filter((item) => item.groupId === id && item.state === "held");
+            uploads.state.saving.push(id);
+            try {
+                let answer = null;
+                for (let failures = 0; !answer;) {
+                    try {
+                        const out = await uploads.post("uploadGroupFinish", { uploadGroupId: id });
+                        failures = 0;
+                        if (out.status === "finishing") await wait(2000);
+                        else if (!out.isMore) answer = out;
+                    } catch (err) {
+                        if (isRefusal(err) || ++failures > 8) throw err;
+                        await wait(Math.min(30000, 1000 * Math.pow(2, failures - 1)));
+                    }
+                    if (session !== now) return;
+                }
+                const rows = new Map((answer.itemList || []).map((row) => [row.uploadId, row]));
+                held().forEach((item) => {
+                    const row = rows.get(item.id);
+                    if (row && row.status === "finished") uploads.isThere(item, row.result);
+                    else uploads.isNot(item, (row && row.message) || answer.message || L("What was sent of it is not there any more. Upload it again"));
+                });
+            } catch (err) {
+                if (session !== now) return;
+                held().forEach((item) => uploads.isNot(item, messageOf(err)));
+            } finally {
+                if (session === now) {
+                    uploads.state.saving = uploads.state.saving.filter((one) => one !== id);
+                    uploads.settle();
+                }
+            }
         },
         // answers its turn, requests being APART_MS from each other
         paced() {
@@ -336,6 +418,9 @@
         // the batches none of whose files is under way are answered, and a card with nothing but what is done goes
         settle() {
             const isPending = (item) => PENDING.includes(item.state);
+            // a group none of whose files may still come
+            const open = new Set(uploads.state.items.filter((item) => ["paused", "needsFile"].includes(item.state)).map((item) => item.groupId));
+            uploads.heldGroups().filter((id) => !open.has(id) && !asks.has(id)).forEach((id) => uploads.finishGroup(id));
             const over = batches.filter((batch) => !batch.items.some(isPending));
             batches = batches.filter((batch) => !over.includes(batch));
             over.forEach((batch) => batch.resolve({ isWhole: batch.items.every((item) => item.state === "done"), items: batch.items }));
@@ -350,30 +435,37 @@
         // ---- after a reload ----
 
         flagKey: () => moqui.scopedKey("moqui.uploads." + uploads.account),
-        // whether something is unfinished, which is all this browser keeps
+        // that something is unfinished, and how many files the server does not know of yet, which is all this browser keeps
         keepFlag() {
             if (!uploads.account) return;
             try {
-                if (uploads.state.items.some((item) => item.state !== "done")) root.localStorage.setItem(uploads.flagKey(), "1");
+                const left = uploads.state.items.filter((item) => item.state !== "done");
+                const notBegun = left.filter((item) => { const work = works.get(item.id); return work && work.url && !work.isBegun && item.state !== "failed"; }).length;
+                if (left.length || uploads.state.notBegun) root.localStorage.setItem(uploads.flagKey(), String(notBegun + uploads.state.notBegun));
                 else root.localStorage.removeItem(uploads.flagKey());
             } catch (err) { /* no storage */ }
         },
         // Show what this user left unfinished, but for what another tab is sending
         async restore(always) {
-            let kept = always;
-            try { kept = kept || root.localStorage.getItem(uploads.flagKey()); } catch (err) { /* no storage */ }
-            if (!kept || !uploads.account) return;
+            let kept = null;
+            try { kept = root.localStorage.getItem(uploads.flagKey()); } catch (err) { /* no storage */ }
+            if ((kept === null && !always) || !uploads.account) return;
             const others = await uploads.askOthers();
+            // those of a tab that is still there are its own
+            if (!others.size) uploads.state.notBegun = Number(kept) || 0;
             let list;
             try { list = (await uploads.post("uploadList", {})).uploadList || []; } catch (err) { return; }
             list.filter((row) => !uploads.get(row.uploadId) && !others.has(row.uploadId)).forEach((row) => {
-                // one whose bytes are all there needs no file
+                // one whose bytes are all there needs no file, and is saved when the person says so
                 const isWhole = Number(row.receivedSize) === Number(row.totalSize);
-                uploads.state.items.push({ id: row.uploadId, name: row.fileName, relativePath: row.relativePath, size: Number(row.totalSize), received: Number(row.receivedSize),
-                    loaded: 0, modified: Number(row.modifiedDate) || 0, state: isWhole ? "waiting" : "needsFile", message: "", result: null });
+                const isChecked = row.status === "waiting" && !!row.uploadGroupId;
+                if (isWhole && row.uploadGroupId) asks.add(row.uploadGroupId);
+                uploads.state.items.push({ id: row.uploadId, groupId: row.uploadGroupId || "", name: row.fileName, relativePath: row.relativePath, size: Number(row.totalSize), received: Number(row.receivedSize),
+                    loaded: 0, modified: Number(row.modifiedDate) || 0, isChecked, state: isWhole ? "held" : "needsFile", message: "", result: null });
                 if (isWhole) works.set(row.uploadId, { item: uploads.get(row.uploadId), file: new root.Blob([]), turn: 0, failures: 0, partSize: FIRST_PART });
             });
             if (!others.size) uploads.keepFlag();
+            uploads.settle();
             uploads.pump();
         },
         // the uploads other tabs of this browser have, who answer within a moment
@@ -398,7 +490,11 @@
         stop() {
             uploads.state.items.forEach((item) => uploads.halt(item));
             works.clear();
+            session++;
             uploads.state.items = [];
+            uploads.state.saving = [];
+            uploads.state.notBegun = 0;
+            asks.clear();
             uploads.state.announce = "";
             const open = batches;
             batches = [];
@@ -429,7 +525,7 @@
     // ---- the component (registered by WebrootVue.qvt.js) ----
 
     const SHOWN = 60;
-    const ORDER = { failed: 0, needsFile: 1, sending: 2, finishing: 2, retrying: 2, paused: 3, waiting: 4, done: 5 };
+    const ORDER = { failed: 0, needsFile: 1, sending: 2, finishing: 2, retrying: 2, paused: 3, waiting: 4, held: 5, done: 6 };
     const components = {};
     components["m-upload-tracker"] = {
         name: "mUploadTracker",
@@ -438,7 +534,7 @@
         computed: {
             labels() {
                 const out = { uploads: "Uploads", pause: "Pause", pauseAll: "Pause all", resume: "Continue", resumeAll: "Continue all", cancel: "Cancel", retry: "Try again",
-                    remove: "Remove from the list", close: "Close", show: "Show the files", hide: "Hide the files", choose: "Choose the files again" };
+                    remove: "Remove from the list", close: "Close", show: "Show the files", hide: "Hide the files", choose: "Choose the files again", saveHeld: "Save them" };
                 Object.keys(out).forEach((key) => { out[key] = L(out[key]); });
                 return out;
             },
@@ -448,7 +544,12 @@
             waitsForFile() { return this.s.items.filter((item) => item.state === "needsFile").length; },
             canPause() { return this.s.items.some((item) => ["waiting", "sending", "retrying"].includes(item.state)); },
             canResume() { return !this.canPause && this.s.items.some((item) => item.state === "paused"); },
-            isBusy() { return this.s.items.some((item) => PENDING.includes(item.state)); },
+            // held files that wait for the person, or for one that is paused or was interrupted
+            held() {
+                const groups = new Set(uploads.heldGroups());
+                return this.s.items.filter((item) => item.state === "held" && (!item.isChecked || groups.has(item.groupId))).length;
+            },
+            isBusy() { return this.s.saving.length > 0 || this.s.items.some((item) => item.state !== "held" && PENDING.includes(item.state)); },
             // of the bytes of what is not given up
             share() {
                 let sent = 0, size = 0;
@@ -464,9 +565,12 @@
                 const items = this.s.items;
                 const failed = items.filter((item) => item.state === "failed").length;
                 const done = items.filter((item) => item.state === "done").length;
+                if (this.s.saving.length && !this.canPause) return L("Saving the files together");
                 if (this.isBusy) return L("Uploading {done} of {count}", { done: Math.min(items.length, done + 1), count: items.length }) + " · " + Math.floor(this.share * 100) + "%";
                 if (failed) return failed === 1 ? L("1 upload failed") : L("{count} uploads failed", { count: failed });
                 if (this.waitsForFile) return this.waitsForFile === 1 ? L("1 upload was interrupted") : L("{count} uploads were interrupted", { count: this.waitsForFile });
+                if (this.held) return this.held === 1 ? L("1 upload is not saved yet") : L("{count} uploads are not saved yet", { count: this.held });
+                if (this.s.notBegun) return L("Uploads were interrupted");
                 return L("The uploads are done");
             }
         },
@@ -481,6 +585,7 @@
                     : item.result && item.result.outcome === "skipped" ? L("Skipped, it is there already") : L("Uploaded");
                 if (item.state === "failed" || item.state === "retrying") return item.message;
                 if (item.state === "finishing") return L("Checking and saving");
+                if (item.state === "held") return this.s.saving.includes(item.groupId) ? L("Saving with the others") : L("Sent, not saved yet");
                 if (item.state === "waiting") return L("Waiting") + " · " + sizeText(item.size);
                 if (item.state === "paused") return L("Paused") + " · " + progress;
                 if (item.state === "needsFile") return L("Interrupted") + " · " + progress;
@@ -500,8 +605,15 @@
                     if (button) button.focus();
                 });
             },
+            saveHeld() { uploads.saveHeld(); this.keepFocus(); },
             toggle() { this.s.collapsed = !this.s.collapsed; },
-            close() { uploads.clear(); },
+            // what failed is given up, so that it counts no more on the server
+            close() {
+                this.s.notBegun = 0;
+                this.s.items.filter((item) => item.state === "failed").forEach((item) => uploads.cancel(item.id));
+                uploads.clear();
+                uploads.keepFlag();
+            },
             discard() { this.s.items.filter((item) => item.state === "needsFile").forEach((item) => uploads.cancel(item.id)); },
             choose() { this.note = ""; this.$refs.picker.click(); },
             onPicked(event) {
@@ -513,14 +625,14 @@
         mounted() { if (root.innerWidth < 600) this.s.collapsed = true; },
         template:
             '<div class="m-uploads-root"><div class="m-visually-hidden" role="status" aria-live="polite">{{s.announce}}</div>' +
-            '<section v-if="s.items.length" ref="card" class="m-uploads" :aria-label="labels.uploads" data-uploads>' +
+            '<section v-if="s.items.length || s.notBegun" ref="card" class="m-uploads" :aria-label="labels.uploads" data-uploads>' +
                 '<div class="m-uploads-head row items-center no-wrap">' +
                     '<div class="col ellipsis" data-uploads-title>{{title}}</div>' +
                     '<q-btn v-if="canPause" flat round dense size="sm" icon="sym_o_pause" :aria-label="labels.pauseAll" data-uploads-pause @click="pause(null)"><q-tooltip>{{labels.pauseAll}}</q-tooltip></q-btn>' +
                     '<q-btn v-if="canResume" flat round dense size="sm" icon="sym_o_play_arrow" :aria-label="labels.resumeAll" data-uploads-resume @click="resume(null)"><q-tooltip>{{labels.resumeAll}}</q-tooltip></q-btn>' +
                     '<q-btn flat round dense size="sm" :icon="s.collapsed ? \'sym_o_expand_less\' : \'sym_o_expand_more\'" :aria-label="s.collapsed ? labels.show : labels.hide"' +
                         ' :aria-expanded="s.collapsed ? \'false\' : \'true\'" data-uploads-toggle @click="toggle"></q-btn>' +
-                    '<q-btn v-if="!isBusy && !waitsForFile" flat round dense size="sm" icon="sym_o_close" :aria-label="labels.close" data-uploads-close @click="close"></q-btn>' +
+                    '<q-btn v-if="!isBusy && !waitsForFile && !held" flat round dense size="sm" icon="sym_o_close" :aria-label="labels.close" data-uploads-close @click="close"></q-btn>' +
                 '</div>' +
                 '<q-linear-progress v-if="isBusy" :value="share" size="3px" :animation-speed="300" :aria-label="title"></q-linear-progress>' +
                 '<div v-if="waitsForFile" class="m-uploads-ask">' +
@@ -528,6 +640,11 @@
                     '<div class="row q-gutter-xs"><q-btn unelevated dense no-caps color="primary" class="q-px-sm" :label="labels.choose" data-uploads-choose @click="choose"></q-btn>' +
                     '<q-btn flat dense no-caps class="q-px-sm" :label="t(\'Discard them\')" data-uploads-discard @click="discard"></q-btn></div>' +
                     '<input ref="picker" type="file" multiple hidden tabindex="-1" aria-hidden="true" @change="onPicked">' +
+                '</div>' +
+                '<div v-if="s.notBegun" class="m-uploads-ask" data-uploads-not-begun>{{s.notBegun === 1 ? t("1 file was not begun. Upload it again where it goes.") : t("{count} files were not begun. Upload them again where they go.", {count: s.notBegun})}}</div>' +
+                '<div v-if="held" class="m-uploads-ask" data-uploads-held>' +
+                    '<div>{{held === 1 ? t("1 file is sent and not saved yet.") : t("{count} files are sent and not saved yet.", {count: held})}}</div>' +
+                    '<q-btn unelevated dense no-caps color="primary" class="q-px-sm" :label="labels.saveHeld" data-uploads-save @click="saveHeld"></q-btn>' +
                 '</div>' +
                 '<ul v-show="!s.collapsed" class="m-uploads-list">' +
                     '<li v-for="item in rows" :key="item.id" class="row items-center no-wrap" :data-upload="item.name" :data-upload-state="item.state">' +
@@ -538,7 +655,7 @@
                         '<q-btn v-if="canPauseItem(item)" flat round dense size="sm" icon="sym_o_pause" :aria-label="labelOf(labels.pause, item)" data-upload-pause @click="pause(item)"><q-tooltip>{{labels.pause}}</q-tooltip></q-btn>' +
                         '<q-btn v-if="item.state === \'paused\'" flat round dense size="sm" icon="sym_o_play_arrow" :aria-label="labelOf(labels.resume, item)" data-upload-resume @click="resume(item)"><q-tooltip>{{labels.resume}}</q-tooltip></q-btn>' +
                         '<q-btn v-if="item.state === \'failed\' || item.state === \'retrying\'" flat round dense size="sm" icon="sym_o_refresh" :aria-label="labelOf(labels.retry, item)" data-upload-retry @click="resume(item)"><q-tooltip>{{labels.retry}}</q-tooltip></q-btn>' +
-                        '<q-btn v-if="item.state !== \'done\' && item.state !== \'finishing\'" flat round dense size="sm" icon="sym_o_close" :aria-label="labelOf(item.state === \'failed\' ? labels.remove : labels.cancel, item)" data-upload-cancel @click="cancel(item)"><q-tooltip>{{item.state === \'failed\' ? labels.remove : labels.cancel}}</q-tooltip></q-btn>' +
+                        '<q-btn v-if="item.state !== \'done\' && item.state !== \'finishing\' && !(item.state === \'held\' && s.saving.includes(item.groupId))" flat round dense size="sm" icon="sym_o_close" :aria-label="labelOf(item.state === \'failed\' ? labels.remove : labels.cancel, item)" data-upload-cancel @click="cancel(item)"><q-tooltip>{{item.state === \'failed\' ? labels.remove : labels.cancel}}</q-tooltip></q-btn>' +
                     '</li>' +
                     '<li v-if="more" class="m-uploads-line">{{t("and {count} more", {count: more})}}</li>' +
                 '</ul>' +

@@ -56,6 +56,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     crate::rust_service!(map, begin_upload_parts)?;
     crate::rust_service!(map, keep_upload_part)?;
     crate::rust_service!(map, open_upload_parts)?;
+    crate::rust_service!(map, replace_upload_parts)?;
     crate::rust_service!(map, drop_upload_parts)
 }
 
@@ -118,6 +119,8 @@ struct Held {
     upload_id: String,
     total: u64,
     received: u64,
+    /// The size of what is kept, once it is not what arrived.
+    content: Option<u64>,
     /// The chunks' key, or the draft's; none once they are the content blob or are gone.
     key: Option<String>,
     chunk_size: u64,
@@ -135,6 +138,7 @@ impl Held {
             upload_id: text(row.get("uploadId")).unwrap_or_default(),
             total: long(row.get("totalSize")).unwrap_or(0),
             received: long(row.get("receivedSize")).unwrap_or(0),
+            content: long(row.get("contentSize")),
             key: text(row.get("storageKey")),
             chunk_size: long(row.get("chunkSize")).unwrap_or(1).max(1),
             draft_folder: text(row.get("draftLocation")),
@@ -173,7 +177,7 @@ impl Held {
         }
         Some(Parts {
             key: self.key.clone()?,
-            size: self.received,
+            size: self.content.unwrap_or(self.received),
             chunk_size: self.chunk_size,
         })
     }
@@ -389,7 +393,9 @@ fn open_upload_parts(parameters: &BTreeMap<String, Value>, facade: &EntityFacade
             None => None,
         }
     };
-    let content = content.filter(|content| content.len() == held.total).ok_or_else(gone)?;
+    let content = content
+        .filter(|content| content.len() == held.content.unwrap_or(held.total))
+        .ok_or_else(gone)?;
     let id = held.hash.id();
     let source: Arc<dyn ByteSource> = Arc::new(Arrived {
         entity: facade.clone(),
@@ -400,6 +406,40 @@ fn open_upload_parts(parameters: &BTreeMap<String, Value>, facade: &EntityFacade
         ("content".to_string(), crate::script::host::upload::stream_value(source)),
         ("contentHash".to_string(), Value::string(id)),
     ]))
+}
+
+/// `replace#UploadParts`: other content in place of the parts of an upload that is whole, in chunks of the content store.
+fn replace_upload_parts(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
+    let (user_id, upload_id) = named(parameters)?;
+    let content = part_source(parameters.get("content"))?.ok_or_else(|| Error::new("no content"))?;
+    let _rows = rows();
+    let transactions = facade.transactions_for(UPLOAD)?;
+    transactions.run(TransactionAttribute::ForceNew, None, || {
+        let mut row = Held::row(facade, &user_id, &upload_id, true)?
+            .ok_or_else(|| Error::new(format!("upload {upload_id} is not there any more")))?;
+        let held = Held::of(&row);
+        let store = BlobStore::new(facade.clone());
+        let parts = Parts {
+            key: new_storage_key()?,
+            size: 0,
+            chunk_size: store.chunk_size(),
+        };
+        let mut hash = RunningHash::default();
+        store.append(&parts, content.as_ref(), 0, &mut hash)?;
+        if let Some(draft) = held.draft() {
+            drafts_of(&draft)?.drop_draft(&draft)?;
+        } else if let Some(key) = &held.key {
+            store.delete_chunks(key)?;
+        }
+        row.set("storageKey", Value::string(&parts.key));
+        row.set("chunkSize", long_value(parts.chunk_size));
+        row.set("contentSize", long_value(content.len()));
+        row.set("hashState", Value::string(hash.to_text()));
+        row.set("draftLocation", Value::Null);
+        row.set("blobId", Value::Null);
+        row.update(facade)?;
+        Ok(BTreeMap::from([("contentHash".to_string(), Value::string(hash.id()))]))
+    })
 }
 
 /// `drop#UploadParts`: the parts go, and the row names them no more. What became a content blob is the store's.

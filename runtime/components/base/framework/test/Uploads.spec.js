@@ -83,6 +83,7 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         for (const {userId} of USERS) ec.entity.find("moqui.resource.ResourceUpload").condition("userId", userId).deleteAll()
+        ec.entity.find("moqui.resource.ResourceUploadLock").deleteAll()
         ec.resource.makeChangeSet("runtime://tmp").delete("spec-upload").commit(null)
         ec.resource.makeChangeSet("dbresource://").delete(drives.tree.root.replace("dbresource://", "")).commit(null)
         for (const name of ["ResourceRecent", "ResourceDriveMember", "ResourceDrive"])
@@ -258,6 +259,8 @@ feature("a user reaches only their own upload, and the right to write is asked a
 feature("a name that is there is replaced, kept beside or skipped, and an empty file is one", {
     when() {
         const {driveId, root} = drives.disk
+        const overwrites = content =>
+            ec.resource.makeChangeSet(root).write("a.txt", content, {isNew: true}).commit(null).applied.length
         const text = ec.resource.getLocationReference(root + "/a.txt")
         const more = conflictPolicy => ({fileName: "a.txt", conflictPolicy})
         const first = whole(driveId, "a", "x".repeat(2000), more("replace"))
@@ -266,7 +269,9 @@ feature("a name that is there is replaced, kept beside or skipped, and an empty 
         const replaced = whole(driveId, "a", "w".repeat(3000), more("replace"))
         start(driveId, "empty", "", {fileName: "empty.txt"})
         const empty = finish("empty")
+        const written = [overwrites("new text"), overwrites(Uint8Array.from([1, 2]))]
         return {
+            written,
             first,
             both,
             skipped,
@@ -277,7 +282,8 @@ feature("a name that is there is replaced, kept beside or skipped, and an empty 
             size: ec.resource.getLastChange(root + "/empty.txt").size
         }
     },
-    then({first, both, skipped, replaced, empty, now, names, size}) {
+    then({written, first, both, skipped, replaced, empty, now, names, size}) {
+        written == [0, 0]
         first.result.outcome == "created" && both.result.outcome == "renamed" && both.result.name == "a (2).txt"
         skipped.status == "finished" &&
             skipped.result.outcome == "skipped" &&
@@ -386,6 +392,277 @@ feature("a caller of its own says where the file goes, asks at both ends, and is
         done.result.more.told == 2 && done.result.more.contentHash == digest && done.result.more.modified == 1700000000000
     }
 })
+
+feature(
+    "files sent together are one commit on a drive kept in git, without one that is refused or is not there yet, and go in place as they come elsewhere",
+    {
+        when() {
+            const {driveId, root} = drives.git
+            const more = {uploadGroupId: "g1", versionNote: "The trip"}
+            const send = (name, others) =>
+                whole(driveId, "g-" + name, name, {fileName: name + ".txt", relativePath: `Trip/${name}.txt`, ...more, ...others})
+            const group = () => invoke(U + "finish#UploadGroup", {uploadGroupId: "g1"})
+            const mine = {driveId: null, targetServiceName: T + "target#Shelf", writtenServiceName: T + "written#Shelf"}
+            ec.cache.getCache("spec.upload").clear()
+            const waits = send("a")
+            send("b")
+            const refused = send("c", {contentHash: ec.resource.digestText("other")})
+            const shelf = send("d", {...mine, target: {driveId}})
+            const closing = send("e", {...mine, target: {driveId, closesAtEnd: true}})
+            start(driveId, "g-late", TEXT, {fileName: "late.txt", relativePath: "Trip/late.txt", ...more})
+            part("g-late", TEXT, 0, 5000)
+            // as a picture whose metadata is taken out is kept
+            invoke(U + "replace#UploadParts", {uploadId: "g-b", content: "b without"})
+            const before = names(driveId)
+            const versions = () => Array.from(ec.resource.getChangeLog(root, 50)).length
+            const had = versions()
+            ec.cache.getCache("spec.upload").put("closed", true)
+            const done = group()
+            const now = versions()
+            const again = group()
+            as("carol")
+            const other = invoke(U + "finish#UploadGroup", {uploadGroupId: "g1"})
+            as("bob")
+            ec.cache.getCache("spec.upload").put("closed", false)
+            // the one that was kept out, and the one that comes later
+            const retried = finish("g-e")
+            part("g-late", TEXT, 5000, TEXT.length)
+            const late = finish("g-late")
+            const last = group()
+            const text = name => ec.resource.getLocationReference(`${root}/${name}`).getText()
+            return {
+                waits,
+                refused,
+                shelf,
+                closing,
+                before,
+                done,
+                again,
+                other,
+                retried,
+                late,
+                last,
+                commits: now - had,
+                after: versions() - now,
+                texts: [text("Trip/a.txt"), text("Trip/b.txt"), text("shelf/as d.txt")],
+                note: ec.resource.getLocationReference(root + "/Trip/a.txt").getCurrentVersion().note,
+                elsewhere: ["tree", "disk"].map(
+                    storage =>
+                        whole(drives[storage].driveId, "g-" + storage, "x", {fileName: "together.txt", uploadGroupId: "g2"})
+                            .status
+                )
+            }
+        },
+        then({
+            waits,
+            refused,
+            shelf,
+            closing,
+            before,
+            done,
+            again,
+            other,
+            retried,
+            late,
+            last,
+            commits,
+            after,
+            texts,
+            note,
+            elsewhere
+        }) {
+            const of = (answer, name) => answer.itemList.find(item => item.uploadId === "g-" + name)
+            waits.status == "waiting" &&
+                waits.error == "" &&
+                shelf.status == "waiting" &&
+                closing.status == "waiting" &&
+                refused.status == "refused"
+            before == "new"
+            done.error == "" && done.status == "finished" && !done.isMore && done.waitingCount == 0
+            of(done, "a").status == "finished" && of(done, "a").result.versionName == of(done, "b").result.versionName
+            of(done, "c").status == "refused" && of(done, "late").status == "open" && of(done, "late").receivedSize == 5000
+            of(done, "e").status == "open" && of(done, "e").message == "The shelf is closed"
+            of(done, "d").result.path == "shelf/as d.txt" && of(done, "d").result.more.told == 1
+            // one for the folder, one for the shelf, which is a place of its own
+            commits == 2 && note == "The trip"
+            texts == ["a", "b without", "d"]
+            JSON.stringify(of(again, "a")) == JSON.stringify(of(done, "a")) && other.itemList.length == 0
+            retried.status == "waiting" &&
+                late.status == "waiting" &&
+                of(last, "e").status == "finished" &&
+                of(last, "late").status == "finished" &&
+                after == 2
+            elsewhere == ["finished", "finished"]
+        }
+    }
+)
+
+feature(
+    "a group is held to the quota together, is more commits past group-files, and is finished for its user once it is quiet",
+    {
+        when() {
+            const {driveId} = drive({storage: "gitDb", quotaBytes: 10})
+            const send = (id, uploadGroupId) => whole(driveId, id, "four", {fileName: id + ".txt", uploadGroupId})
+            for (const id of ["q-a", "q-b", "q-c"]) send(id, "gq")
+            const quota = invoke(U + "finish#UploadGroup", {uploadGroupId: "gq"}).itemList.map(item => item.status)
+            const why = state("q-c").message
+            ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).one().set("quotaBytes", null).update()
+            for (const id of ["m-a", "m-b", "m-c"]) send(id, "gm")
+            const [first, second] = withConf(PARTS + "group-files", "2", () =>
+                [1, 2].map(() => invoke(U + "finish#UploadGroup", {uploadGroupId: "gm"}))
+            )
+            for (const id of ["i-a", "i-b"]) send(id, "gi")
+            const young = invoke(U + "clean#Uploads").groupCount
+            for (const row of ec.entity.find("moqui.resource.ResourceUpload").condition("uploadGroupId", "gi").list())
+                row.set("lastPartDate", Date.now() - 31 * 60000).update()
+            ec.user.internalLoginUser("john.doe")
+            const job = invoke(U + "clean#Uploads")
+            const after = ec.user.username
+            as("bob")
+            return {quota, why, first, second, young, job, after, quiet: ["i-a", "i-b"].map(id => state(id).status)}
+        },
+        then({quota, why, first, second, young, job, after, quiet}) {
+            quota == ["finished", "finished", "open"] && why.includes("would pass the quota")
+            first.isMore && first.waitingCount == 1 && !second.isMore && second.itemList.every(item => item.status === "finished")
+            young == 0 && job.groupCount == 1 && job.error == "" && after == "john.doe" && quiet == ["finished", "finished"]
+        }
+    }
+)
+
+feature("replace is for what was there at the start: what came or was changed since is kept beside the file", {
+    when() {
+        const out = {}
+        for (const [storage, {driveId, root}] of Object.entries(drives)) {
+            const ref = name => ec.resource.getLocationReference(`${root}/since/${name}`)
+            const begin = (name, more) =>
+                start(driveId, "s-" + name, "uploaded", {
+                    fileName: name,
+                    relativePath: "since/" + name,
+                    conflictPolicy: "replace",
+                    ...more
+                })
+            const end = name => {
+                part("s-" + name, "uploaded", 0, 8)
+                const {result} = finish("s-" + name)
+                return `${result.outcome} ${result.name}: ${ref(name).getText()}`
+            }
+            const names = ["same.txt", "changed.txt", "asked.txt", "came.txt"]
+            for (const name of names.slice(0, 3)) ref(name).putText("was there")
+            for (const name of names) begin(name)
+            for (const name of names.slice(1)) ref(name).putText("newer work of another")
+            // a client that goes on by itself says nothing new, and a person who is asked again does
+            begin("changed.txt", {isContinued: true})
+            begin("asked.txt")
+            out[storage] = names.map(end)
+        }
+        return out
+    },
+    then(out) {
+        const expected = [
+            "replaced same.txt: uploaded",
+            "renamed changed (2).txt: newer work of another",
+            "replaced asked.txt: uploaded",
+            "renamed came (2).txt: newer work of another"
+        ]
+        out.tree == expected && out.disk == expected && out.git == expected
+    }
+})
+
+feature("starts and finishes at once keep the limits and the quota, and equal starts are one upload", {
+    when() {
+        const {driveId} = drive({quotaBytes: 5000})
+        const text = "p".repeat(4000)
+        const ids = [0, 1, 2, 3]
+        for (const id of ids) {
+            start(driveId, "p-" + id, text, {fileName: id + ".txt"})
+            part("p-" + id, text, 0, 4000)
+        }
+        const atOnce = (args, work) => parallel(4, work, {username: "spec.upload.bob", U, driveId, ...args}, {transaction: false})
+        const ended = atOnce({}, (number, {username, U}) => {
+            ec.user.internalLoginUser(username)
+            ec.artifactExecution.disableAuthz()
+            const {status} =
+                ec.service
+                    .sync()
+                    .name(U + "finish#Upload")
+                    .parameters({uploadId: "p-" + number})
+                    .call() || {}
+            ec.message.clearErrors()
+            return status
+        })
+        const used = Number(invoke(F + "get#DriveUsage", {driveId}).usageList[0].usedBytes)
+        for (const id of ids) invoke(U + "cancel#Upload", {uploadId: "p-" + id})
+        const open = () =>
+            Number(ec.entity.find("moqui.resource.ResourceUpload").condition({userId: USERS[0].userId, status: "open"}).count())
+        const before = open()
+        const begin = (number, {username, U, driveId, same}) => {
+            ec.user.internalLoginUser(username)
+            ec.artifactExecution.disableAuthz()
+            const uploadId = same ? "same" : "n-" + number
+            const out = ec.service
+                .sync()
+                .name(U + "start#Upload")
+                .parameters({uploadId, driveId, fileName: uploadId, totalSize: 1})
+                .call()
+            const error = ec.message.hasError() ? ec.message.errorsString : ""
+            ec.message.clearErrors()
+            return error || out.status
+        }
+        const equal = atOnce({same: true}, begin)
+        const limited = withConf(PARTS + "max-open", String(before + 3), () => atOnce({same: false}, begin))
+        return {ended, used, equal, limited, more: open() - before}
+    },
+    then({ended, used, equal, limited, more}) {
+        ended.slice().sort().join() == "finished,open,open,open" && used == 4000
+        equal.join() == "open,open,open,open"
+        limited.filter(text => text === "open").length == 2
+        limited.filter(text => text.includes("uploads can be unfinished")).length == 2 && more == 3
+    }
+})
+
+feature(
+    "another content of the same size is another upload, and a cancel is too late for a file that is there, whose service is told",
+    {
+        when() {
+            const {driveId, root} = drives.tree
+            const hash = text => ec.resource.digestText(text)
+            const begin = more => start(driveId, "other", "12345678", {fileName: "other.txt", ...more}).error
+            const said = {contentHash: hash("12345678"), modifiedDate: 1700000000000}
+            const contents = [
+                said,
+                said,
+                {...said, contentHash: hash("87654321")},
+                {...said, modifiedDate: 1700000001000},
+                {}
+            ].map(begin)
+            invoke(U + "cancel#Upload", {uploadId: "other"})
+            ec.cache.getCache("spec.upload").clear()
+            const shelf = {
+                targetServiceName: T + "target#Shelf",
+                writtenServiceName: T + "written#Shelf",
+                target: {driveId, failsOnce: true}
+            }
+            whole(null, "told", "book", {fileName: "told.txt", ...shelf})
+            const before = state("told").status
+            const cancelled = invoke(U + "cancel#Upload", {uploadId: "told"})
+            const there = ec.resource.getLocationReference(root + "/shelf/as told.txt").getText()
+            // a request whose time ran out, and whose upload another has
+            const late = invoke(U + "place#Uploads", {
+                itemList: [{uploadId: "told", content: "late"}],
+                place: {driveId},
+                claimKey: "gone"
+            }).error
+            return {contents, before, cancelled, after: state("told"), there, late}
+        },
+        then({contents, before, cancelled, after, there, late}) {
+            late.includes("Another request has upload told")
+            contents[0] == "" && contents[1] == "" && contents[4] == ""
+            contents[2] == "This upload is of another file" && contents[3] == "This upload is of another file"
+            before == "open" && cancelled.status == "finished" && cancelled.error == "" && there == "book"
+            after.status == "finished" && after.result.more.told == 2
+        }
+    }
+)
 
 feature("an upload with no part for expire-hours goes with its parts", {
     when() {

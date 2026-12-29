@@ -1,6 +1,6 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
-// The answers of the uploadPart, uploadState, uploadFinish, uploadCancel and uploadList transitions of qapps.xml to
+// The answers of the uploadPart, uploadState, uploadFinish, uploadGroupFinish, uploadCancel and uploadList transitions of qapps.xml to
 // moqui.uploads (WebrootUploads.js), on the current user's own uploads (org.moqui.resource.UploadServices).
 const call = (name, parameters) =>
     ec.service

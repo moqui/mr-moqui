@@ -778,7 +778,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id" is-pk="true"/>
         <field name="uploadId" type="text-medium" is-pk="true"><description>The client's own name of it,
             ^[A-Za-z0-9_.:-]{1,64}$, so that a start sent again is the same upload</description></field>
-        <field name="status" type="text-short"><description>open; finishing, until claimedUntilDate; finished, with
+        <field name="uploadGroupId" type="text-medium"><description>The client's own name for the files sent together, which are one
+            commit on a drive kept in git (finish#UploadGroup)</description></field>
+        <field name="status" type="text-short"><description>open; finishing, until claimedUntilDate; waiting, whole and checked, for its group; finished, with
             resultText; refused, with refusedText; cancelled, until its parts are gone</description></field>
         <field name="fileName" type="text-medium"/>
         <field name="relativePath" type="text-long"><description>The file's path under the folder it goes to</description></field>
@@ -787,11 +789,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="contentHash" type="text-medium"><description>The SHA-256 the client says it has, in hex</description></field>
         <field name="totalSize" type="number-integer"/>
         <field name="receivedSize" type="number-integer"/>
+        <field name="contentSize" type="number-integer"><description>The size of what is kept, when it is not what arrived: a
+            picture without its metadata</description></field>
         <field name="hashState" type="text-long"><description>The SHA-256 of what is held, to go on with
             (resource::blob RunningHash)</description></field>
         <field name="driveId" type="id"><description>The drive it goes to, when no targetServiceName says</description></field>
         <field name="folderPath" type="text-long"/>
         <field name="conflictPolicy" type="text-short"/>
+        <field name="foundTag" type="text-medium"><description>What was at its place at the start: the tag of that content, or
+            nothing. replace is for that alone</description></field>
         <field name="versionNote" type="text-long"/>
         <field name="targetServiceName" type="text-medium"><description>Says where it goes, at the start and at the end
             (UploadServices.target#Upload)</description></field>
@@ -804,13 +810,33 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="startedDate" type="date-time"/>
         <field name="lastPartDate" type="date-time"/>
         <field name="claimedUntilDate" type="date-time"><description>A request puts it in its place until then</description></field>
+        <field name="claimKey" type="text-medium"><description>That request's own mark, so that one whose time ran out changes nothing
+            more</description></field>
         <field name="resultText" type="text-very-long"><description>Where the file is, as JSON, once it is there</description></field>
-        <field name="refusedText" type="text-long"/>
+        <field name="refusedText" type="text-long"><description>Why it was refused; of an open or waiting one, why it was not put in
+            its place with its group</description></field>
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <relationship type="one-nofk" related="moqui.resource.ContentBlob"/>
         <index name="RES_UPLOAD_DATE"><index-field name="lastPartDate"/></index>
         <index name="RES_UPLOAD_BLOB"><index-field name="blobId"/></index>
+        <index name="RES_UPLOAD_GROUP"><index-field name="userId"/><index-field name="uploadGroupId"/></index>
     </entity>
+    <entity entity-name="ResourceUploadLock" package="moqui.resource" use="nontransactional" cache="never" generic-access="read" runtime="true">
+        <description>A row to lock for the time of a transaction (Uploads.js exclusive): one start of a user at a time, and one file put in a
+            drive with a quota at a time. It holds nothing.</description>
+        <field name="lockId" type="id-long" is-pk="true"><description>user or drive, and its id</description></field>
+        <field name="createdDate" type="date-time"/>
+    </entity>
+    <view-entity entity-name="ResourceUploadTotals" package="moqui.resource">
+        <description>How many uploads each user has by group and status, and their sizes together (UploadServices).</description>
+        <member-entity entity-alias="UPL" entity-name="moqui.resource.ResourceUpload"/>
+        <alias entity-alias="UPL" name="userId"/>
+        <alias entity-alias="UPL" name="uploadGroupId"/>
+        <alias entity-alias="UPL" name="status"/>
+        <alias entity-alias="UPL" name="uploadCount" field="uploadId" function="count"/>
+        <alias entity-alias="UPL" name="totalSize" function="sum"/>
+        <alias entity-alias="UPL" name="lastPartDate" function="max"/>
+    </view-entity>
 
     <!-- Rich-text images (ResourceServices upload#RichTextImage, POST /richTextImage; crates/moqui-core/src/service/images.rs).
         No Java counterpart. In the default group, beside the user accounts, so a user's images are counted where the

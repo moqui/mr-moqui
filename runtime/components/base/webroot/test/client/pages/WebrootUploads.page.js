@@ -4,15 +4,23 @@
 "use strict";
 const uploads = moqui.uploads;
 const PART = 100;
-const server = { rows: {}, calls: [], waiting: [], hold: false, down: false, refuse: null, busy: 0, most: 0 };
+const server = { isGit: false, keepOut: null, rows: {}, calls: [], waiting: [], hold: false, down: false, refuse: null, busy: 0, most: 0 };
 const params = (data) => (data instanceof FormData ? Object.fromEntries(data) : Object.assign({}, data));
+const put = (row) => { row.status = "finished"; row.result = { driveId: "D", path: row.relativePath, name: row.fileName, outcome: "created" }; };
 const answer = (name, sent) => {
     server.calls.push([name, sent.uploadId, sent.offset]);
     const row = server.rows[sent.uploadId];
-    if (name === "uploadList") return { uploadList: Object.values(server.rows).filter((one) => one.status === "open") };
+    if (name === "uploadList") return { uploadList: Object.values(server.rows).filter((one) => one.status === "open" || one.status === "waiting") };
+    if (name === "uploadGroupFinish") {
+        const group = Object.values(server.rows).filter((one) => one.uploadGroupId === sent.uploadGroupId);
+        group.filter((one) => one.status === "waiting").forEach((one) => {
+            if (server.keepOut === one.fileName) { one.status = "open"; one.message = "You may not write there"; } else put(one);
+        });
+        return { status: "finished", isMore: false, itemList: group };
+    }
     if (name === "start") {
         if (server.refuse) throw { status: 400, json: { errors: server.refuse } };
-        server.rows[sent.uploadId] = row || { uploadId: sent.uploadId, fileName: sent.fileName, relativePath: sent.relativePath, totalSize: Number(sent.totalSize), receivedSize: 0,
+        server.rows[sent.uploadId] = row || { uploadId: sent.uploadId, fileName: sent.fileName, relativePath: sent.relativePath, uploadGroupId: sent.uploadGroupId, totalSize: Number(sent.totalSize), receivedSize: 0,
             modifiedDate: Number(sent.modifiedDate), status: "open", params: sent };
         return Object.assign({ found: true, partBytes: PART, minPartBytes: 10 }, server.rows[sent.uploadId]);
     }
@@ -23,8 +31,7 @@ const answer = (name, sent) => {
         if (from <= row.receivedSize) row.receivedSize = Math.max(row.receivedSize, from + sent.uploadPart.size);
     }
     if (name === "uploadFinish" || (name === "uploadPart" && row.receivedSize === row.totalSize)) {
-        row.status = "finished";
-        row.result = { driveId: "D", path: row.relativePath, name: row.fileName, outcome: "created" };
+        if (server.isGit && row.uploadGroupId) row.status = "waiting"; else put(row);
     }
     return Object.assign({ found: true, partBytes: PART, minPartBytes: 10 }, row);
 };
@@ -77,7 +84,7 @@ const add = (files, more) => uploads.add(Object.assign({ url: "/apps/x/start", p
 const asksToStay = () => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
 const reset = async () => {
     uploads.stop();
-    Object.assign(server, { rows: {}, calls: [], waiting: [], hold: false, down: false, refuse: null, busy: 0, most: 0 });
+    Object.assign(server, { isGit: false, keepOut: null, rows: {}, calls: [], waiting: [], hold: false, down: false, refuse: null, busy: 0, most: 0 });
     uploads.state.collapsed = false;
     localStorage.clear();
     await settled();
@@ -241,5 +248,89 @@ test("after a reload it says what was interrupted, and goes on when the same fil
     assert.equal(server.busy, 0);
     await settled();
     assert.equal($("[data-uploads]"), null);
+    await reset();
+});
+
+test("on a drive kept in git the files of one add are saved together: not without one that is paused unless the person says so", async () => {
+    server.isGit = true;
+    server.hold = true;
+    server.keepOut = "c.txt";
+    const all = add(["a", "b", "c", "d"].map((name) => file(name + ".txt", 50)));
+    await until(() => server.waiting.length === 3, "three parts");
+    uploads.pause(uploads.state.items[0].id);
+    uploads.cancel(uploads.state.items[3].id);
+    server.hold = false;
+    letGo();
+    await until(() => uploads.state.items.filter((item) => item.state === "held").length === 2, "two that are whole");
+    await settled();
+    assert.equal(server.calls.some((call) => call[0] === "uploadGroupFinish"), false);
+    assert.equal(asksToStay(), false, "they are on the server");
+    assert.match($("[data-uploads-held]").textContent, /2 files are sent and not saved yet/);
+    assert.match(line("b.txt").textContent, /Sent, not saved yet/);
+    // a reload finds them the same, with the one to choose again
+    uploads.stop();
+    await all;
+    await uploads.restore(true);
+    await settled();
+    assert.deepEqual(["a", "b", "c"].map((name) => line(name + ".txt").dataset.uploadState), ["needsFile", "held", "held"]);
+    $("[data-uploads-save]").click();
+    await until(() => uploads.state.items.find((item) => item.name === "b.txt").state === "done", "those that are here");
+    await settled();
+    assert.equal(server.calls.filter((call) => call[0] === "uploadGroupFinish").length, 1);
+    assert.equal(line("c.txt").dataset.uploadState, "failed");
+    assert.match(line("c.txt").textContent, /You may not write there/);
+    // the other goes on, and with none left to wait for is saved by itself
+    server.keepOut = null;
+    line("c.txt").querySelector("[data-upload-cancel]").click();
+    uploads.choose([file("a.txt", 50)]);
+    await until(() => uploads.state.items.every((item) => item.state === "done"), "the last");
+    assert.equal(server.calls.filter((call) => call[0] === "uploadGroupFinish").length, 2);
+    await reset();
+});
+
+test("what is whole after a reload is saved when the person says so; what was not begun is said; closing the card gives up what failed", async () => {
+    server.hold = true;
+    add(["a", "b", "c", "d", "e"].map((name) => file(name + ".txt", 50)));
+    await until(() => server.waiting.length === 3, "three parts");
+    // a.txt is whole there, and its finish was never asked
+    const first = server.rows[uploads.state.items[0].id];
+    uploads.stop();
+    first.receivedSize = 50;
+    first.uploadGroupId = "";
+    server.hold = false;
+    server.calls = [];
+    await uploads.restore();
+    await settled();
+    assert.equal(line("a.txt").dataset.uploadState, "held");
+    assert.deepEqual(server.calls.map((call) => call[0]), ["uploadList"], "nothing is saved by itself");
+    assert.match($("[data-uploads-not-begun]").textContent, /2 files were not begun/);
+    $("[data-uploads-save]").click();
+    await until(() => first.status === "finished", "a.txt saved");
+    await reset();
+
+    server.refuse = "The drive is full";
+    const failed = await add([file("full.txt", 50)]);
+    await settled();
+    $("[data-uploads-close]").click();
+    await until(() => server.calls.some((call) => call[0] === "uploadCancel" && call[1] === failed.items[0].id), "the server is told");
+    assert.equal(localStorage.length, 0);
+    await reset();
+});
+
+test("a cancel while the start is under way is sent once the start is answered", async () => {
+    let answered;
+    const request = moqui.request;
+    moqui.request = (url, options) => url.endsWith("/start") ? new Promise((resolve) => { answered = () => resolve(request(url, options)); }) : request(url, options);
+    const all = add([file("late.txt", 50)]);
+    await until(() => answered, "the start");
+    uploads.cancel();
+    assert.equal((await all).isWhole, false);
+    await settled();
+    assert.deepEqual(server.calls, []);
+    answered();
+    await until(() => server.calls.length === 2, "both");
+    assert.deepEqual(server.calls.map((call) => call[0]), ["start", "uploadCancel"]);
+    assert.deepEqual(server.rows, {});
+    moqui.request = request;
     await reset();
 });

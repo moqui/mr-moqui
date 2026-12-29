@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="target" noun="Shelf" allow-remote="false">
         <implements service="org.moqui.resource.UploadServices.target#Upload"/>
         <actions><script><![CDATA[
-            if (target.closed) { ec.message.addError('The shelf is closed'); return }
+            if (target.closed || (target.closesAtEnd && !isStart && ec.cache.getCache('spec.upload').get('closed'))) { ec.message.addError('The shelf is closed'); return }
             driveId = target.driveId; path = 'shelf'; relativePath = 'as ' + fileName; asInternal = true
         ]]></script></actions>
     </service>
