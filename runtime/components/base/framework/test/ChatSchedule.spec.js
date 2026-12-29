@@ -51,8 +51,9 @@ const scheduled = (id) => row("moqui.chat.ChatScheduledMessage", {chatScheduledM
 const messages = (userId, chatRoomId) => Array.from(as(userId, CHAT + "get#Timeline", {chatRoomId}).eventList || []).filter((event) => event.type === "message")
 const room = (userId, fields) => as(userId, CHAT + "create#Room", Object.assign({roomTypeEnumId: "CrtPrivate"}, fields)).chatRoomId
 const MEGOLM = {algorithm: "m.megolm.v1.aes-sha2", ciphertext: "c2VhbGVk", session_id: "spec-session", sender_key: "k", device_id: "DEVA1"}
-const notices = (userId, topic) => sys(() => ec.entity.find("moqui.security.user.NotificationMessageUser").condition("userId", userId).list())
-    .filter((user) => (row("moqui.security.user.NotificationMessage", {notificationMessageId: user.notificationMessageId}) || {}).topic === topic).length
+// the links of the user's notifications of a topic
+const notices = (userId, topic) => sys(() => Array.from(ec.entity.find("moqui.security.user.NotificationMessageByUser").condition({userId, topic}).list()))
+    .map((notice) => notice.linkText)
 const shared = {}
 
 function makeUsers() {
@@ -271,16 +272,20 @@ feature("at its time: a sender no longer in the room, an archived room or a conv
         sys(() => { const r = ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", archived).one(); r.set("archivedDate", new Date(clock)); r.update() })
         sys(() => { const m = ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: blocked, userId: A}).one(); m.set("filterEnumId", "CmfBlocked"); m.update() })
         as(C, "org.moqui.chat.ChatBlockServices.block#ChatUser", {blockedUserId: A})
-        const noticesBefore = notices(A, "ChatScheduleFailed")
+        const noticesBefore = notices(A, "ChatScheduleFailed").length
         clock = at + MINUTE
         const run = job("send#DueMessages")
         const rows = ids.map((id) => scheduled(id))
         const theirs = messages(C, direct)
         // the blocker's direct room with the sender is out of their sight (Spam & blocked), as for any message
         const filter = row("moqui.chat.ChatRoomMember", {chatRoomId: direct, userId: C}).filterEnumId
-        return {run, rows, theirs, filter, told: notices(A, "ChatScheduleFailed") - noticesBefore}
+        const told = notices(A, "ChatScheduleFailed")
+        // each leads to its room
+        const linked = [left, archived, blocked].map((chatRoomId) => told.filter((link) => link?.endsWith("/Chat?chatRoomId=" + chatRoomId)).length)
+        return {run, rows, theirs, filter, told: told.length - noticesBefore, linked}
     },
-    then({run, rows, theirs, filter, told}) {
+    then({run, rows, theirs, filter, told, linked}) {
+        linked == [1, 1, 1]
         run.sentCount == 1
         run.failedCount == 3
         rows[0].statusId == "CsmFailed"
@@ -407,7 +412,7 @@ feature("the app's screens at its time: a sender who lost the app's grant sends 
 feature("a failure of no reason of its own is tried again, five tries in all; a held message's client failures count the same, a review waits uncounted", {
     when() {
         const id = as(A, SCHED + "schedule#Message", {chatRoomId: shared.team, body: "<p>flaky</p>", sendDate: clock + 30 * MINUTE}).chatScheduledMessageId
-        const noticesBefore = notices(A, "ChatScheduleFailed")
+        const noticesBefore = notices(A, "ChatScheduleFailed").length
         const tries = []
         for (let i = 0; i < 4; i++) tries.push(job("fail#ScheduledMessage", {chatScheduledMessageId: id, lastError: "deadlock"}).failed)
         const fourth = scheduled(id)
@@ -423,7 +428,7 @@ feature("a failure of no reason of its own is tried again, five tries in all; a 
         // Send now on a failed held one: not taken again
         const again = as(A, SCHED + "claim#HeldMessage", {chatScheduledMessageId: held, deviceId: "DEVA1", atOnce: true})
         return {tries, fourth, fifth, row: scheduled(id), review, waits, reviewed, heldTries, heldRow: scheduled(held), again,
-            told: notices(A, "ChatScheduleFailed") - noticesBefore}
+            told: notices(A, "ChatScheduleFailed").length - noticesBefore}
     },
     then({tries, fourth, fifth, row, review, waits, reviewed, heldTries, heldRow, again, told}) {
         tries.every((failed) => failed === false)
@@ -623,7 +628,7 @@ feature("a reminder at its time: an Activity row, a ChatReminder notification an
         // turned it off
         make("moqui.security.user.WebPushSubscription", {webPushSubscriptionId: "CHAT_SCHED_PUSH", userId: A, pushProviderEnumId: "PushUnified", disabledDate: null,
             endpoint: "http://127.0.0.1:9/chat-sched", endpointHash: "chat-sched-spec", loginKey: "CHAT_SCHED_DEVICE_KEY", p256dhKey: "x", authSecret: "y"})
-        const noticesBefore = notices(A, "ChatReminder")
+        const noticesBefore = notices(A, "ChatReminder").length
         const early = job("send#DueReminders")
         clock += 21 * MINUTE
         const due = job("send#DueReminders")
@@ -646,7 +651,7 @@ feature("a reminder at its time: an Activity row, a ChatReminder notification an
         const waiting = as(A, SCHED + "schedule#Message", {chatRoomId: shared.team, body: "<p>next month</p>", sendDate: clock + 30 * 86400000}).chatScheduledMessageId
         clock += 8 * 86400000
         const cleaned = job("clean#ScheduledMessages")
-        return {cleaned, kept: scheduled(waiting) != null, early, due, again, pushes, activity, dropped, told: notices(A, "ChatReminder") - noticesBefore, gone, left}
+        return {cleaned, kept: scheduled(waiting) != null, early, due, again, pushes, activity, dropped, told: notices(A, "ChatReminder").length - noticesBefore, gone, left}
     },
     then({cleaned, kept, early, due, again, pushes, activity, dropped, told, gone, left}) {
         cleaned.removedCount > 5

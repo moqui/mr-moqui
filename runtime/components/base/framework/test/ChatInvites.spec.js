@@ -163,8 +163,8 @@ feature("a link with approval makes a request; approve adds the person, deny mak
         const queue = as(A, INVITES + "find#JoinRequests", {chatRoomId: shared.room})
         const notModerator = as(C, INVITES + "find#JoinRequests", {chatRoomId: shared.room})
         const count = as(A, INVITES + "get#JoinRequestCount", {chatRoomId: shared.room})
-        const notified = sys(() => ec.entity.find("moqui.security.user.NotificationMessage").condition("topic", "ChatJoinRequest")
-            .condition("recordId", shared.room).count())
+        const notified = sys(() => Array.from(ec.entity.find("moqui.security.user.NotificationMessage").condition("topic", "ChatJoinRequest")
+            .condition("recordId", shared.room).list(), (notice) => notice.linkText))
         const deny = as(A, INVITES + "decide#JoinRequest", {chatJoinRequestId: asked.chatJoinRequestId, decision: "deny"})
         const approve = as(A, INVITES + "decide#JoinRequest", {chatJoinRequestIdList: [askedE.chatJoinRequestId], decision: "approve"})
         const denied = as(D, INVITES + "join#ByInvite", {token})
@@ -181,7 +181,9 @@ feature("a link with approval makes a request; approve adds the person, deny mak
         queue.requestList[0].fromBrowse == false
         notModerator.reasonCode == "notFound"
         count.pendingCount == 2
-        notified == 2
+        notified.length == 2
+        // to the room, whose requests are shown there
+        notified.every((link) => link?.endsWith("/Chat?chatRoomId=" + shared.room))
         deny.decided == true
         approve.decidedCount == 1
         approve.failedList.length == 0

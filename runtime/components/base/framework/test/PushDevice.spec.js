@@ -397,6 +397,38 @@ feature("a ring goes to FCM as a high-priority data message, and a token FCM ans
     }
 })
 
+feature("the push of a call that rings opens that call", {
+    when() {
+        setConf("push/fcm@service-account", ACCOUNT)
+        setConf("push/fcm@base-url", FCM_BASE)
+        const node = {instanceId: "PUSHDEVICE_SPEC_NODE"}
+        register(TOKEN_PREFIX + "call", deviceKey("Push spec called phone").key)
+        http.enable()
+        http.add(tokenAnswer)
+        http.add(fcmAnswer(200, {name: "projects/demo-project/messages/4"}))
+        const services = "org.moqui.call.CallServices."
+        try {
+            sys(() => call(services + "register#MediaNode", {...node, mediaAddress: "127.0.0.1:10000"}))
+            ec.user.internalLoginUser("pushdevice.spec.other")
+            const {callSessionId} = sys(() => call(services + "start#Call", {calleeUserIdList: [JOHN]}))
+            ec.factory.waitWorkerPoolEmpty(100)
+            const pushed = http
+                .requests()
+                .filter(request => request.url == SEND_URL)
+                .map(request => JSON.parse(request.body).message.data)
+            sys(() => call(services + "leave#Call", {callSessionId}))
+            return {callSessionId, ring: pushed.find(data => data.kind == "ring")}
+        } finally {
+            sys(() => ec.entity.find("moqui.call.CallMediaNode").condition(node).deleteAll())
+        }
+    },
+    then({callSessionId, ring}) {
+        callSessionId != null
+        ring.callSessionId == callSessionId
+        ring.link.startsWith("/qapps/") && ring.link.endsWith("/Calls/Call?callSessionId=" + callSessionId)
+    }
+})
+
 // plans/archive/Comms-Messaging.md §7.2 rule 5, §7.4 (steps 2d, 2h): the app's push keys (here the RFC 8291 example's), a
 // notification sealed to them with no readable text through Google (COM-UI-031), and a UnifiedPush endpoint
 const UA_PUBLIC = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"

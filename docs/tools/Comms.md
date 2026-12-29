@@ -1000,6 +1000,10 @@ A link to a room, a call, a mail or a board goes to the Comms app of the person 
 Where no suite decides, the app that `comms@app-root` names goes first, then the others in menu order, and last those the launcher hides.
 Who may open none gets the setting's. A Comms app that does not say `comms` is known by the setting alone.
 
+Whom a link is for is asked only where a server has more than one Comms app. BasicComms counts also where another app hides it from the
+launcher: a server with IronStone BOSS has two, and each notification there asks what its recipients may open, once for those in the same
+user groups. The framework alone asks nobody.
+
 Never read the setting for a link. A script asks `CommsLinks.js`:
 
 ```js
