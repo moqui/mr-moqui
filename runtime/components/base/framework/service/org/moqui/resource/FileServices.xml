@@ -30,8 +30,8 @@ along with this software (see the LICENSE.md file). If not, see
     these records only through these services.
 
     An account from outside (ec.user.isOutsideAccount) has no drive of its own: ensure#PersonalDrive and create#Drive refuse it, as a drive has
-    no limit as shipped. A personal drive it had before stays, to read and to empty, and takes nothing new (get#DriveAccess). What is shared
-    with it is as for anyone.
+    no limit as shipped. A drive it had before, personal or shared, stays, to read and to empty, and takes nothing new (get#DriveAccess).
+    What is shared with it is as for anyone.
 
     Paths are relative to the drive's root, '/'-separated, with no '.' or '..' segment; the empty path is the drive's top
     folder. Several files in one call are one change set (one commit on a git:// drive). One item that fails is reported
@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
             user (the framework permission EXTERNAL_USER) reaches no records drive at all: level 0, whatever their
             membership, share or ownership.
 
-            Nothing new comes into the personal drive of an account from outside (ec.user.isOutsideAccount): for its owner,
+            Nothing new comes into a drive that an account from outside (ec.user.isOutsideAccount) owns, whatever its kind: for its owner,
             for another such account, by a public link and for a job it is read only, while canTrash (edit level: into the trash, back from it
             and deleted for good) is as before. Somebody of the organization it is shared with writes as before.</description>
         <in-parameters>
@@ -157,8 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
             canTrash = level >= 2 && !readOnly
             // with no user and in an internal call it is a job, or whoever has a public link
             const byAnyone = !userId || (internal && authzOff)
-            if (row.driveKindEnumId === 'RdkPersonal' && (level >= 2 || canUpload) && ec.user.isOutsideAccount(row.ownerUserId)
-                    && (byAnyone || ec.user.isOutsideAccount(userId))) drive.readOnly = true
+            if ((level >= 2 || canUpload) && (byAnyone || ec.user.isOutsideAccount(userId)) && ec.user.isOutsideAccount(row.ownerUserId)) drive.readOnly = true
             canWrite = level >= 2 && !drive.readOnly
             canUpload = !drive.readOnly && (canWrite || canUpload)
         ]]></script></actions>
@@ -695,7 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const memberCount = ec.entity.find('moqui.resource.ResourceDriveMember').condition('driveId', row.driveId)
                         .conditionDate('fromDate', 'thruDate', null).count()
                 driveList.push(Object.assign({}, drive, {level: access.level, permissionEnumId: access.permissionEnumId,
-                    isOwner: access.isOwner, canWrite: access.canWrite, usedBytes: null, memberCount: memberCount,
+                    isOwner: access.isOwner, canWrite: access.canWrite, canTrash: access.canTrash, usedBytes: null, memberCount: memberCount,
                     isPersonal: drive.driveKindEnumId === 'RdkPersonal'}))
             }
             driveList.sort((left, right) => {
@@ -867,7 +866,7 @@ along with this software (see the LICENSE.md file). If not, see
             const location = path ? `${root}/${path}` : root
             const userId = ec.user.userId
             folder = {driveId: driveId, path: path, name: path ? path.slice(path.lastIndexOf('/') + 1) : drive.driveName,
-                level: access.level, canWrite: access.canWrite, canUpload: access.canUpload, viaShareId: access.viaShareId ?? null,
+                level: access.level, canWrite: access.canWrite, canUpload: access.canUpload, canTrash: access.canTrash, viaShareId: access.viaShareId ?? null,
                 recordList: Array.from(access.recordList || [])}
             breadcrumbList.push({name: drive.driveName, path: ''})
             let crumb = ''

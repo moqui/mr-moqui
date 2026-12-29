@@ -1,13 +1,13 @@
 // An account from outside (ec.user.isOutsideAccount) has no drive of its own, as nothing limits what a drive holds: FileServices refuses to make
-// one, what lists drives answers none, and a personal drive it had before is read and emptied and takes nothing new. What is shared
+// one, what lists drives answers none, and a drive it owned before, personal or shared, is read and emptied and takes nothing new. What is shared
 // with it goes on. WebDAV and SFTP go through the same services: moqui-dav's tests.rs.
 // Run: ./moq test framework --spec OutsideDrives
 const F = "org.moqui.resource.FileServices."
 const id = name => "SPEC_OSD_" + name
 // a customer in no group; a guest, whose group has EXTERNAL_USER; staff; and a household's member and child, whose groups are theirs
-const [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT] = ["CUSTOMER", "GUEST", "STAFF", "MEMBER", "CHILD", "LEFT"].map(id)
-const USERS = [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT]
-const GROUPS = {[id("GUESTS")]: [GUEST], [id("WORKERS")]: [STAFF, LEFT], [id("HOME")]: [MEMBER], [id("CHILDREN")]: [CHILD]}
+const [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT, MAKER] = ["CUSTOMER", "GUEST", "STAFF", "MEMBER", "CHILD", "LEFT", "MAKER"].map(id)
+const USERS = [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT, MAKER]
+const GROUPS = {[id("GUESTS")]: [GUEST], [id("WORKERS")]: [STAFF, LEFT, MAKER], [id("HOME")]: [MEMBER], [id("CHILDREN")]: [CHILD]}
 const PERMISSIONS = {[id("GUESTS")]: "EXTERNAL_USER", [id("CHILDREN")]: "GUARDED_ACCOUNT"}
 const ARTIFACT = id("ARTIFACT")
 const NO = "Your account cannot keep files on this server. Ask the people who run it."
@@ -84,7 +84,7 @@ feature("an account from outside gets no drive of its own and an empty list, and
             return {made: made.error, hasOne: !!made.driveId, listed: Array.from(driveList || []).length, isListed: !!personalDriveId, error, shared,
                 offered: picker.hasDrive === true, pickerError: picker.error, stored: ownDrives(userId).length}
         }
-        const asked = Object.fromEntries(USERS.filter(userId => userId !== LEFT).map(userId => [userId, ask(userId)]))
+        const asked = Object.fromEntries([CUSTOMER, GUEST, STAFF, MEMBER, CHILD].map(userId => [userId, ask(userId)]))
         // for them, by the system
         const bySystem = (() => {
             ec.service.sync().name(F + "ensure#PersonalDrive").parameter("userId", CUSTOMER).disableAuthz().call()
@@ -115,12 +115,14 @@ feature("the drive of somebody who is from outside now is read and emptied and t
         all("moqui.security.UserGroupMember", {userId: LEFT}).deleteAll()
 
         const {personalDriveId, driveList} = as(LEFT, "get#UserDrives")
+        const {folder} = as(LEFT, "list#Folder", {driveId, path: ""})
         const access = as(LEFT, "get#DriveAccess", {driveId})
         const trashed = as(LEFT, "trash#Resource", {driveId, path: "gone.txt"})
         const trashId = Array.from(trashed.trashList || [])[0]?.trashId
         return {
             before, link: link.error, shared,
-            listed: [personalDriveId === driveId, Array.from(driveList).map(drive => drive.canWrite)],
+            listed: [personalDriveId === driveId, Array.from(driveList).map(drive => [drive.canWrite, drive.canTrash])],
+            folder: [folder.canWrite, folder.canTrash],
             may: [access.level, access.canWrite, access.canUpload, access.canTrash],
             read: Array.from(as(LEFT, "list#Folder", {driveId, path: ""}).fileList || []).map(({name}) => name).sort(),
             refused: {
@@ -141,9 +143,10 @@ feature("the drive of somebody who is from outside now is read and emptied and t
             emptied: as(LEFT, "empty#Trash", {driveId})
         }
     },
-    then({before, link, shared, listed, may, read, refused, staff, restored, again, emptied}) {
+    then({before, link, shared, listed, folder, may, read, refused, staff, restored, again, emptied}) {
         before == ["created", "created", "created"] && link == "" && shared == ["", ""]
-        listed == [true, [false]]
+        listed == [true, [[false, true]]]
+        folder == [false, true]
         may == [3, false, false, true]
         read == ["drop", "old.txt"]
         refused.ensure == NO && refused.capture == NO
@@ -155,6 +158,33 @@ feature("the drive of somebody who is from outside now is read and emptied and t
         staff == "created"
         restored == "" && again == "trashed"
         emptied.error == "" && emptied.deletedCount == 1
+    }
+})
+
+feature("so are the shared drives that somebody made who is from outside now, kept as files or in git, and a colleague writes in them", {
+    when() {
+        const drives = ["folder", "gitDb"].map(storage => {
+            const made = as(MAKER, "create#Drive", {driveName: "Made as " + storage, storage, memberList: [{userId: STAFF, permissionEnumId: "RdpEdit"}, {userId: CUSTOMER, permissionEnumId: "RdpEdit"}]})
+            return {storage, driveId: made.driveId, error: made.error}
+        })
+        const put = (userId, driveId, path) => outcome(as(userId, "upload#Resource", {driveId, path: "", fileList: ["text"], relativePathList: [path]}), "uploadedList")
+        const before = drives.map(({driveId}) => put(MAKER, driveId, "old.txt"))
+        all("moqui.security.UserGroupMember", {userId: MAKER}).deleteAll()
+        return {
+            made: drives.map(({error}) => error), before,
+            after: drives.map(({driveId}) => {
+                const access = as(MAKER, "get#DriveAccess", {driveId})
+                return {may: [access.level, access.canWrite, access.canUpload, access.canTrash], maker: put(MAKER, driveId, "new.txt"), customer: put(CUSTOMER, driveId, "new.txt"),
+                    staff: put(STAFF, driveId, "staff.txt"), trashed: outcome(as(MAKER, "trash#Resource", {driveId, path: "old.txt"}), "trashList")}
+            })
+        }
+    },
+    then({made, before, after}) {
+        made == ["", ""] && before == ["created", "created"]
+        for (const {may, maker, customer, staff, trashed} of after) {
+            assert.deepEqual([may, staff, trashed], [[3, false, false, true], "created", "trashed"])
+            assert.ok(maker.includes("may not upload") && customer.includes("may not upload"), `${maker} | ${customer}`)
+        }
     }
 })
 

@@ -1634,6 +1634,14 @@ fn a_drive_repository_takes_the_drive_members() {
         for name in ["drive.owner", "drive.viewer", "drive.editor", "drive.stranger"] {
             user(&fixture.entity, name);
         }
+        // of the organization: the drive of an account in no group, one from outside, takes nothing new from another
+        for name in ["drive.owner", "drive.viewer", "drive.editor"] {
+            create(
+                &fixture.entity,
+                "moqui.security.UserGroupMember",
+                &[("userGroupId", "STAFF"), ("userId", name), ("fromDate", "0")],
+            );
+        }
         create(
             &fixture.entity,
             "moqui.resource.ResourceDrive",
