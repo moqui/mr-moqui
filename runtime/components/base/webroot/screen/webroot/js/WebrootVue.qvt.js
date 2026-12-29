@@ -1248,6 +1248,13 @@
     const inPlace = {
         // the saves answered so far: a page asked for before one may show what there was before it
         saves: 0,
+        // the times a screen was asked for, by which two answers are told apart
+        asks: 0,
+        // how often it is looked whether a value given once is still shown (tests set it)
+        LOOK: 1000,
+        // Whether an answer shows what the server gives only once (a link just made, a code), which asking again would lose: the server
+        // says so, or the value is marked.
+        gives: (text, headers) => (!!headers && headers.get("X-Moqui-Watch") === "once") || /\bm-shown-once\b/.test(text),
         // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
         // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now, and
         // so is a part of the record layout (m-record-body), as an alert may come before it.
@@ -1283,7 +1290,7 @@
             }
             return node;
         },
-        component(text, divId) {
+        component(text, divId, gives) {
             const drawn = root.Vue.reactive({ count: 0 });
             let shown = text;
             let compiled = null;
@@ -1298,7 +1305,15 @@
             return markRaw({ name: "mInPlace", render,
                 // count: a component that copies a property as it is made takes it again when this changes (m-editable)
                 provide() { return { mInPlace: drawn }; },
-                mqInPlace: { text: () => shown, take(now) { shown = now; compiled = null; drawn.count++; } } });
+                // once: it shows what is given once. from: which time of asking it is the answer of, at: how often was asked when it was
+                // drawn. held: a newer one, which waits (hold)
+                mqInPlace: { text: () => shown, once: !!gives, from: 0, at: inPlace.asks, seen: false, held: null,
+                    take(now, once, from) {
+                        shown = now;
+                        compiled = null;
+                        Object.assign(this, { once: !!once, from: from || inPlace.asks, at: inPlace.asks, seen: false, held: null });
+                        drawn.count++;
+                    } } });
         },
         // what shows a screen in place in vm (a level of the page, a container), or null
         of(vm) { const comp = vm && (vm.activeComponent || vm.curComponent); return (comp && comp.mqInPlace) || null; },
@@ -1348,18 +1363,51 @@
             return Object.assign(now, Object.fromEntries(Object.entries(asked).filter(([, value]) => !empty(value))));
         },
         // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js).
-        put(vm, text) {
-            const { take } = inPlace.of(vm);
+        put(vm, text, once, from) {
+            const place = inPlace.of(vm);
             // a form that comes with it does not take the cursor
             formFocus.reload();
-            if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
+            if (moqui.watch) moqui.watch.redraws(vm, () => place.take(text, once, from)); else place.take(text, once, from);
+        },
+        // Whether vm shows what was given once: until another answer is drawn, or a marked value that was seen is gone (its dialog closed).
+        keeps(vm) {
+            const place = inPlace.of(vm);
+            if (!place || !place.once) return false;
+            const marked = !!root.document.querySelector(".m-shown-once");
+            if (marked) place.seen = true;
+            return marked || !place.seen;
+        },
+        // A newer answer than the one vm shows ({text, once, from}), which would take away what was given once. It is drawn when the user
+        // sends a form of the page (so that has the versions of now), applies it in Entity Watch's notice, or that value is gone; and the
+        // answer of the user's next save takes its place.
+        hold(vm, held) {
+            const place = inPlace.of(vm);
+            place.held = held;
+            if (moqui.watch) moqui.watch.offers(vm, place.text(), held.text);
+            const timer = setInterval(() => {
+                if (place.held !== held || inPlace.of(vm) !== place || vm.$.isUnmounted) clearInterval(timer);
+                else if (!inPlace.keeps(vm)) inPlace.catchUp(vm);
+            }, inPlace.LOOK);
+        },
+        // What is held for the screens around a component, itself one of them, is drawn. True when there was something.
+        catchUp(vm) {
+            let some = false;
+            for (let at = vm; at; at = at.$parent) {
+                const { held } = inPlace.of(at) || {};
+                if (!held) continue;
+                some = true;
+                if (moqui.watch) moqui.watch.offers(at, held.text);
+                inPlace.put(at, held.text, held.once, held.from);
+            }
+            return some;
         },
         // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
-        // when a save was answered meanwhile and the screen is asked for once more.
-        refresh(vm, params, done, again) {
+        // when a save was answered meanwhile and the screen is asked for once more. unasked: not for a save of the user's in a form or a
+        // field, so it takes nothing away that was given once. An answer that has such a value is drawn whatever came since.
+        refresh(vm, params, done, again, unasked) {
             const rootVm_ = vm.$root;
             const comp = vm.activeComponent || vm.curComponent;
-            const mine = vm.inPlaceAsked_ = {};
+            const mine = vm.inPlaceAsked_ = { at: ++inPlace.asks };
             const { saves } = inPlace;
             const isPage = !!vm.activeComponent;
             const page = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : "";
@@ -1367,23 +1415,43 @@
             const above = isPage && vm.pathIndex < rootVm_.currentPathList.length - 1;
             const at = above ? rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, vm.pathIndex + 1).join("/") : page || moqui.parseHref(vm.curUrl).path;
             const over = (drawn, goesOn) => { rootVm_.loading = Math.max(0, rootVm_.loading - 1); if (done && !goesOn) done(drawn); };
-            const there = () => vm.inPlaceAsked_ === mine && (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
+            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
+            const opens = () => {
+                const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
+                if (dialog && "isShown" in dialog) dialog.isShown = true;
+            };
             rootVm_.loading++;
             const take = (now) => {
-                if (!there()) { over(false); return; }
+                const next = now && now.mqInPlace;
+                const once = !!next && next.once;
+                // asked for again since
+                const late = vm.inPlaceAsked_ !== mine;
+                if (!there() || (late && !once)) { over(false); return; }
                 // a card or an event is being dragged, or its save is not answered yet: the page asked for may be from before that
-                if (now && now.mqInPlace && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.changes.length))) {
+                if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.changes.length))) {
                     setTimeout(() => take(now), 50);
                     return;
                 }
-                if (inPlace.saves !== saves) { over(false, true); inPlace.refresh(vm, params, done, again); if (again) again(); return; }
-                if (now && now.mqInPlace) {
-                    inPlace.put(vm, now.mqInPlace.text());
-                    vm.$nextTick(() => {
-                        const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
-                        if (dialog && "isShown" in dialog) dialog.isShown = true;
-                        over(true);
-                    });
+                const behind = inPlace.saves !== saves;
+                if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, unasked); if (again) again(); return; }
+                if (next) {
+                    const place = inPlace.of(vm);
+                    if (!once && (unasked || mine.at <= place.at) && inPlace.keeps(vm)) {
+                        inPlace.hold(vm, { text: next.text(), once, from: mine.at });
+                        opens();
+                        over(false);
+                        return;
+                    }
+                    // of two that crossed, the newer was drawn, or is held already
+                    const newer = [place.held, { text: place.text(), once: place.once, from: place.from }].find((one) => one && one.from > mine.at);
+                    inPlace.put(vm, next.text(), once, mine.at);
+                    vm.$nextTick(() => { opens(); over(true); });
+                    if (newer) inPlace.hold(vm, newer);
+                    else if (behind && !late) {
+                        const { _openDialog, ...shown } = params;
+                        inPlace.refresh(vm, shown, null, again, true);
+                        if (again) again();
+                    }
                     return;
                 }
                 // the user may not see it any more, or it is another page now
@@ -1408,8 +1476,9 @@
             }
         },
         // After a save that was answered with url: true when that is the page shown, which is then drawn again in place, with the
-        // dialog the answer asks for (_openDialog). done as for refresh. The panels of the page that load their own data load it again.
-        answer(from, url, done, alone) {
+        // dialog the answer asks for (_openDialog). done and unasked as for refresh. The panels of the page that load their own data load it
+        // again.
+        answer(from, url, done, alone, unasked) {
             const rootVm_ = from.$root;
             const vm = inPlace.page(rootVm_);
             const params = vm && url ? inPlace.same(rootVm_, rootVm_.currentLinkUrl, url) : null;
@@ -1426,18 +1495,18 @@
             // all at the same time, not one after the other as they load: what was saved is there for each. A panel the page no longer
             // has is gone with its answer, one it gives another address loads that, and a new one loads as it is made.
             const above = inPlace.above(rootVm_);
-            if (!inPlace.of(vm)) { inPlace.ownAgain(vm, above, params, shown, done, alone); return true; }
+            if (!inPlace.of(vm)) { inPlace.ownAgain(vm, above, params, shown, done, alone, unasked); return true; }
             const panels = () => { if (!alone) above.concat(vm).forEach(inPlace.panels); };
-            inPlace.refresh(vm, params, done, panels);
-            above.forEach((level) => inPlace.refresh(level, shown));
+            inPlace.refresh(vm, params, done, panels, unasked);
+            above.forEach((level) => inPlace.refresh(level, shown, null, null, unasked));
             panels();
             return true;
         },
         // The same for a page that reads its data again itself (own): that, once, and the levels above it in place, whose dialog opens.
-        ownAgain(vm, above, params, shown, done, alone) {
+        ownAgain(vm, above, params, shown, done, alone, unasked) {
             const rootVm_ = vm.$root;
             try { inPlace.own(vm).shellRefresh(); } catch (err) { console.error("shellRefresh of " + rootVm_.currentPath + " failed", err); }
-            Promise.all(above.map((level) => new Promise((ended) => inPlace.refresh(level, shown, ended)))).then((drawn) => vm.$nextTick(() => {
+            Promise.all(above.map((level) => new Promise((ended) => inPlace.refresh(level, shown, ended, null, unasked)))).then((drawn) => vm.$nextTick(() => {
                 const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
                 if (dialog && "isShown" in dialog) dialog.isShown = true;
                 if (done) done(!drawn.includes(false));
@@ -1445,7 +1514,7 @@
             if (!alone) above.forEach(inPlace.panels);
         },
         // the page again, after a change that is answered without it; alone: its panels are read again already, or show nothing of it
-        again(rootVm_, done, alone) { return inPlace.answer({ $root: rootVm_ }, inPlace.here(rootVm_), done, alone); },
+        again(rootVm_, done, alone, unasked) { return inPlace.answer({ $root: rootVm_ }, inPlace.here(rootVm_), done, alone, unasked); },
         // the page's address, without the dialog that it opened once
         here: (rootVm_) => rootVm_.currentLinkUrl.replace(/([?&])_openDialog=[^&#]*&?/, "$1").replace(/[?&]$/, ""),
         // For a component that changed something itself, or was told of a change, in place of $root.reloadSubscreens(): the page again, in
@@ -1454,7 +1523,7 @@
             const rootVm_ = vm.$root;
             // a page on its way may be from before the change
             inPlace.saves++;
-            if (inPlace.answer(vm, inPlace.here(rootVm_))) return true;
+            if (inPlace.answer(vm, inPlace.here(rootVm_), null, false, true)) return true;
             if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
             return false;
         },
@@ -1480,7 +1549,7 @@
             if (qvt.config && qvt.config.qvt && qvt.config.qvt.build === "runtime") {
                 throw new Error("This page loads the runtime build of Vue and cannot compile a server-merged qvt response");
             }
-            if (info.headers && info.headers.get("X-Moqui-In-Place") === "true") return inPlace.component(text, info.divId);
+            if (info.headers && info.headers.get("X-Moqui-In-Place") === "true") return inPlace.component(text, info.divId, inPlace.gives(text, info.headers));
             return moqui.mergedFragmentComponent(text, info.divId);
         }
     };
@@ -3048,14 +3117,14 @@
                     try { screen.shellRefresh(); } catch (err) { console.error("shellRefresh of " + this.id + " failed", err); }
                     return;
                 }
-                this.reload();
+                this.reload(true);
             },
             // the screen again: the content shown stays until the new one is there (a tray tab keeps its place); the same component
-            // (a cached one) is made again by a moment without it
-            reload() {
+            // (a cached one) is made again by a moment without it. unasked: not by what the user did in it (inPlace.refresh)
+            reload(unasked) {
                 const url = this.curUrl;
                 if (!url) return;
-                if (inPlace.of(this)) { inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) inPlace.panels(this); }); return; }
+                if (inPlace.of(this)) { inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) inPlace.panels(this); }, null, unasked === true); return; }
                 const load = moqui.actLoad;
                 this.again_ = moqui.loadComponent(url, (comp) => {
                     if (this.curUrl !== url) return;
@@ -3068,7 +3137,7 @@
             },
             // changes made elsewhere (WebrootWatch.js)
             watchTake(answer) {
-                if (inPlace.of(this)) inPlace.put(this, answer.text); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
+                if (inPlace.of(this)) inPlace.put(this, answer.text, inPlace.gives(answer.text, answer.headers)); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
             },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
@@ -4071,6 +4140,8 @@
         methods: {
             submitForm() {
                 if (this.disable) return;
+                // the page may be behind for something it shows once: the form is sent as it is by now, when it is still there
+                if (inPlace.catchUp(this)) { this.$nextTick(() => { if (!this.$.isUnmounted) this.submitForm(); }); return; }
                 if (this.noValidate) this.submitGo();
                 else this.$refs.qForm.validate().then((success) => {
                     if (success) this.submitGo();
@@ -7937,7 +8008,7 @@
             },
             // changes made elsewhere (WebrootWatch.js): the levels below register and load again
             watchTake(answer) {
-                if (inPlace.of(this)) { inPlace.put(this, answer.text); return; }
+                if (inPlace.of(this)) { inPlace.put(this, answer.text, inPlace.gives(answer.text, answer.headers)); return; }
                 this.$root.activeSubscreens.splice(this.pathIndex + 1);
                 this.activeComponent = moqui.mergedFragmentComponent(answer.text);
                 this.useKey++;
@@ -9918,7 +9989,7 @@
                 // the screen in place again: its forms do not take the cursor
                 formFocus.reload();
                 const screen = this.mScreen;
-                if (!anew && !(screen && screen.containerId) && inPlace.again(this.$root, null, true)) return;
+                if (!anew && !(screen && screen.containerId) && inPlace.again(this.$root, null, true, true)) return;
                 if (whole) this.$root.reloadTarget = true;
                 if (!whole && screen && screen.containerId && this.$root.reloadContainer) this.$root.reloadContainer(screen.containerId);
                 else if (this.$root && this.$root.reloadSubscreens) this.$root.reloadSubscreens();

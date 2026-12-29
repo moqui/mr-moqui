@@ -160,6 +160,81 @@ feature("another record, and a screen that does not say so, go the way of any sa
     }
 })
 
+// a page that shows a link once, after the save that made it: the server says so (told), or the link is marked
+const ONCE = PAGE.replace("return '/apps/Order?orderId=O1';},'/note'", "return '/apps/Order?orderId=O1';},'/link':()=>{order.link='https://x.test/secret';return '/apps/Order?orderId=O1';},'/note'")
+    .replace("window.asked=[];", "window.asked=[];window.told=false;window.once=()=>{const link=order.link;order.link=null;return link?(told?'<pre id=\"Link\">':'<pre id=\"Link\" class=\"m-shown-once\">')+link+'</pre>':'';};")
+    .replace("'/apps/Order.qvt':()=>'<h1", "'/apps/Order.qvt':()=>once()+'<m-form id=\"MakeLink\" name=\"MakeLink\" action=\"/link\" v-slot=\"f\"><q-btn type=\"submit\" label=\"Make a link\"></q-btn></m-form><h1")
+    .replace("const text=pages[at.pathname]();", "const gives=told&&!!order.link;const text=pages[at.pathname]();")
+    .replace("?{'X-Moqui-In-Place':'true'}:{})", "?{'X-Moqui-In-Place':'true','X-Moqui-Watch':gives?'once':'1'}:{})")
+const oncePage = (setup) => {
+    const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+    page.setContent(ONCE.replace("window.told=false;", "window.told=false;" + (setup || "")))
+    page.waitFor(() => text("PanelText") === "Open" && idle())
+    page.evaluate(() => { asked.length = 0; moqui.inPlace.LOOK = 20; window.gates = []; return true })
+    return page
+}
+// a save whose page is held on its way until its gate opens
+const gated = (page, label, count) => {
+    page.evaluate((label) => { window.hold = new Promise((done) => gates.push(done)); named(label).click(); return true }, label)
+    page.waitFor((count) => asked.filter((one) => one.startsWith("Order")).length === count, { arg: count })
+}
+const gate = (page, at) => page.evaluate((at) => { window.hold = null; gates[at](); return new Promise((done) => setTimeout(() => done([text("Link") || "", text("Title")]), 60)) }, at)
+
+feature("what the server gives once is shown though another save was answered while the page was on its way, and stays until the user's next save, which sends the version of now", {
+    when() {
+        const out = {}
+        for (const told of [false, true]) {
+            const page = oncePage(`window.told=${told};`)
+            // answered without the page, which is asked for again
+            gated(page, "Make a link", 1)
+            page.evaluate(() => { order.name = "Second"; moqui.inPlace.saves++; return true })
+            gate(page, 0)
+            page.waitFor(() => asked.filter((one) => one.startsWith("Order")).length === 2 && idle())
+            const shown = page.evaluate(() => [text("Link") || "", text("Title"), named("Make a link").disabled])
+            page.evaluate(() => { asked.length = 0; type("Note", "half a note"); const post = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith("/save")) window.key = init.body.get("operationKey") + " " + init.body.get("name"); return post(url, init) }; named("Save").click(); return true })
+            page.waitFor(() => asked.some((one) => one.startsWith("Order")) && idle())
+            out[told ? "told" : "marked"] = shown.concat(page.evaluate(() => [window.key, text("Link") || "", text("Title"), input("Note").value]))
+        }
+        return out
+    },
+    then({ marked, told }) {
+        marked == ["https://x.test/secret", "First", false, "k3 Second", "", "Second", "half a note"]
+        told == marked
+    }
+})
+
+feature("of two pages that cross the one with what is given once is shown, whichever comes first; the other waits, for a click on Apply too, or until that is gone", {
+    when() {
+        const crossed = []
+        for (const order of [[0, 1], [1, 0]]) {
+            const page = oncePage()
+            gated(page, "Make a link", 1)
+            page.evaluate(() => { type("Edit", "Second"); return true })
+            gated(page, "Save", 2)
+            crossed.push(gate(page, order[0]), gate(page, order[1]), page.evaluate(() => [vm.loading, named("Save").disabled]))
+            page.evaluate(() => { document.getElementById("Link").classList.remove("m-shown-once"); return true })
+            page.waitFor(() => text("Title") === "Second" && !text("Link"))
+        }
+        // a component is told of a change, with Entity Watch on
+        const page = oncePage("moqui.watch.on=true;moqui.watch.tab='t1';")
+        pressed(page, "Make a link", 3)
+        page.waitFor(() => !!text("Link"))
+        page.evaluate(() => { order.name = "Second"; asked.length = 0; return moqui.inPlace.reload(vm.activeContainers.Panel) })
+        page.waitFor(() => asked.length === 2 && idle() && !!moqui.watch.state.notice)
+        const kept = page.evaluate(() => [text("Link"), text("Title")])
+        page.evaluate(() => moqui.watch.apply())
+        page.waitFor(() => text("Title") === "Second")
+        return { crossed, kept, applied: page.evaluate(() => [text("Link") || "", moqui.watch.state.notice, went.length]) }
+    },
+    then({ crossed, kept, applied }) {
+        crossed[0] == ["https://x.test/secret", "First"] && crossed[1] == crossed[0]
+        crossed[3] == ["", "Second"] && crossed[4] == crossed[0]
+        crossed[2] == [0, false] && crossed[5] == crossed[2]
+        kept == ["https://x.test/secret", "First"]
+        applied == ["", null, 0]
+    }
+})
+
 // the screen below a parent that shows the record's name over its tabs
 const NESTED = PAGE.replaceAll("/apps/Order", "/apps/Rec/Order").replace("currentPathList:['Order']", "currentPathList:['Rec','Order']")
     .replace("const pages={", "const pages={'/apps/Rec.qvt':()=>plainParent?'<!-- Rec --> <div id=\"tabs\"><m-subscreens-tabs></m-subscreens-tabs><m-subscreens-active></m-subscreens-active></div>':'<h2 id=\"Head\">'+order.name+'</h2><m-subscreens-active></m-subscreens-active>',")

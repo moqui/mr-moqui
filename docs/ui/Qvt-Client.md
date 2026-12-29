@@ -321,6 +321,12 @@ save adds or removes something before it.
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
   `m-list-views`). A page's answer waits while a card or an event is dragged or its move is on its way, and is asked for again when
   that was saved meanwhile (`inPlace.saves`). The open card of an event follows its event.
+- **What is given once** (a link just made, a code): an answer with the class `m-shown-once` in it, or the header `X-Moqui-Watch: once`, is
+  drawn whatever was saved since it was asked for. While it shows, a newer answer that no save of the user's asked for since (another save
+  that crossed it, `moqui.inPlace.reload`, a panel's or a list's own reload) is held (`inPlace.hold`). It is drawn when the user applies it
+  in Entity Watch's notice, when the marked value is gone (its dialog closed), or as a form of the page is sent, before that, so the form
+  posts the versions of now; and the next save's page takes its place. A screen that takes a value from the session as it is drawn has to
+  mark it: the header does not tell of `ec.web.sessionAttributes`.
 - **A `.qvue` page** (the page's own screen) with a `shellRefresh()` method reads its data again by that, called once for a save that is
   answered with the page, and the levels above it are drawn in place. The method takes new data as after the page's own saves: an
   `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.

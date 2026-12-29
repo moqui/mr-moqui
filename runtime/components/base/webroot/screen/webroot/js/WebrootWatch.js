@@ -821,6 +821,15 @@
             if (change.what !== "list") watch.state.postponed = watch.state.postponed && !change.told.records.length;
             watch.showNotice();
         },
+        // vm shows text, and there is a newer answer of its screen (now), which the user may take (moqui.inPlace, hold); without now it has
+        // been drawn.
+        offers(vm, text, now) {
+            const part = vm.watchPart_;
+            if (!watch.on || !part || !part.live || watch.parts.get(part.id) !== part) return;
+            Object.assign(part, { text, once: false, pending: null });
+            if (now) watch.pend(part, { told: { changed: true, own: true, records: [] }, what: "page", text: now, textAt: part.textAt, result: { headers: new root.Headers() } });
+            else watch.showNotice();
+        },
         pendingParts: () => Array.from(watch.parts.values()).filter((part) => part.pending),
         // the nearest dialog a component is in that is open
         dialogOf(vm) {
