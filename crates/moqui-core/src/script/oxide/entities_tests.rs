@@ -212,12 +212,45 @@ fn conditions_answer_the_same_on_both_engines() -> Result<(), Error> {
             typeof cf.makeConditionWhere('ENUM_ID = 1'), \
             cf.makeActionConditionDirect('enumId', 'equals', null, 'E1', null, false, false, false, true) === null, \
             count(cf.makeActionConditionDirect('enumId', 'equals', null, 'E1', null, false, false, false, false)), \
+            count(cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'enumId' }, \
+                cf.makeCondition('description', 'like', 'First E%'))), \
+            count(cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'enumId' }, { enumId: 'none' })), \
+            count(cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'enumId' })), \
+            (() => { try { cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'other' }); } \
+                catch (e) { return e.message; } })(), \
             (() => { try { cf.makeCondition(1); } catch (e) { return e.message; } })()].join(); })()";
-    let expected = "1,0,3,0,2,3,2,1,true,object,true,1,makeCondition needs a field, a list, or a map";
+    let expected = "1,0,3,0,2,3,2,1,true,object,true,1,2,0,3,moqui.basic.Enumeration has no field other,\
+        makeCondition needs a field, a list, or a map";
     let on_oxide = value(script)?;
     assert_eq!(moqui_lib::object::to_plain_string(&on_oxide), expected, "oxide");
     let on_quickjs = crate::script::runtime::eval_value(script)?;
     assert_eq!(moqui_lib::object::to_plain_string(&on_quickjs), expected, "QuickJS");
+    Ok(())
+}
+
+/// A find that asks for a record of another entity sees each write of that one, with `useCache(true)` too: the write
+/// would leave a cached answer as it was.
+#[test]
+fn a_find_by_records_of_another_entity_is_not_cached() -> Result<(), Error> {
+    clear_context_stack();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(crate::testing::open());
+    let _entered = context.enter();
+    crate::script::run_script(
+        r#"for (const [name, values] of [["EnumerationType", { enumTypeId: "T1", description: "Open" }],
+                ["Enumeration", { enumId: "E1", enumTypeId: "T1", description: "First" }]])
+                ec.entity.makeValue("moqui.basic." + name).setAll(values).create();"#,
+    )?;
+    push_context_frame();
+    let script = "(() => { const seen = () => { const find = () => ec.entity.find('moqui.basic.Enumeration') \
+            .condition(ec.entity.conditionFactory.makeConditionExists('moqui.basic.EnumerationType', \
+                { enumTypeId: 'enumTypeId' }, { description: 'Open' })).useCache(true); \
+            return [find().list().size(), find().count(), find().one() !== null].join(); }; \
+        const type = () => ec.entity.find('moqui.basic.EnumerationType').condition('enumTypeId', 'T1').one(); \
+        const before = seen(); type().set('description', 'Closed').update(); \
+        return before + ' ' + seen(); })()";
+    let answer = value(script)?;
+    assert_eq!(moqui_lib::object::to_plain_string(&answer), "1,1,true 0,0,false");
     Ok(())
 }
 

@@ -2038,6 +2038,56 @@ test("Back layers: the last shown layer closes first, a hidden one waits, one it
     assert.equal(watchers.length, 0);
 });
 
+test("a photo over its page is one entry of the history: Back closes it, Forward opens it, and one opened by its address has none", async () => {
+    const begun = window.location.href, path = window.location.pathname;
+    const popped = () => new Promise((resolve) => window.addEventListener("popstate", () => setTimeout(resolve, 0), { once: true }));
+    const keyNow = () => window.location.pathname + "?" + window.location.search.slice(1);
+    const page = (isDirect) => {
+        const shell = { currentParameters: { year: "2026" }, currentLinkPath: path.replace(/\/$/, ""), key: "", rememberHistory() { shell.key = keyNow(); },
+            get currentLinkUrl() { return shell.currentLinkPath + "?" + moqui.objToSearch(shell.currentParameters); } };
+        const its = { id: isDirect ? "a" : null, loads: 0 };
+        const address = moqui.layerAddress({ shell, name: "photo", isDirect, params: (isOpen) => Object.assign({ year: "2026" }, isOpen && its.id ? { photo: its.id } : {}), shown: () => its.id,
+            close: () => { its.id = null; address.sync(); }, open: (id) => { its.id = id; address.sync(); } });
+        // as the shell does, which loads what the address says when it is another than it knows
+        const onPop = () => { moqui.layerAddress.popped(); if (shell.key !== keyNow()) its.loads++; };
+        window.addEventListener("popstate", onPop);
+        const show = (id) => { its.id = id; address.sync(); };
+        return { its, show, stop() { address.stop(); window.removeEventListener("popstate", onPop); } };
+    };
+    const photo = () => new URLSearchParams(window.location.search).get("photo");
+    let one = page(false);
+    try {
+        const before = history.length;
+        one.show("a");
+        one.show("b");
+        assert.equal(history.length, before + 1, "the ones that follow take the entry over");
+        assert.equal(photo(), "b");
+        let pop = popped();
+        history.back();
+        await pop;
+        assert.deepEqual([one.its.id, photo(), one.its.loads], [null, null, 0], "Back closes it over the same page");
+        pop = popped();
+        history.forward();
+        await pop;
+        assert.deepEqual([one.its.id, photo(), one.its.loads], ["b", "b", 0], "Forward opens it again");
+        // closed by its own button: the entry goes, and what is opened meanwhile has one of its own
+        pop = popped();
+        one.show(null);
+        await pop;
+        assert.deepEqual([one.its.id, photo(), one.its.loads], [null, null, 0]);
+        one.stop();
+        history.pushState(null, "", path + "?year=2026&photo=a");
+        one = page(true);
+        const length = history.length;
+        one.show("b");
+        one.show(null);
+        assert.deepEqual([photo(), history.length], [null, length], "no entry is added, and the page stays");
+    } finally {
+        one.stop();
+        history.replaceState(null, "", begun);
+    }
+});
+
 test("Back layers: what is in front goes first; with the tray open only its layers close, and with none pop answers false (Esc then closes the tray); within keeps it to an element", () => {
     const back = moqui.back;
     const closed = [];

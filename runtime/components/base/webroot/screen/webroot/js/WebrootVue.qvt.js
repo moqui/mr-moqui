@@ -414,6 +414,50 @@
         }
     };
 
+    // The address of a page that shows one of its things over itself, as Photos a photo in the viewer. Opening one is one entry of
+    // the browser's history, which the ones that follow take over, so Back (a phone's too) closes it over the same page, and Forward
+    // opens it again. A page that was opened by the address of one (isDirect) has no entry of its own for it, and Back leaves for
+    // where the person came from.
+    //     const address = moqui.layerAddress({ shell, name, params, shown, close, open, isDirect });
+    // shell: m-qapps-root. params(isOpen): the page's parameters, with the id under name while it is open. shown(): the id, or
+    // nothing. close() and open(id): asked by Back and Forward. Call sync() whenever one of these has changed, and stop() when
+    // the page goes. A shell that keeps no history of the browser's (the apps') has the parameters alone.
+    const layerPops = new Set();
+    moqui.layerAddress = ({ shell, name, params, shown, close, open, isDirect }) => {
+        let entry = isDirect ? "direct" : "", isLeaving = false;
+        const write = (how, isOpen) => {
+            shell.currentParameters = params(isOpen);
+            root.history[how](how === "pushState" ? null : root.history.state, "", shell.currentLinkUrl);
+            if (shell.rememberHistory) shell.rememberHistory();
+        };
+        const sync = () => {
+            if (!shell.currentParameters || !root.history || !root.history.replaceState || isLeaving) return;
+            const isOpen = !!shown();
+            // the entry goes with the photo, once Back has been there
+            if (!isOpen && entry === "pushed") { isLeaving = true; root.history.back(); return; }
+            if (isOpen && !entry && shell.rememberHistory) { write("replaceState", false); write("pushState", true); entry = "pushed"; return; }
+            write("replaceState", isOpen);
+            if (!isOpen) entry = "";
+        };
+        const textOf = (values) => Object.keys(values).filter((key) => key !== name && values[key] != null && values[key] !== "").sort().map((key) => key + "=" + values[key]).join("&");
+        // asked by the shell's onPopState before it looks, which would load the page again
+        const onPop = () => {
+            const wasLeaving = isLeaving, path = root.location.pathname.replace(/\/$/, ""), asked = moqui.searchToObj(root.location.search.slice(1));
+            isLeaving = false;
+            if (path !== shell.currentLinkPath || (!wasLeaving && textOf(asked) !== textOf(params(false)))) { entry = ""; return; }
+            const id = asked[name] || null, now = shown() || null;
+            if (!wasLeaving && id === now) return;
+            shell.currentParameters = asked;
+            shell.rememberHistory();
+            entry = id ? "pushed" : "";
+            // what the page shows by now stands
+            if (wasLeaving) sync(); else if (id) open(id); else close();
+        };
+        if (shell.rememberHistory) layerPops.add(onPop);
+        return { sync, stop: () => layerPops.delete(onPop) };
+    };
+    moqui.layerAddress.popped = () => layerPops.forEach((onPop) => onPop());
+
     /* ========== user preferences ========== */
 
     // The user's preferences in the page are config.preferences (the snapshot the server wrote). moqui.applyPreference(key, value)
@@ -7553,7 +7597,7 @@
 
     // Photos and covers in any number, and one at full size (docs/ui/Qvt-Client.md, Media grid and viewer): js/WebrootMediaViews.js
     // and its style sheet are loaded when the first of them is drawn, and never before.
-    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer", "m-media-picture"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
         loader: () => moqui.loadScript("/js/WebrootMediaViews.js", null, () => !!(moqui.mediaViews && moqui.mediaViews.components)).then(() => moqui.mediaViews.ready())
             .then((views) => views.components[name]),
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
@@ -15763,6 +15807,7 @@
         },
         methods: {
             onPopState() {
+                moqui.layerAddress.popped();
                 // A native fragment link also fires popstate. Keep its DOM, unsaved fields and native scroll intact;
                 // setUrl intentionally reloads when called with the current screen URL.
                 if (historyKey() === (this.historyUrl == null ? this.currentLinkUrl : this.historyUrl)) return;
