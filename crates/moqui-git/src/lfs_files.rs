@@ -30,13 +30,15 @@ use super::{attributes, ops, GitProvider, Repo};
 use moqui_core::context::{ContentAddress, ContentKind, Error, ResourceStat};
 use moqui_core::entity::EntityValue;
 use moqui_core::resource::blob::{BlobInfo, BlobStore, Expected};
-use moqui_core::resource::source::{ByteSource, LazySource};
+use moqui_core::resource::source::{ByteSource, LazySource, SourceReader};
 
 /// A file's content to store.
 pub(super) enum FileContent<'a> {
     Bytes(&'a [u8]),
     /// `size` bytes to read.
     Stream(&'a mut dyn Read, u64),
+    /// Read as it is stored, or taken as it is where the database has it already ([`ByteSource::stored_blob`]).
+    Source(Arc<dyn ByteSource>),
 }
 
 impl GitProvider {
@@ -55,19 +57,27 @@ impl GitProvider {
             return match content {
                 FileContent::Bytes(bytes) => repo.store.write(Kind::Blob, bytes),
                 FileContent::Stream(input, size) => repo.store.write_stream(Kind::Blob, size, input),
+                FileContent::Source(source) => repo.store.write_source(Kind::Blob, source),
             };
         }
         let blobs = BlobStore::new(self.entity()?);
+        let put = |input: &mut dyn Read, size: u64| {
+            let expected = Expected {
+                id: None,
+                size: Some(size),
+            };
+            blobs.put(input, &expected, u64::MAX)
+        };
         let info = match content {
             FileContent::Bytes(bytes) => blobs.put_bytes(bytes)?,
-            FileContent::Stream(input, size) => blobs.put(
-                input,
-                &Expected {
-                    id: None,
-                    size: Some(size),
-                },
-                u64::MAX,
-            )?,
+            FileContent::Stream(input, size) => put(input, size)?,
+            FileContent::Source(source) => match source.stored_blob()? {
+                Some(info) => info,
+                None => {
+                    let size = source.len();
+                    put(&mut SourceReader::new(source), size)?
+                }
+            },
         };
         self.link_lfs(&repo.definition.id, &info.id, info.size)?;
         repo.store

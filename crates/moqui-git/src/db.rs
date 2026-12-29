@@ -36,6 +36,7 @@ use super::store::{
 };
 use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
+use moqui_core::resource::source::{ByteSource, SourceReader, READ_WINDOW};
 use moqui_core::script::bounded::BoundedMap;
 
 pub(crate) const GIT_OBJECT: &str = "moqui.resource.GitObject";
@@ -1213,6 +1214,42 @@ impl GitStore for DbStore {
         })?;
         let statements = self.statements()?;
         self.insert_chunk(vec![NewRow::blob(id, kind, size, blob.id)], &statements)?;
+        Ok(id)
+    }
+
+    /// A large object the database has as a content blob is that blob, read once for the hash git has of it.
+    fn write_source(&self, kind: Kind, source: Arc<dyn ByteSource>) -> Result<ObjectId, Error> {
+        let size = source.len();
+        let info = if size > self.large_object {
+            source.stored_blob()?
+        } else {
+            None
+        };
+        let Some(info) = info else {
+            return self.write_stream(kind, size, &mut SourceReader::new(source));
+        };
+        let _rows = super::rows_guard();
+        let mut hasher = gix::hash::hasher(gix::hash::Kind::Sha1);
+        hasher.update(&gix::objs::encode::loose_header(kind, size));
+        let content = self.blobs().source(&info);
+        let mut at = 0;
+        while at < size {
+            let window = content.read_at(at, READ_WINDOW)?;
+            if window.is_empty() {
+                return Err(Error::new(format!("the content blob {} ended at {at}", info.id)));
+            }
+            hasher.update(&window);
+            at += window.len() as u64;
+        }
+        let id = hasher
+            .try_finalize()
+            .map_err(|err| Error::new(format!("hashing a git object: {err}")))?;
+        if self.contains_many(std::slice::from_ref(&id))?.contains(&id) {
+            self.freshen(std::slice::from_ref(&id))?;
+            return Ok(id);
+        }
+        let statements = self.statements()?;
+        self.insert_chunk(vec![NewRow::blob(id, kind, size, info.id)], &statements)?;
         Ok(id)
     }
 

@@ -19,6 +19,7 @@
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
@@ -26,6 +27,7 @@ use gix::objs::Kind;
 use gix::ObjectId;
 
 use moqui_core::context::Error;
+use moqui_core::resource::source::{ByteSource, SourceReader};
 
 /// A change to one ref: point `name` at `new` (`None`: delete it) if it still points at `expected` (`None`: the ref
 /// must not exist).
@@ -384,6 +386,13 @@ pub(crate) trait GitStore: Send + Sync + std::fmt::Debug {
             return Err(Error::new(format!("a git object of {} bytes, not {size}", data.len())));
         }
         self.write(kind, &data)
+    }
+
+    /// [`Self::write_stream`] of what `source` has. A store of the database refers to the content where the database has it
+    /// already.
+    fn write_source(&self, kind: Kind, source: Arc<dyn ByteSource>) -> Result<ObjectId, Error> {
+        let size = source.len();
+        self.write_stream(kind, size, &mut SourceReader::new(source))
     }
 
     /// Store many objects, skipping those already there. How many were new.

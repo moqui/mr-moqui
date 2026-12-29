@@ -106,11 +106,11 @@ along with this software (see the LICENSE.md file). If not, see
         kindOptions = [{key: 'EakExternal', text: L('Just mine: my own address')},
             ...(hide.mailShared ? [] : [{key: 'EakShared', text: L('Shared: a team address such as sales@ or support@, read from another mail server')},
                 {key: 'EakSharedHere', text: L('Shared, delivered here: a team address the mail gateway delivers, with no mail-server password')}]),
-            {key: 'EakHosted', text: L('Hosted here: an address at a domain this business hosts')}]
+            {key: 'EakHosted', text: L('Hosted here: an address at a domain of this server')}]
     ]]></script></actions>
     <widgets>
         <container-box><box-header title="Your email address"/><box-body>
-            <label type="p" text="The address you want to read and send mail from here. Gmail, Outlook.com, Yahoo, iCloud, Fastmail, your own domain or any provider with IMAP or POP and SMTP. Or an address this business hosts, which the mail gateway delivers." style="m-muted"/>
+            <label type="p" text="The address you want to read and send mail from here. Gmail, Outlook.com, Yahoo, iCloud, Fastmail, your own domain or any provider with IMAP or POP and SMTP. Or an address at a domain of this server, which the mail gateway delivers." style="m-muted"/>
             <!-- hemp: basic-comms:outline/AddMailAccount#epwtc -->
             <form-single name="AccountAddress" transition="findServers" map="address" focus-field="emailAddress">
                 <field name="emailAccountId"><default-field><hidden/></default-field></field>

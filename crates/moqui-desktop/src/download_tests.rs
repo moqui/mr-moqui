@@ -24,36 +24,45 @@ fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 #[test]
 fn a_window_s_attachment_or_large_file_is_saved_by_the_host() {
     let attachment = headers(&[("Content-Disposition", "attachment; filename=\"Orders.csv\"")]);
+    let small = Some(1000);
     assert_eq!(
-        saved_by_host(true, 200, &attachment, "/qapps/x/export").as_deref(),
+        saved_by_host(true, 200, &attachment, small, "/qapps/x/export").as_deref(),
         Some("Orders.csv")
     );
     assert_eq!(
-        saved_by_host(false, 200, &attachment, "/qapps/x/export"),
+        saved_by_host(false, 200, &attachment, small, "/qapps/x/export"),
         None,
         "a page's fetch takes it"
     );
-    assert_eq!(saved_by_host(true, 404, &attachment, "/qapps/x/export"), None);
-    let inline = headers(&[
-        ("Content-Disposition", "inline; filename=\"a.pdf\""),
-        ("Content-Length", "100"),
-    ]);
-    assert_eq!(saved_by_host(true, 200, &inline, "/a.pdf"), None);
-
-    let large = (STREAM_OVER + 1).to_string();
-    let video = headers(&[("Content-Type", "video/mp4"), ("Content-Length", &large)]);
+    let huge = Some(moqui_client::ranges::WHOLE_MOST + 1);
     assert_eq!(
-        saved_by_host(true, 200, &video, "/content/Film%201.mp4?x=1").as_deref(),
-        Some("Film%201.mp4")
+        saved_by_host(false, 200, &attachment, huge, "/qapps/x/export").as_deref(),
+        Some("Orders.csv"),
+        "a page cannot take it"
     );
-    let page = headers(&[("Content-Type", "text/html"), ("Content-Length", &large)]);
+    assert_eq!(saved_by_host(true, 404, &attachment, small, "/qapps/x/export"), None);
+    let inline = headers(&[("Content-Disposition", "inline; filename=\"a.pdf\"")]);
+    assert_eq!(saved_by_host(true, 200, &inline, small, "/a.pdf"), None);
+
+    let large = Some(STREAM_OVER + 1);
+    let archive = headers(&[("Content-Type", "application/zip")]);
     assert_eq!(
-        saved_by_host(true, 200, &page, "/qapps/big"),
+        saved_by_host(true, 200, &archive, large, "/content/All%201.zip?x=1").as_deref(),
+        Some("All%201.zip")
+    );
+    // what the window shows is its own while it can take it, as a preview in a page's frame
+    let pdf = headers(&[("Content-Type", "application/pdf")]);
+    assert_eq!(saved_by_host(true, 200, &pdf, large, "/a.pdf"), None);
+    assert_eq!(saved_by_host(true, 200, &pdf, huge, "/a.pdf").as_deref(), Some("a.pdf"));
+    let video = headers(&[("Content-Type", "video/mp4")]);
+    assert_eq!(saved_by_host(false, 200, &video, huge, "/a.mp4"), None);
+    let page = headers(&[("Content-Type", "text/html")]);
+    assert_eq!(
+        saved_by_host(true, 200, &page, large, "/qapps/big"),
         None,
         "a large page is still a page"
     );
-    let small = headers(&[("Content-Type", "video/mp4"), ("Content-Length", "1000")]);
-    assert_eq!(saved_by_host(true, 200, &small, "/a.mp4"), None);
+    assert_eq!(saved_by_host(true, 200, &video, small, "/a.mp4"), None);
 }
 
 #[test]

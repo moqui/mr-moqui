@@ -37,13 +37,16 @@ along with this software (see the LICENSE.md file). If not, see
     adapter's route keys) show where a registered moqui.maps.MapRoute resolves one to a screen the user's own grants open
     (record.resolvedLinks): the host app's rows (routeApp, which an app's mount sets, as a dynamic-dialog parameter or a field
     of its wrapper before the include), then those of no app, never another app's; the rest are left out; and none with routeLinks false, which a wrapper of an app that
-    resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app. -->
+    resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app; it passes the record, which Browse
+    reads again as the user, or with passRecord false the place alone (an approximate one as its area): a wrapper sets that whose
+    records are read only under its own root, as those of a household. -->
 <!-- hemp: tools:outline/RecordMap -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Map" default-menu-include="false" history="false">
     <parameter name="profileId"/>
     <parameter name="routeApp"/>
     <parameter name="routeLinks"/>
+    <parameter name="passRecord"/>
     <parameter name="adapterKey"/>
     <parameter name="recordKey"/>
     <parameter name="addressPurpose"/>
@@ -280,12 +283,16 @@ along with this software (see the LICENSE.md file). If not, see
             const keyText = recordKey == null ? '' : typeof recordKey === 'string' ? recordKey : JSON.stringify(recordKey)
             storeValues = {adapterKey: adapterKey || '', recordKey: keyText, addressPurpose: addressPurpose || '', recordVersion: record?.recordVersion || '',
                 latitude: place ? place.lat.toFixed(6) : '', longitude: place ? place.lon.toFixed(6) : ''}
-            openParameters = adapterKey ? {adapterKey, recordKey: keyText, addressPurpose: addressPurpose || ''}
+            const isRecordPassed = !!adapterKey && String(passRecord ?? '') !== 'false'
+            openParameters = isRecordPassed ? {adapterKey, recordKey: keyText, addressPurpose: addressPurpose || ''}
+                : adapterKey && mapExtent ? {extent: mapExtent}
                 : place ? {longitude: String(place.lon), latitude: String(place.lat), label: place.label} : {}
+            // Browse declares them too, so a link to it would take them from this page
+            if (!isRecordPassed) Object.assign(openParameters, {adapterKey: '', recordKey: '', addressPurpose: '', routeApp: ''})
             // a consumer's profile (HOME's, say) goes on to Browse, where the same precedence decides it again
             if (profileId) openParameters.profileId = String(profileId)
             // and the host app, whose routes the record's links resolve to there too
-            if (adapterKey && routeApp) openParameters.routeApp = String(routeApp)
+            if (isRecordPassed && routeApp) openParameters.routeApp = String(routeApp)
         ]]></script>
     </actions>
     <widgets>

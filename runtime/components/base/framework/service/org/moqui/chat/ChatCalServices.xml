@@ -26,8 +26,8 @@ along with this software (see the LICENSE.md file). If not, see
             characters), startDate and endDate (it ends after it starts, at most 31 days later and later than now, and
             starts within two years), timeZone (an IANA zone; the user's by default), allDay (whole days: midnights in that
             zone), place (up to 300) and description (up to 2,000). A message (send#Message, its body the event in words,
-            content.calEvent {title}) and its ChatCalEvent; the state pushed as an update. threadRootEventSeq, clientRef and
-            roomUrl as send#Message. Out: eventSeq, event (with calEvent), duplicate, reasonCode (encryptedRoom, badEvent,
+            content.calEvent {title}) and its ChatCalEvent; the state pushed as an update. threadRootEventSeq and
+            clientRef as send#Message. Out: eventSeq, event (with calEvent), duplicate, reasonCode (encryptedRoom, badEvent,
             badTime, tooLong).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -40,7 +40,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="description"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>

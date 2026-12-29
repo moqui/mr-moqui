@@ -329,7 +329,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   hear your own other tab unless you press Hear this tab on its tile (in the side panel and on a phone: in the menu). Leave
   leaves with the tab you press it in. Four tabs of yours can be in a call. **Call waiting:** a
   call that rings while you are in one offers Hold and answer (the first call waits on hold, and the others in it see
-  that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Placed, Answered) with Call back (an end-to-end
+  that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Outgoing, Answered) with Call back (an end-to-end
   encrypted call is called back encrypted); Home counts the missed calls until the Missed tab is opened, and so does the
   header's Call badge, whose tab in the drawer links to them (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
   seeds both, with the tray's Chat and Call tabs and the Mail button, and IronStone's theme rows replace them).
@@ -450,7 +450,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     after; there are no guests: you need an account on the server. Signed in, Join puts you in the room ("joined by an
     invite link"), or Ask to join with a note sends a request. Someone a member took out of the room comes back only by a
     request. In an encrypted room you read what is sent after you join, on a device set up for encrypted chat. On Android
-    the page offers Open in the MR Moqui app, which opens the same page in the app's account on that server.
+    the page offers Open in the app, which opens the same page in the app's account on that server.
   - *Join requests.* A moderator hears of a new request by the notification bell, and the room shows "2 people ask to
     join · Review" above the composer; the dialog lists each person with their note and where they came from, with Approve,
     Deny and Approve all. The person is told either way. A request waits 30 days; after a deny the person may ask again
@@ -769,6 +769,11 @@ selected). It asks once for the board. Everyone who has the board open sees its 
 undoes a step
 ([Assist, Whiteboards](../ai/Assist.md#whiteboards)).
 
+The boards of others that you changed lately are offered beside your own, up to ten, and in an app that asks for it they are always
+listed. An application whose users share the server with others says which spaces' boards are not offered on a page by a
+service ECA on `WikiServices.check#BoardSpace` (`offered` false), as Mantle does for a household's; it is asked before the ten are
+counted. That is an offer and no right: who may open a board is said by its page. In the terminal Boards lists both and opens one as text.
+
 In a room, open **Room → Boards** to list or create boards. Room boards follow current membership. Archiving
 the room keeps its drawings available to read. In a call, **Whiteboard** opens a board on the stage. Viewers
 can follow the presenter’s viewport or pan independently and choose **Follow again**. Hosts can change who draws.
@@ -862,8 +867,8 @@ A screen that shows a call in its own way uses `moqui.call`
 ```
 
 To keep one Comms in the launcher, the app's `MoquiConf.xml` hides BasicComms
-(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works) and sets
-`comms@app-root` to its own root, for the links in notifications and mail. A screen's own links are relative to the
+(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works). Its root says that
+it is a Comms app, and `comms@app-root` names it ([Links to Comms](#links-to-comms)). A screen's own links are relative to the
 mount (the `appRoot` its root sets, `mScreen.path`).
 
 **screen-extend.** A file at `<app>/screen-extend/basic-comms/screen/BasicComms/<path>.xml` adds transitions,
@@ -887,12 +892,12 @@ records drive's folders by their records.
 | `home-source` | Boxes of its own on Home (answers `cardList`, each with its rows and a link to more), after Home's parts whoever answered them (`CommsHomeServices.get#HomeSources`; IronStone: its mailboxes with unread; the example gallery has two, one failing on purpose) |
 | `external-conversation` | Filing the conversation of a new outside party on a record: the first text of a new number's pair room (`chatRoomId`, `chatBridgeId`, `chatActorId`, `eventSeq`, `idempotencyKey`; answers `filed`, `recordUrl`), as the room's first local member; tried again on the next text until one filed it (`ChatRoomBridge.filedDate`; IronStone: on the one party with that number) |
 | `meetings-source` | The user's meetings in a range, for the Calls screen's Meetings (IronStone: the calendar's) |
-| `recipient-source` | People with phone numbers for the Dialer's search (`kinds` phone; IronStone: the parties and contacts the user may see) |
+| `recipient-source` | People with phone numbers for the Dialer's search (`kinds` phone; IronStone: the parties and contacts the user may see), each with `phoneList`, and with email addresses for To, Cc and Bcc of a mail (`kinds` email), each with `emailList` [{`address`}]. Where an app has one, the framework offers its people for a mail, and not the accounts of this server |
 | `sms-consent` | Whether a promotional text may go to a number (`fromNumber`, `toNumber`; answers `consent`); one no refuses it, and without a yes it is refused ([SMS](../interfaces/SMS.md#texts-that-go-out)). Also answerable from a component's conf (below): Mantle registers its consent records' answer there, so a campaign's text, sent with no user, is asked too |
 | `call-context` | Who a phone caller is, for the ring bar and the call (V5; `number`; IronStone: the party with that number the user may see, and its open requests; the example gallery has two, one failing on purpose) |
-| `call-target` | Which users the current user may not call, transfer a call to or add to one (`userIdList`; answers `refusedUserIdList`): a refused user is answered as one that does not exist, a desk phone's REFER to one gets 403; with no provider any enabled user may be reached, and one that fails refuses (IronStone: the users of the parties the user may see, under the organization filter of `recipient-source`; a user with no party is in no organization and may be reached; the example gallery refuses users named `*.offlimits`) |
+| `call-target` | Which users the current user may not call, transfer a call to or add to one (`userIdList`; answers `refusedUserIdList`): a refused user is answered as one that does not exist, a desk phone's REFER to one gets 403; with no provider any enabled user may be reached, and one that fails refuses (IronStone: the users of the parties the user may see, under the organization filter of `recipient-source`; a user with no party is in no organization and may be reached; the example gallery refuses users named `*.offlimits`). `allowedUserIdList` names those a [guarded account](../ai/Guarded-Accounts.md#people), or who writes to one, may reach though they share no chat room |
 | `chat-calendar` | A chat event's entry on the current user's calendar (`ProviderInterfaces.chat#CalendarEntry`: `chatRoomId`, `eventSeq`, `action` answer, change or cancel; answers `eventUrl`). Called by `ChatCalServices` after its writes are committed, each provider in a transaction of its own; one that fails is logged and the answer stands. It is given ids only and reads `ChatCalEvent` and the user's `ChatCalAnswer` itself. Without a provider Add to calendar is the `.ics` file (IronStone: one Mantle event per chat event, its `universalId` the chat event's UID, changed only by one who can read the chat room; it is shared, so an edit of it in Commons, Calendar is overwritten by the next change of the chat event). A change or cancel a provider failed is kept (`ChatCalEvent.calendarSyncPending`) and tried again at the event's next answer or change, after a wait that doubles from a minute to a day, ten times at most |
-| `chat-target` | Which users the current user may not find in the people search (`CommsServices.search#Users`), start a direct room with, add to a room or mention in a public room they are not in (`userIdList`; answers `refusedUserIdList`, the interface `chat#Target`, whose parameters are `call#Target`'s): a refused user is left out of the search and answered as one that does not exist; with no provider any enabled user may be reached, and one that fails refuses (`ChatServices.get#RefusedUsers`). The search leaves out every external user (`EXTERNAL_USER`), and an external user reaches only the people of their own rooms. The example gallery refuses users named `*.offlimits`; one service may answer both hooks |
+| `chat-target` | Which users the current user may not find in the people search (`CommsServices.search#Users`), start a direct room with, add to a room or mention in a public room they are not in (`userIdList`; answers `refusedUserIdList`, and, asked with `listAmong` before a search by name, `amongUserIdList`: whom to look among, for a provider that knows it, the interface `chat#Target`, whose parameters are `call#Target`'s): a refused user is left out of the search and answered as one that does not exist; with no provider any enabled user may be reached, and one that fails refuses (`ChatServices.get#RefusedUsers`). The search leaves out every external user (`EXTERNAL_USER`) but for whom a provider names them to in `allowedUserIdList`, and an external user reaches only the people of their own rooms. A [guarded account](../ai/Guarded-Accounts.md#people) and somebody it shares no room with reach each other only where a provider names them in `allowedUserIdList`. The example gallery refuses users named `*.offlimits`; one service may answer both hooks |
 | `fill-source` | Not a Comms hook: a person's or an organization's details for a form of a web page, for the desktop app's "Fill from a contact" (`org.moqui.ui.ShellServices.get#FillRecords`, `/rest/s1/moqui/fill/sources`; [Autofill-Tools §3.8](../../plans/archive/Autofill-Tools.md#38-identity-contact-and-card)). Given `text` the records it finds, given `partyId` that one or none (answers `recordList`, each `{partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country, countryCode}`); the framework puts the user's own first, from their account and what the providers answer for its party. IronStone: Commons' contacts the user may see; the example gallery has one contact |
 | `custom-field-screens` | Not a Comms hook: the screens of the app whose custom fields the current user manages, and the groups a field may be limited to (no parameters; answers `screenList`, `groupList` and `recordLabels`: [Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)) |
 | `same-organization` | Not a Comms hook: which users are of the current user's organization (`userIdList`; answers `sameUserIdList`), who then see each other's full names at a record both have open ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)). Mantle answers it from its conf |
@@ -978,6 +983,53 @@ To show a link only for a time, the app sets the list again without it.
 
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
+
+### Links to Comms
+
+A server may have several Comms apps, such as one for each [suite](../ui/Qvt-Client.md#suites), and not everyone may open each. An app
+root that mounts the BasicComms screens under their own names (Home, Inbox, Chat, Calls, Panel, Boards, Settings) says so:
+
+```xml
+<shell-providers suite="business" comms="true">
+```
+
+A link to a room, a call, a mail or a board goes to the Comms app of the person who follows it:
+
+- **Their own** (a page, a menu, the palette, a call on the page): the one of the page's suite, else one of no suite, else another they
+  may open.
+- **To others** (a notification, a push): the same page under every Comms app, and each recipient gets the first they may open. The app
+  of the room's suite goes first, where `comms@room-suite-service` knows it: a service of an app with a suite, given `chatRoomId`, that
+  answers `suite`, or nothing for a room it does not know. It may answer `pageParameters` too, a Map that the links under the apps of
+  that suite then have, such as the household a room is of for who is in several.
+- **A text that all of a room read** (a live location's message): of an app that every one of them may open, else without a link.
+
+Where no suite decides, the app that `comms@app-root` names goes first, then the others in menu order, and last those the launcher hides.
+Who may open none gets the setting's. A Comms app that does not say `comms` is known by the setting alone.
+
+Whom a link is for is asked only where a server has more than one Comms app. BasicComms counts also where another app hides it from the
+launcher: a server with IronStone BOSS has two, and each notification there asks what its recipients may open, once for those in the same
+user groups. The framework alone asks nobody.
+
+Never read the setting for a link. A script asks `CommsLinks.js`:
+
+```js
+const comms = ec.resource.script("component://framework/service/org/moqui/ui/CommsLinks.js")
+comms.appRoot()                                    // "/qapps/Comms": the current user's, for this page
+comms.appRoot(userId)                              // another user's, as for a mail to them
+ec.makeNotificationMessage().link(comms.roomLinks(chatRoomId, eventSeq))
+comms.links("/Calls/Voicemail?voicemailId=" + id)  // link([...]), or linkList of send#WebPush
+comms.linkForAll(comms.roomPath(chatRoomId), chatRoomId, userIds)
+```
+
+Rust code has `screen/comms_roots.rs`, and a page `moqui.call.appRoot()`.
+
+### Public rooms
+
+Every user of the server finds, reads and joins a public room (`CrvUsers`). An application whose users share the server with
+others says where there are none by a service ECA on `ChatServices.check#PublicRooms` (`available` false), as Mantle does for a
+household's request and for a household's room. The services ask it before they list, search, open, make or set one, and so do
+those of a private room that its owner lists in Browse for every user to ask into (`find#ListedRooms`, `request#Join`,
+`set#RoomListed`).
 
 ### Rooms
 

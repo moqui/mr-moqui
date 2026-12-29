@@ -50,7 +50,7 @@ serde_json = "1"
 log = "0.4"
 # The native screen share's leg (plans/archive/MM-Spike.md): a WebRTC client of the media server, the workspace's str0m on the
 # aws-lc-rs crypto rustls already links here.
-str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"] }
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 # SFrame (RFC 9605) of the screen leg in an end-to-end encrypted call (src/screen.rs): the workspace's crate, whose tests
 # check it against the RFC's vectors and the pages' frames (crates/moqui-rtc/tests/sframe.rs).
 sframe = { version = "2.1.0", default-features = false, features = ["rust-crypto"] }

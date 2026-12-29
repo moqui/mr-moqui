@@ -559,7 +559,7 @@
             dark() { return this.$q && this.$q.dark.isActive; },
             // what Assist is told of it with each message; of a board on a call's stage also where its tools are
             stateNow() {
-                const root = ((moqui.config && moqui.config.calls && moqui.config.calls.appRoot) || "/apps/BasicComms").replace(/^\/qapps\//, "/apps/");
+                const root = (moqui.call?.appRoot?.() || "/apps/BasicComms").replace(/^\/qapps\//, "/apps/");
                 return {...(this.shown || {}), ...(this.stage && this.wikiPageId ? {boardInCall: root + "/Boards/Board?wikiPageId=" + encodeURIComponent(this.wikiPageId)} : {})};
             }
         },

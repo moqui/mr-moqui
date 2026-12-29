@@ -70,6 +70,8 @@ const trashDays = () => Math.max(Number(property('voicemail@trash-days', '30')) 
 const transcribeOn = () => property('voicemail@transcribe', 'false') === 'true'
 const callRingSeconds = () => Math.max(10, Number(property('calls@ring-seconds', '45')) || 45)
 
+const comms = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
+
 /** A refusal: an error for the user and a reason code for the caller. */
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -89,10 +91,6 @@ function fallbacksChanged() {
   ec.resource.script(VOICE).execute('fallbackChanged', {})
 }
 
-function appRoot() {
-  return property('comms@app-root', '/qapps/BasicComms').replace(/\/+$/, '')
-}
-
 /** The site's own address for a link in an email, from the webroot webapp's conf; empty gives a path alone. */
 function siteUrl() {
   const host = property('webapp-list/webapp[webroot]@http-host', '')
@@ -103,8 +101,9 @@ function siteUrl() {
   return 'http://' + host + (!http || http === '80' ? '' : ':' + http)
 }
 
+/** The message's page below a Comms app's root. */
 function voicemailPath(voicemailId) {
-  return appRoot() + '/Calls/Voicemail?voicemailId=' + encodeURIComponent(voicemailId)
+  return '/Calls/Voicemail?voicemailId=' + encodeURIComponent(voicemailId)
 }
 
 function userName(userId) {
@@ -460,7 +459,7 @@ function received(box, voicemail, noteRoom) {
   if (pushUserIds.length) {
     safely('the Web Push notice', () => {
       ec.service.special().name('org.moqui.ui.NotificationServices.send#WebPush').parameters({ userIdList: pushUserIds, title,
-        link: voicemailPath(voicemail.voicemailId), topic: 'Voicemail', tag: 'voicemail-' + voicemail.voicemailId }).registerOnCommit()
+        linkList: comms.links(voicemailPath(voicemail.voicemailId)), topic: 'Voicemail', tag: 'voicemail-' + voicemail.voicemailId }).registerOnCommit()
     })
   }
   const transcribing = transcribeOn() && !!voicemail.audioLocation
@@ -561,7 +560,7 @@ function notice(p) {
   const subject = ec.resource.expand('New voicemail from ${from}', '', { from })
   const seconds = Math.round(Number(voicemail.durationMs || 0) / 1000)
   const lines = [subject, L('Received') + ': ' + ec.l10n.format(new Date(ms(voicemail.receivedDate)), 'yyyy-MM-dd HH:mm'),
-    L('Length') + ': ' + seconds + ' s', L('Listen') + ': ' + siteUrl() + voicemailPath(voicemail.voicemailId)]
+    L('Length') + ': ' + seconds + ' s', L('Listen') + ': ' + siteUrl() + comms.appRoot(box.userId) + voicemailPath(voicemail.voicemailId)]
   if (yes(box.attachTranscript)) {
     const transcript = latestTranscript(voicemail.voicemailId)
     if (transcript && transcript.statusId === 'CtsDone') lines.push('', L('Transcript') + ':', transcript.text || '')

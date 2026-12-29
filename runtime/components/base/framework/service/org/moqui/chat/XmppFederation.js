@@ -11,7 +11,9 @@
 //
 // Who may write to a user: the user's CHAT_XMPP_REMOTE preference, contacts (the default: a JID the user added or
 // accepted, or one they already have a conversation with; a request the user has not answered is no contact), anyone, or nobody; never a JID or domain the user blocked (XEP-0191), nor a
-// domain an administrator blocked (XmppRemoteDomain, its subdomains with it). The roster's outside JIDs are XmppRosterItem rows with their
+// domain an administrator blocked (XmppRemoteDomain, its subdomains with it). A guarded account (docs/ai/Guarded-Accounts.md) has the
+// conversations it has: whatever it chose, it starts none with a person of another server, they start none with it, and neither
+// asks the other for a contact. The roster's outside JIDs are XmppRosterItem rows with their
 // RFC 6121 subscription; presence comes in only from a contact the user subscribed to, and goes out to those subscribed
 // to the user.
 //
@@ -114,6 +116,15 @@ function policyOf(userId) {
   return POLICIES.includes(value) ? value : 'contacts'
 }
 
+/** Whether `userId` is a guarded account, whose people of other servers are those it has a conversation with already. */
+const isGuarded = (userId) => ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').guardedAmong([userId]).size > 0
+
+/** The refusal of a guarded account that would add somebody of another server, or null for whoever may: an item it has already is no addition. */
+function refusedContact(userId, jid) {
+  return !isContact(rosterItem(userId, jid)) && isGuarded(userId)
+    ? refuse('notAllowed', 'This account adds no contact on another server') : null
+}
+
 /** The federation bridge, made the first time. */
 function federationBridge() {
   const bridge = one(BRIDGE, { chatBridgeId: FEDERATION })
@@ -192,6 +203,7 @@ function ensureRemoteRoom(p) {
       return { chatRoomId: room.chatRoomId, chatBridgeId: FEDERATION, chatRoomBridgeId: mapping.chatRoomBridgeId, externalRoomId, created: false }
     }
   }
+  if (!room && isGuarded(userId)) return refuse('notAllowed', 'This account starts no conversation with a person of another server')
   federationBridge()
   // the user's row lock: two first messages of a pair at once make one room. Never the bridge's row, which ingest#Event
   // locks for a new sender before the room's: the locks here go the user's, then the room's (as add#Member), then the
@@ -290,9 +302,8 @@ function fileNameOf(url) {
 /** Whether `userId` (`localJid`) takes a message from `remoteJid` by their CHAT_XMPP_REMOTE choice. */
 function messageAllowed(userId, localJid, remoteJid) {
   const policy = policyOf(userId)
-  if (policy === 'anyone') return true
   if (policy === 'nobody') return false
-  if (isContact(rosterItem(userId, remoteJid))) return true
+  if (!isGuarded(userId) && (policy === 'anyone' || isContact(rosterItem(userId, remoteJid)))) return true
   const mapping = mappingOf(pairKey(localJid, remoteJid))
   if (!mapping) return false
   const member = one(MEMBER, { chatRoomId: mapping.chatRoomId, userId })
@@ -356,6 +367,7 @@ function presenceIn(userId, type, fromJid) {
       if (policyOf(userId) === 'nobody') return { outcome: 'refused', reasonCode: 'notTaken' }
       // already allowed to see the user: answered at once
       if (subscription === 'from' || subscription === 'both') return { outcome: 'reply', reply: 'subscribed', userId }
+      if (!isContact(item) && isGuarded(userId)) return { outcome: 'refused', reasonCode: 'notTaken' }
       if (item) putRosterItem(userId, fromJid, { askIn: 'Y' })
       else if (requestsFull(userId, fromJid)) return { outcome: 'refused', reasonCode: 'tooManyRequests' }
       else putRosterItem(userId, fromJid, { askIn: 'Y', requestOnly: 'Y' })
@@ -609,6 +621,8 @@ function inviteRemoteMember(p) {
   if (!access.isMember) return refuse('notFound', 'Chat room not found')
   if (!federatedRoom(p.chatRoomId)) return refuse('notFederated', 'The room is not open to other servers')
   if (domainBlocked(domainOf(jid))) return refuse('domainBlocked', 'That server is blocked here')
+  const refusal = refusedContact(ec.user.userId, jid)
+  if (refusal) return refusal
   const member = memberOfJid(p.chatRoomId, jid)
   if (member?.leftDate && member.removedByUserId) {
     if (!access.canModerate) return refuse('notAllowed', 'Only a moderator or owner may let someone who was taken out come back')
@@ -898,6 +912,8 @@ function remoteRoster() {
 function storeRosterItem(p) {
   const jid = bare(p.jid)
   if (!jid || jid.length > 250 || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
+  const refusal = refusedContact(ec.user.userId, jid)
+  if (refusal) return refusal
   const existing = rosterItem(ec.user.userId, jid)
   if (!isContact(existing) && rosterFull(ec.user.userId)) return refuse('rosterFull', 'The roster is full')
   putRosterItem(ec.user.userId, jid, { name: blank(p.name) ? null : String(p.name).trim().slice(0, 200), requestOnly: 'N' })
@@ -916,6 +932,8 @@ function noteSubscription(p) {
   if (!jid || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
   const item = rosterItem(ec.user.userId, jid)
   const subscription = item ? item.subscription || 'none' : 'none'
+  const refusal = ['subscribe', 'subscribed'].includes(p.type) ? refusedContact(ec.user.userId, jid) : null
+  if (refusal) return refusal
   switch (p.type) {
     case 'subscribe':
       if (!isContact(item) && rosterFull(ec.user.userId)) return refuse('rosterFull', 'The roster is full')

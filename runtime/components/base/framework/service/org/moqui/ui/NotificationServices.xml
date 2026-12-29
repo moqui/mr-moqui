@@ -599,6 +599,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userIdList" type="List" required="true"/>
             <parameter name="title"/>
             <parameter name="link"/>
+            <parameter name="linkList" type="List"><description>Several links in place of link, for a page that more than one app has:
+                each user gets the first they may open, as link([...]) of a notification does (ShellServices
+                get#CommsLinks)</description></parameter>
             <parameter name="topic"/>
             <parameter name="tag"/>
             <parameter name="ttlSeconds" type="Integer"><description>How long a push service keeps the push for a device

@@ -347,6 +347,9 @@ function runHold(database, job, lockRow, runs, requests, nowMs) {
 // get#Coverage: what is backed up, by what, how it last went and what is not included.
 function getCoverage() {
     requireView()
+    return coverageNow()
+}
+function coverageNow() {
     const nowMs = now()
     const database = databaseOf()
     const job = backupJob()
@@ -562,5 +565,7 @@ const operations = {getCoverage, findArchives, runBackup, startBackupRun}
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown backup operation " + op)
         return operations[op](parameters)
     },
-    scheduledDirectory
+    scheduledDirectory,
+    // get#Coverage's answer for the server itself (ServiceStatus.js), with no caller check: never to be answered as it is
+    coverageNow
 })

@@ -110,7 +110,8 @@ along with this software (see the LICENSE.md file). If not, see
             hasXmpp: Array.from(share.audienceList || []).some((row) => !row.revoked && row.audienceTypeEnumId === 'LsaXmpp'),
             takeXmpp: share.takeXmppLocation === true, takeXmppNext: share.takeXmppLocation === true ? 'false' : 'true',
             whoText: Array.from(share.audienceList || []).filter((row) => !row.revoked)
-                .map((row) => row.hasLink ? L('a guest link') : row.userName || row.groupName || row.jid || '').filter(Boolean).join(', '),
+                .map((row) => row.hasLink ? L('a guest link') : row.peopleText ? row.groupName + ' (' + row.peopleText + ')'
+                    : row.userName || row.groupName || row.roomName || row.jid || '').filter(Boolean).join(', '),
             untilText: share.thruDate ? ec.l10n.format(new Date(Number(share.thruDate)), 'EEE HH:mm') : '',
             // the newest of the page's or phone's and the XMPP app's, with where it came from (plans/archive/Location-Sharing.md §3.6)
             ageText: (share.lastSource === 'xmpp' ? ageText(share.xmppAgeSeconds) + ' · ' + L('from your XMPP app')

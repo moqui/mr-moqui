@@ -492,6 +492,11 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     merge_edge(base, over);
     // media processing (plans/archive/Media.md §2.3), with an admin's presets by name
     base.merge_child_with_child_key(over, "media", "preset", keys(&["media", "preset"]), None);
+    if let (Some(base_media), Some(over_media)) = (base.first_named("media"), over.first_named("media")) {
+        base_media.merge_single_child(&over_media, "derived-pictures");
+        base_media.merge_single_child(&over_media, "plain-copies");
+        base_media.merge_single_child(&over_media, "books");
+    }
     // the mail client, with this deployment's OAuth client at each provider by its id
     base.merge_child_with_child_key(
         over,
@@ -884,6 +889,7 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         None,
     );
     base.merge_child_with_child_key(over, RESOURCE, "object-store", keys(&[RESOURCE, "object-store"]), None);
+    base.merge_child_with_child_key(over, RESOURCE, "disk-root", keys(&[RESOURCE, "disk-root"]), None);
     // the share link limits (SEC-BOS-83), the rich-text image limits (SEC-CLI-92), the malware scan, the limits of uploads
     // and those of the document reader, and whether parsers run apart, one element each
     if let (Some(base_resource), Some(over_resource)) = (base.first_named(RESOURCE), over.first_named(RESOURCE)) {
@@ -891,6 +897,7 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         base_resource.merge_single_child(&over_resource, "rich-text-images");
         base_resource.merge_single_child(&over_resource, "malware-scan");
         base_resource.merge_single_child(&over_resource, "uploads");
+        base_resource.merge_single_child(&over_resource, "upload-parts");
         base_resource.merge_single_child(&over_resource, "document-reader");
         base_resource.merge_single_child(&over_resource, "parsers");
     }

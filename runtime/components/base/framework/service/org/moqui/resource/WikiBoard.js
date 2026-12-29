@@ -7,6 +7,7 @@ function expandBoards(text, pageId) {
     const targets = new Map(links.filter(link => link.found && link.linkTarget.startsWith('wiki:'))
         .map(link => [link.linkTarget, link.toWikiPageId]))
     const boards = new Map()
+    let commsRoot = null
     let fence = ''
     return text.split('\n').map(line => {
         const delimiter = line.match(/^ {0,3}(`{3,}|~{3,})/)
@@ -27,7 +28,8 @@ function expandBoards(text, pageId) {
                 }
                 const board = boards.get(id)
                 if (!board) return original
-                const url = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') + '/Boards/Board'
+                commsRoot ??= ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot()
+                const url = commsRoot + '/Boards/Board'
                 const query = '?wikiPageId=' + encodeURIComponent(id)
                 const title = WebUtilities.encodeHtml(label || board.pageName)
                 const preview = (board.attachmentList || []).some(a => a.filename === '_board.svg')

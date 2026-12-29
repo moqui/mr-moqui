@@ -37,6 +37,7 @@ org.moqui.agent.AgentAdminServices: cancel#AgentRun clean#AgentData clean#LlmCal
 org.moqui.agent.AgentEvalServices: record#UserFeedback
 org.moqui.agent.AgentServices: abandon#AgentHandoff cancel#AgentRun decide#AgentApproval decide#ChatCard decide#MeshApproval handle#ChatMessage record#AgentRunUsage start#AgentRun start#ChatCommandAssist submit#AgentInput
 org.moqui.agent.AgentTriggerServices: delete#TriggerDocument fire#AgentTrigger receive#TriggerDocuments reset#AgentTriggerBreaker store#AgentTrigger
+org.moqui.agent.OutsideServices: ask#Question
 org.moqui.agent.AiTaskServices: execute#AiTask propose#AiFieldValue run#AiTask run#Classify run#Extract run#Generate run#Summarize run#Translate
 org.moqui.agent.AssistServices: call#Drawer
 org.moqui.agent.LocalModelServices: bind#LocalModel confirm#LocalModelScript create#LocalModelAgentModel

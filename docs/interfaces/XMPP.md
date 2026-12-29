@@ -216,7 +216,8 @@ s2s port, SRV lookups, the guarded connections, the router and the link).
   contacts (the default: a JID they added or accepted, or one they already have a conversation with), anyone, or
   nobody. A request to see the user's presence makes no contact until the user accepts it or adds the JID; at most 200
   wait for a user, 50 from one server, and a declined one is deleted. Never
-  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked. A message not taken is
+  a JID or domain the user blocked (XEP-0191), nor a domain an administrator blocked. A
+  [guarded account](../ai/Guarded-Accounts.md#people) has the conversations it has and starts none, whatever it chose. A message not taken is
   dropped, not answered, so a stranger learns nothing.
 - **Blocking a server.** An administrator blocks a domain, and its subdomains with it, with a comment in System, Mail
   and protocols, XMPP servers (`org.moqui.admin.ConfigurationServices.store#XmppBlock`, `ADMIN_CONNECTION_MANAGE`),

@@ -288,9 +288,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('assistLeft', context))</script></actions>
     </service>
     <service verb="stop" noun="GuardedCaptions" authenticate="false" allow-remote="false">
-        <description>Internal (Calls.js, in its transaction): a guarded account (docs/ai/Guarded-Accounts.md) joined a call: its
-            captions go off, with Assist and the transcript, and every view is told why (stoppedReason guardedInCall). Nothing
-            when they are off.</description>
+        <description>Internal (Calls.js, in its transaction): a guarded account (docs/ai/Guarded-Accounts.md) joined a call, or somebody
+            in it became one: its captions go off, with Assist and the transcript, and every view is told why (stoppedReason
+            guardedInCall). Nothing when they are off.</description>
         <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
         <out-parameters><parameter name="stopped" type="Boolean"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('guardedJoined', context))</script></actions>

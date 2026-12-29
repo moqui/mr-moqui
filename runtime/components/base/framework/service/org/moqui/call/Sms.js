@@ -42,6 +42,7 @@ const DEFAULT_LIMITS = { smsMaxPerUserPerDay: 200, smsMaxPerDay: 2000, smsSystem
   smsRoomMaxPerDay: 500, smsRoomMaxMembers: 10, smsRoomAddsPerDay: 20 }
 
 const {blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const accountPolicy = ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 
 function voice(op, parameters) {
@@ -388,8 +389,13 @@ function openGroupRoom(p, me, dests) {
 
 // ---------- the checks before the provider ----------
 
-/** The refusal of a destination class: international and premium need the deployment's and the user's (not the system's) yes. */
+/**
+ * The refusal of a text to an outside number by a user (none: the system): a guarded account's needs its policy's yes, and
+ * international and premium numbers the deployment's and the user's.
+ */
 function destinationRefusal(dest, userId) {
+  const guarded = accountPolicy.refusalOf('allowOutsideCalls', [userId])
+  if (guarded) return guarded
   const pol = voice('policy')
   const setting = userId ? one(SETTING, { userId }) || {} : null
   const allowed = (key) => pol[key] === 'Y' && (!setting || setting[key] === 'Y')

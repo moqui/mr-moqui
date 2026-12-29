@@ -52,6 +52,7 @@ Gate 3 Chromium smoke (`crates/moqui-host/tests/gate3_browser.rs`), an acceptanc
 | `ul` | `data-sortable-tree="inputId"` | form-list column picker with SortableJS; the hierarchy goes to the input as JSON |
 | any | `data-btn`, `data-size`, `data-type`, `data-align`, `data-wide`, `data-submit` | style only |
 | `meta[name=moquiSessionToken]` | | the CSRF token, sent as the `X-CSRF-Token` header and `moquiSessionToken` parameter on every request |
+| `meta[name=moqui-outside]` | `data-host`, `data-opens` | for a [guarded account](../../../../../../../docs/ai/Guarded-Accounts.md#links-to-other-sites) alone: a link to a site other than this one and `data-host` is asked about in its `content`, with the whole address, and opened, or without `data-opens` `true` the address is given as text |
 | `meta[name=moqui-notify]` | | the path of the notification WebSocket. Nothing connects when it is absent |
 
 `window.moqui` has `bind(element)` (call it after you insert html), `notify(text, type)`, `load(element, url)`,
@@ -80,6 +81,8 @@ instead; the two never share a page (both define `window.moqui`). The full refer
 | `WebrootReAuth.js` | `moqui.reauth`: the recent sign-in check of sensitive actions, asking for the password and the second factor (or a fresh SSO sign-in) in a dialog ([Recent sign-in](../../../../../../../docs/security/Recent-Auth.md)) |
 | `WebrootTerminal.js` | `moqui.terminal`: the browser terminal's sessions, their xterm.js instances and sockets, the views that show them (`m-terminal-view`, `m-terminal-node`), the header button, the key bar and the floating terminals ([Terminal](../../../../../../../docs/ui/Terminal.md)) |
 | `WebrootLayouts.js` | Saved layouts in Arrange windows, with account storage and tool restoration ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#named-layouts)) |
+| `WebrootUploads.js` | `moqui.uploads`: files sent in parts that go on under any page and after a reload, and their card `m-upload-tracker` ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#uploads)) |
+| `WebrootMediaViews.js` | `moqui.mediaViews`: `m-media-grid` and `m-media-viewer`, photos and covers in any number and one at full size, with `../css/WebrootMediaViews.css`, loaded when the first is drawn; the loading of pictures a few at a time, and again when the server is busy ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#media-grid-and-viewer)) |
 | `WebrootFloats.js` | `moqui.floats`: the floating windows over the shell (`m-float-layer`, `m-float`) with reserved space and snap targets for Assist, the drawer, its tabs and a terminal ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#floats)) |
 | `WebrootWatch.js` | `moqui.watch`: tells the user when a record the page shows was changed elsewhere, and applies the change around what they typed ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#changes-made-elsewhere)) |
 | `WebrootTogether.js` | `moqui.together`: a form filled in by several people together, its values over the notification socket ([Entity-Watch](../../../../../../../docs/logic/Entity-Watch.md#editing-a-form-together)) |
@@ -106,6 +109,6 @@ Tests: `moqui test-client webroot --offline` runs the page specs under `test/cli
 needs a real browser is the Gate 3 Chromium smoke (`crates/moqui-host/tests/gate3_browser.rs`), in the acceptance suite.
 
 Sections of the reference: Page shell and settings · Loading a screen · The components the macros write · Shell data
-and providers · Floats · Preferences (and a screen's handheld density) · Appearance · Record panels, rich text, avatars and record
+and providers · Uploads · Media grid and viewer · Floats · Preferences (and a screen's handheld density) · Appearance · Record panels, rich text, avatars and record
 cards · List views: board, calendar and tree · Scan input · Layout panels: split, wizard and stack · Chat store and presence · Emoji picker · Notification listeners · Talking in a place ·
 In the desktop app · Collaborative editing · Mail sign-in popup · Server-static screens · The tui screen model · Not here.

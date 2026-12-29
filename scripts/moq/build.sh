@@ -848,7 +848,7 @@ gpl_helper_ffmpeg() {
     prefix=$ROOT/target/gpl-helper/ffmpeg-$version
     info "FFmpeg $version for the GPL helper's media subcommand, in $(rel "$prefix") (built once, again when its pins move)" >&2
     if ! run_cmd mkdir -p "$prefix" ||
-        ! run_cmd env BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" bash "$script" ${cache[@]+"${cache[@]}"} "$prefix" >&2; then
+        ! run_cmd env BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4)}" bash "$script" ${cache[@]+"${cache[@]}"} "$prefix" >&2; then
         gpl_helper_no_media "$explicit" "FFmpeg for the GPL helper did not build ($(rel "$script") $(rel "$prefix"))"
         return 0
     fi

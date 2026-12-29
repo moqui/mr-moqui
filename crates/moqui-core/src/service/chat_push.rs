@@ -596,7 +596,8 @@ struct Content {
     snippet: Option<String>,
     encrypted: bool,
     sent_date: i64,
-    link: String,
+    /// The room under each Comms app, its suite's first: a user's push has the first they may open ([`links_of`]).
+    links: Vec<String>,
     /// An edit (that mentions someone): merged into a pending push of the room it is not another message.
     edit: bool,
     /// A call's event that pushes as a message (§7.2 rule 6): `missed` or `voicemail`.
@@ -695,12 +696,6 @@ impl Content {
                 Some(cut_chars(&shown, MAX_SNIPPET))
             }
         };
-        let root = crate::context::conf_env::setting("comms@app-root");
-        let root = if root.trim().is_empty() {
-            "/qapps/BasicComms".to_string()
-        } else {
-            root.trim().trim_end_matches('/').to_string()
-        };
         let encoded: String = room_id
             .chars()
             .map(|c| {
@@ -738,7 +733,11 @@ impl Content {
             )
         };
         Ok(Self {
-            link: format!("{root}/Chat?chatRoomId={encoded}"),
+            links: current_factory()
+                .map(|factory| {
+                    crate::screen::comms_roots::room_links(&factory, &format!("/Chat?chatRoomId={encoded}"), &room_id)
+                })
+                .unwrap_or_default(),
             event_seq: count_of(event, "eventSeq"),
             room_name: text_of(room, "roomName").map(|name| cut_chars(&name, MAX_NAME)),
             direct: text_of(room, "roomTypeEnumId").as_deref() == Some("CrtDirect"),
@@ -761,8 +760,8 @@ impl Content {
     /// The payload of a message push (plans/archive/Comms-Messaging.md §7.2 rule 5): the room, the sender's name and, when
     /// `preview` and the room is plain, a snippet; `count` messages merged, the newest's; for a call's event, `call`.
     /// `title` is a fallback built from these fields (title_of), `tag` the room's, which a device's notification of the
-    /// room is replaced and closed by.
-    fn payload(&self, preview: bool, count: i64, mention: bool) -> serde_json::Value {
+    /// room is replaced and closed by; `link` the room in the user's Comms app.
+    fn payload(&self, link: &str, preview: bool, count: i64, mention: bool) -> serde_json::Value {
         let mut payload = json!({
             "v": 1,
             "kind": "message",
@@ -779,7 +778,7 @@ impl Content {
             "call": self.call,
             "external": self.external,
             "sentDate": self.sent_date,
-            "link": self.link,
+            "link": link,
             "tag": room_tag(&self.room_id),
             "topic": "ChatMessage",
         });
@@ -807,6 +806,17 @@ impl Content {
         }
         payload
     }
+}
+
+/// The link of `links` that each of `users` gets: the first they may open.
+fn links_of(facade: &EntityFacade, links: &[String], users: &[String]) -> HashMap<String, String> {
+    crate::notify::for_recipients(facade, links.to_vec(), users)
+        .into_iter()
+        .flat_map(|group| {
+            let link = group.link;
+            group.users.into_iter().map(move |user| (user, link.clone()))
+        })
+        .collect()
 }
 
 /// The `ChatExternalUser` of an outside sender (the event's actor), for a push's avatar and number; none for a local
@@ -1050,6 +1060,8 @@ fn fan_out_job(
     let hidden = preview_off(facade, &users)?;
     let dnd = on_dnd(facade, &users, now)?;
     let content = Content::of(facade, &room, &event)?;
+    let owners: BTreeSet<String> = devices.iter().filter_map(|device| text_of(device, "userId")).collect();
+    let links = links_of(facade, &content.links, &owners.into_iter().collect::<Vec<_>>());
     // the phone whose SIM texts the room is notified from the SIM itself
     let phones = sim_phones(facade, &room_id)?;
     let mut queued = 0;
@@ -1068,6 +1080,7 @@ fn fan_out_job(
         }
         let push = Push {
             user: &user,
+            link: links.get(&user).map(String::as_str).unwrap_or_default(),
             mention: *mention,
             preview: !hidden.contains(&user),
             held: dnd.contains(&user),
@@ -1088,6 +1101,8 @@ fn fan_out_job(
 /// One user's push of an event.
 struct Push<'a> {
     user: &'a str,
+    /// The room in the user's Comms app.
+    link: &'a str,
     mention: bool,
     preview: bool,
     /// The user is on do not disturb: held until it ends.
@@ -1155,7 +1170,7 @@ fn queue_message(
         row.set("mention", Value::string(if mention { "Y" } else { "N" }));
         row.set(
             "payloadJson",
-            Value::string(content.payload(push.preview, count, mention).to_string()),
+            Value::string(content.payload(push.link, push.preview, count, mention).to_string()),
         );
         row.set("statusId", Value::string(status));
         row.set("expireDate", expire);
@@ -1174,7 +1189,7 @@ fn queue_message(
     row.set("mention", Value::string(if push.mention { "Y" } else { "N" }));
     row.set(
         "payloadJson",
-        Value::string(content.payload(push.preview, 1, push.mention).to_string()),
+        Value::string(content.payload(push.link, push.preview, 1, push.mention).to_string()),
     );
     row.set("attemptCount", Value::I64(0));
     row.set("nextAttemptDate", stamp(held_until.map_or(now, |until| until.max(now))));
@@ -2470,13 +2485,15 @@ pub(crate) fn queue_reminder(facade: &EntityFacade, reminder: &Reminder<'_>, now
         .clone()
         .filter(|_| preview && !content.encrypted)
         .unwrap_or_else(|| reminder.hidden_body.to_string());
+    let links = links_of(facade, &content.links, &users);
+    let link = links.get(reminder.user).map(String::as_str).unwrap_or_default();
     let payload = json!({
         "v": 1,
         "kind": "notification",
         "topic": "ChatReminder",
         "title": cut_chars(reminder.title, MAX_NAME * 2),
         "body": body,
-        "link": format!("{}&eventSeq={}", content.link, content.event_seq),
+        "link": format!("{link}&eventSeq={}", content.event_seq),
         "tag": format!("chat-reminder-{}", reminder.reminder_id),
         "chatRoomId": content.room_id,
         "eventSeq": content.event_seq,

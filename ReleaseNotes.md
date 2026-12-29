@@ -6,8 +6,8 @@ MR Moqui 0.1.0 is the first release of the Moqui Framework rebuilt in Rust. The 
 (entities, services, screens and forms, ECA rules and data files) run on a Rust runtime, with JavaScript for scripts
 and templates and an embedded Postgres, in one binary that serves the web client, the terminal UI and the desktop and
 Android apps. It is released with the MR series of components, each at 0.1.0: mr-mantle, mr-marble, mr-boss, mr-pass,
-mr-home, mr-three and mr-l10n, and the mr-gpl-helper program. mr-home has the first of its apps, Household, and
-mr-three its first parts; the rest of both is design.
+mr-home, mr-three and mr-l10n, and the mr-gpl-helper program. mr-home has the first of its apps, Today, Household,
+Commons, Comms, Home Lab and Maps, and mr-three its first parts; the rest of both is design.
 
 What this release includes is recorded in these files, starting with the README's feature overview:
 
@@ -77,6 +77,9 @@ On by default:
   password in an address's query signs nobody in. A transition that reads the path names after its own says so
   (`allow-extra-path`), or a request with such names is answered 404. Every login key says what it opens, and one that says nothing opens nothing.
 
+- **Outside address search in Maps** asks for the permission `MAPS_OUTSIDE_SEARCH`, which administrators have and mr-boss gives to its
+  users. Another user of Maps finds places and postal codes of this server and its own index of addresses; for more, grant it to their
+  group ([Address and place search](docs/tools/Maps.md#address-and-place-search)).
 - **The build** takes Rust crates only from the sources `deny.toml` names, and the Chromium an instance downloads for its PDFs
   and browser tests is a pinned one, checked by its sum (`./moq chromium-download`; `--stable` takes the newest).
 

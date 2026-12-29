@@ -310,7 +310,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-list dense>
                         <q-item v-for="entry in share.audience" :key="entry.audienceSeqId" class="q-px-none" :data-maps-audience="entry.audienceSeqId">
                             <q-item-section avatar style="min-width:28px"><q-icon :name="audienceIcon(entry)" size="xs"></q-icon></q-item-section>
-                            <q-item-section>{{entry.name}}</q-item-section>
+                            <q-item-section><q-item-label>{{entry.name}}</q-item-label>
+                                <q-item-label v-if="entry.peopleText" caption data-maps-people="true">{{entry.peopleText}}</q-item-label></q-item-section>
                             <q-item-section side>
                                 <div class="row no-wrap items-center">
                                     <q-btn v-if="entry.audienceTypeEnumId === 'LsaUserGroup'" dense flat no-caps size="sm" :label="t('Add the group again')"
@@ -1452,12 +1453,11 @@ module.exports = {
             const desktop = window.moquiDesktop;
             if (this.phoneApp) {
                 // the phone's maps app; OpenStreetMap only as its fallback and only while outside requests are on
-                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) window.open(this.osmUrl(share), '_blank', 'noopener'); });
+                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) moqui.askOutside(this.osmUrl(share), () => window.open(this.osmUrl(share), '_blank', 'noopener')); });
                 return;
             }
             if (!this.directionsShown) return;
-            if (desktop && typeof desktop.openExternal === 'function') { Promise.resolve(desktop.openExternal(this.osmUrl(share))).catch(() => {}); return; }
-            window.open(this.osmUrl(share), '_blank', 'noopener');
+            moqui.openLink(this.osmUrl(share));
         },
         loadShareTargets() {
             if (this.shareTargets.loaded) return Promise.resolve();
@@ -1524,7 +1524,8 @@ module.exports = {
             }, () => null).then((shareId) => { this.shareSaving = false; return shareId; });
         },
         postShare(params) {
-            return this.request('createShare', { method: 'POST', params }).then((json) => {
+            // a guest link may ask who the user is, where a household says who gives one out
+            return this.request('createShare', { method: 'POST', params, reauth: true }).then((json) => {
                 if (!json.applied) { this.shareError = json.reason || t('Your location was not shared'); return null; }
                 this.shareMade = { shareId: json.shareId, thruDate: json.thruDate, linkUrl: json.linkUrl || null, linkPathOnly: !!json.linkPathOnly };
                 // shared by this page from now on, while it is open, at the share's precision and interval
@@ -1598,7 +1599,8 @@ module.exports = {
         },
         // an action on a share of the user's own, then the shares read again
         shareAction(name, params, done) {
-            return this.request(name, { method: 'POST', params }).then((json) => {
+            // a later end of a guest link may ask who the user is, as making one does
+            return this.request(name, { method: 'POST', params, reauth: name === 'extendShare' }).then((json) => {
                 if (!json.applied) { moqui.notifyMessages(null, [json.reason || t('That did not change the share')]); return; }
                 if (done) done(json);
                 this.refreshShares();

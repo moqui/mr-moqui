@@ -331,6 +331,36 @@ impl EntityFacade {
         self.write_db_resource(location, &bytes)
     }
 
+    /// [`EntityFacade::write_db_resource_noted`] of what `source` has: content over the blob threshold is the blob it is
+    /// already ([`ByteSource::stored_blob`]), or goes into one as it is read, never all in memory.
+    ///
+    /// [`ByteSource::stored_blob`]: crate::resource::source::ByteSource::stored_blob
+    pub fn write_db_resource_source(
+        &self,
+        location: &str,
+        source: std::sync::Arc<dyn crate::resource::source::ByteSource>,
+        note: Option<&str>,
+    ) -> Result<(), Error> {
+        let size = source.len();
+        if size <= blob_threshold() {
+            return self.write_db_resource_noted(location, &crate::resource::source::read_all(source.as_ref())?, note);
+        }
+        let info = if let Some(info) = source.stored_blob()? {
+            info
+        } else {
+            let expected = crate::resource::blob::Expected {
+                id: None,
+                size: Some(size),
+            };
+            crate::resource::blob::BlobStore::new(self.clone()).put(
+                &mut crate::resource::source::SourceReader::new(source),
+                &expected,
+                u64::MAX,
+            )?
+        };
+        self.write_db_content(location, NewContent::Blob(info), note)
+    }
+
     /// Create or replace a `dbresource://` file. Missing parent directories are created. A file in the path, or a
     /// directory at the location, is an error, as `DbResourceReference.putObject`.
     pub fn write_db_resource(&self, location: &str, bytes: &[u8]) -> Result<(), Error> {

@@ -106,6 +106,8 @@ const LINE: &str = "moqui.chat.MeshAdminLine";
 const CONFIRM: &str = "moqui.chat.MeshAdminConfirm";
 const RUN_MARK: &str = "moqui.chat.MeshAdminRun";
 const ACCOUNT: &str = "moqui.security.UserAccount";
+/// The notice of a radio's admin session, and of admin turned off from one.
+const UNLOCK_TOPIC: &str = "MeshAdminUnlock";
 
 // ---- the instance's switch ----
 
@@ -639,6 +641,10 @@ fn notify(topic: &str, user_id: Option<&str>, title: &str) {
         .title(title.replace(['$', '{', '}'], ""));
     if let Some(user_id) = user_id {
         message.user_id(user_id);
+    }
+    // where one's own radios are turned on and off
+    if let (UNLOCK_TOPIC, Some(factory)) = (topic, factory_now()) {
+        message.links(crate::screen::comms_roots::links(&factory, "/Settings/Chat", ""));
     }
     if let Err(error) = message.send() {
         tracing::error!("mesh admin: the notice '{title}' was not sent: {error}");
@@ -1606,7 +1612,7 @@ fn unlock(
     }
     audit(facade, address, "mesh-session", &format!("unlock ({method})"), 0);
     notify(
-        "MeshAdminUnlock",
+        UNLOCK_TOPIC,
         Some(&address.user_id),
         &format!(
             "Admin commands were unlocked for {username} from radio {}, for {minutes} minutes",
@@ -1757,7 +1763,7 @@ fn lock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if all {
         let count = lock_all(facade, &address.user_id, "the user's radio", now)?;
         notify(
-            "MeshAdminUnlock",
+            UNLOCK_TOPIC,
             Some(&address.user_id),
             &format!(
                 "lock all from radio {} of {}: admin over the mesh is off for {count} radio(s)",
@@ -2129,12 +2135,13 @@ fn framework_writing(simple: &str) -> bool {
 /// Every segment is checked, not the last alone, so a parser that drops an empty segment (`dbresource://w/x.fancy/`) or
 /// a trailing space finds nothing that passed; a `.` or `..` segment is refused, whatever it would resolve to; and every
 /// `git://` location is refused: a commit a pipeline or a hook runs is code planted for later, and a repository's files
-/// are changed from the web.
+/// are changed from the web. So is every `disk://` one: it is the server's disk, where only the runtime's `tmp` is
+/// written.
 #[must_use]
 pub fn guarded_location(location: &str) -> bool {
     let lower = location.trim().to_ascii_lowercase();
     let (scheme, rest) = lower.split_once(':').unwrap_or(("file", lower.as_str()));
-    if scheme == "git" {
+    if matches!(scheme, "git" | "disk") {
         return true;
     }
     let segments: Vec<&str> = rest
@@ -2755,7 +2762,7 @@ fn grant_admin_trust(parameters: &Parameters, facade: &EntityFacade) -> Out {
         &format!("user {user_id}"),
     );
     notify(
-        "MeshAdminUnlock",
+        UNLOCK_TOPIC,
         Some(&user_id),
         &format!(
             "{by} marked {} trusted to unlock admin commands from a radio without a second factor",
@@ -2813,7 +2820,7 @@ fn end_admin_trust(parameters: &Parameters, facade: &EntityFacade) -> Out {
         &format!("user {user_id}"),
     );
     notify(
-        "MeshAdminUnlock",
+        UNLOCK_TOPIC,
         Some(&user_id),
         &format!(
             "{by} ended the trusted mark of {}: their radios unlock with a code again",

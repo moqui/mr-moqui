@@ -363,3 +363,38 @@ test("a wizard acknowledges only its submitted snapshot after a delayed response
         assert.equal(live.draftValues, null, "explicit Finish still discards an earlier unsent draft");
     } finally { globalThis.fetch = originalFetch; }
 });
+
+test("a page that shows what is shown once is not loaded again as the window crosses phone width, until that is gone", async () => {
+    const query = { matches: true };
+    let loads = ["first"], reloads = 0;
+    const width = moqui.qvt.phoneWidth(query, () => loads, () => { reloads++; });
+    const cross = () => { query.matches = !query.matches; width.change(); };
+    const show = () => { const box = document.createElement("div"); box.innerHTML = '<p class="m-shown-once">1234</p>'; document.body.append(box); return box; };
+    const settled = () => new Promise((resolve) => setTimeout(resolve));
+    try {
+        cross();
+        assert.equal(reloads, 1, "any other page follows the width");
+        let box = show();
+        cross();
+        document.body.append(document.createElement("i"));
+        await settled();
+        assert.equal(reloads, 1, "kept while it is shown, whatever else changes");
+        box.remove();
+        await settled();
+        assert.equal(reloads, 2, "closed: the page follows the width");
+        box = show();
+        cross();
+        cross();
+        box.remove();
+        await settled();
+        assert.equal(reloads, 2, "back at the width it was drawn in");
+        box = show();
+        cross();
+        loads = ["second"];
+        box.remove();
+        await settled();
+        assert.equal(reloads, 2, "another page came, in the width of now");
+        cross();
+        assert.equal(reloads, 3);
+    } finally { width.stop(); document.querySelectorAll(".m-shown-once, i:empty").forEach((node) => node.remove()); }
+});

@@ -43,6 +43,14 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="wikiPageId" from="saved.wikiPageId"/>
         </actions>
     </service>
+    <service verb="check" noun="BoardSpace" allow-remote="false" read-only="true">
+        <description>Whether the boards of a wiki space are offered where the current user is now, beside their own: find#ChangedBoards of
+            the Comms app asks before it counts them. It gives no right to one. It answers true. An application whose users share the server
+            with others, such as a household beside a business, answers false by a service ECA (mr-mantle WikiHousehold.secas.xml).</description>
+        <in-parameters><parameter name="wikiSpaceId" required="true"/></in-parameters>
+        <out-parameters><parameter name="offered" type="Boolean"/></out-parameters>
+        <actions><set field="offered" from="true"/></actions>
+    </service>
     <service verb="get" noun="WikiPageInfoById">
         <in-parameters><parameter name="wikiPageId"/></in-parameters>
         <out-parameters>
@@ -4067,6 +4075,8 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="text" required="true"/>
             <parameter name="wikiSpaceId"/>
+            <parameter name="wikiSpaceIdList" type="List"><description>Only the pages of these spaces, of those the user may view: they alone
+                are counted in the limit. None is all of them, and an empty list no page</description></parameter>
             <parameter name="limit" type="Integer" default="20"/>
             <parameter name="retrieval" default-value="lexical"><description>lexical (the words), or hybrid (by meaning too,
                 where an embedding model is set up)</description></parameter>
@@ -4088,6 +4098,7 @@ along with this software (see the LICENSE.md file). If not, see
             const scope = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiViewScope').call()
             let spaceIds = Array.from(scope.viewSpaceIdList || [])
             if (wikiSpaceId) spaceIds = spaceIds.filter((id) => id === wikiSpaceId)
+            if (wikiSpaceIdList) spaceIds = spaceIds.filter((id) => Array.from(wikiSpaceIdList).includes(id))
             if (!spaceIds.length) return
             const hidden = Array.from(scope.hiddenPageIdList || [])
             const hiddenSet = new Set(hidden)

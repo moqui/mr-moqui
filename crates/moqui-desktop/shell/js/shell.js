@@ -352,6 +352,8 @@
             // computer's own models (js/WebrootSpeech.js)
             if (moqui.speech) moqui.speech.configure(config.server && config.server.features && config.server.features.speech);
             nameBundled(config);
+            // the shell has the screens of one comms app, where a server page goes by the suite it is in
+            if (moqui.call) moqui.call.appRoot = () => (config.calls && config.calls.appRoot) || "/qapps/BasicComms";
             // no apps (a server that did not answer them) is an empty list, not a shell that does not open
             const shellData = moqui.isPlainObject(shellJson) ? shellJson : { apps: [], counts: null };
             return localize(config).then(() => {

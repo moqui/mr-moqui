@@ -43,7 +43,7 @@ along with this software (see the LICENSE.md file). If not, see
         const ageText = (seconds) => seconds == null ? L('No position yet') : seconds < 60 ? L('just now') : seconds < 3600
             ? Math.floor(seconds / 60) + ' ' + L('min ago') : seconds < 86400 ? Math.floor(seconds / 3600) + ' ' + L('h ago') : Math.floor(seconds / 86400) + ' ' + L('d ago')
         const whom = (share) => {
-            const names = Array.from(share.audience || []).map((entry) => entry.name).filter(Boolean)
+            const names = Array.from(share.audience || []).map((entry) => entry.peopleText ? entry.name + ' (' + entry.peopleText + ')' : entry.name).filter(Boolean)
             return names.length <= 2 ? names.join(', ') : names.slice(0, 2).join(', ') + ' ' + L('and') + ' ' + (names.length - 2) + ' ' + L('others')
         }
         const row = (share) => ({shareId: share.shareId, isOwn: share.role === 'owner',

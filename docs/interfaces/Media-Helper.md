@@ -8,8 +8,9 @@ helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moq
 ([the server's side](#the-servers-side)).
 
 Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
-[versions](#versions) · [jobs](#jobs) · [commands](#commands) · [answers and progress](#answers-and-progress) ·
-[values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [code and tests](#code-and-tests)
+[versions](#versions) · [jobs](#jobs) · [sources in windows](#sources-in-windows) · [commands](#commands) ·
+[answers and progress](#answers-and-progress) · [values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [photos](#photos) ·
+[a copy without metadata](#a-copy-without-metadata) · [derived pictures](#derived-pictures) · [code and tests](#code-and-tests)
 
 ## The boundary
 
@@ -28,8 +29,8 @@ Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · 
   is started as `moqui-gpl-helper media --root <dir>` (the option repeats) and on Linux holds itself to its roots with
   Landlock before it reads the hello (plans/archive/Media.md D27); every job's directories lie inside a root. Landlock cannot
   widen per job, so the server gives each helper of its pool a root of its own, `runtime/tmp/media/w<N>`, makes that
-  helper's job directories under it, and copies every source into the job's directory: no helper reaches another
-  helper's jobs or any other directory of the server. It has no database access, no credentials and no network: on
+  helper's job directories under it, and gives the job its source there, the parts it asks for or a copy ([Sources in
+  windows](#sources-in-windows)): no helper reaches another helper's jobs or any other directory of the server. It has no database access, no credentials and no network: on
   64-bit Linux a seccomp filter refuses it any new socket, and Landlock holds it from TCP and, on a kernel that has the
   rules, from Unix sockets and from signalling other processes. On any Unix it writes no core file, which would hold a
   user's file, and on Linux it is not dumpable, so the system hands no core to a crash program either (`core_pattern`
@@ -68,19 +69,21 @@ Each line is checked after it is read and refused as a field error when it break
   core dumps, the memory limit), which the readiness check tells and warns of in production. When the ranges do not meet
   it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
-- **The version is 2**, and 1 is still spoken. A new optional field, a new line type or a new value of an open set does not
-  change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`.
+- **The version is 4**, and 1 to 3 are still spoken. A new optional field, a new line type or a new value of an open set
+  does not change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`, 3 a source in windows
+  (`HelperHello::reads_windows`; an older helper is given a copy), 4 the command `strip` (`HelperHello::strips`).
 
 ## Jobs
 
 - **Every request carries a `job`**, a number mr-moqui gives, unique on the link; every answer, progress line and
   error of a job carries it. The helper runs one job at a time; a second while one runs is answered `busy`. The server
   runs a pool of helpers (`media@workers`).
-- **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source), `work`, the
-  job's own directory, read and written, `max_input_bytes`, the most an input may be (from `media@max-input-mb`;
-  the helper refuses a larger one), and `max_output_bytes`, the most the job may write (the helper writes no byte past it,
-  leaves no file and answers `unsupported`; the server looks at the directory's size too as the job runs). Each directory is absolute, with no `..`, not the root, and inside
-  one of the helper's roots.
+- **A job declares its directories** (`dirs`): `inputs`, read only (the server's copy of the source, or its window file),
+  `work`, the job's own directory, read and written, `max_input_bytes`, the most a copied input may be (from
+  `media@max-input-mb`; the helper refuses a larger one), `windowed` for [a source in windows](#sources-in-windows), and
+  `max_output_bytes`, the most the job may write (the helper writes no byte past it, leaves no file and answers
+  `unsupported`; the server looks at the directory's size too as the job runs). Each directory is absolute, with no `..`,
+  not the root, and inside one of the helper's roots.
 - **The helper opens inputs itself** through FFmpeg's custom I/O, so no path reaches FFmpeg, and writes an output to
   a temporary name in the work directory and renames it when done. An MP4 is written without faststart (its index at
   the end).
@@ -90,6 +93,33 @@ Each line is checked after it is read and refused as a field error when it break
 - **A job sends progress** as it goes, at least every few seconds; the server takes a job with no event for
   its quiet time as stuck, kills the helper and starts another. A job past its time limit (`media@job-timeout-seconds`)
   is ended the same way; one whose helper says its memory is over the limit (on macOS, which does not enforce one) too.
+
+## Sources in windows
+
+A source is not copied for a job: the helper asks for the parts of it that FFmpeg reads, and the server reads those from
+its `ByteSource`. A probe of a film of 3 GB reads 1 to 2 MB of it, its index and first frames, in some 20 ms where a copy
+took 2 to 3 s; a transcode takes as long as from a copy, or less, and needs no disk for one.
+
+- **A job says so** with `dirs.windowed`: `input`, the path the command names as its input, at which there is no file;
+  `bytes`, the size of the whole; and `file`, the job's window file, which lies in its input directory and is there before
+  the job is sent.
+- **The helper asks**, `read`: a number of its own (`read`), an `offset` and `bytes`, 1 to 1 MiB (`MAX_WINDOW`). The
+  server writes them to the start of the window file and answers `window` with that `read` and the `bytes` there are, fewer
+  only at the source's end. A job asks for one window at a time: a helper that asks for the next before it has the last is
+  ended. The bytes are never on a line, so the limit of a line holds and no log can have them.
+- **Without its `bytes`** a `window` says that the source could not be read or is no longer what it was. The helper fails the
+  job (`internal`) and leaves no output, and the server gives the caller its own reason, whatever the helper answered.
+- **Nothing waits for the other.** The server's reader of the helper's lines only passes a `read` on; the thread that waits
+  for the job reads the source, since one in the database needs that thread's context. The helper's loop hands a `window` to
+  the job's thread and reads on, so a `cancel` ends a wait. A helper waiting for a window is ended as any other is, by the
+  job's time limit, or after the quiet time as a source that gave nothing.
+- **The sandbox is as it was**: the window file is a file under the helper's root, on every system. The server opens it as it
+  makes it and writes through that handle alone, so a helper that puts a link in its place is not followed.
+- **What the helper asks for**: 64 KiB somewhere new, and twice the last window where it reads on, up to 1 MiB; it keeps the
+  last four windows, since a file may have its sound and its picture in two places.
+
+A window file was chosen over base64 lines after a trial: 1 GB in windows of 1 MiB passed at 13.6 GB/s against 1.0 GB/s, and a
+window of 48 KiB took 9 µs against 72 µs. A second pipe needs `unsafe` code to hand over, and a socket a wider sandbox.
 
 ## Commands
 
@@ -104,6 +134,8 @@ mr-moqui to the helper, each with its `job`:
 | `compose` | `dirs`, `periods` or `periods_file`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
 | `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
+| `strip` | `dirs`, `input`, `output` | `encoded`, its `container` saying what the copy is: `mp4`, `m4a`, `webm`, `matroska`, `ogg`, `wav` or `mp3` ([A copy without metadata](#a-copy-without-metadata)) |
+| `window` | `read`, `bytes` (left out: the source could not be read) | none; it answers the job's `read` |
 | `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
 | `shutdown` | | `accepted`; the helper ends |
 
@@ -141,6 +173,7 @@ The helper to mr-moqui:
 |---|---|---|
 | `hello` | `job`, `protocol`, `helper`, `helper_version`, `ffmpeg`, `decoders`, `encoders`, `hwaccels`, `presets`, `missing` | The answer to `hello` |
 | `progress` | `job`, `fraction` (0 to 1, where known), `processed_ms`, `memory_bytes` | A job's progress |
+| `read` | `job`, `read`, `offset`, `bytes` | A part of the job's [source in windows](#sources-in-windows) is asked for |
 | `probed` | `job`, `info`: `container`, `duration_ms`, `bit_rate`, `streams`, `tags`, `chapters`, `cover_art` | What a file is |
 | `thumbnailed` | `job`, `output`, `width`, `height`, `at_ms`, `bytes` | The picture made |
 | `encoded` | `job`, `output`, `bytes`, `duration_ms`, `width`, `height`, `container`, `video_codec`, `audio_codec` | The file made |
@@ -151,6 +184,8 @@ The helper to mr-moqui:
 - **A stream** has its `index`, `kind` (`video`, `audio`, `subtitle`, `data`, `attachment`, or another kept as it
   came), `codec` (FFmpeg's name), and where they apply `width`, `height`, `rotation` (a multiple of 90), `frame_rate`,
   `sample_rate`, `channels`, `bit_rate`, `duration_ms`, `language`.
+- **Tags** are the container's, and for a file with no video (cover art is none) also those its audio stream alone has, where
+  Ogg and Opus keep them; the container's win, and the stream's `language`, `handler_name` and `vendor_id` are left out.
 - **An output path is the helper's word**: the server checks the `output` of `thumbnailed` and `encoded` is the path
   it asked for, inside the job's work directory (`JobDirs::holds_output`), before it reads or stores the file.
 - **A probe's answer is fitted to the line**: the helper leaves out chapters, then tags, until it is within 64 KiB
@@ -170,7 +205,7 @@ The helper to mr-moqui:
   at most 64 bytes, a codec's name 32, a tag's value or a chapter's title 256, an error's message 1,024, a path 4,096,
   none with a control character; at most 16 input directories, 256 codecs of each kind, 64 presets or accelerations,
   64 streams, 64 tags, 128 chapters, 64 periods, 1,024 segments and 16 tiles a period, 4,000 peaks; a picture's side at
-  most 7,680, a bitrate at most 100,000 kbps, a fraction 0 to 1, a frame rate above 0 and at most 1,000 (a composed
+  most 7,680, a window 1 MiB, a bitrate at most 100,000 kbps, a fraction 0 to 1, a frame rate above 0 and at most 1,000 (a composed
   video's 1 to 60).
 - **Times** are milliseconds of media time.
 
@@ -213,15 +248,22 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   `get#MediaStatus`, the readiness check and every job answer unavailable with that reason. The program is asked
   again when its file changes (path, size or time), so a helper built again with media is found without a restart.
   Any other answer (not installed, another failure, no answer in 5 seconds) is left to the pool.
-- **A job** (`jobs.rs`, `jobdir.rs`, `resources.rs`): a helper is held first, so a caller refused `busy` or waiting
-  copies nothing and the disk the jobs take is bounded by the workers; then the free disk space under the helper's root
-  is checked (the source and 256 MiB; `noSpace` below it, where the system says it: Unix); then the job's directories
-  `<root>/job-<pid>-<n>/{in,work}` are made and its source copied into `in` (a local file from its path, any other
-  resource through the resource facade a window at a time), at most `media@max-input-mb`. The output the helper names
+- **A job** (`jobs.rs`, `jobdir.rs`, `window.rs`, `resources.rs`): a helper is held first, so a caller refused `busy` or
+  waiting copies nothing and the disk the jobs take is bounded by the workers; then the free disk space under the helper's
+  root is checked (what is copied and 256 MiB; `noSpace` below it, where the system says it: Unix); then the job's directories
+  `<root>/job-<pid>-<n>/{in,work}` are made and its source given: in [windows](#sources-in-windows), of any size, or for a
+  helper of an older protocol copied into `in`, at most `media@max-input-mb`. A probe, a thumbnail, peaks and a transcode read
+  in windows; a recording's many short segments are copied (below). What a job may write is counted of a source of
+  `media@max-input-mb` at most. The output the helper names
   is taken only when it is the path asked for (`JobDirs::holds_output`), a plain file and no link, and is named by
   what it is (the answer's `container`, else the file's first bytes), not by what was asked: a poster is the helper's
   JPEG, and a PNG asked of a helper that makes JPEG is kept as a JPEG. It is stored through the resource facade, and
   the job's directory removed, done or failed.
+- **One version of the source** (`window.rs`): each part read, for a window or a copy, is checked to be of the content the job
+  began with, by the source's size and tag, and for a local file by the file being the one opened, with its size and time. A
+  source that is written to, ends early or cannot be read fails the job (`failed`), with nothing kept of it and no failure
+  mark; so does one that is no longer the version the answer would be kept under when it is opened. A file put in the place
+  of a local one does not disturb a job that reads the old one.
 - **Variants** (`variant.rs`): a thumbnail or a preset's output of a source, kept under `media@variant-location`
   (`runtime://tmp/media-variant` by default) as `<first two>/<key>.<extension>`, the key 40 hex digits of an
   HMAC-SHA-256, keyed from the server's own secret, of the source's location, its version (the version name, else its
@@ -234,12 +276,12 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   the count, `.json` holding `durationMs` and `peaks`) and expired by the same sweep; `made` is false when kept.
 - **The probe cache** (`probe_cache.rs`): what `probe` found of a source's version, kept like a variant (its keyed name
   with `probe`, `.json` holding the answer and its figures) and expired by the same sweep. A version probed before is
-  answered from it with no job, and requests for one being made share its job; `get#CachedProbes` reads it alone for a list of sources (location, version name, size
+  answered from it with no job (its name changes when a probe says more than it did: 2, with an audio stream's tags), and requests for one being made share its job; `get#CachedProbes` reads it alone for a list of sources (location, version name, size
   and time, as the resource facade's change says them) and never runs a job, so `list#Folder` shows a duration only
   once something probed the file. Without the feature it answers nothing kept.
 - **Failure marks** (`probe_cache.rs`): a probe or a variant whose job failed in a way a retry would not mend
-  (`bad_input`, `unsupported`) is answered that failure again for six hours with no job, so a bad file is not copied
-  and read again on every open; the mark is kept like a variant (its keyed name with `failed` and what was asked) and
+  (`bad_input`, `unsupported`) is answered that failure again for six hours with no job, so a bad file is not
+  read again on every open; the mark is kept like a variant (its keyed name with `failed` and what was asked) and
   swept with them. `get#MediaVariant` with `keptOnly` runs no job: the variant kept, or `preparing` (being made here),
   `notReady`, or why it cannot be made (`moqui_host::media::variant_state`).
 - **Files** (`FileServices.xml`, plans/archive/Media.md §2.5): `get#Preview` answers a video's poster (`make#Thumbnail`, at least
@@ -289,8 +331,134 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   `remove#MediaVariants` (authorization disabled) removes the variants `get#MediaVariant` made of a source with given
   presets through `media::forget` (a recording's playback variants, when it is deleted). The font's licence travels with the binary
   (`media::FONT_LICENSE`).
+- **Photos** need no helper: `read#ImageInfo` and `copy#ImageWithoutMetadata` of the same `MediaServices` are in moqui-core
+  and in every package ([Photos](#photos)).
 - **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks,
   compose, forget, status, available}`, which check no access.
+
+## Photos
+
+`crates/moqui-core/src/service/photo/`, with no helper and no `media` feature. Both services name their source as the others
+do, and answer `unsupported`, `notAvailable`, `badInput`, `refused` or `failed` with no error for a file they cannot read
+or copy. MediaServices.xml has each parameter.
+
+- **`read#ImageInfo`** says what a photo's metadata says (EXIF, XMP and IPTC of a jpeg, png, webp, tiff or HEIC): when it was
+  taken, where, with what camera, lens and exposure, its size as shown, rating, keywords, title and caption, and for each
+  which place it came from. No pixel is decoded. The server finds the blocks of metadata, and a process of its own reads
+  them; of a file on a far storage only those parts are fetched, but for a HEIC, which is read whole.
+  - **A date** is the clock's where the photo was taken. `takenDay` and `takenLocal` are right without a zone; `takenDate`,
+    the instant, is there only when the file says the zone, which many cameras do not. EXIF's original date goes first,
+    then XMP's and IPTC's, and EXIF's date of change last.
+  - **Words** go the other way: XMP first, then IPTC, then EXIF, as programs for photos write XMP.
+  - A raw file that is a tiff inside (DNG, NEF, ARW, CR2) gives its date, place and camera, and no size.
+- **`copy#ImageWithoutMetadata`** writes a copy that says nothing of the photo and holds no preview, for a viewer who may
+  not see where it was taken. The color profile and the way up stay. A jpeg, png or webp keeps its picture bit for bit. A HEIC
+  or tiff is drawn again as a jpeg of quality 93, at most 64 megapixels: taking the metadata off a HEIC's own picture would
+  leave its previews, depth and gain maps and a film beside it. The copy is read again before it is written. A caller
+  gives out `outputLocation` only, and never the photo when there is none.
+
+## A copy without metadata
+
+`MediaServices.copy#MediaWithoutMetadata` (moqui-host's `media::plain`, the helper's `strip`) makes a copy of a video or sound file
+for who may play it and not see where it was made. For photos see [`copy#ImageWithoutMetadata`](#photos).
+
+- **The picture and the sound are the file's own**, not coded again. The copy is an MP4 (M4A for sound alone) where that takes them,
+  a WebM, Ogg, WAV or MP3 of one of those, and else Matroska, which not every browser plays (old cameras' sound, AVI, WMV).
+- **What stays**: how the picture is turned, its color and HDR (Dolby Vision too), the languages of the sound, and where chapters begin
+  and end, without their names. Of a sound file that names an artist or an album the title, artist, album and track stay. A title
+  alone goes: a recorder names its recording by the place.
+- **What goes**: every other word of the file, its streams and chapters, all dates, every stream of data (a phone's or an action camera's
+  track of places), subtitles (a drone writes its position there), attachments, covers, a second film. What is inside
+  the picture's own data is overwritten in place, but for a list of what a decoder or a screen needs: H.264 and HEVC units and messages (camcorders write
+  date and place there), AV1 units and metadata, the units and user data of MPEG-1, 2 and 4 and VC-1, the segments of Motion JPEG. The private data of a
+  codec is made anew of what is known of it, and what FFmpeg has beside a packet is dropped, but for how much of its sound is silence.
+- **Sound is held to its frames.** MP3, AAC with ADTS headers, FLAC, AC-3 and AMR say how long each frame is (FLAC by its checksum), and what is no frame, as a tag
+  between two joined files, is left out. Of Opus, Vorbis, ALAC, WMA, PCM and the AAC of an MP4 the container says it, so the copy has each packet as it was. A WAV that
+  does not say how long its sound is, or says it wrong, ends where the chunks after it begin. In a file of nothing but frames (MP3, ADTS, AMR) a frame that no other
+  and not the file's end follows goes too, as one that was cut off takes a part of the tag after it along: the last frame before a tag, some hundredths of a second. The end of an AMR file, and the last frame of an MP3 or ADTS file,
+  may lose what could be text.
+- **A trimmed film** still has what was cut away, and the copy has less of it: nothing after the end but a picture or two that the last ones need, which are then shown,
+  and before the start the pictures from the last whole one on, often up to 5 seconds or more, and up to 0.1 second of sound, **marked as not shown but there** for who looks into the file. To begin at the
+  start itself the film would have to be coded again.
+- **What a copy still says**: that FFmpeg wrote it, but no version; the file's name, which the caller gives; how it was coded, which can hint at a kind of
+  camera; a clock's time of day where a stream's timing has one (H.264 picture timing, the groups of MPEG-2), without a date; the name of an MPEG-4, ProRes, MP3 or
+  AAC encoder within its data; what an encoder put inside a frame of sound beside the sound (AAC, MP3, AC-3 and ALAC have room for it), which takes decoding
+  to tell; closed captions; and what is seen and heard.
+- **Read again**: the helper reads the finished copy to its end by the same rules. One that says more, is turned another way, shows what was not shown, lacks a stream or a part, or ends
+  at another time is removed and the job is `unsupported`.
+- **Not made** (`unsupported`): of a codec that nobody has looked into, such as DV, whose tapes have the date and place in each picture, or DTS; of an old QuickTime film whose index is compressed; of a film made of
+  several pieces of its file, or trimmed at the start where the copy cannot be an MP4; of one that changes how it is coded on the way; of a WAV without a length whose
+  end cannot be told, or that has over 64 MiB and no chunks after its sound; of files joined to one whose times begin anew (Ogg). Never made
+  is a copy of a file over the store's limit (`refused`), or without a helper, or with one older than protocol 4 (`notAvailable`).
+
+**It never waits.** The answer is `copyLocation`, or `preparing` while a thread of the server has the copy made (one for a file, however many ask), so a page asks
+again in a few seconds. At most 16 are made or wait at a time, and 4 for a user; the next is `busy`. A failure is answered again for ten minutes, or six hours
+when it is the file's.
+
+**The store** (`media/plain-copies`, 20 GB, a folder of the server's disk) names a copy as a [variant](#the-servers-side) is named, by the place and version of its file.
+A copy is as large as its file, so the limit is held over the whole folder before one is added: what was not played for longest goes. While a copy is made, the
+disk needs twice its size and the margin of a job; `noSpace` says that it has not.
+
+**Measured** (release build, NVMe disk): a phone's film of 4.8 GB, 78 minutes, was copied and read again in 3 to 5 s with 81 MB of the helper's memory, which holds the
+index of the copy. An audiobook of 4 hours took 0.5 s.
+
+## Derived pictures
+
+What is read of an e-book's package ([Books](Books.md)) is kept in the same store, by the same names and limit.
+
+`crates/moqui-core/src/service/derived/`, in every package that reads images, with no helper but for a video's poster: the
+pictures that a page of many photos, videos or covers shows. `get#DerivedPicture` answers where the picture of a file is that
+fits 320, 960 or 2048 pixels, with its width and height, a `placeholder` to paint before it is there, and the file's own size.
+MediaServices.xml has each parameter and reason code. The other two are `make#DerivedPictures` (one file ahead, for a job) and
+`remove#DerivedPictures` (a file that is deleted for good).
+
+- **What it is made of**: a picture of a kind the image module reads, a cover's image file, or a video's poster by
+  `make#Thumbnail`. It is upright, in sRGB, with none of the file's metadata, and never larger than the file's own. The
+  process that decodes the photo scales it too, so the server holds the file and the small pictures, and never the whole canvas.
+- **Its name** is the content's SHA-256, under a keyed hash. So a file that moves keeps its pictures, and equal files have them
+  once. The tag that a storage gives a content (`dbresource://`, `git://`) leads there without the file being read. The size
+  and time of a file on a disk are no such tag, as two files may share them: they hold for that path alone, and a file moved
+  on a disk is read once more, found by its hash and not decoded. A video there has its poster made again.
+- **Access**: the store answers nobody. The services check it as the others here do, before anything is looked for, and a
+  caller's `contentTag` chooses nothing: which content a file is of is what its storage answers now.
+- **The limit** (`media/derived-pictures@max-mb`) is held for each of the store's 256 folders with an even part of it, by who
+  adds a file: it lists that folder and removes what was not used for longest, of one day's the largest first. So it holds with
+  any number of workers, and of servers that share the folder, with nothing counted elsewhere. What was made or used in the last
+  ten minutes goes last. The daily `expire#MediaVariants` does the same for every folder, for a limit that was lowered.
+- **Last used** is the file's access time, set by a view only when it is over a day old. The time of change stays, so
+  browsers keep what they have. A tool that reads every file of the store (a backup) spoils the order, and none needs to.
+- **Failures** (`badInput`, `unsupported`, `refused`) are answered again for six hours without another try. `busy`, a helper or
+  a storage that is not there, and a process that did not start are not remembered.
+- **Many at once** (`turns.rs`): a page of 60 photos over an empty store asks for all of them together. Pictures are made at one
+  place fewer than `resource-facade@image-max-concurrent` (one, of its two), so other work on images goes on. Who asks for one
+  that is being made waits for that work. Six requests wait at most, each for `queueWaitSeconds` (10); any other is `busy` at
+  once, and the page shows the placeholder and asks again in a second or two. So a page holds at most seven of the server's
+  request workers. A job waits behind every person.
+
+**Formats, measured** with the made-up photos of 12 and 48 megapixels that the choice was made on (detailed ones of 1.4 to 4.5 MB
+at 12 megapixels; a release build, one core, the longest side in pixels):
+
+| | 320 | 960 | 2048 | The three |
+| --- | --- | --- | --- | --- |
+| JPEG, quality 75 (used) | 15 to 32 KB, 1 ms | 89 to 265 KB, 11 ms | 298 to 1,056 KB, 48 ms | 0.4 to 1.3 MB, 60 ms |
+| Lossy WebP, quality 75 | 7 to 25 KB, 7 ms | 36 to 202 KB, 53 ms | 102 to 733 KB, 230 ms | 0.15 to 0.95 MB, 290 ms |
+| Lossless WebP (used where a picture is transparent) | 115 to 170 KB | 0.8 to 1.5 MB | | |
+
+Lossy WebP takes some 60% of the bytes, and only a C library writes it, which [new dependencies may not
+bring](../Build-Test.md#native-code-and-c-libraries).
+
+**Time and memory** of the process that decodes and scales, its start and the pixels it hands back included, all sizes of one
+call from one decode (the server holds the photo's file and those pixels, 12 MB for the three, beside it, and the encoding above
+comes on top: a whole call takes 70 to 90 ms for the small size of 12 megapixels and some 250 ms for the three). A cold page of 60 photos of 12 megapixels at 320 so takes some five seconds of its one place.
+
+| | 320 | 320 and 960 | The three |
+| --- | --- | --- | --- |
+| 12 megapixels | 60 to 80 ms, 95 MB | 85 to 105 ms, 125 MB | 150 to 175 ms, 185 MB |
+| 48 megapixels | 250 to 280 ms, 240 MB | 275 to 305 ms, 300 MB | 370 to 395 ms, 400 MB |
+
+**What 5 GB hold.** 40,000 photos at all three sizes would take some 36 GB as these JPEGs, and 22 GB as lossy WebP: a picture of
+2048 pixels alone is some 0.7 MB. At 320 pixels they take 1.2 GB, and at 320 and 960 some 8 GB. So a job makes the small size ahead
+(the default of `make#DerivedPictures`), and the larger ones are made when a photo is opened and go first when room is needed.
 
 ## Code and tests
 
@@ -301,17 +469,20 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   the line, errors that echo no values (`cargo test -p moqui-media --features helper-proto --lib proto`).
 - `crates/moqui-media/src/fake/` (feature `fake`): a fake media helper over in-memory pipes, started through
   moqui-helper's `Spawn`: canned probes and thumbnails, progress, one job at a time, `cancel`, a hang, a crash, a memory
-  figure over the limit, a version refused, outputs written on request; its tests drive it directly and under the
+  figure over the limit, a version refused, outputs written on request, windows asked for and kept; its tests drive it directly and under the
   supervisor with a progress watchdog (`cargo test -p moqui-media --features fake --lib fake`).
 - `crates/moqui-helper/` (features `proto` and `process`): the framing, the version agreement, the lookup of the
   helper's program, and the supervisor with its watchdogs (`cargo test -p moqui-helper`).
 - `crates/moqui-host/src/media/tests.rs`: the pool, the jobs and the variants on the fake helper: the hello's
   settings, a full queue refused `busy`, the time limit, a job stuck with no progress, the memory limit by progress
   and by resident memory, a crash and the restart, a helper not installed or not speaking the protocol answered not
-  available, an output outside the work directory refused, a spooled source bounded, the job directories removed, a
+  available, an output outside the work directory refused, a copied source bounded, the job directories removed, a
   variant made once and a new version's made again (`cargo test -p moqui-host --lib media`); and, opt in, a real probe
   and thumbnail with the built helper (`MOQUI_GPL_HELPER=<path> cargo test -p moqui-host --lib media -- --ignored`).
   `runtime/components/base/framework/test/MediaServices.spec.js`: access refused and not available without a helper.
+- `crates/moqui-host/src/media/window_tests.rs`: a source too large to copy read in the parts asked for, one that changes
+  failing its job with nothing stored, a local file read as the version opened, a source that gives nothing held to the
+  quiet time and the time limit, two windows asked for at once refused (`cargo test -p moqui-host --lib media::window`).
 - `crates/moqui-host/src/media/subcommand_tests.rs`: shell scripts as the helper, one with the subcommand, one
   without it (asked again once the file changes), and one that fails another way or is not there
   (`cargo test -p moqui-host --lib media::subcommand`, unix only).
@@ -327,6 +498,16 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   offsets, tiles by participant, a screen share, an empty period left out, the sound alone), and `cards_tests.rs`: the
   labels and cards drawn (`cargo test -p moqui-host --lib media::`). `runtime/components/base/framework/test/
   RecordingExport.spec.js`: an export's access, quota and no-helper refusals, and the delete.
-- The helper's side is in moqui-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
+- The helper's side of windows is in moqui-gpl-helper (`src/media/window.rs`; `tests/media.rs`: each job answers on windows
+  what it answers on the file, a probe and a poster of a film of 3 GB ask for at most 512 KiB, its index at the front or at the
+  end, a window not to be had, a cancel while waiting).
+- The helper's side of a recording is in moqui-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
   measure the output: tiles, cards in a gap, the screen share large, the sound alone, cancel, a refused path, and a
   flash in the picture within a frame of its tone in the sound).
+- `crates/moqui-host/src/media/plain_tests.rs`: a copy without metadata on the fake helper: kept under what the helper made, the store's limit, one job for a
+  copy and a few for a user (`cargo test -p moqui-host --lib media::plain`). What a copy says is tested in moqui-gpl-helper (`src/media/scrub_tests.rs`;
+  `tests/media.rs`: a phone's film with a track of places, music and a recording, from windows, cancelled), and who gets one in mr-mantle's `MediaAccess.spec.js`.
+- `crates/moqui-core/src/service/derived/tests.rs`: derived pictures: the sizes upright and with nothing said of the photo, one
+  made once and kept when its file moves, two files of a disk with one size and time told apart, failures remembered, the
+  limit with one writer and with several, a page of 60 in turn with a place left to other work, a person before a job
+  (`cargo test -p moqui-core --lib service::derived`). Their access is in `runtime/components/base/framework/test/PhotoInfo.spec.js`.

@@ -311,8 +311,13 @@ fn device(facade: &EntityFacade, id: &str, user: &str, provider: &str, keyed: bo
 /// Room Team of alice's with: bob (All; an FCM phone and a browser), carol (Mentions; an FCM phone that gave no keys),
 /// dave (All; a UnifiedPush phone), erin (All but muted; an FCM phone), frank (Nothing; an FCM phone).
 fn bed() -> Bed {
+    bed_on("")
+}
+
+/// [`bed`] on a server with `conf`.
+fn bed_on(conf: &str) -> Bed {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         crate::service::ServicePools::idle(),
         crate::context::framework_dir(),
     );
@@ -1336,6 +1341,87 @@ fn a_message_has_its_ttl_collapse_key_and_priority() {
     assert!(outbox(&bed.facade, "ERIN-PHONE").is_empty());
 }
 
+/// On a server with two Comms apps the push of one message leads each user into the one they may open: bob, of the house, into the
+/// house's, dave, of the work, into the work's, and who may open none into the one the conf names.
+#[test]
+fn a_message_opens_in_the_comms_app_of_each_who_gets_it() {
+    let dir = std::env::temp_dir().join(format!("moqui-push-comms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for app in ["HouseComms", "WorkComms"] {
+        std::fs::create_dir_all(dir.join("Root/apps").join(app)).unwrap();
+    }
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    let frame =
+        r#"<screen require-authentication="false"><subscreens/><widgets><subscreens-active/></widgets></screen>"#;
+    write("Root.xml", frame);
+    write("Root/apps.xml", frame);
+    for app in ["HouseComms", "WorkComms"] {
+        write(
+            &format!("Root/apps/{app}.xml"),
+            r#"<screen require-authentication="true"><subscreens/><shell-providers comms="true"/><widgets><subscreens-active/></widgets></screen>"#,
+        );
+        write(
+            &format!("Root/apps/{app}/Chat.xml"),
+            r#"<screen><widgets><label text="page"/></widgets></screen>"#,
+        );
+    }
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    let bed = bed_on(&format!(
+        r#"<moqui-conf><webapp-list><webapp name="webroot"><root-screen host=".*" location="{}"/></webapp></webapp-list>
+            <artifact-execution-facade><artifact-execution type="AT_XML_SCREEN" authz-enabled="true"/></artifact-execution-facade>
+            <comms app-root="/qapps/WorkComms"/></moqui-conf>"#,
+        at("Root.xml")
+    ));
+    let _entered = bed.ctx.enter();
+    for (app, user) in [("HouseComms", "bob"), ("WorkComms", "dave")] {
+        let location = at(&format!("Root/apps/{app}.xml"));
+        let grant = [
+            ("artifactAuthzId", text(app)),
+            ("userGroupId", text(app)),
+            ("artifactGroupId", text(app)),
+            ("authzTypeEnumId", text("AUTHZT_ALWAYS")),
+            ("authzActionEnumId", text("AUTHZA_VIEW")),
+        ];
+        row(&bed.facade, "moqui.security.ArtifactAuthz", &grant);
+        let screen = [
+            ("artifactGroupId", text(app)),
+            ("artifactName", text(&location)),
+            ("artifactTypeEnumId", text("AT_XML_SCREEN")),
+            ("inheritAuthz", text("Y")),
+        ];
+        row(&bed.facade, "moqui.security.ArtifactGroupMember", &screen);
+        let member = [
+            ("userId", text(user)),
+            ("userGroupId", text(app)),
+            ("fromDate", Value::I64(0)),
+        ];
+        row(&bed.facade, "moqui.security.UserGroupMember", &member);
+    }
+    login("alice");
+    send(&bed.room, &format!("<p>Hello {}</p>", mention("erin")), &[]);
+    run(bed.now);
+    let links: BTreeSet<(String, String)> = bed
+        .net
+        .take()
+        .iter()
+        .map(|post| {
+            let link = payload(post)["link"].as_str().unwrap_or_default().to_string();
+            (post.device.clone(), link)
+        })
+        .collect();
+    let to = |device: &str, app: &str| (device.to_string(), format!("/qapps/{app}/Chat?chatRoomId={}", bed.room));
+    assert_eq!(
+        links,
+        BTreeSet::from([
+            to("BOB-PHONE", "HouseComms"),
+            to("BOB-WEB", "HouseComms"),
+            to("DAVE-UP", "WorkComms"),
+            to("ERIN-PHONE", "WorkComms"),
+        ])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Rule 5: the payload is encrypted to each device: the push service sees no text; a plain room's has the snippet
 /// unless the user turned previews off, an encrypted room's the room and sender only; an FCM device that gave no keys
 /// gets the push's kind and id alone.
@@ -1494,7 +1580,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
         let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
         Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
             .unwrap()
-            .payload(true, 1, false)
+            .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false)
     };
     outside("XU1", "Gina", "https://i.example.com/gina.jpeg");
     let said = pushed("XU1");
@@ -1539,7 +1625,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
     let content = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", &long(MAX_SNIPPET))).unwrap();
     for count in [1, 2] {
-        let mut payload = content.payload(true, count, false);
+        let mut payload = content.payload("/qapps/BasicComms/Chat?chatRoomId=R", true, count, false);
         assert!(
             payload.to_string().len() <= MAX_PAYLOAD_BYTES,
             "{}",
@@ -1571,7 +1657,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
     let said = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", "Hi"))
         .unwrap()
-        .payload(true, 1, false);
+        .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false);
     assert_eq!(said["senderAvatarUrl"], url.as_str());
 }
 
@@ -1602,7 +1688,7 @@ fn a_push_carries_an_outside_senders_number() {
         let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
         Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
             .unwrap()
-            .payload(true, 1, false)
+            .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false)
     };
     outside("XN1", "+1 801 555 0142", "+18015550142");
     assert_eq!(pushed("XN1")["senderAddress"], "+18015550142");
@@ -1677,7 +1763,10 @@ fn a_push_of_a_federated_conversation_names_the_contact_as_its_user_did() {
         let room = rows(&bed.facade, ROOM, &[("chatRoomId", room_id)]).remove(0);
         let mut event = outside_event(&bed, "XF1", "Hi");
         event.set("chatRoomId", text(room_id));
-        Content::of(&bed.facade, &room, &event).unwrap().payload(true, 1, false)["senderName"].clone()
+        Content::of(&bed.facade, &room, &event)
+            .unwrap()
+            .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false)["senderName"]
+            .clone()
     };
     assert_eq!(named("FED"), jid);
     row(

@@ -56,6 +56,36 @@ along with this software (see the LICENSE.md file). If not, see
             over all apps leaves out here. Empty with no page and on a page of no suite.</description>
         <out-parameters><parameter name="appNameList" type="List"/></out-parameters>
     </service>
+    <!-- The Comms apps of a server (mr-xml-screen.xsd, shell-providers comms; docs/tools/Comms.md, "Links to Comms"). A script takes these
+        through CommsLinks.js beside this file. -->
+    <service verb="get" noun="CommsRoot" type="rust" location="moqui_core::service::shell::get_comms_root"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>The Comms app that the links a user follows go to: of the page's suite, else one of no suite, else any the user may
+            open; comms@app-root goes first where no suite decides, and is the answer for who may open none.</description>
+        <in-parameters>
+            <parameter name="userId"><description>Default the current user. Another's only with authorization disabled, and of no
+                page.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="appRoot"><description>The app's link path, /qapps/BasicComms</description></parameter>
+            <parameter name="appRootList" type="List"><description>For the current user, all they may open in that order, empty
+                for none: {path, suite}</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="CommsLinks" type="rust" location="moqui_core::service::shell::get_comms_links"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>A link to a page of Comms for others: the same path under each Comms app, for link([...]) of a notification and the
+            linkList of send#WebPush, which give each recipient the first they may open.</description>
+        <in-parameters>
+            <parameter name="path" required="true"><description>The page and its parameters below the app's root:
+                /Chat?chatRoomId=100000</description></parameter>
+            <parameter name="chatRoomId"><description>The room it is about: the app of its suite goes first, where
+                comms@room-suite-service knows it</description></parameter>
+            <parameter name="userIdList" type="List"><description>Only the links that every one of these users may open, for a text
+                they all read</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="linkList" type="List"/></out-parameters>
+    </service>
     <service verb="enter" noun="ProviderContext" type="interface">
         <description>The contract of a shell-providers context-service (mr-xml-screen.xsd): set in ec.user.context what the
             providers of the app root are of. Beside appName it gets each page parameter the root declares that the page the request
@@ -211,7 +241,7 @@ along with this software (see the LICENSE.md file). If not, see
             asked, but for sms-consent, of which all are, and with everySuite. Of chat-target and call-target refusedUserIdList is whom the providers
             refuse together, of the userIdList in parameters: on a page of a suite that has a provider, whom its own refuse; else
             only whom every suite with one refuses. A provider that fails refuses them all in its suite. An app of no suite, and
-            a conf's provider, refuse in every one.</description>
+            a conf's provider, refuse in every one. allowedUserIdList is whom a provider names as somebody the user may reach.</description>
         <in-parameters>
             <parameter name="hook" required="true"/>
             <parameter name="parameters" type="Map"/>
@@ -226,6 +256,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="failedParts" type="List"/>
             <parameter name="unavailable" type="Boolean"/>
             <parameter name="refusedUserIdList" type="List"><description>Of chat-target and call-target alone</description></parameter>
+            <parameter name="allowedUserIdList" type="List"><description>Of the same: whom a provider names as somebody who may be reached,
+                and its suite does not refuse, for a guarded account they share no room with (get#RefusedUsers)</description></parameter>
         </out-parameters>
     </service>
     <!-- The appearance of the /qapps shell: crates/moqui-core/src/screen/sri/appearance.rs, docs/ui/Qvt-Client.md, Appearance -->

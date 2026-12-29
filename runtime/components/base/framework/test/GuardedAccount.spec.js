@@ -268,7 +268,8 @@ feature("no agent comes into a room with a guarded account, and one that was the
     },
     then({madeWithBoth, madeByHer, addedForParents, addedForFamily, before, samJoins, roleGiven, withSam, after}) {
         madeWithBoth.errors.includes("account without AI")
-        madeByHer.errors.includes("account without AI")
+        // whom it shares no room with it does not find, an agent too
+        madeByHer.errors.includes("not found")
         addedForParents.errors == ""
         addedForFamily.errors.includes("account without AI")
         before == null

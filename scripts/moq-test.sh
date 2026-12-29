@@ -1657,7 +1657,7 @@ printf 'suite(["Walk"], { server: { components: ["app-x"] } })\n' >"$R/runtime/c
 : >"$R/runtime/components/addon/app-y/test/client/Page.spec.js"
 printf '// No server: offline\nsuite(["Page"])\n' >"$R/runtime/components/addon/app-y/test/client/suite.js"
 : >"$R/runtime/components/base/fw-x/test/Fw.spec.js"
-# The database workers share the machine with the workspace tests only in a parallel run.
+# As many database workers as keep the CPUs busy.
 mkdir -p "$FIX/cpus"
 printf '#!/bin/sh\necho "$CPU_COUNT"\n' >"$FIX/cpus/nproc"
 chmod +x "$FIX/cpus/nproc"
@@ -1667,8 +1667,8 @@ framework_workers() {
         "$M" test-framework --release --nobuild || return 1
     cat "$CALLS"
 }
-check "parallel framework leaves room on eight CPUs" 0 'stub: test .*fw-x .*--workers 2' -- framework_workers 8
-check "parallel framework keeps four workers on a larger machine" 0 'stub: test .*fw-x .*--workers 4' -- framework_workers 12
+check "a worker for each two CPUs, on eight" 0 'stub: test .*fw-x .*--workers 4' -- framework_workers 8
+check "and on a larger machine" 0 'stub: test .*fw-x .*--workers 12' -- framework_workers 24
 check "parallel framework honors the worker override" 0 'stub: test .*fw-x .*--workers 3' -- framework_workers 8 3
 check "test-apps without a shared build can use an installed release" 0 'moq test --release --nobuild -- app-x' -- dry "$M" test-apps
 check "build a shared test server for the app checks" 0 'passed  workspace build' -- \
@@ -1681,14 +1681,14 @@ check "a second suite starts with a fresh snapshot directory" 1 '' -- \
     test "$(head -1 "$FIX/db-framework")" = "$(head -1 "$FIX/db-apps")"
 check "the suite removes its own database directory" 1 '' -- test -d "$(dirname "$(head -1 "$FIX/db-apps")")"
 lacks "test-apps reuses the framework server without Cargo" 'cargo ' -- dry "$M" test-apps
-check "test-apps runs the app specs" 0 'moq test --debug --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
+check "test-apps runs the app specs" 0 'moq test --debug --nobuild -- app-x --workers [0-9]+$' -- dry "$M" test-apps
 check "test-apps serves the app client specs" 0 'moq test-client --debug --nobuild -- --serve app-x$' -- dry "$M" test-apps
 check "test-apps runs the client specs that need no server" 0 'moq test-client --debug --nobuild -- --offline app-y$' -- dry "$M" test-apps
-check "single build reuses the integration test server" 0 'moq test --debug --nobuild -- fw-x --workers 4$' -- \
+check "single build reuses the integration test server" 0 'moq test --debug --nobuild -- fw-x --workers [0-9]+$' -- \
     dry "$M" test-framework
-check "single build uses the same server for app specs" 0 'moq test --debug --nobuild.* -- app-x --workers 4$' -- \
+check "single build uses the same server for app specs" 0 'moq test --debug --nobuild.* -- app-x --workers [0-9]+$' -- \
     dry "$M" test-all
-check "test-framework can still build a release package for the specs" 0 'moq test --release -- fw-x --workers 4$' -- dry "$M" test-framework --release
+check "test-framework can still build a release package for the specs" 0 'moq test --release -- fw-x --workers [0-9]+$' -- dry "$M" test-framework --release
 lacks "test-framework leaves the app specs out" 'app-x' -- dry "$M" test-framework
 # security proofs: their own tree, in the regression suites, never among the server specs
 mkdir -p "$R/runtime/components/base/fw-x/test/proofs" "$R/runtime/components/addon/app-y/test/proofs"
@@ -1704,7 +1704,7 @@ check "test-framework schedules served browsers before offline browsers" 0 '--se
 check "test-apps serves the app proofs" 0 'moq test-client --debug --nobuild -- --serve --proofs app-y$' -- dry "$M" test-apps
 lacks "test-apps runs no server spec of a component with only proofs" 'moq test --debug --nobuild -- .*app-y' -- dry "$M" test-apps
 lacks "accept runs no proof" '--proofs' -- dry "$M" accept
-check "test-all runs both" 0 'moq test --debug --nobuild -- app-x --workers 4$' -- dry "$M" test-all
+check "test-all runs both" 0 'moq test --debug --nobuild -- app-x --workers [0-9]+$' -- dry "$M" test-all
 # with no package, every step runs the binary named as the suite starts, not the newer one when each runs: the suite's
 # cargo test writes target/debug/moqui, which the specs after it would otherwise take
 mkdir -p "$R/target/release" "$R/target/debug"
@@ -1719,9 +1719,9 @@ check "a plain debug rebuild cannot impersonate the shared server" 0 'moq test -
 check "test-apps --nobuild pins the newer debug binary for every step" 0 'moq test-client --debug --nobuild.* -- --serve app-x$' -- \
     dry "$M" test-apps --nobuild
 touch -t 202001010002 "$R/target/release/moqui"
-check "test-apps --nobuild pins the newer release binary" 0 'moq test --release --nobuild.* -- app-x --workers 4$' -- \
+check "test-apps --nobuild pins the newer release binary" 0 'moq test --release --nobuild.* -- app-x --workers [0-9]+$' -- \
     dry "$M" test-apps --nobuild
-check "test-framework --nobuild names the package to its specs" 0 'moq test --release --nobuild.* -- fw-x --workers 4$' -- \
+check "test-framework --nobuild names the package to its specs" 0 'moq test --release --nobuild.* -- fw-x --workers [0-9]+$' -- \
     dry "$M" test-framework --nobuild
 rm -f "$R/target/release/moqui" "$R/target/debug/moqui"
 check "cold test-apps builds only the server and helper integration targets" 0 '--no-run --test cli --test serve_mode$' -- dry "$M" test-apps
@@ -1734,7 +1734,7 @@ printf 'suite(["Scenario"], { server: { components: ["app-x"] } })\n' >"$R/runti
 lacks "test-apps runs no acceptance spec" '--acceptance' -- dry "$M" test-apps
 mkdir -p "$R/runtime/components/addon/app-y/test/acceptance"
 : >"$R/runtime/components/addon/app-y/test/acceptance/Only.spec.js"
-check "test-apps leaves out test/acceptance" 0 'moq test --debug --nobuild -- app-x --workers 4$' -- dry "$M" test-apps
+check "test-apps leaves out test/acceptance" 0 'moq test --debug --nobuild -- app-x --workers [0-9]+$' -- dry "$M" test-apps
 rm -r "$R/runtime/components/addon/app-y/test/acceptance"
 check "accept runs the acceptance specs" 0 'moq test -- app-x --acceptance$' -- dry "$M" accept
 check "accept serves the acceptance client specs" 0 'moq test-client --nobuild -- --serve --acceptance app-x$' -- dry "$M" accept app-x

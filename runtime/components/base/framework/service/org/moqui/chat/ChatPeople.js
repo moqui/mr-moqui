@@ -417,7 +417,7 @@ function waysOf(person, context) {
   }
   // mail: an outside person's addresses, in the Inbox's Compose (a user's address is never shown)
   if (!person.userId) {
-    const compose = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Inbox/Compose?to='
+    const compose = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() + '/Inbox/Compose?to='
     for (const key of shown.filter((found) => kindOf(found) === 'email')) ways.push({ kind: 'mail', network: 'mail', address: valueOf(key), url: compose + encodeURIComponent(valueOf(key)) })
   }
   // the mesh: a user's radio, through our direct room, always listed last

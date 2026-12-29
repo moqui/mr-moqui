@@ -42,6 +42,8 @@ pub(in crate::service) fn register(
     rust_service!(map, get_shell_counts)?;
     rust_service!(map, get_other_suite_topics)?;
     rust_service!(map, get_other_suite_apps)?;
+    rust_service!(map, get_comms_root)?;
+    rust_service!(map, get_comms_links)?;
     rust_service!(map, publish_shell_counts)?;
     rust_service!(map, call_providers)?;
     rust_service!(map, get_providers)?;
@@ -205,7 +207,8 @@ fn get_providers(
 ///   left out, as if it declared none.
 ///
 /// - Of a hook that refuses users ([`crate::screen::shell::REFUSAL_HOOKS`]) `refusedUserIdList` is the answer of all of them
-///   together ([`Refusals`]).
+///   together ([`Refusals`]), and `allowedUserIdList` whom one of them says the user may reach though the framework would
+///   refuse them, a guarded account they share no room with (`ChatServices.get#RefusedUsers`).
 /// - A read (the default) runs each provider in a transaction of its own; one that fails is logged by name and listed
 ///   in `failedParts`, and the others still answer. Each answer is in `results` with its `sourceId`, in order; the
 ///   pages of several sources are never joined into one.
@@ -278,11 +281,12 @@ fn call_providers(
             }
         };
         if let Some(refusals) = &mut refusals {
-            let refused = match &answer {
-                Ok(Some(out)) => Some(user_ids(out.get("refusedUserIdList"))),
+            let users_of = |name: &str| match &answer {
+                Ok(Some(out)) => Some(user_ids(out.get(name))),
                 _ => None,
             };
-            refusals.add(suite, refused);
+            refusals.add(suite, users_of("refusedUserIdList"));
+            refusals.allow(suite, users_of("allowedUserIdList").unwrap_or_default());
         }
         asked += usize::from(!matches!(answer, Ok(None)));
         match answer {
@@ -316,6 +320,8 @@ fn call_providers(
     if let Some(refusals) = refusals {
         let refused = refusals.combined().into_iter().map(Value::String).collect();
         out.insert("refusedUserIdList".to_string(), Value::List(refused));
+        let allowed = refusals.vouched().into_iter().map(Value::String).collect();
+        out.insert("allowedUserIdList".to_string(), Value::List(allowed));
     }
     Ok(out)
 }
@@ -324,10 +330,15 @@ fn call_providers(
 /// refused in the suite. Two suites are two ways to reach a person, a colleague in one and a relative in the other: with both
 /// asked (no page, or a page of no suite) only a user every suite refuses is refused. An app of no suite, and a conf's provider,
 /// refuse for every suite. A provider that fails, or whose app has nothing for the user now, refuses all it was asked for.
+///
+/// Not to refuse a user says nothing for them. A provider that says they may be reached names them (`allowedUserIdList`),
+/// which counts unless its own suite, or an app of none, refuses them.
 struct Refusals {
     asked: Vec<String>,
     /// By suite, empty for what holds in each.
     by_suite: BTreeMap<String, HashSet<String>>,
+    /// Whom the providers of a suite name as users who may be reached.
+    allowed: BTreeMap<String, HashSet<String>>,
 }
 
 impl Refusals {
@@ -335,6 +346,7 @@ impl Refusals {
         Self {
             asked: asked.to_vec(),
             by_suite: BTreeMap::new(),
+            allowed: BTreeMap::new(),
         }
     }
 
@@ -342,6 +354,27 @@ impl Refusals {
     fn add(&mut self, suite: &str, refused: Option<Vec<String>>) {
         let refused = refused.unwrap_or_else(|| self.asked.clone());
         self.by_suite.entry(suite.to_string()).or_default().extend(refused);
+    }
+
+    /// Whom one provider names as users who may be reached.
+    fn allow(&mut self, suite: &str, allowed: Vec<String>) {
+        self.allowed.entry(suite.to_string()).or_default().extend(allowed);
+    }
+
+    /// The users asked for whom a suite allows and does not refuse.
+    fn vouched(&self) -> Vec<String> {
+        let refuses = |suite: &str, user: &str| self.by_suite.get(suite).is_some_and(|refused| refused.contains(user));
+        self.asked
+            .iter()
+            .filter(|user| {
+                !refuses("", user)
+                    && self
+                        .allowed
+                        .iter()
+                        .any(|(suite, allowed)| allowed.contains(*user) && !refuses(suite, user))
+            })
+            .cloned()
+            .collect()
     }
 
     fn combined(&self) -> Vec<String> {
@@ -520,6 +553,69 @@ fn get_other_suite_apps(
     let names = crate::screen::suites::apps_of_others(&factory_now()?);
     let names = names.into_iter().map(Value::String).collect();
     Ok(BTreeMap::from([("appNameList".to_string(), Value::List(names))]))
+}
+
+// ---- the Comms apps ----
+
+/// `get#CommsRoot`: the Comms app for links the current user follows ([`crate::screen::comms_roots::own`]). Out: `appRoot`, its path,
+/// and `appRootList`, those they may open, each its `path` and `suite`, in the order for the page. In: `userId`, another user whose
+/// `appRoot` alone is answered, only with authorization disabled.
+fn get_comms_root(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    use crate::screen::comms_roots;
+    let factory = factory_now()?;
+    let current = crate::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let other = text(parameters, "userId").filter(|asked| current.as_deref() != Some(asked.as_str()));
+    if let Some(user_id) = other {
+        if !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+            return Err(LibError::new(
+                "get#CommsRoot answers for another user only with authorization disabled",
+            ));
+        }
+        return Ok(BTreeMap::from([(
+            "appRoot".to_string(),
+            Value::String(comms_roots::root_of(&factory, &user_id)),
+        )]));
+    }
+    let (first, roots) = comms_roots::own(&factory);
+    let list = roots
+        .into_iter()
+        .map(|root| {
+            let mut entry = moqui_lib::object::ValueMap::default();
+            entry.insert("path".to_string(), Value::String(root.path));
+            entry.insert("suite".to_string(), Value::String(root.suite));
+            Value::Map(entry)
+        })
+        .collect();
+    Ok(BTreeMap::from([
+        ("appRoot".to_string(), Value::String(first)),
+        ("appRootList".to_string(), Value::List(list)),
+    ]))
+}
+
+/// `get#CommsLinks`: the links of `path` under each Comms app, for a notice or push to others
+/// ([`crate::screen::comms_roots::links`]). In: `path`, `chatRoomId` (the room it is about, whose suite's app goes first), `userIdList`
+/// (then only the links that every one of them may open). Out: `linkList`.
+fn get_comms_links(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    use crate::screen::comms_roots;
+    let factory = factory_now()?;
+    let path = text(parameters, "path").unwrap_or_default();
+    let room_id = text(parameters, "chatRoomId").unwrap_or_default();
+    let mut links = comms_roots::room_links(&factory, &path, &room_id);
+    let readers = user_ids(parameters.get("userIdList"));
+    if !readers.is_empty() {
+        links = comms_roots::for_all(&factory, links, &readers);
+    }
+    let links = links.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("linkList".to_string(), Value::List(links))]))
 }
 
 // ---- the appearance ----

@@ -2058,6 +2058,26 @@ test("a joinRequests push to a room's moderators passes through the store with i
         { kind: "joinRequests", chatRoomId: "R1", pendingCount: 3 });
 });
 
+test("an invite link that came without its address is asked for it, with who the user is, before it is copied", async () => {
+    const { address, urlOf } = moqui.qvt.components["m-chat-invites"].methods;
+    const dialog = { base: "/chat", urlOf };
+    const original = moqui.request;
+    const asked = [];
+    moqui.request = (url, options) => {
+        asked.push([url, options.params.chatInviteLinkId, options.reauth]);
+        return Promise.resolve({ json: { url: "https://home.example.com/join/abc" } });
+    };
+    try {
+        assert.ok((await address.call(dialog, { chatInviteLinkId: "L1", path: "/join/xyz" })).endsWith("/join/xyz"));
+        assert.deepEqual(asked, []);
+        // on the page's own address, as every link of the dialog
+        assert.equal(await address.call(dialog, { chatInviteLinkId: "L2", path: null, pathWaits: true }), urlOf({ path: "/join/abc" }));
+        assert.deepEqual(asked, [["/chat/inviteQr", "L2", true]]);
+    } finally {
+        moqui.request = original;
+    }
+});
+
 test("the join components compile, and WebrootVue.qvt.js registers them", () => {
     for (const name of ["m-chat-invites", "m-chat-join-requests", "m-chat-text-members"]) {
         const comp = moqui.qvt.components[name];

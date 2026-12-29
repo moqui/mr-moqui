@@ -31,7 +31,9 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({errors, deviceList: out.deviceList || [], domain: out.domain || null, sipPort: out.sipPort || null,
-                tlsPort: out.tlsPort || null, transport: out.transport || null, registrarEnabled: !!out.registrarEnabled})
+                tlsPort: out.tlsPort || null, transport: out.transport || null, registrarEnabled: !!out.registrarEnabled,
+                // the setting is named only to who opens System
+                mayTurnOn: !out.registrarEnabled && ec.artifactExecution.isPermittedOwn('component://tools/screen/System.xml')})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

@@ -112,8 +112,9 @@
     moqui.chat.texts = texts;
 
     // the transitions: a GET, or a POST that shows its messages; a refusal's errors are shown by the request's handler
-    const get = (base, name, params) => moqui.request(base + "/" + name, { params: params || {} }).then((result) => result.json || {});
-    const post = (base, name, params) => moqui.request(base + "/" + name, { method: "POST", params: params || {} }).then((result) => {
+    const get = (base, name, params, options) => moqui.request(base + "/" + name, Object.assign({ params: params || {} }, options)).then((result) => result.json || {});
+    // options: of moqui.request, as reauth for what may ask who the user is
+    const post = (base, name, params, options) => moqui.request(base + "/" + name, Object.assign({ method: "POST", params: params || {} }, options)).then((result) => {
         const json = result.json || {};
         if (json.messageInfos && json.messageInfos.length) moqui.notifyMessages(json.messageInfos, json.errors);
         return json;
@@ -141,7 +142,12 @@
             t: tr,
             expiryText(link) { return invites.expiryText(link.expireDate, this.now); },
             usesText(link) { return invites.usesText(link.useCount, link.maxUses); },
-            urlOf(link) { return invites.urlOf(link.path); },
+            urlOf(link) { return link.path ? invites.urlOf(link.path) : ""; },
+            // The address of a link: one that came without it (pathWaits: an app shows it to who said a moment ago who they are) is asked for
+            address(link) {
+                if (link.path) return Promise.resolve(this.urlOf(link));
+                return get(this.base, "inviteQr", { chatInviteLinkId: link.chatInviteLinkId }, { reauth: true }).then((json) => json.url ? invites.urlOf(new URL(json.url).pathname) : Promise.reject(new Error("")));
+            },
             load() {
                 if (!this.roomId) return;
                 this.loading = true;
@@ -154,21 +160,20 @@
             make() {
                 this.making = true;
                 post(this.base, "createInviteLink", { chatRoomId: this.roomId, label: this.form.label || "", expiryHours: this.form.expiryHours,
-                    maxUses: this.form.maxUses == null ? "" : this.form.maxUses, approvalRequired: this.roomKind === "private" && this.form.approvalRequired })
+                    maxUses: this.form.maxUses == null ? "" : this.form.maxUses, approvalRequired: this.roomKind === "private" && this.form.approvalRequired }, { reauth: true })
                     .then((json) => { if (json.path) { this.form.label = ""; this.load(); } }, () => {}).finally(() => { this.making = false; });
             },
             copy(link) {
-                const url = this.urlOf(link);
                 const done = () => moqui.notifyMessages([{ type: "success", message: tr("The link is copied") }]);
-                if (root.navigator && root.navigator.clipboard) root.navigator.clipboard.writeText(url).then(done, () => {});
+                if (root.navigator && root.navigator.clipboard) this.address(link).then((url) => root.navigator.clipboard.writeText(url)).then(done, () => {});
             },
             share(link) {
-                root.navigator.share({ title: this.roomName || tr("A chat room"), text: fill(tr("Join {room}"), { room: this.roomName || "" }),
-                    url: this.urlOf(link) }).catch(() => {});
+                this.address(link).then((url) => root.navigator.share({ title: this.roomName || tr("A chat room"),
+                    text: fill(tr("Join {room}"), { room: this.roomName || "" }), url })).catch(() => {});
             },
             showQr(link) {
                 this.qr = { link, url: this.urlOf(link), svg: null, loading: true };
-                get(this.base, "inviteQr", { chatInviteLinkId: link.chatInviteLinkId }).then((json) => {
+                get(this.base, "inviteQr", { chatInviteLinkId: link.chatInviteLinkId }, { reauth: true }).then((json) => {
                     if (this.qr && this.qr.link === link) this.qr = Object.assign({}, this.qr, { url: json.url || this.qr.url, svg: json.qrSvg || null, loading: false });
                 }, (err) => { moqui.handleAjaxError(err); if (this.qr) this.qr.loading = false; });
             },
@@ -204,9 +209,9 @@
                                 '<q-item-label caption>{{expiryText(link)}} · {{usesText(link)}}<span v-if="link.createdByName"> · {{link.createdByName}}</span></q-item-label>' +
                             '</q-item-section>' +
                             '<q-item-section side><div class="row no-wrap">' +
-                                '<q-btn flat round dense icon="sym_o_content_copy" :aria-label="t(\'Copy\')" @click="copy(link)"></q-btn>' +
-                                '<q-btn flat round dense icon="sym_o_qr_code_2" :aria-label="t(\'QR code\')" @click="showQr(link)"></q-btn>' +
-                                '<q-btn v-if="canShare" flat round dense icon="sym_o_share" :aria-label="t(\'Share\')" @click="share(link)"></q-btn>' +
+                                '<q-btn v-if="link.path || link.pathWaits" flat round dense icon="sym_o_content_copy" :aria-label="t(\'Copy\')" @click="copy(link)"></q-btn>' +
+                                '<q-btn v-if="link.path || link.pathWaits" flat round dense icon="sym_o_qr_code_2" :aria-label="t(\'QR code\')" @click="showQr(link)"></q-btn>' +
+                                '<q-btn v-if="canShare && (link.path || link.pathWaits)" flat round dense icon="sym_o_share" :aria-label="t(\'Share\')" @click="share(link)"></q-btn>' +
                                 '<q-btn flat round dense icon="sym_o_link_off" color="negative" :aria-label="t(\'Revoke\')" @click="revoke(link)"></q-btn>' +
                             '</div></q-item-section>' +
                         '</q-item>' +

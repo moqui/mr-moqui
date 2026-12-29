@@ -1,0 +1,293 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A file a user sends in parts, which goes on after an interruption, up to resource-facade/upload-parts@max-bytes. The rules
+    are Uploads.js beside this file, the parts crates/moqui-core/src/resource/upload.rs. No Java counterpart. Guide:
+    docs/data/Uploads.md. A page sends through moqui.uploads (WebrootUploads.js): its screen has a transition that calls
+    start#Upload, which says where the file goes, and the others are the webroot's (/qapps/uploadPart, uploadState,
+    uploadList, uploadFinish, uploadGroupFinish, uploadCancel), since each upload is found by its user and their name for it alone. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <service verb="start" noun="Upload" allow-remote="false">
+        <description>Begin to send a file in parts, or go on with one: uploadId is the client's own name of it, so a start whose answer
+            was lost, or one after a new page, is the same upload, and receivedSize says where to go on. One of that name
+            that is finished or was refused begins again. Refused: a user who may not write there, a name another upload
+            of theirs has, a file over resource-facade/upload-parts@max-bytes, over what the malware scan takes or over the drive's quota,
+            and a new one past max-open or max-open-bytes.
+
+            The file goes to relativePath (fileName without one) under the folder path of driveId, or where targetServiceName
+            says. Only the server's own code calls this: a transition gives what it takes from the request by name, and never
+            a service's name.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"><description>^[A-Za-z0-9_.:-]{1,64}$</description></parameter>
+            <parameter name="uploadGroupId"><description>The client's own name, as uploadId is, for files sent together. Those that go to a
+                drive kept in git are one commit: each waits once it is whole, for finish#UploadGroup.</description></parameter>
+            <parameter name="fileName" required="true"/>
+            <parameter name="relativePath"><description>The file's path under the folder, of a folder that is sent</description></parameter>
+            <parameter name="totalSize" type="Long" required="true"/>
+            <parameter name="contentType"/>
+            <parameter name="modifiedDate" type="Long"><description>When the file was last changed, in milliseconds, for writtenServiceName</description></parameter>
+            <parameter name="contentHash"><description>The SHA-256 of the whole file in hex, when the client knows it: what arrived is then
+                compared with it</description></parameter>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="conflictPolicy" default-value="keepBoth"><description>For a name that is there already: replace, keepBoth or skip,
+                as FileServices.upload#Resource has them. With skip nothing is sent. replace is for what is there at the start: what
+                came or was changed there until the end is kept beside the file.</description></parameter>
+            <parameter name="isContinued" type="Boolean"><description>True for a client that goes on by itself, so that replace stays for
+                what was there when the person said so</description></parameter>
+            <parameter name="versionNote"/>
+            <parameter name="targetServiceName"><description>Instead of driveId and path: the service that says where the file goes
+                (target#Upload), asked now and before the file is put there</description></parameter>
+            <parameter name="writtenServiceName"><description>The service to tell once the file is there (written#Upload)</description></parameter>
+            <parameter name="target" type="Map"><description>What those two are given</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="status"><description>open, or finished when there is nothing to send, with result</description></parameter>
+            <parameter name="receivedSize" type="Long"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="partBytes" type="Long"><description>The most bytes of a part</description></parameter>
+            <parameter name="minPartBytes" type="Long"><description>The fewest of any but the last</description></parameter>
+            <parameter name="expireHours" type="Integer"/>
+            <parameter name="result" type="Map"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').start(context))</script></actions>
+    </service>
+
+    <service verb="send" noun="UploadPart" allow-remote="false" transaction="ignore">
+        <description>A part of the current user's upload, its bytes from offset on. A part that begins where the held bytes end, or before,
+            adds what is new in it, so one sent again changes nothing; one past them is not taken (accepted false), and
+            receivedSize says where to go on. Every part but the last has at least min-part-bytes, and none more than part-bytes.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="offset" type="Long" required="true"/>
+            <parameter name="part" type="Object" required="true"><description>An uploaded file, or bytes</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"><description>False for one that is not there: never begun, cancelled or expired</description></parameter>
+            <parameter name="accepted" type="Boolean"/>
+            <parameter name="receivedSize" type="Long"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="isWhole" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').send(context))</script></actions>
+    </service>
+
+    <service verb="get" noun="Upload" allow-remote="false">
+        <description>How far an upload of the current user is. found is false for one that is not there.</description>
+        <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"/>
+            <parameter name="status"><description>open, finishing, waiting (whole, for its group), finished or refused</description></parameter>
+            <parameter name="receivedSize" type="Long"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="partBytes" type="Long"/>
+            <parameter name="minPartBytes" type="Long"/>
+            <parameter name="result" type="Map"><description>Once finished, as finish#Upload answered it</description></parameter>
+            <parameter name="message"><description>Why it was refused, or was not put in its place with its group</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').state(context))</script></actions>
+    </service>
+
+    <service verb="list" noun="Uploads" allow-remote="false">
+        <description>The current user's unfinished uploads, the oldest first: those a page can go on with once the same file is chosen
+            again.</description>
+        <out-parameters><parameter name="uploadList" type="List"><description>Maps of uploadId, uploadGroupId, status, fileName, relativePath, totalSize,
+            receivedSize, and modifiedDate in milliseconds</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').list())</script></actions>
+    </service>
+
+    <!-- hemp: framework:process/SaveFile -->
+    <service verb="finish" noun="Upload" allow-remote="false" transaction="ignore">
+        <description>Put a file that is whole in its place, in one step for whoever looks. Where it goes and the right to write there are
+            asked again; then it is held to the rules for what arrives and scanned for malware (as an upload in one request is, and
+            outside any transaction), and written by FileServices.upload#Resource with the drive's quota. Called again it
+            answers the same. A file of a group on a drive kept in git is checked and scanned here too, and then waits (status waiting)
+            for finish#UploadGroup. status is finishing while another request does it: ask get#Upload, then again.
+
+            An error with status open leaves the upload as it is, to finish again once what is in the way is gone (a full
+            drive, a scanner that does not answer). status refused is for good, its parts are gone, and message says why.</description>
+        <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"/>
+            <parameter name="status"/>
+            <parameter name="receivedSize" type="Long"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="result" type="Map"><description>driveId, path, name, outcome (created, replaced, renamed or skipped), versionName, and
+                in more what writtenServiceName answered</description></parameter>
+            <parameter name="message"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').finish(context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/SaveFile -->
+    <service verb="finish" noun="UploadGroup" allow-remote="false" transaction="ignore">
+        <description>Put the files of a group that wait in their place, as one change set for each drive and folder they go to, which is
+            one commit on a drive kept in git. Those still being sent, paused, refused or cancelled are not waited for: the
+            caller says when. The place and the right to write are asked again for each file, and the quota for all
+            together, in the order of their paths; a file that may not be put there is left open, with its reason in message, and the
+            others go on. Called again it takes what waits by then, and answers the same for the rest. When a whole change
+            set fails, its files go on waiting and message says why.
+
+            One call takes at most upload-parts@group-files files, and isMore says to call again for the next commit. status is
+            finishing while another request does it. The hourly job calls it for a group with no part for
+            group-wait-minutes.</description>
+        <in-parameters><parameter name="uploadGroupId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="status"><description>waiting, finishing or finished</description></parameter>
+            <parameter name="isMore" type="Boolean"/>
+            <parameter name="waitingCount" type="Integer"/>
+            <parameter name="message"/>
+            <parameter name="itemList" type="List"><description>At the end, every upload of the group: uploadId, and what get#Upload
+                answers</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').finishGroup(context))</script></actions>
+    </service>
+    <service verb="place" noun="Uploads" allow-remote="false" transaction-timeout="3600">
+        <description>Internal, for finish#Upload and finish#UploadGroup, which have the rules: write files that go to one folder as one change
+            set, and note in the same transaction which are there. Its time is that of a copy, which only a git repository
+            on the disk needs.</description>
+        <in-parameters>
+            <parameter name="itemList" type="List" required="true"><description>Maps of uploadId, relativePath, content, contentHash,
+                conflictPolicy, location and foundTag</description></parameter>
+            <parameter name="claimKey" required="true"><description>Of the request that has these uploads: when another has one by now,
+                nothing is written</description></parameter>
+            <parameter name="place" type="Map" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="resultList" type="List"><description>In the same order, a map of result, or of error</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').place(context))</script></actions>
+    </service>
+    <service verb="tell" noun="UploadWritten" allow-remote="false">
+        <description>Internal, for finish#Upload: tell writtenServiceName, and note in the same transaction that the upload is finished.</description>
+        <in-parameters><parameter name="uploadId" required="true"/><parameter name="claimKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="result" type="Map"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').tell(context))</script></actions>
+    </service>
+
+    <service verb="cancel" noun="Upload" allow-remote="false">
+        <description>Drop an upload of the current user with its parts. One that is not there is dropped already; one whose file is in its
+            place stays, and status says so, also when writtenServiceName has failed: it is told again now, and by the hourly
+            job.</description>
+        <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
+        <out-parameters><parameter name="status"><description>finished when it was too late, else none</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').cancel(context))</script></actions>
+    </service>
+
+    <service verb="clean" noun="Uploads" authenticate="anonymous-all" transaction="ignore">
+        <description>The hourly job. The groups that wait and had no part for resource-facade/upload-parts@group-wait-minutes are finished, as
+            their user. Then uploads with no part for resource-facade/upload-parts@expire-hours, finished or not, go with their parts.
+            Each is on its own: one that cannot be removed (its disk is not here) is logged, and the next run tries again.</description>
+        <out-parameters><parameter name="removedCount" type="Integer"/><parameter name="groupCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').clean())</script></actions>
+    </service>
+
+    <!-- ========== What a caller of its own implements ========== -->
+
+    <service verb="target" noun="Upload" type="interface">
+        <description>Implemented by the targetServiceName of start#Upload: whether the current user may put this file where target says,
+            which an error refuses, and where that is. Asked at the start and again before the file is put there.</description>
+        <in-parameters>
+            <parameter name="target" type="Map"/>
+            <parameter name="isStart" type="Boolean"/>
+            <parameter name="fileName"/>
+            <parameter name="relativePath"/>
+            <parameter name="contentType"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="modifiedDate" type="Timestamp"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path"><description>The folder; the drive's top without one</description></parameter>
+            <parameter name="relativePath"><description>Another name, or path under the folder, than the file came with</description></parameter>
+            <parameter name="conflictPolicy"><description>Instead of the one of start#Upload</description></parameter>
+            <parameter name="versionNote"/>
+            <parameter name="asInternal" type="Boolean"><description>True where this service gave the right to write: the user's own access to the
+                drive is then not asked</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="written" noun="Upload" type="interface">
+        <description>Implemented by the writtenServiceName of start#Upload: the file is in its place (or was there, with outcome skipped).
+            After an error it is called again when the client finishes again, so it takes a file it knows for the same one.</description>
+        <in-parameters>
+            <parameter name="target" type="Map"/>
+            <parameter name="driveId"/>
+            <parameter name="path"><description>The file's, from the drive's top</description></parameter>
+            <parameter name="name"/>
+            <parameter name="outcome"><description>created, replaced, renamed or skipped</description></parameter>
+            <parameter name="versionName"/>
+            <parameter name="fileName"/>
+            <parameter name="contentType"/>
+            <parameter name="totalSize" type="Long"/>
+            <parameter name="modifiedDate" type="Timestamp"/>
+            <parameter name="contentHash"><description>The SHA-256 of what arrived</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="more" type="Map"><description>For the page: in result.more of finish#Upload</description></parameter></out-parameters>
+    </service>
+
+    <!-- ========== The parts ========== -->
+
+    <service verb="begin" noun="UploadParts" type="rust" location="moqui_core::resource::upload::begin_upload_parts" allow-remote="false"
+            transaction="ignore">
+        <description>Internal, for start#Upload: where the parts of a new upload are kept, for its row.</description>
+        <in-parameters><parameter name="rootLocation" required="true"><description>The drive's</description></parameter></in-parameters>
+        <out-parameters>
+            <parameter name="storageKey"/>
+            <parameter name="chunkSize" type="Long"/>
+            <parameter name="draftLocation"><description>The folder of the draft on the drive's own disk; none where the database keeps the parts</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="keep" noun="UploadPart" type="rust" location="moqui_core::resource::upload::keep_upload_part" allow-remote="false"
+            transaction="ignore">
+        <description>Internal, for send#UploadPart.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="offset" type="Long" required="true"/>
+            <parameter name="part" type="Object" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"/>
+            <parameter name="accepted" type="Boolean"/>
+            <parameter name="receivedSize" type="Long"/>
+            <parameter name="totalSize" type="Long"/>
+        </out-parameters>
+    </service>
+    <service verb="open" noun="UploadParts" type="rust" location="moqui_core::resource::upload::open_upload_parts" allow-remote="false"
+            transaction="ignore">
+        <description>Internal, for finish#Upload: the content of an upload that is whole, as a stream its storage takes without a copy
+            where it can, and its SHA-256.</description>
+        <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="content" type="Object"/>
+            <parameter name="contentHash"/>
+        </out-parameters>
+    </service>
+    <service verb="replace" noun="UploadParts" type="rust" location="moqui_core::resource::upload::replace_upload_parts" allow-remote="false"
+            transaction="ignore">
+        <description>Internal, for finish#Upload: content (a picture without its metadata) in place of the parts of an upload that waits
+            for its group.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="content" type="Object" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="contentHash"/></out-parameters>
+    </service>
+    <service verb="drop" noun="UploadParts" type="rust" location="moqui_core::resource::upload::drop_upload_parts" allow-remote="false"
+            transaction="ignore">
+        <description>Internal: the parts of an upload go, and its row names them no more. Those that became a file's content stay. userId is
+            for the job, with authorization disabled.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="userId"/>
+        </in-parameters>
+    </service>
+</services>

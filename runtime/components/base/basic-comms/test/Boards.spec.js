@@ -163,11 +163,11 @@ feature("a saved board version takes its preview, links from markdown and leaves
         const fresh = withConf("board@max-total-image-bytes", "20", () => upload("fresh.png").error)
         const notes = boardCall(wiki + "update#WikiPage", {wikiSpaceId:info.wikiSpaceId, pageName:"Sketch notes",
             pageText:"See [[" + info.pagePath + "]]"})
-        const html = withConf("comms@app-root", "/apps/Comms", () =>
-            boardCall(wiki + "render#WikiPage", {wikiPageId:notes.wikiPageId}).pageHtml)
+        const html = boardCall(wiki + "render#WikiPage", {wikiPageId:notes.wikiPageId}).pageHtml
+        const appRoot = ec.resource.script("component://framework/service/org/moqui/ui/CommsLinks.js").appRoot()
         ec.artifactExecution.enableAuthz()
         return {drop: {unused, seen, images: room.images, more: room.bytes < 209715200 && room.imageBytes === 10485760, refused, taken, left: Array.from(left)},
-            uploads, page, saved, shown, removed:Array.from(removed), after, html, wikiPageId, fresh}
+            uploads, page, saved, shown, removed:Array.from(removed), after, html, appRoot, wikiPageId, fresh}
     },
     then(r) {
         JSON.stringify(r.uploads) === "[\"\",\"\"]" && r.page.error === "" && r.saved.error === ""
@@ -178,7 +178,7 @@ feature("a saved board version takes its preview, links from markdown and leaves
         r.shown.includes("Client preview")
         JSON.stringify(r.removed) === '["stale.png"]'
         r.after.includes("used.png") && !r.after.includes("stale.png") && r.after.includes("_board.svg")
-        r.html.includes('href="/apps/Comms/Boards/Board?wikiPageId=' + r.wikiPageId)
+        r.html.includes('href="' + r.appRoot + '/Boards/Board?wikiPageId=' + r.wikiPageId)
     }
 })
 

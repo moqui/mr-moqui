@@ -2069,6 +2069,19 @@ fn an_agent_does_not_act_in_a_room_with_a_guarded_account() {
             ("agentRef", text("org.moqui.agent.AgentServices.handle#ChatMessage")),
         ],
     );
+    // they have a room already: a stranger does not reach a guarded account
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoom",
+        &[("chatRoomId", "HOME"), ("roomTypeEnumId", "CrtPrivate")],
+    );
+    for member in ["erin", "sam"] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatRoomMember",
+            &[("chatRoomId", "HOME"), ("chatActorId", member), ("userId", member)],
+        );
+    }
     call(
         "org.moqui.chat.ChatServices.add#Member",
         &[("chatRoomId", text(&room)), ("userId", text("sam"))],

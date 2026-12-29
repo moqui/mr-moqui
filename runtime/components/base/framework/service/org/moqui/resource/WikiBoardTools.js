@@ -134,7 +134,7 @@ const describe = (text, {frame, ids}) => board(text ? JSON.parse(text) : {elemen
 function create({wikiSpaceId, pageName}) {
     const made = call('org.moqui.resource.WikiServices.create#WikiBoard', {wikiSpaceId: wikiSpaceId || null, pageName})
     failed()
-    const root = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '').replace(/^\/qapps\//, '/apps/')
+    const root = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot().replace(/^\/qapps\//, '/apps/')
     return {wikiPageId: made.wikiPageId, screen: `${root}/Boards/Board?wikiPageId=${encodeURIComponent(made.wikiPageId)}`}
 }
 

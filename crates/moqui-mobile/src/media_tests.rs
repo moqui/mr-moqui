@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{action, action_script, artwork, state, MediaInfo, TEXT_MAX};
+use super::{action, action_script, artwork, artwork_to_ask, fetch_artwork, state, MediaInfo, TEXT_MAX};
 
 #[test]
 fn actions_are_start_update_stop_only() {
@@ -39,6 +39,65 @@ fn artwork_is_https_with_a_host_only() {
         artwork(Some(&format!("https://example.com/{}", "a".repeat(3000)))),
         None
     );
+}
+
+/// A picture of the account's server is named by its path, whether the page wrote that or the whole address.
+#[test]
+fn artwork_of_the_account_s_server_is_a_path() {
+    let own = Some("/apps/mediaFile?mediaFileId=1&size=960");
+    assert_eq!(artwork(own).as_deref(), own);
+    let whole = "http://moqui-app.localhost/apps/mediaFile?mediaFileId=1&size=960#x";
+    assert_eq!(artwork(Some(whole)).as_deref(), own);
+    for other in [
+        "//img.example.com/a.jpg",
+        "/__moqui-app/page",
+        "http://moqui-shell.localhost/a.jpg",
+    ] {
+        assert_eq!(artwork(Some(other)), None, "{other}");
+    }
+
+    let playing = |path: &str| {
+        state(&MediaInfo {
+            artwork_url: Some(path.to_string()),
+            ..Default::default()
+        })
+    };
+    let mut last = None;
+    let mut asks = |action: &str, path: &str| artwork_to_ask(&mut last, action, &playing(path)).is_some();
+    assert!(asks("start", "/a") && !asks("update", "/a") && asks("update", "/b"));
+    assert!(asks("start", "/b") && !asks("stop", "/b") && !asks("start", "https://img.example.com/a.jpg"));
+}
+
+/// It is asked for with the account's key, again while the server draws it, and only a picture is taken.
+#[test]
+fn artwork_comes_with_the_account_s_key() {
+    use std::io::{BufRead as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let answers = [
+            "503 Busy\r\nContent-Type: application/json",
+            "200 OK\r\nContent-Type: image/jpeg",
+            "200 OK\r\nContent-Type: text/html",
+        ];
+        answers.map(|answer| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let head: Vec<String> = std::io::BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+                .map(|line| line.to_ascii_lowercase())
+                .collect();
+            let whole = format!("HTTP/1.1 {answer}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nJPEG");
+            stream.write_all(whole.as_bytes()).unwrap();
+            head.contains(&"login_key: the-key".to_string())
+        })
+    });
+    let proxy = moqui_client::proxy::Proxy::new().unwrap();
+    let ask = || fetch_artwork(&proxy, &base, Some("the-key"), "/a?size=960", std::time::Duration::ZERO);
+    assert_eq!(ask().unwrap(), b"JPEG");
+    assert!(ask().is_err());
+    assert_eq!(server.join().unwrap(), [true; 3]);
 }
 
 #[test]

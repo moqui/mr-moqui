@@ -141,7 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-list v-if="editor.test.matchList.length" dense separator class="q-mt-xs">
                 <!-- each match opens its thread in the Inbox, in a new tab so the rule being edited stays -->
                 <q-item v-for="match in editor.test.matchList" :key="match.emailMessageId" class="q-px-none" :clickable="!!match.inboxUrl"
-                        :tag="match.inboxUrl ? 'a' : 'div'" :href="match.inboxUrl || undefined" :target="match.inboxUrl ? '_blank' : undefined"
+                        :tag="match.inboxUrl ? 'a' : 'div'" :href="match.inboxUrl ? moqui.withPageParameters(match.inboxUrl) : undefined" :target="match.inboxUrl ? '_blank' : undefined"
                         :rel="match.inboxUrl ? 'noopener' : undefined" :data-thread="match.threadKey || undefined">
                     <q-item-section>
                         <q-item-label class="ellipsis">{{match.subject}}</q-item-label>

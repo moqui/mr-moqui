@@ -203,7 +203,7 @@ const OWN_PROCESS: &str = "MOQUI_TEST_OWN_PROCESS";
 /// In the test binary's process this runs the binary again for this test alone (`--exact`, by the name libtest gives
 /// the test's thread), shows the child's output, fails when the child failed, and answers false: the test is done. In
 /// the child it answers true and the test runs, with the process's properties to itself, so tests that start servers
-/// run in parallel instead of one at a time. At most half the CPUs' worth of children run at once
+/// run in parallel instead of one at a time. As many children as there are CPUs run at once
 /// (`MOQUI_TEST_PROCESSES` sets another number).
 pub fn own_process() -> bool {
     moqui_lib::env::set_property("MOQUI_SHARED_RUNTIME", "off");
@@ -281,7 +281,7 @@ impl ProcessSlot {
             .ok()
             .and_then(|text| text.parse::<usize>().ok())
             .filter(|limit| *limit > 0)
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |cpus| (cpus.get() / 2).max(1)));
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, std::num::NonZero::get));
         let (running, freed) = &PROCESS_SLOTS;
         let mut count = running.lock().unwrap_or_else(|err| err.into_inner());
         while *count >= limit {

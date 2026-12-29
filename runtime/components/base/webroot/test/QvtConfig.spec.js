@@ -18,7 +18,7 @@ spec({database: false})
 
 // isOutside: what the framework says of the account; site: what the service of the public sites does for the user it is given.
 const SITE_SERVICE = 'test.Sites.get#AccountSite'
-function configFor(policy, savedMode, getConfValue = () => null, options = {}, {isOutside = false, isLocked = false, site = () => null, log = []} = {}) {
+function configFor(policy, savedMode, getConfValue = () => null, {accountPolicy = null, ...options} = {}, {isOutside = false, isLocked = false, site = () => null, log = []} = {}) {
     const configModule = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
         System: {getProperty: () => ''}
     })
@@ -36,7 +36,7 @@ function configFor(policy, savedMode, getConfValue = () => null, options = {}, {
         entity: {find: () => find}, service: {sync: serviceOf}, context: {sharedMap: {}},
         artifactExecution: {authzLocked: () => isLocked},
         web: {getHostName: () => 'localhost'}, l10n: {localize: text => text},
-        resource: {expand: text => text},
+        resource: {expand: text => text, script: () => ({policyOf: () => accountPolicy})},
         factory: {moquiVersion: 'test', getConfValue},
         message: {pushErrors: () => log.push('push'), clearErrors: () => log.push('clear'), popErrors: () => log.push('pop')},
         logger: {error: message => {
@@ -140,5 +140,15 @@ feature('the find by meaning is loaded only with an embedding model, for a signe
         assert.equal(of(null, true), false)
         assert.equal(lib.findByMeaning({user: {userId: 'UI_TEST'}, search: {hasEmbedder: () => { throw new Error('no search') }},
             logger: {warn: () => {}}}), false)
+    }
+})
+
+feature('the shell is told whether a guarded account opens links to other sites, and of no other account anything', {
+    expect() {
+        const guarded = policy => configFor({}, 'true', () => null, {accountPolicy: policy}).guardedAccount
+        assert.equal(guarded(null), null)
+        assert.deepEqual(guarded({allowOutsideSites: true, allowLinks: false}), {allowOutsideSites: true})
+        assert.deepEqual(guarded({allowOutsideSites: false, allowLinks: true}), {allowOutsideSites: false})
+        assert.deepEqual(guarded({}), {allowOutsideSites: false})
     }
 })

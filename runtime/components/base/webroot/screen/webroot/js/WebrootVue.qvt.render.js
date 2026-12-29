@@ -6692,7 +6692,7 @@
               }, 8, ["model-value", "maximized", "onUpdate:modelValue"]))
             }
         } },
-        "m-chat-invites": { hash: "86ac85fd", make: function (Vue) {
+        "m-chat-invites": { hash: "d3275ca0", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -6823,25 +6823,31 @@
                                   _createVNode(_component_q_item_section, { side: "" }, {
                                     default: _withCtx(() => [
                                       _createElementVNode("div", { class: "row no-wrap" }, [
-                                        _createVNode(_component_q_btn, {
-                                          flat: "",
-                                          round: "",
-                                          dense: "",
-                                          icon: "sym_o_content_copy",
-                                          "aria-label": _ctx.t('Copy'),
-                                          onClick: $event => (_ctx.copy(link))
-                                        }, null, 8, ["aria-label", "onClick"]),
-                                        _createVNode(_component_q_btn, {
-                                          flat: "",
-                                          round: "",
-                                          dense: "",
-                                          icon: "sym_o_qr_code_2",
-                                          "aria-label": _ctx.t('QR code'),
-                                          onClick: $event => (_ctx.showQr(link))
-                                        }, null, 8, ["aria-label", "onClick"]),
-                                        (_ctx.canShare)
+                                        (link.path || link.pathWaits)
                                           ? (_openBlock(), _createBlock(_component_q_btn, {
                                               key: 0,
+                                              flat: "",
+                                              round: "",
+                                              dense: "",
+                                              icon: "sym_o_content_copy",
+                                              "aria-label": _ctx.t('Copy'),
+                                              onClick: $event => (_ctx.copy(link))
+                                            }, null, 8, ["aria-label", "onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (link.path || link.pathWaits)
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                                              key: 1,
+                                              flat: "",
+                                              round: "",
+                                              dense: "",
+                                              icon: "sym_o_qr_code_2",
+                                              "aria-label": _ctx.t('QR code'),
+                                              onClick: $event => (_ctx.showQr(link))
+                                            }, null, 8, ["aria-label", "onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.canShare && (link.path || link.pathWaits))
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                                              key: 2,
                                               flat: "",
                                               round: "",
                                               dense: "",
@@ -11235,7 +11241,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-html-view": { hash: "b2da5b44", make: function (Vue) {
+        "m-html-view": { hash: "bf63c8c4", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -11273,12 +11279,12 @@
                   ref: "frame",
                   class: _normalizeClass(["m-html-view-frame", {'m-html-view-card': _ctx.designed && _ctx.isDark}]),
                   title: _ctx.title,
-                  sandbox: "allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+                  sandbox: _ctx.sandbox,
                   referrerpolicy: "no-referrer",
                   srcdoc: _ctx.srcdoc,
                   style: _normalizeStyle(_ctx.frameStyle),
                   onLoad: _ctx.onLoad
-                }, null, 46, ["title", "srcdoc", "onLoad"])
+                }, null, 46, ["title", "sandbox", "srcdoc", "onLoad"])
               ], 8, ["data-state", "data-blocked"]))
             }
         } },
@@ -14042,7 +14048,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "d372236c", make: function (Vue) {
+        "m-qapps-root": { hash: "d4945f5f", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -14083,6 +14089,7 @@
               const _component_q_page_container = _resolveComponent("q-page-container")
               const _component_q_layout = _resolveComponent("q-layout")
               const _component_m_float_layer = _resolveComponent("m-float-layer")
+              const _component_m_upload_tracker = _resolveComponent("m-upload-tracker")
               const _component_m_watch_layer = _resolveComponent("m-watch-layer")
               const _component_m_float_screens = _resolveComponent("m-float-screens")
               const _component_m_terminal_copy = _resolveComponent("m-terminal-copy")
@@ -15262,17 +15269,23 @@
                 (_ctx.floatsOn)
                   ? (_openBlock(), _createBlock(_component_m_float_layer, { key: 0 }))
                   : _createCommentVNode("", true),
+                (_ctx.uploadsOn)
+                  ? (_openBlock(), _createBlock(_component_m_upload_tracker, {
+                      key: 1,
+                      "user-id": _ctx.userId
+                    }, null, 8, ["user-id"]))
+                  : _createCommentVNode("", true),
                 (_ctx.watchOn)
-                  ? (_openBlock(), _createBlock(_component_m_watch_layer, { key: 1 }))
+                  ? (_openBlock(), _createBlock(_component_m_watch_layer, { key: 2 }))
                   : _createCommentVNode("", true),
                 (_ctx.floatsOn)
-                  ? (_openBlock(), _createBlock(_component_m_float_screens, { key: 2 }))
+                  ? (_openBlock(), _createBlock(_component_m_float_screens, { key: 3 }))
                   : _createCommentVNode("", true),
                 (_ctx.terminalOn)
-                  ? (_openBlock(), _createBlock(_component_m_terminal_copy, { key: 3 }))
+                  ? (_openBlock(), _createBlock(_component_m_terminal_copy, { key: 4 }))
                   : _createCommentVNode("", true),
                 (_ctx.terminalOn && _ctx.floatsOn)
-                  ? (_openBlock(), _createBlock(_component_m_terminal_floats, { key: 4 }))
+                  ? (_openBlock(), _createBlock(_component_m_terminal_floats, { key: 5 }))
                   : _createCommentVNode("", true),
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.reLoginShow,
@@ -15376,7 +15389,7 @@
                 _createVNode(_component_m_shell_keys),
                 _createVNode(_component_m_appearance_dialog),
                 (_ctx.chatStatus)
-                  ? (_openBlock(), _createBlock(_component_m_user_status_dialog, { key: 5 }))
+                  ? (_openBlock(), _createBlock(_component_m_user_status_dialog, { key: 6 }))
                   : _createCommentVNode("", true)
               ], 64))
             }
@@ -19212,6 +19225,326 @@
                   }, null, 8, ["model", "top"]))
                 }), 128))
               ], 8, ["id"]))
+            }
+        } },
+        "m-upload-tracker": { hash: "317fbced", make: function (Vue) {
+            const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, vShow: _vShow, withDirectives: _withDirectives } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
+              const _component_q_btn = _resolveComponent("q-btn")
+              const _component_q_linear_progress = _resolveComponent("q-linear-progress")
+              const _component_q_icon = _resolveComponent("q-icon")
+
+              return (_openBlock(), _createElementBlock("div", { class: "m-uploads-root" }, [
+                _createElementVNode("div", {
+                  class: "m-visually-hidden",
+                  role: "status",
+                  "aria-live": "polite"
+                }, _toDisplayString(_ctx.s.announce), 1),
+                (_ctx.s.items.length || _ctx.s.notBegun)
+                  ? (_openBlock(), _createElementBlock("section", {
+                      key: 0,
+                      ref: "card",
+                      class: "m-uploads",
+                      "aria-label": _ctx.labels.uploads,
+                      "data-uploads": ""
+                    }, [
+                      _createElementVNode("div", { class: "m-uploads-head row items-center no-wrap" }, [
+                        _createElementVNode("div", {
+                          class: "col ellipsis",
+                          "data-uploads-title": ""
+                        }, _toDisplayString(_ctx.title), 1),
+                        (_ctx.canPause)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 0,
+                              flat: "",
+                              round: "",
+                              dense: "",
+                              size: "sm",
+                              icon: "sym_o_pause",
+                              "aria-label": _ctx.labels.pauseAll,
+                              "data-uploads-pause": "",
+                              onClick: $event => (_ctx.pause(null))
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_tooltip, null, {
+                                  default: _withCtx(() => [
+                                    _createTextVNode(_toDisplayString(_ctx.labels.pauseAll), 1)
+                                  ]),
+                                  _: 1
+                                })
+                              ]),
+                              _: 1
+                            }, 8, ["aria-label", "onClick"]))
+                          : _createCommentVNode("", true),
+                        (_ctx.canResume)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 1,
+                              flat: "",
+                              round: "",
+                              dense: "",
+                              size: "sm",
+                              icon: "sym_o_play_arrow",
+                              "aria-label": _ctx.labels.resumeAll,
+                              "data-uploads-resume": "",
+                              onClick: $event => (_ctx.resume(null))
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_tooltip, null, {
+                                  default: _withCtx(() => [
+                                    _createTextVNode(_toDisplayString(_ctx.labels.resumeAll), 1)
+                                  ]),
+                                  _: 1
+                                })
+                              ]),
+                              _: 1
+                            }, 8, ["aria-label", "onClick"]))
+                          : _createCommentVNode("", true),
+                        _createVNode(_component_q_btn, {
+                          flat: "",
+                          round: "",
+                          dense: "",
+                          size: "sm",
+                          icon: _ctx.s.collapsed ? 'sym_o_expand_less' : 'sym_o_expand_more',
+                          "aria-label": _ctx.s.collapsed ? _ctx.labels.show : _ctx.labels.hide,
+                          "aria-expanded": _ctx.s.collapsed ? 'false' : 'true',
+                          "data-uploads-toggle": "",
+                          onClick: _ctx.toggle
+                        }, null, 8, ["icon", "aria-label", "aria-expanded", "onClick"]),
+                        (!_ctx.isBusy && !_ctx.waitsForFile && !_ctx.held)
+                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                              key: 2,
+                              flat: "",
+                              round: "",
+                              dense: "",
+                              size: "sm",
+                              icon: "sym_o_close",
+                              "aria-label": _ctx.labels.close,
+                              "data-uploads-close": "",
+                              onClick: _ctx.close
+                            }, null, 8, ["aria-label", "onClick"]))
+                          : _createCommentVNode("", true)
+                      ]),
+                      (_ctx.isBusy)
+                        ? (_openBlock(), _createBlock(_component_q_linear_progress, {
+                            key: 0,
+                            value: _ctx.share,
+                            size: "3px",
+                            "animation-speed": 300,
+                            "aria-label": _ctx.title
+                          }, null, 8, ["value", "aria-label"]))
+                        : _createCommentVNode("", true),
+                      (_ctx.waitsForFile)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
+                            class: "m-uploads-ask"
+                          }, [
+                            _createElementVNode("div", null, _toDisplayString(_ctx.t("Choose the same files again, and they go on where they were.")), 1),
+                            (_ctx.note)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 0,
+                                  class: "text-negative",
+                                  role: "alert"
+                                }, _toDisplayString(_ctx.note), 1))
+                              : _createCommentVNode("", true),
+                            _createElementVNode("div", { class: "row q-gutter-xs" }, [
+                              _createVNode(_component_q_btn, {
+                                unelevated: "",
+                                dense: "",
+                                "no-caps": "",
+                                color: "primary",
+                                class: "q-px-sm",
+                                label: _ctx.labels.choose,
+                                "data-uploads-choose": "",
+                                onClick: _ctx.choose
+                              }, null, 8, ["label", "onClick"]),
+                              _createVNode(_component_q_btn, {
+                                flat: "",
+                                dense: "",
+                                "no-caps": "",
+                                class: "q-px-sm",
+                                label: _ctx.t('Discard them'),
+                                "data-uploads-discard": "",
+                                onClick: _ctx.discard
+                              }, null, 8, ["label", "onClick"])
+                            ]),
+                            _createElementVNode("input", {
+                              ref: "picker",
+                              type: "file",
+                              multiple: "",
+                              hidden: "",
+                              tabindex: "-1",
+                              "aria-hidden": "true",
+                              onChange: _ctx.onPicked
+                            }, null, 40, ["onChange"])
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_ctx.s.notBegun)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 2,
+                            class: "m-uploads-ask",
+                            "data-uploads-not-begun": ""
+                          }, _toDisplayString(_ctx.s.notBegun === 1 ? _ctx.t("1 file was not begun. Upload it again where it goes.") : _ctx.t("{count} files were not begun. Upload them again where they go.", {count: _ctx.s.notBegun})), 1))
+                        : _createCommentVNode("", true),
+                      (_ctx.held)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 3,
+                            class: "m-uploads-ask",
+                            "data-uploads-held": ""
+                          }, [
+                            _createElementVNode("div", null, _toDisplayString(_ctx.held === 1 ? _ctx.t("1 file is sent and not saved yet.") : _ctx.t("{count} files are sent and not saved yet.", {count: _ctx.held})), 1),
+                            _createVNode(_component_q_btn, {
+                              unelevated: "",
+                              dense: "",
+                              "no-caps": "",
+                              color: "primary",
+                              class: "q-px-sm",
+                              label: _ctx.labels.saveHeld,
+                              "data-uploads-save": "",
+                              onClick: _ctx.saveHeld
+                            }, null, 8, ["label", "onClick"])
+                          ]))
+                        : _createCommentVNode("", true),
+                      _withDirectives(_createElementVNode("ul", { class: "m-uploads-list" }, [
+                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.rows, (item) => {
+                          return (_openBlock(), _createElementBlock("li", {
+                            key: item.id,
+                            class: "row items-center no-wrap",
+                            "data-upload": item.name,
+                            "data-upload-state": item.state
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: _ctx.icon(item),
+                              color: _ctx.color(item),
+                              size: "20px",
+                              "aria-hidden": "true"
+                            }, null, 8, ["name", "color"]),
+                            _createElementVNode("div", { class: "col m-uploads-file" }, [
+                              _createElementVNode("div", {
+                                class: "ellipsis",
+                                title: item.relativePath
+                              }, _toDisplayString(item.name), 9, ["title"]),
+                              (item.state === 'sending' || item.state === 'finishing')
+                                ? (_openBlock(), _createBlock(_component_q_linear_progress, {
+                                    key: 0,
+                                    value: _ctx.shareOf(item),
+                                    indeterminate: item.state === 'finishing',
+                                    rounded: "",
+                                    size: "4px",
+                                    "aria-label": _ctx.labelOf(_ctx.labels.uploads, item)
+                                  }, null, 8, ["value", "indeterminate", "aria-label"]))
+                                : _createCommentVNode("", true),
+                              _createElementVNode("div", {
+                                class: _normalizeClass(["m-uploads-line", {'text-negative': item.state === 'failed'}])
+                              }, _toDisplayString(_ctx.line(item)), 3)
+                            ]),
+                            (_ctx.canPauseItem(item))
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 0,
+                                  flat: "",
+                                  round: "",
+                                  dense: "",
+                                  size: "sm",
+                                  icon: "sym_o_pause",
+                                  "aria-label": _ctx.labelOf(_ctx.labels.pause, item),
+                                  "data-upload-pause": "",
+                                  onClick: $event => (_ctx.pause(item))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_tooltip, null, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.labels.pause), 1)
+                                      ]),
+                                      _: 1
+                                    })
+                                  ]),
+                                  _: 1
+                                }, 8, ["aria-label", "onClick"]))
+                              : _createCommentVNode("", true),
+                            (item.state === 'paused')
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 1,
+                                  flat: "",
+                                  round: "",
+                                  dense: "",
+                                  size: "sm",
+                                  icon: "sym_o_play_arrow",
+                                  "aria-label": _ctx.labelOf(_ctx.labels.resume, item),
+                                  "data-upload-resume": "",
+                                  onClick: $event => (_ctx.resume(item))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_tooltip, null, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.labels.resume), 1)
+                                      ]),
+                                      _: 1
+                                    })
+                                  ]),
+                                  _: 1
+                                }, 8, ["aria-label", "onClick"]))
+                              : _createCommentVNode("", true),
+                            (item.state === 'failed' || item.state === 'retrying')
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 2,
+                                  flat: "",
+                                  round: "",
+                                  dense: "",
+                                  size: "sm",
+                                  icon: "sym_o_refresh",
+                                  "aria-label": _ctx.labelOf(_ctx.labels.retry, item),
+                                  "data-upload-retry": "",
+                                  onClick: $event => (_ctx.resume(item))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_tooltip, null, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.labels.retry), 1)
+                                      ]),
+                                      _: 1
+                                    })
+                                  ]),
+                                  _: 1
+                                }, 8, ["aria-label", "onClick"]))
+                              : _createCommentVNode("", true),
+                            (item.state !== 'done' && item.state !== 'finishing' && !(item.state === 'held' && _ctx.s.saving.includes(item.groupId)))
+                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                  key: 3,
+                                  flat: "",
+                                  round: "",
+                                  dense: "",
+                                  size: "sm",
+                                  icon: "sym_o_close",
+                                  "aria-label": _ctx.labelOf(item.state === 'failed' ? _ctx.labels.remove : _ctx.labels.cancel, item),
+                                  "data-upload-cancel": "",
+                                  onClick: $event => (_ctx.cancel(item))
+                                }, {
+                                  default: _withCtx(() => [
+                                    _createVNode(_component_q_tooltip, null, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(item.state === 'failed' ? _ctx.labels.remove : _ctx.labels.cancel), 1)
+                                      ]),
+                                      _: 2
+                                    }, 1024)
+                                  ]),
+                                  _: 2
+                                }, 1032, ["aria-label", "onClick"]))
+                              : _createCommentVNode("", true)
+                          ], 8, ["data-upload", "data-upload-state"]))
+                        }), 128)),
+                        (_ctx.more)
+                          ? (_openBlock(), _createElementBlock("li", {
+                              key: 0,
+                              class: "m-uploads-line"
+                            }, _toDisplayString(_ctx.t("and {count} more", {count: _ctx.more})), 1))
+                          : _createCommentVNode("", true)
+                      ], 512), [
+                        [_vShow, !_ctx.s.collapsed]
+                      ])
+                    ], 8, ["aria-label"]))
+                  : _createCommentVNode("", true)
+              ]))
             }
         } },
         "m-user-status-dialog": { hash: "8b5ac844", make: function (Vue) {

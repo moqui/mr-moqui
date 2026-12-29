@@ -177,7 +177,7 @@ function resolveTarget(type, id, me) {
     if (own && own.routeTypeEnumId === 'PnrUser' && own.routeId) return resolveTarget('user', own.routeId, me)
     if (own && own.routeTypeEnumId === 'PnrQueue' && own.routeId) return resolveTarget('queue', own.routeId, me)
     if (own) return { refusal: refuse('badTarget', 'That is one of our numbers: choose the person or queue it rings') }
-    if (!check.allowed) return { refusal: refuse(check.reasonCode || 'notAllowed', REFUSALS[check.reasonCode] || 'You may not call that number') }
+    if (!check.allowed) return { refusal: refuse(check.reasonCode || 'notAllowed', REFUSALS[check.reasonCode] || check.text || 'You may not call that number') }
     return { type: 'number', id: check.number, name: check.number }
   }
   return { refusal: refuse('badTarget', 'Transfer to a person, a number or a queue') }

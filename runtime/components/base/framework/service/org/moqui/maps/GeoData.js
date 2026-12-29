@@ -771,6 +771,9 @@ function readiness(p) {
         throw ec.resource
             .script("component://framework/service/org/moqui/Refusals.js")
             .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
+    return {checks: geoDataChecks()}
+}
+function geoDataChecks() {
     const fix = {fixRoute: "mapsConfiguration"}
     const checks = []
     const locale = text(ec.factory.getConfValue("instance@default-locale"))
@@ -844,7 +847,7 @@ function readiness(p) {
                 )
             )
     }
-    return {checks}
+    return checks
 }
 
 const operations = {
@@ -870,6 +873,8 @@ const OWN_GRANTS = {
     scheduleRefresh: ["schedule#GeoDataRefresh", "all"]
 }
 ;({
+    // the checks for the server itself (admin/ServiceStatus.js), with no caller check
+    geoDataChecks,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown Geo data operation " + op)
         const grant = OWN_GRANTS[op]

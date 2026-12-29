@@ -517,8 +517,8 @@ build, with no features of its own.
 | `smtp` | host (`moqui-mail`) | Outbound mail: `send#EmailMessage`, `send#EmailTemplate`, password reset and notification mail | yes | yes | yes |
 | `imap` | host (`moqui-mail`) | Inbound mail: `poll#EmailServer`, the mail client's sync, IDLE, rules and import (includes `smtp`) | | yes | yes |
 | `git` | host (`moqui-git`) | `git://` locations, git drives, `org.moqui.git.GitServices`, the git server over HTTP and SSH, LFS | | yes | yes |
-| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`), file previews and elFinder thumbnails: jpg, png, gif, tiff, webp and bmp, read and written | yes | yes | yes |
-| `heic` | core (`heifer`, `moxcms`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/archive/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
+| `image` | core | `org.moqui.impl.ImageServices` (`convert#Image`), file previews and elFinder thumbnails: jpg, png, gif, tiff, webp and bmp, read and written, their colors taken to sRGB (`moxcms`) | yes | yes | yes |
+| `heic` | core (`heifer`; includes `image`) | HEIC and HEIF read, never written, by the image module ([Media](../plans/archive/Media.md) §2.1, D23): the photo upright and in sRGB, for previews, `convert#Image` and the JPEG rendition a chat shows; heifer's own HEVC decoder, in pure Rust. About 0.9 MB of a stripped binary (M0a) | yes | yes | yes |
 | `xlsx` | core, moqui-report | The `xlsx` render mode, `org.moqui.resource.SpreadsheetServices` and the xlsx format of a scheduled report: calamine reads, and the IronCalc engine (`moqui_core::workbook`, a pinned git revision) writes and calculates; the host's `xlsx` also links `moqui-calc` (CalcGrid, `org.moqui.calc.CalcServices`) | | yes | yes |
 | `overture` | host (`moqui-maps`) | Optional Overture data for Maps ([Maps](tools/Maps.md#overture-places-and-buildings), [Maps-Overture](../plans/archive/Maps-Overture.md)): our own GeoParquet reader (ZSTD on the pure-Rust `ruzstd`), the STAC catalog, the import of a region's Places, Buildings and Addresses (`OvertureServices.read#OvertureTheme`) and the local address geocoder ([Overture addresses](tools/Maps.md#overture-addresses)); without it imported places stay searchable and buildings drawn, the address geocoder is not asked, and an import says the feature is not built in | | yes | yes |
 | `llm` | host | The agents and the model providers (the `moqui-llm` crate, `org.moqui.agent.AgentAdminServices`; [LLM-A2A-Assist](../plans/archive/LLM-A2A-Assist.md)) | yes | yes | yes |
@@ -1532,9 +1532,8 @@ Each regression command saves its latest summary under `target/` as `test-framew
 `test-apps-times.txt` or `test-all-times.txt`. Step times include any build the step runs and can overlap.
 The speed baseline runs alone before the tests. It selects just the host's `it` target with the workspace's
 features so Cargo reuses that executable. On machines with at least eight logical CPUs the Rust tests then
-run alongside the component tests. When the suites overlap on eight or fewer logical CPUs, the framework
-server specs use two database workers to leave room for the other suite. Otherwise they use four.
-Set `MOQ_TEST_WORKERS` to choose the count explicitly. With a shared build, the shell checks overlap the server specs before
+run alongside the component tests. The server specs use a database worker for each two logical CPUs, which keeps
+every CPU busy: a worker is a server and its PostgreSQL. Set `MOQ_TEST_WORKERS` to choose the count explicitly. With a shared build, the shell checks overlap the server specs before
 the Rust tests start, to reduce competition between database workers. With a separate package build the
 shell checks run before the component tests. Component output goes to the log named at the start and prints
 after both groups finish. Set `MOQ_TEST_PARALLEL=0` to run in sequence on a machine short of memory, or `1`

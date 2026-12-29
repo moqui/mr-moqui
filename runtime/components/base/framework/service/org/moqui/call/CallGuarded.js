@@ -1,8 +1,8 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
 // Guarded accounts in calls (docs/ai/Guarded-Accounts.md): the people of a call around whom there are no captions, no
-// transcript, summary or voice agent, whoever asks (ChatServices.get#GuardedUsers says who they are). Somebody in a call with
-// no account signed in, a guest or a phone, cannot be told to be one.
+// transcript, summary or voice agent, whoever asks (ChatServices.get#GuardedUsers says who they are: not those whose policy
+// allows them around the account). Somebody in a call with no account signed in, a guest or a phone, cannot be told to be one.
 
 const PARTICIPANT = "moqui.call.CallParticipant"
 const LEG = "moqui.call.CallLeg"
@@ -37,6 +37,31 @@ function inCall(callSessionId) {
     return guarded(usersWithLeg(callSessionId, legs => legs.condition("statusId", "ClsAnswered")))
 }
 
+/**
+ * inCall by the rows themselves, past the entity cache. recheck#GuardedCalls runs as a change of them commits, which may be before the cache that
+ * get#GuardedUsers answers from is cleared. The rule is that of crates/moqui-core/src/user/models.rs no_models_around.
+ */
+function inCallByRows(callSessionId) {
+    const ids = Array.from(
+        new Set(usersWithLeg(callSessionId, legs => legs.condition("statusId", "ClsAnswered")).filter(id => id))
+    )
+    if (!ids.length) return []
+    const now = new Date()
+    const open = (entity, conditions) =>
+        find(entity).condition(conditions).conditionDate("fromDate", "thruDate", now).useCache(false)
+    const grants = open("moqui.security.UserGroupPermission", {userPermissionId: "GUARDED_ACCOUNT"}).list()
+    const groupIds = Array.from(grants, row => row.userGroupId)
+    if (!groupIds.length) return []
+    const members = open("moqui.security.UserGroupMember", {})
+        .condition("userId", "in", ids)
+        .condition("userGroupId", "in", groupIds)
+        .list()
+    const policies = find("moqui.agent.AgentUserPolicy").condition("userId", "in", ids).useCache(false).list()
+    const allowed = Array.from(policies).filter(row => row.allowAgentsAround === "Y" && row.disabled !== "Y")
+    const allowedIds = new Set(allowed.map(row => row.userId))
+    return Array.from(new Set(Array.from(members, row => row.userId))).filter(id => !allowedIds.has(id))
+}
+
 /** The guarded accounts who are in the call, or members of its room (session: its CallSession). */
 function around(session) {
     const here = inCall(session.callSessionId)
@@ -67,4 +92,4 @@ function heardIn(callSessionId) {
     return guarded(logged.concat(usersWithLeg(callSessionId, legs => legs.condition("answeredDate", "!=", null))))
 }
 
-;({inCall, around, heardIn})
+;({inCall, inCallByRows, around, heardIn})

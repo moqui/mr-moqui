@@ -231,7 +231,8 @@ along with this software (see the LICENSE.md file). If not, see
             or shared one every party match (ErfAllMatches). smtpUsername (with smtpPassword only, never the store's mailPassword) is the
             outgoing server's own sign-in, for a provider whose SMTP takes another user than its IMAP or POP; empty, SMTP
             signs in as mailUsername. statusId EasPaused makes an account the sync job leaves until its setup is done
-            (update#EmailAccount makes it active).</description>
+            (update#EmailAccount makes it active). A guarded account has one of another server only where its policy allows it
+            (docs/ai/Guarded-Accounts.md).</description>
         <in-parameters>
             <parameter name="accountKindEnumId" default-value="EakExternal"/>
             <parameter name="emailAddress" required="true" allow-html="any"/>
@@ -290,6 +291,9 @@ along with this software (see the LICENSE.md file). If not, see
                 return
             }
             if (!ownerUserId) ownerUserId = ec.user.userId
+            // an account of another server, for or by a guarded account
+            if ((accountKindEnumId === 'EakExternal' || smtpHost || storeHost)
+                    && ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').refuses('allowOutsideMail', [ec.user.userId, ownerUserId])) return
             let ownsServer = false
             if (emailServerId) {
                 if (ec.entity.find('moqui.basic.email.EmailServer').condition('emailServerId', emailServerId).count() === 0) {
@@ -543,6 +547,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const storeMoved = bothMoved || moved(['storeHost', 'storePort', 'storeProtocol', 'storeAllowPlain', 'mailUsername'])
                 const smtpMoved = bothMoved || moved(['smtpHost', 'smtpPort', 'smtpStartTls', 'smtpSsl', 'smtpUsername'])
                 const endpointChanged = storeMoved || smtpMoved
+                // a guarded account's mail goes to no other server than it did, as it is given no account of one (create#EmailAccount)
+                if ((creating || endpointChanged) && ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js')
+                        .refuses('allowOutsideMail', [ec.user.userId, account.ownerUserId])) return
                 // read before the change is set on the row (below)
                 const plainLeaves = endpointOf('storeAllowPlain', after('storeAllowPlain')) === 'Y' && moved(['storeHost', 'storePort', 'storeProtocol'])
                         && !ec.artifactExecution.authzDisabled() && !ec.user.hasPermission('EMAIL_ACCOUNT_HOSTED')

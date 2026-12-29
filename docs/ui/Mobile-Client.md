@@ -97,6 +97,8 @@ the Kotlin `Downloads`):
   204 and stays as it is, its call and its sockets with it (`PageState::stayed`).
 - **A link with `download`** to a path on the page's server: the bridge hands it to the host (`download_url`), which asks
   the account's server for it with the account's key, as a fetch of the page's. A link to another site is not taken.
+- **An attachment over 64 MiB that a page's own fetch asked for** (a form's export): the page could not be given it whole, so
+  the fetch is answered 204 and the host saves the file, as the desktop's does.
 - **A file the page made** (a blob or `data:` link, `moqui.saveBlob`): the bridge sends it in parts (`download_blob`).
 
 **Whose download it is** (`src/download_ask.rs`). A tap, or Enter, Space or a pad's press, allows one download with no
@@ -299,7 +301,8 @@ networks" choice, the phone's alone.
 - **The offline screen** in the one webview: the drawer's Maps opens Maps' Browse (the server's page, in the webview)
   when the server answers and the shell's offline Maps screen when it does not; a place saved there waits in the
   outbox, and `FlushWorker` sends it when the network is back.
-- **Android's WebView and ranges:** the patched `RustWebViewClient.kt` hands a 206 body on as it starts at its range,
+- **Android's WebView and ranges** (a map's here; a page's media comes in parts of at most 4 MiB,
+  [Desktop-Client](Desktop-Client.md#media-in-parts)): the patched `RustWebViewClient.kt` hands a 206 body on as it starts at its range,
   and reads an intercepted body's length as an Int32, so no member past 2 GiB less a byte is unpacked (on every device,
   so a package is the same everywhere); the server's `maps@package-max-bytes` (2 GiB) keeps packages under it.
 
@@ -857,7 +860,7 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   (`org.moqui.mobile:/room?account=...&chatRoomId=...&eventSeq=...&sig=...`): the activity is exported, so the link is
   signed by Rust (`Native.roomLink`, an HMAC with the app's own link key) and another app's opens nothing.
 - **A room's invite link** (plans/archive/Comms-Messaging.md §18.3 phase 17). A link or QR code opens the room's join page in
-  the phone's browser; on Android the page's "Open in the MR Moqui app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
+  the phone's browser; on Android the page's "Open in the app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
   (a `BROWSABLE` intent filter, `src/join.rs`). A web page makes it, so it is not signed, and it only opens a page: the
   app opens `/join/<token>` in the current account when it is on that host, where the person presses Join. It never
   switches the account (`join_action`, SEC-CLI-99): with another account here on that host the page shown says the
@@ -1135,6 +1138,13 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
   timers go on with the app in the background or the screen off. The notification's and the session's buttons come
   back to `on(fn)` as `{action, position}` (`play`, `pause`, `stop`, `seekto`, `seekforward`, `seekbackward`,
   `nexttrack`, `previoustrack`). The service stops at `stop()`, when the page goes, or when the app is swiped away.
+  - `artworkUrl` is a path of the account's server (`/apps/mediaFile?...&size=960`), for a private picture: the app asks for
+    it with the account's key, up to four times while the server is still drawing it (503), and hands the system a bitmap. No public
+    address is needed and no file is written. An `https` URL is fetched with no sign-in, for media of the web.
+  - **On the lock screen** what plays is named, with its artwork, unless the phone's owner hides private notification content there (for
+    all apps, or for the app's media channel). Then the controls say "Playing" and still work, from when the screen goes off until the phone
+    is opened. Android's own media controls show a session as it is, so the session names nothing meanwhile, and a car
+    or a headset shows nothing of it either.
 - `mediaRelay(url)`: the URL a media element of the page plays, `/__moqui-app/media?url=…` on the page's own origin.
   Some media hosts send an open-ended range (`bytes=N-`) at about the media's own bit rate. The relay asks for at most
   2 MiB of each range, which such a host sends at full speed. The host must be on the account's
@@ -1379,6 +1389,9 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   origin puts a localStorage key, an IndexedDB database, a Cache Storage cache and a service worker there, and after
   `PageStorage.clear` a second page finds none of the four. On a WebView without AndroidX site-data deletion this is
   the native-served reset document's path.
+- `MediaPlaybackTest` (instrumented, as above, on an emulator with no PIN, as it sets one for its time): a private picture in the media
+  notification, and on a lock screen that hides private content neither it nor the names, in the notification or the media
+  session, until the phone is opened.
 - `scripts/android-smoke.sh`: on the emulator when asked (not in `./moq test-all`): install, start, the shell's ready
   line in logcat, a screenshot, a notification tap another app makes up (`am start` with the plugin's extras) refused
   with no page opened, the frame check, then back out and start again. With a release APK

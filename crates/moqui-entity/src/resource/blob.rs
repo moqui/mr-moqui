@@ -22,6 +22,10 @@
 //! uploads of the same bytes at once, or of bytes already stored, end with one blob: the later one drops its chunks.
 //! An upload a crash cut short is cleaned up by `gc#ContentBlobs`, which also deletes the blobs no row refers to (by a
 //! relationship to `ContentBlob`) and that were not written or referenced again since its cutoff.
+//!
+//! A file that arrives in parts ([`BlobStore::append`]) is chunks under a key of its own too, which its owner's row names
+//! (`moqui.resource.ResourceUpload`, `moqui_core::resource::upload`) and takes away; [`BlobStore::publish`] makes them the
+//! blob. Its hash goes on from one part to the next ([`RunningHash`]), on whichever server the part comes to.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -29,6 +33,7 @@ use std::sync::Arc;
 
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, to_plain_string, Value};
+use sha2::digest::common::hazmat::{SerializableState, SerializedState};
 use sha2::{Digest, Sha256};
 
 use super::source::ByteSource;
@@ -125,9 +130,65 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The SHA-256 of content that arrives in parts, which a row keeps between them.
+#[derive(Clone, Default)]
+pub struct RunningHash(Sha256);
+
+impl RunningHash {
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// What [`Self::parse`] reads.
+    pub fn to_text(&self) -> String {
+        hex(&self.0.serialize())
+    }
+
+    /// The hash as it was kept; none when the text is not one.
+    pub fn parse(text: &str) -> Option<Self> {
+        let bytes: Option<Vec<u8>> = (0..text.len() / 2)
+            .map(|at| u8::from_str_radix(text.get(at * 2..at * 2 + 2)?, 16).ok())
+            .collect();
+        let state = SerializedState::<Sha256>::try_from(bytes?.as_slice()).ok()?;
+        Sha256::deserialize(&state).ok().map(Self)
+    }
+
+    /// The id a blob of the content has.
+    pub fn id(&self) -> String {
+        hex(&self.0.clone().finalize())
+    }
+}
+
+/// A new key for the chunks of an upload.
+pub fn new_storage_key() -> Result<String, Error> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|err| Error::new(format!("could not read random bytes: {err}")))?;
+    Ok(hex(&random))
+}
+
+/// The chunks under an upload's key, of which `size` bytes count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parts {
+    pub key: String,
+    pub size: u64,
+    pub chunk_size: u64,
+}
+
 /// Authorization off for the store's own rows: the caller checked access to what refers to them.
 fn guard() -> Option<crate::hooks::Guard> {
     (crate::hooks::get().disable_authz)()
+}
+
+impl Parts {
+    /// The chunks as the blob they may become.
+    fn info(&self) -> BlobInfo {
+        BlobInfo {
+            id: String::new(),
+            size: self.size,
+            storage_key: self.key.clone(),
+            chunk_size: self.chunk_size.max(1),
+        }
+    }
 }
 
 impl BlobStore {
@@ -201,9 +262,7 @@ impl BlobStore {
     /// Start an upload of a blob.
     pub fn begin(&self) -> Result<BlobWriter, Error> {
         let _guard = guard();
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|err| Error::new(format!("could not read random bytes: {err}")))?;
-        let key = hex(&random);
+        let key = new_storage_key()?;
         self.own_tx(|| {
             let mut row = EntityValue::make(&self.entity, CONTENT_BLOB_UPLOAD)?;
             row.set("storageKey", Value::string(&key));
@@ -325,7 +384,114 @@ impl BlobStore {
         Ok(Some(data))
     }
 
-    fn delete_chunks(&self, key: &str) -> Result<(), Error> {
+    /// The size of the chunks of a new blob.
+    pub fn chunk_size(&self) -> u64 {
+        self.chunk_size as u64
+    }
+
+    /// Add what `input` has from `from` on to the chunks of `parts`, in the transaction that is there, holding one chunk at a
+    /// time. The caller keeps others from the same key and adds the bytes to the size it keeps.
+    pub fn append(
+        &self,
+        parts: &Parts,
+        input: &dyn ByteSource,
+        from: u64,
+        hash: &mut RunningHash,
+    ) -> Result<(), Error> {
+        let _guard = guard();
+        let whole = usize::try_from(parts.chunk_size.max(1)).unwrap_or(1);
+        let mut seq = parts.size / parts.chunk_size.max(1);
+        let held = usize::try_from(parts.size % parts.chunk_size.max(1)).unwrap_or(0);
+        let mut chunk = Vec::with_capacity(whole);
+        if held > 0 {
+            chunk = self.chunks(&parts.info(), seq, seq)?.pop().unwrap_or_default();
+            if chunk.len() < held {
+                return Err(Error::new(format!("chunk {seq} of upload {} is cut short", parts.key)));
+            }
+            chunk.truncate(held);
+        }
+        let mut is_there = held > 0;
+        let mut at = from;
+        while at < input.len() {
+            let window = input.read_at(at, whole - chunk.len())?;
+            if window.is_empty() {
+                return Err(Error::new(format!("a part ended at {at} of {} bytes", input.len())));
+            }
+            hash.update(&window);
+            at += window.len() as u64;
+            chunk.extend_from_slice(&window);
+            if chunk.len() < whole && at < input.len() {
+                continue;
+            }
+            let mut row = EntityValue::make(&self.entity, CONTENT_BLOB_CHUNK)?;
+            row.set("storageKey", Value::string(&parts.key));
+            row.set("chunkSeq", i64_of(seq));
+            row.set("chunkData", Value::Bytes(std::mem::take(&mut chunk)));
+            if is_there {
+                row.update(&self.entity)?;
+            } else {
+                row.create(&self.entity)?;
+            }
+            is_there = false;
+            seq += 1;
+        }
+        Ok(())
+    }
+
+    /// The content of `parts`, read a chunk at a time.
+    pub fn parts_source(&self, parts: &Parts) -> Arc<dyn ByteSource> {
+        self.source(&parts.info())
+    }
+
+    /// Make `parts`, all of them, the blob of the content whose SHA-256 is `id`, and have `owner` note it in the same
+    /// transaction: from then on the chunks are the blob's. Content that is stored already is that blob, and the chunks go.
+    pub fn publish(
+        &self,
+        parts: &Parts,
+        id: &str,
+        owner: &dyn Fn(&BlobInfo) -> Result<(), Error>,
+    ) -> Result<BlobInfo, Error> {
+        let _guard = guard();
+        let take = |existing: BlobInfo| -> Result<BlobInfo, Error> {
+            self.own_tx(|| owner(&existing))?;
+            if let Err(err) = self.delete_chunks(&parts.key) {
+                tracing::warn!("the chunks of upload {} were not deleted: {}", parts.key, err.message());
+            }
+            Ok(existing)
+        };
+        // a collection may have removed an old blob since it was looked for: only one that was freshened counts
+        if let Some(existing) = if self.freshen(id)? { self.stat(id)? } else { None } {
+            return take(existing);
+        }
+        let info = BlobInfo {
+            id: id.to_string(),
+            ..parts.info()
+        };
+        let published = self.own_tx(|| {
+            let mut row = EntityValue::make(&self.entity, CONTENT_BLOB)?;
+            row.set("blobId", Value::string(id));
+            row.set("blobSize", i64_of(parts.size));
+            row.set("storageKind", Value::string("db"));
+            row.set("storageKey", Value::string(&parts.key));
+            row.set("chunkSize", i64_of(parts.chunk_size));
+            row.set("chunkCount", i64_of(parts.size.div_ceil(parts.chunk_size.max(1))));
+            row.set("createdDate", stamp(now_millis()));
+            row.create(&self.entity)?;
+            owner(&info)
+        });
+        match published {
+            Ok(()) => Ok(info),
+            // another upload of the same content published first
+            Err(err) => match self.stat(id)? {
+                Some(existing) if existing.storage_key != parts.key => take(existing),
+                Some(ours) => Ok(ours),
+                None => Err(err),
+            },
+        }
+    }
+
+    /// Delete the chunks of `key`, whose owner keeps the key no more.
+    pub fn delete_chunks(&self, key: &str) -> Result<(), Error> {
         crate::entity::fence::check_write(CONTENT_BLOB_CHUNK, "delete")?;
         let _guard = guard();
         let condition = Condition::equals("storageKey", Value::string(key));
@@ -564,39 +730,12 @@ impl BlobWriter {
             return Err(Error::new(format!("the content's SHA-256 is {id}, not {want}")));
         }
         let store = self.store.clone();
-        let _guard = guard();
-        // Collection may have removed an old blob since the initial lookup. Only discard this
-        // upload if the existing row was freshened and we can read its current storage key.
-        let existing = if store.freshen(&id)? { store.stat(&id)? } else { None };
-        if let Some(existing) = existing {
-            self.discard();
-            return Ok(existing);
-        }
-        let info = BlobInfo {
-            id: id.clone(),
+        let parts = Parts {
+            key: self.key.clone(),
             size: self.received,
-            storage_key: self.key.clone(),
             chunk_size: store.chunk_size as u64,
         };
-        let published = store.own_tx(|| {
-            let mut row = EntityValue::make(&store.entity, CONTENT_BLOB)?;
-            row.set("blobId", Value::string(&id));
-            row.set("blobSize", i64_of(self.received));
-            row.set("storageKind", Value::string("db"));
-            row.set("storageKey", Value::string(&self.key));
-            row.set("chunkSize", i64_of(store.chunk_size as u64));
-            row.set("chunkCount", i64_of(self.seq));
-            row.set("createdDate", stamp(now_millis()));
-            row.create(&store.entity)
-        });
-        if let Err(err) = published {
-            // another upload of the same content published first
-            if let Some(existing) = store.stat(&id)? {
-                self.discard();
-                return Ok(existing);
-            }
-            return Err(err);
-        }
+        let info = store.publish(&parts, &id, &|_| Ok(()))?;
         self.done = true;
         if let Err(err) = store.delete_upload(&self.key) {
             tracing::warn!("the upload of blob {id} was not forgotten: {}", err.message());
@@ -647,7 +786,15 @@ impl ByteSource for BlobSource {
     }
 
     fn tag(&self) -> Option<String> {
-        Some(format!("sha256-{}", self.info.id))
+        // chunks that are no blob yet have no id
+        (!self.info.id.is_empty()).then(|| format!("sha256-{}", self.info.id))
+    }
+
+    fn stored_blob(&self) -> Result<Option<BlobInfo>, Error> {
+        if self.info.id.is_empty() || !self.store.freshen(&self.info.id)? {
+            return Ok(None);
+        }
+        self.store.stat(&self.info.id)
     }
 
     fn read_at(&self, offset: u64, max: usize) -> Result<Vec<u8>, Error> {
@@ -735,6 +882,68 @@ mod tests {
         assert_eq!(rows(&store, CONTENT_BLOB), 3, "a failed upload publishes nothing");
         assert_eq!(rows(&store, CONTENT_BLOB_CHUNK), 5 + 2, "and leaves no chunks");
         assert_eq!(rows(&store, CONTENT_BLOB_UPLOAD), 0);
+    }
+
+    #[test]
+    fn parts_of_any_size_become_the_blob_with_no_copy() {
+        let store = store();
+        let data: Vec<u8> = (0..20_000u32).map(|n| (n * 7 % 251) as u8).collect();
+        // as rows keep them between the parts: the size, and the hash as a text
+        let arrive = |sizes: &[usize]| {
+            let mut parts = Parts {
+                key: new_storage_key().unwrap(),
+                size: 0,
+                chunk_size: store.chunk_size(),
+            };
+            let mut hash = RunningHash::default().to_text();
+            for size in sizes {
+                let at = usize::try_from(parts.size).unwrap();
+                // the part begins 10 bytes before what is held, as one sent again may
+                let from = at.min(10);
+                let part = super::super::source::MemorySource::new(data[at - from..at + size].to_vec());
+                let mut running = RunningHash::parse(&hash).unwrap();
+                store
+                    .own_tx(|| store.append(&parts, &part, from as u64, &mut running))
+                    .unwrap();
+                parts.size += *size as u64;
+                hash = running.to_text();
+            }
+            (parts, RunningHash::parse(&hash).unwrap().id())
+        };
+        let (parts, id) = arrive(&[5000, 1, 3191, 11_808]);
+        assert_eq!(id, blob_id(&data));
+        assert_eq!(rows(&store, CONTENT_BLOB_CHUNK), 5);
+        let source = store.parts_source(&parts);
+        assert!(source.tag().is_none() && source.stored_blob().unwrap().is_none());
+        assert_eq!(super::super::source::read_all(source.as_ref()).unwrap(), data);
+        let noted = std::cell::RefCell::new(String::new());
+        let info = store
+            .publish(&parts, &id, &|info| {
+                noted.replace(info.id.clone());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((noted.take(), info.size), (id.clone(), 20_000));
+        assert_eq!(store.read(&id).unwrap().unwrap(), data);
+        assert_eq!(
+            rows(&store, CONTENT_BLOB_CHUNK),
+            5,
+            "the chunks are the blob's, not a copy"
+        );
+        assert_eq!(store.source(&info).stored_blob().unwrap(), Some(info.clone()));
+
+        // the same content once more is that blob, and its own chunks go
+        let (again, id) = arrive(&[20_000]);
+        assert_eq!(rows(&store, CONTENT_BLOB_CHUNK), 10);
+        assert_eq!(store.publish(&again, &id, &|_| Ok(())).unwrap(), info);
+        assert_eq!(rows(&store, CONTENT_BLOB_CHUNK), 5);
+        // an owner that does not note it publishes nothing
+        let (other, _) = arrive(&[4000]);
+        let refused = store.publish(&other, &blob_id(&data[..4000]), &|_| Err(Error::new("no")));
+        assert!(refused.is_err());
+        assert_eq!(rows(&store, CONTENT_BLOB), 1);
+        assert_eq!(rows(&store, CONTENT_BLOB_CHUNK), 6);
+        assert!(RunningHash::parse("00ff").is_none());
     }
 
     #[test]

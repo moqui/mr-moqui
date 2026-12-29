@@ -399,6 +399,8 @@ oxc_span = "0.165"
 ammonia = "4"
 # HTML to terminal text for the tui render mode. The version ammonia already locks.
 html5ever = "0.40"
+# The tokens of CSS, as a browser reads them, for cleaning that of an e-book. The version ammonia already locks. MPL-2.0.
+cssparser = { version = "0.38", default-features = false }
 # The spreadsheet engine (plans/archive/IronCalc-DB.md): the workbook model the xlsx writers fill
 # (moqui_core::workbook), XLSX read with formulas and write, and calculation (calculate#Spreadsheet). The moqui fork
 # at a pinned revision: upstream main (get_cells_block, which the sheet rooms need, is after the 0.9.1 release) with our
@@ -551,7 +553,7 @@ ipp = { version = "8", default-features = false }
 
 # WebRTC for calls (moqui-rtc, plans/archive/Comms-Framework.md §6.2, D-W1): sans-IO ICE-lite, DTLS-SRTP, simulcast, TWCC.
 # default-features off leaves out its examples (rouille); aws-lc-rs is the crypto rustls already links.
-str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"] }
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 # The embedded TURN server (moqui-rtc turn/, plans/archive/Comms-Framework.md §6.5, D-W4): sans-IO, std only (no openssl); the
 # host owns its listeners and relay sockets and wraps TLS with its own rustls. The client half is for the tests and the
 # edge wizard's check. Upstream's branch for stun-proto 3 (ystreet/turn-proto#122), whose nonces are computed and not

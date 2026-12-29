@@ -59,6 +59,8 @@ along with this software (see the LICENSE.md file). If not, see
         ec.message.clearErrors()
         newCredentials = ec.web?.sessionAttributes?.remove('newSipCredentials') || null
         registrarEnabled = !!out.registrarEnabled
+        // the setting is named only to who opens System
+        mayTurnOn = ec.artifactExecution.isPermittedOwn('component://tools/screen/System.xml')
         const when = (millis) => millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : ''
         deviceList = Array.from(out.deviceList || []).map((d) => ({sipDeviceId: d.sipDeviceId, name: d.name, username: d.username,
             profileText: d.deviceProfile === 'legacy' ? ec.l10n.localize('Legacy (MD5)') : ec.l10n.localize('Standard'),
@@ -75,7 +77,8 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NewCredentialsShown" ai-opt-out="true"><widgets><label type="p" text="${newCredentials}" style="text-positive"/></widgets></section>
         </widgets></section>
         <section name="RegistrarOff" condition="!registrarEnabled"><widgets>
-            <label type="p" text="The registrar is off on this server: phones cannot register until an administrator turns it on (sip-server/registrar@enabled)." style="text-warning"/>
+            <label type="p" text="The registrar is off on this server: phones cannot register until an administrator turns it on (sip-server/registrar@enabled)." style="text-warning" condition="mayTurnOn"/>
+            <label type="p" text="Phones cannot register on this server yet. Who runs it can turn that on." style="text-warning" condition="!mayTurnOn"/>
         </widgets></section>
         <section name="NoDevices" condition="!deviceList.length"><widgets><label type="p" text="No phones yet."/></widgets></section>
         <!-- hemp: basic-comms:outline/CallHandling#evrka -->

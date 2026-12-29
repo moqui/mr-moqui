@@ -494,6 +494,14 @@ fn user_wiki_spaces_are_each_listed_once_with_their_page_count() {
             &[("wikiPageId", "P3"), ("userId", user), ("allowView", view)],
         );
     }
+    // of the organization: to an account in no group, one from outside, the open space is not open
+    for user in ["ada", "bob", "dee"] {
+        seed(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", "STAFF"), ("userId", user), ("fromDate", "0")],
+        );
+    }
     let spaces = |user: &str| -> Vec<(String, String, String, String)> {
         let out = crate::service::sync(
             "org.moqui.resource.WikiServices.get#UserWikiSpaces",
@@ -530,6 +538,7 @@ fn user_wiki_spaces_are_each_listed_once_with_their_page_count() {
     );
     // no grant of their own: the open space once, with no user fields
     assert_eq!(spaces("dee"), [row("WOPEN", "", "", "2")]);
+    assert_eq!(spaces("visitor"), []);
 }
 
 #[test]
