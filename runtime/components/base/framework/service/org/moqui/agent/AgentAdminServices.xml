@@ -182,11 +182,10 @@ along with this software (see the LICENSE.md file). If not, see
             model is elsewhere (docs/ai/Assist.md, Workers). Never closed to a person's own session. isPrivate: its user, or
             its manager's, made it private, so nothing that analyzes conversations may read it. keepsLocal: the model calls
             of its runs, or of the run agentRunId, keep to local models (its own mark, its agent's or feature's setting, or a
-            manager's), so what sends its words to a model does too; also when that cannot be read. forAgent: an agent does the work this is
-            called in, or it is rendered for one, which reads nothing by the AgentAudit of its user.</description>
+            manager's), so what sends its words to a model does too; also when that cannot be read.</description>
         <in-parameters><parameter name="conversationId"/><parameter name="agentRunId"/></in-parameters>
         <out-parameters><parameter name="closed" type="Boolean"/><parameter name="isPrivate" type="Boolean"/>
-            <parameter name="keepsLocal" type="Boolean"/><parameter name="forAgent" type="Boolean"/></out-parameters>
+            <parameter name="keepsLocal" type="Boolean"/></out-parameters>
     </service>
 
     <service verb="get" noun="DashboardTotals" type="rust" location="moqui_llm::services::get_dashboard_totals">

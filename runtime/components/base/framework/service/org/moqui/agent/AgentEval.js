@@ -15,12 +15,13 @@ const json=t=>{if(t==null||t==='')return null;if(typeof t!='string')return t;try
 const text=v=>v==null?'':typeof v=='string'?v:JSON.stringify(v)
 function need(permission){if(!ec.user.userId)throw new Error('Sign in to use evals');if(!ec.user.hasPermission(permission))throw new Error('This needs the '+permission+' permission')}
 const TERMINAL={AgrCompleted:1,AgrFailed:1,AgrCanceled:1,AgrRejected:1}
+const {mayAudit}=ec.resource.script('component://framework/service/org/moqui/agent/AgentAudit.js')
 // the service scorers of the evals themselves; a scorer of another service is AgentAudit's to make (SEC-AI-83)
 const SERVICE_SCORERS=['org.moqui.agent.AgentEvalServices.score#ExactMatch','org.moqui.agent.AgentEvalServices.score#Contains','org.moqui.agent.AgentEvalServices.score#CalledTool']
 // Whether the current user may make a scorer of `scorer` (a service scorer of another service needs AgentAudit), or
 // attach one to an agent: live scoring scores every user's runs of the agent, so an attach needs AgentAudit and is
-// written to AgentAuditLog (SEC-AI-83). An error message, or null.
-function scorerRefusal(p){const audit=ec.user.hasPermission('AgentAudit')
+// written to AgentAuditLog (SEC-AI-83). An agent of who has it may do neither. An error message, or null.
+function scorerRefusal(p){const audit=mayAudit()
  if(p.op==='store'){if(p.scorerTypeEnumId==='AgstService'&&!SERVICE_SCORERS.includes(p.serviceName)&&!audit)return ec.l10n.localize('A scorer of a service other than the evals\' own needs the AgentAudit permission');return null}
  if(!audit)return ec.l10n.localize('Live scoring reads every user\'s runs of the agent: attaching a scorer to an agent needs the AgentAudit permission')
  create('AgentAuditLog',{auditorUserId:ec.user.userId,reason:'attached scorer '+p.scorerId+' to agent '+p.agentId+' for live scoring',auditDate:now()});return null}
@@ -46,7 +47,7 @@ const otherService=s=>s.scorerTypeEnumId==='AgstService'&&!SERVICE_SCORERS.inclu
 function attach(p){need('MONITOR_EVAL');const s=one('AgentScorer',{scorerId:p.scorerId});if(!s)throw new Error('Choose a scorer')
  if(!p.agentId===!p.datasetId)throw new Error(ec.l10n.localize('Attach a scorer to an agent or to a dataset'))
  const refusal=p.agentId?scorerRefusal({op:'attach',scorerId:s.scorerId,agentId:p.agentId})
-  :otherService(s)&&!ec.user.hasPermission('AgentAudit')?ec.l10n.localize('A scorer of a service other than the evals\' own needs the AgentAudit permission'):null
+  :otherService(s)&&!mayAudit()?ec.l10n.localize('A scorer of a service other than the evals\' own needs the AgentAudit permission'):null
  if(refusal)throw new Error(refusal)
  let rate=null;if(p.agentId){rate=num(p.samplingRate)??1;if(!(rate>0&&rate<=1))throw new Error(ec.l10n.localize('Sampling rate is more than 0 and at most 1'))}
  const at=now(),out=create('AgentScorerAttach',{scorerId:s.scorerId,agentId:p.agentId||null,agentDatasetId:p.datasetId||null,samplingRate:rate,fromDate:at,attachedByUserId:ec.user.userId})
@@ -80,7 +81,7 @@ const standing=run=>call('org.moqui.agent.AgentAdminServices.check#ConversationC
 function readsRun(run,why){const me=ec.user.userId;if(!me||!run)return false
  const state=standing(run);if(state.closed||state.isPrivate)return false
  if(run.userId!=null&&run.userId===me)return true
- if(state.forAgent||!ec.user.hasPermission('AgentAudit'))return false
+ if(!mayAudit())return false
  create('AgentAuditLog',{auditorUserId:me,targetUserId:run.userId||null,conversationId:run.conversationId||null,agentRunId:run.agentRunId,reason:why,auditDate:now()});return true}
 function runReadable(p){return{readable:readsRun(one('AgentRun',{agentRunId:p.runId}),p.reason||'an agent run in Evals')}}
 function otherUsers(runId){const run=one('AgentRun',{agentRunId:runId});if(run&&standing(run).isPrivate)return new Error(ec.l10n.localize('The conversation is private, so it is not evaluated'))

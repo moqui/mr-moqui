@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <subscreens default-item="Dashboard">
         <!-- its pages need AgentAudit too, which ADMIN has as shipped -->
         <subscreens-item name="OutsideQuestions" location="component://tools/screen/System/Llm/OutsideQuestions.xml"
-                menu-title="Outside Questions" menu-index="8" menu-include="ec.user.hasPermission('AgentAudit')"/>
+                menu-title="Outside Questions" menu-index="8" menu-include="ec.resource.script('component://framework/service/org/moqui/agent/AgentAudit.js').mayAudit()"/>
     </subscreens>
     <widgets>
         <subscreens-panel id="LlmPanel" type="popup"/>

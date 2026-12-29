@@ -37,7 +37,7 @@
         // by its id is read, and the list tells no words nobody asked for
         const reads = r => (r.userId === ec.user.userId || r.agentRunId === runId) && ec.service.sync().name('org.moqui.agent.AgentEvalServices.check#RunReadable')
                 .parameters({runId: r.agentRunId, reason: 'listed in Evals, Runs'}).call().readable === true
-        const mayOpen = ec.user.hasPermission('AgentAudit') && !ec.user.agentAtWork && !ec.screen.isAgentRender()
+        const mayOpen = ec.resource.script('component://framework/service/org/moqui/agent/AgentAudit.js').mayAudit()
         const hidden = ec.l10n.localize(mayOpen ? "Another user's run: open it by its ID to read it, which is logged"
             : "Another user's run: its content needs the AgentAudit permission")
         runRows = runs.map(r => {

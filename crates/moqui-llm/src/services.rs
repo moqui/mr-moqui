@@ -1181,7 +1181,6 @@ fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> 
         ("closed", Value::Bool(closed)),
         ("isPrivate", Value::Bool(private)),
         ("keepsLocal", Value::Bool(keeps_local)),
-        ("forAgent", Value::Bool(super::assist::audit::for_an_agent())),
     ]))
 }
 
@@ -1241,10 +1240,7 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ),
         ]));
     }
-    let audit = !own
-        && viewer.is_some()
-        && !super::assist::audit::for_an_agent()
-        && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
+    let audit = !own && viewer.is_some() && super::assist::audit::may_audit();
     if !own && !audit {
         return Ok(out([
             ("contentShown", Value::Bool(false)),

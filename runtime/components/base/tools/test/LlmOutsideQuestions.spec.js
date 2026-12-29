@@ -74,7 +74,7 @@ feature("ADMIN has AgentAudit as shipped, and without it there is no menu item, 
     }
 })
 
-feature("with it the list has the states and titles of 14 days and no word, one question is read as text and logged, and an agent gets no word", {
+feature("with it the list has the states and titles of 14 days and no word, one question is read as text and logged, and an agent gets no page", {
     given() {
         sys(() => grant().create())
         login("john.doe")
@@ -85,7 +85,7 @@ feature("with it the list has the states and titles of 14 days and no word, one 
             // a condition or an order that would tell of the words is none
             told = page(LIST, {question: "nothing like it", question_op: "contains", orderByField: "question"}),
             before = readings(),
-            agent = page(DETAIL, {questionId: ANSWERED}, {mode: "tui", agent: true}),
+            agent = [LIST, DETAIL].map(path => page(path, {questionId: ANSWERED}, {mode: "tui", agent: true})),
             none = readings(),
             one = page(DETAIL, {questionId: ANSWERED}),
             after = readings(),
@@ -94,13 +94,13 @@ feature("with it the list has the states and titles of 14 days and no word, one 
     },
     then({shown, list, missed, told, before, agent, none, one, after, old, last}) {
         shown == 1
-        list.errors + missed.errors + told.errors + one.errors + agent.errors == ""
+        list.errors + missed.errors + told.errors + one.errors == ""
         list.output.includes("Returns; Refunds") && list.output.includes(MISSED) && list.output.includes("No article found")
         !WORDS.test(list.output) && !list.output.includes("SPEC-ARTICLE-ID") && !list.output.includes("Older article") && !list.output.includes(OLD)
         missed.output.includes(MISSED) && !missed.output.includes(ANSWERED)
         told.output.includes(ANSWERED) && !WORDS.test(told.output)
         assert.deepEqual([before, none], [[], []])
-        !WORDS.test(agent.output) && agent.output.includes("Not shared with AI")
+        agent.every(({output, errors}) => !WORDS.test(output) && !output.includes("Refunds") && errors.includes("is not authorized for AT_XML_SCREEN"))
         one.output.includes("WORD-Q") && one.output.includes("WORD-A") && !one.output.includes("<b>WORD-Q")
         assert.deepEqual(after, ["EX_JOHN_DOE outside question " + ANSWERED])
         !WORDS.test(old.output)

@@ -123,19 +123,23 @@ feature("Runs lists the content and scores of the viewer's own runs only",{
   !output.includes('Found the secret term')},
 })
 // SEC-AI-83: live scoring reads every user's runs of an agent, so attaching a scorer to an agent needs AgentAudit and
-// is logged; a service scorer runs a service of the evals' own unless an AgentAudit holder makes another
+// is logged; a service scorer runs a service of the evals' own unless an AgentAudit holder makes another. An agent of one does neither
 feature("attaching a live scorer and a scorer of another service need AgentAudit",{
  when(){asAdmin()
   const change=(p)=>call(S+'check#ScorerChange',p).refusal||''
   const attach=change({op:'attach',scorerId:'CONTAINS',agentId:'EVAL_T_AGENT'})
   const other=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.moqui.impl.UserServices.create#UserAccount'})
   const own=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:S+'score#Contains'})
-  const judge=change({op:'store',scorerTypeEnumId:'AgstJudge'})
+  const judge=change({op:'store',scorerTypeEnumId:'AgstJudge'}),agents={}
   login('eval.auditor');ec.artifactExecution.disableAuthz();let audited,auditedOther;try{audited=change({op:'attach',scorerId:'CONTAINS',agentId:'EVAL_T_AGENT'})
-   auditedOther=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.example.Any.score#Thing'})}finally{asAdmin()}
-  return{attach,other,own,judge,audited,auditedOther,logs:list('moqui.agent.AgentAuditLog',{auditorUserId:'EVAL_T_AUDITOR'}).filter(l=>String(l.reason).includes('live scoring'))}},
- then({attach,other,own,judge,audited,auditedOther,logs}){attach.includes('AgentAudit');other.includes('AgentAudit');own=='';judge==''
-  audited=='';auditedOther=='';logs.length==1},
+   auditedOther=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.example.Any.score#Thing'})
+   withWithheld({tools:['request_create']},()=>{agents.attach=change({op:'attach',scorerId:'CONTAINS',agentId:'EVAL_T_AGENT'})
+    agents.other=change({op:'store',scorerTypeEnumId:'AgstService',serviceName:'org.example.Any.score#Thing'})})}finally{asAdmin()}
+  adminAudit(true);try{asAdmin();withWithheld({tools:['request_create']},()=>{agents.toDataset=invoke(S+'attach#Scorer',{scorerId:'EVAL_T_NOOP',datasetId:'EVAL_T_DS'}).error})}finally{adminAudit(false);asAdmin()}
+  return{attach,other,own,judge,audited,auditedOther,agents,logs:list('moqui.agent.AgentAuditLog',{auditorUserId:'EVAL_T_AUDITOR'}).filter(l=>String(l.reason).includes('live scoring'))}},
+ then({attach,other,own,judge,audited,auditedOther,agents,logs}){attach.includes('AgentAudit');other.includes('AgentAudit');own=='';judge==''
+  audited=='';auditedOther=='';logs.length==1
+  assert.deepEqual(Object.entries(agents).filter(([,why])=>!why.includes('AgentAudit permission')),[])},
 })
 // SEC-AI-95: a service an experiment names runs with authorization on as its starter, never with it off for whoever named
 // it; and Check now (advance#Experiments) needs MONITOR_EVAL_RUN as a start does

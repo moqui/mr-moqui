@@ -96,9 +96,9 @@ session's row (`moqui.server.HttpSession`) until it is taken out or the session 
 `session-config@timeout` at 0. mr-three's town does so, and shows none that is older than five minutes.
 
 Staff read them on System › LLM and Agents › Outside Questions, which needs `AgentAudit` beside the `AgentAdmin` of everything
-there. As shipped `ADMIN` has both. The list has the date, the account, the state and the titles of
+there. As shipped `ADMIN` has both. An agent has neither the page nor the permission, whoever it works for. The list has the date, the account, the state and the titles of
 the articles found, by state and date, and never the words. *Read* shows one question and its answer, by `get#Question`, which writes
-a row of `AgentAuditLog` each time, also when the page is loaded again. It refuses an agent, and the page is
+a row of `AgentAuditLog` each time, also when the page is loaded again. It refuses an agent too, and the words are
 [kept from AI](Assist.md#ai-opt-out). Both leave out what is older than 14 days.
 
 An administrator can list, export or delete the rows with the generic data tools, which log no reading.

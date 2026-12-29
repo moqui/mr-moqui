@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- What people from outside the organization asked, and what they were answered (docs/ai/Outside-Answers.md), for who has AgentAudit besides
-    the AgentAdmin that everything under Llm needs. Who has it not gets a 403 for the pages and their transitions, and no menu item
+    the AgentAdmin that everything under Llm needs. Who has it not, and an agent, gets a 403 for the pages and their transitions, and no menu item
     (Llm.xml). -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         description="Questions of people from outside, answered from published articles" default-menu-index="8">
     <always-actions>
         <script>
-            if (!ec.user.hasPermission('AgentAudit')) {
+            if (!ec.resource.script('component://framework/service/org/moqui/agent/AgentAudit.js').mayAudit()) {
                 const refusal = new Error('User ' + (ec.user.userId || '[No User]') + ' is not authorized for AT_XML_SCREEN'
                     + ' [component://tools/screen/System/Llm/OutsideQuestions.xml] action view')
                 refusal.moquiErrorKind = 'Unauthorized'
