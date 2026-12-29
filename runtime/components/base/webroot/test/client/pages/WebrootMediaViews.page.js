@@ -122,13 +122,35 @@ test("a range is what lies between the two photos chosen, also when others came 
     const gone = active();
     press(list(), "x");
     await grid().moveTo(130);
-    grid().drop(grid().m.groups[0].pages[0]);
     july.ids = july.ids.filter((id) => id !== gone);
+    await grid().refresh();
+    grid().drop(grid().m.groups[0].pages[0]);
     harness.allowProblems();
     press(list(), "X", { shiftKey: true });
     await until(() => !grid().selecting && !grid().anchor, "the answer");
     await settled();
     assert.deepEqual(vm.selected, []);
+});
+
+test("a range does not take a photo that came between its ends, and does once the grid has it", async () => {
+    harness.allowProblems();
+    await show(library(8, 60));
+    await grid().moveTo(3);
+    const first = active();
+    press(list(), "x");
+    await grid().moveTo(200);
+    const last = active(), june = data.list[1];
+    june.ids.push(june.id + ".200");
+    press(list(), "X", { shiftKey: true });
+    await until(() => grid().m.total === 481, "the grid to have it");
+    assert.deepEqual(vm.selected, [first]);
+    assert.equal(active(), last);
+    // chosen again, while photos come to a month outside of it
+    data.list[7].ids.push(data.list[7].id + ".200");
+    press(list(), "X", { shiftKey: true });
+    await until(() => vm.selected.length > 1, "the range");
+    assert.equal(vm.selected.length, 199);
+    assert.ok(vm.selected.includes(june.id + ".200") && vm.selected[198] === last);
 });
 
 test("nothing stays selected that the source has no more, and other filters start with nothing selected", async () => {

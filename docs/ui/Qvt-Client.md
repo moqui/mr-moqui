@@ -967,9 +967,11 @@ one, at most 500 at a time, when they come near the view. Functions given anew b
   `+` and `-` change `size` (-2 to 2), which a page can keep as a preference.
 - **Selecting.** `selected` holds the ids. A check on each, with shift for a range; on a phone a finger that stays. A range goes over months that are
   not loaded: `selecting` is emitted with true and then false while they are read. It is what lies between the two items, by their ids, or
-  nothing: what is loaded is taken as the grid shows it, and anything else is read anew with the groups before and after. When an end is not in its group any
-  more, or the groups changed meanwhile, nothing is selected and the person is told. A `version` that changes with every change of a group makes that sure; by the
-  count alone, one gone and another come is not seen.
+  nothing: what is loaded is taken as the grid shows it, and anything else is read anew. When a group from
+  one end to the other is not as the grid shows it (its `version`, or its count without one), or an end is gone, nothing new is selected, the grid is refreshed and the
+  person is told to choose the range again, so no photo is taken that they were not shown. Groups outside the range do not matter.
+- **A group's `version`** has to change with every change of its items or of their order. Without one only the count is compared, and an exchange of equal count
+  (one gone, another come) goes unnoticed.
 - **Keys.** The grid is one stop of the Tab key (a `listbox` whose active item is `aria-activedescendant`): the arrows by item and row, Home, End,
   Page up and Page down, Enter opens, X or space selects (with shift from the last one), shift with an arrow extends, Ctrl+A selects all, F emits
   `favorite`, Escape ends the selection. The strip of months at the edge is a stop of its own (a `slider`): arrows by month, Page up and Page down by year.

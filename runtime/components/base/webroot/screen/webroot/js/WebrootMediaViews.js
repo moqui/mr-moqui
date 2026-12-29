@@ -1000,16 +1000,19 @@
                     const control = this.rangeControl = new root.AbortController();
                     this.selecting = ends ? Math.abs(ends[0].index - ends[1].index) + 1 : this.m.total;
                     this.$emit("selecting", true);
-                    let isRead = true, gone = [];
-                    const done = this.rangeDone = this.readSpan(ends, control.signal).then((answer) => { found = answer.rows; gone = answer.gone || []; }, (err) => { isRead = false; if (turn === this.ranges) console.warn("m-media-grid: a range did not load", err); });
+                    let isRead = true, gone = null;
+                    const done = this.rangeDone = this.readSpan(ends, control.signal).then((answer) => { found = answer.rows; gone = answer.gone; }, (err) => { isRead = false; if (turn === this.ranges) console.warn("m-media-grid: a range did not load", err); });
                     await done;
                     if (turn !== this.ranges) return false;
                     this.stopRange();
                     if (!found) {
-                        if (isRead) {
+                        if (gone) {
                             this.anchor = this.rangeBase = null;
                             this.unselect(gone);
-                            this.say(L("The pictures have changed, so nothing was selected. Choose the first and the last one again."));
+                            this.say(L("The first or the last one is not there any more. Choose the range again."));
+                            this.refresh();
+                        } else if (isRead) {
+                            this.say(this.kind === "covers" ? L("Items were added or removed, so the range was not selected. Choose it again.") : L("Photos were added or removed, so the range was not selected. Choose it again."));
                             this.refresh();
                         } else this.say(L("They could not all be selected. Try again."));
                         return false;
@@ -1039,10 +1042,17 @@
                 const at = ends ? ends.map((end) => this.indexIn(this.m, end.id)) : [0, this.m.total - 1];
                 return at[0] < 0 || at[1] < 0 ? null : this.spanOf(this.m, Math.min(...at), Math.max(...at), (page) => page.items);
             },
-            // The same as rows, read from the source: null when an end is not in its group any more (gone), or the groups changed while they
-            // were read
+            // The same as rows, read from the source: null when an end is not in its group any more (gone), or when a group
+            // from one end to the other is not as the grid shows it now, so that nothing is taken that the person was not shown
             async readSpan(ends, signal) {
-                const given = await this.groups(), model = this.modelOf(given), lists = new Map(), places = new Map();
+                // the groups of the range, by version, or by count without one
+                const sign = (list) => {
+                    const at = ends ? ends.map((end) => list.findIndex((group) => String(group.id) === end.group)) : [0, list.length - 1];
+                    return Math.min(...at) < 0 ? "" : JSON.stringify(list.slice(Math.min(...at), Math.max(...at) + 1).map((group) => [String(group.id), Number(group.count), group.version]));
+                };
+                const shown = sign(this.m.groups.map((group) => group.given));
+                if (!shown) return { rows: null, gone: (ends || []).filter((end) => !this.m.groups.some((group) => group.id === end.group)).map((end) => end.id) };
+                const given = (await this.groups()).filter((group) => group.count > 0), model = this.modelOf(given), lists = new Map(), places = new Map();
                 const read = async (pages) => {
                     const left = pages.filter((page) => !lists.has(page));
                     const work = async () => {
@@ -1056,10 +1066,10 @@
                     if (signal.aborted) throw new Error("given up");
                 };
                 const between = (from, to) => this.pagesOf(model).filter((page) => page.group.start + page.from <= to && page.group.start + page.from + page.count > from);
+                if (sign(given) !== shown) return { rows: null };
                 let at = [0, model.total - 1];
                 if (ends) {
                     const groups = ends.map((end) => model.groups.find((group) => group.id === end.group));
-                    if (!groups[0] || !groups[1]) return { rows: null, gone: ends.filter((end, n) => !groups[n]).map((end) => end.id) };
                     // where they were first, and the rest of their groups if they are elsewhere by now
                     const near = ends.map((end, n) => { const was = this.m.groups.find((group) => group.id === end.group); return groups[n].start + clamp(was ? end.index - was.start : 0, 0, groups[n].count - 1); });
                     await read(between(Math.min(...near), Math.max(...near)));
@@ -1070,8 +1080,7 @@
                 }
                 const from = Math.min(...at), to = Math.max(...at);
                 await read(between(from, to));
-                const sign = (list) => JSON.stringify(list.map((group) => [String(group.id), Number(group.count), group.version]));
-                if (sign(given) !== sign(await this.groups())) return { rows: null };
+                if (sign((await this.groups()).filter((group) => group.count > 0)) !== shown) return { rows: null };
                 return { rows: this.spanOf(model, from, to, (page) => lists.get(page)) };
             },
             // a range that is still being read is given up, and the selection stays as it was
