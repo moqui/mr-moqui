@@ -353,6 +353,15 @@ pub struct DiskRootInfo {
     pub read_only: bool,
     /// Its folder is on this server.
     pub available: bool,
+    /// The space of the disk it is on and what is left of it; `None` where the folder is away or the platform does not say.
+    pub space: Option<DiskSpace>,
+}
+
+/// The bytes of a filesystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub available: u64,
 }
 
 /// The roots that the running conf names, by name.
@@ -360,11 +369,18 @@ pub fn disk_roots(factory: &ExecutionContextFactory) -> Vec<DiskRootInfo> {
     DiskRoots::of(factory)
         .0
         .values()
-        .map(|root| DiskRootInfo {
-            name: root.name.clone(),
-            location: format!("{SCHEME}://{}", root.name),
-            read_only: root.read_only,
-            available: Folder::root(&root.path).is_ok(),
+        .map(|root| {
+            let available = Folder::root(&root.path).is_ok();
+            DiskRootInfo {
+                name: root.name.clone(),
+                location: format!("{SCHEME}://{}", root.name),
+                read_only: root.read_only,
+                available,
+                space: available
+                    .then(|| crate::context::resources::space_of(&root.path))
+                    .flatten()
+                    .map(|(total, available)| DiskSpace { total, available }),
+            }
         })
         .collect()
 }

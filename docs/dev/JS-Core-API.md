@@ -373,7 +373,7 @@ Change sets, version notes and change logs are described in
 | `getStorageStatus(location)` | Whether the storage behind a location can be used from this server: `{available, readOnly, message}`, the message for the user and null when it is available. A `disk://` root this server does not have, or whose folder is not mounted, is not available, and reading there throws; other storage always is ([Folders of the server](../data/Revision-Management.md#folders-of-the-server)) |
 | `getUnlisted(location, most)` | What a listing of a folder leaves out, at most `most` (100): `[{name, reason}]`, on `disk://` hidden names, links, special files and names that are not UTF-8; empty on other storage |
 | `isStorageReadOnly(location)` | The `readOnly` of `getStorageStatus`, from the conf alone |
-| `getDiskRoots()` | The conf's `disk-root` elements, by name: `[{name, location, readOnly, available}]`, without their paths |
+| `getDiskRoots()` | The conf's `disk-root` elements, by name: `[{name, location, readOnly, available, totalBytes, availableBytes}]`, without their paths; the bytes are of the disk each is on, null where the folder is away or the platform does not say |
 | `restoreVersion(location, versionName, note)` | Writes a version back as the newest; the new version's name |
 | `getVersionBytes(location, versionName)` | The bytes of a version, or null |
 | `textDiff(oldText, newText, fromName, toName)` | The line diff of two texts, as `getVersionDiff` gives it |

@@ -35,7 +35,7 @@
 //! ec.resource.getUnlisted(location, most)  -> [{name, reason}]: what a listing of the folder leaves out
 //! ec.resource.getStorageStatus(location)   -> {available, readOnly, message}: of the storage behind it, not of its file
 //! ec.resource.isStorageReadOnly(location)  -> boolean, from the conf alone
-//! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available}] of the conf's disk-root elements
+//! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available, totalBytes, availableBytes}] of the conf's disk-root elements
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
 //!                                          -> {format, contentType, width, height, thumbWidth, thumbHeight} or
@@ -726,6 +726,12 @@ fn files_disk_roots(_call: &mut Call<'_>) -> Result<Ret, HostError> {
             map.insert("location".to_string(), Value::string(root.location));
             map.insert("readOnly".to_string(), Value::Bool(root.read_only));
             map.insert("available".to_string(), Value::Bool(root.available));
+            let bytes = |of: Option<u64>| of.and_then(|of| i64::try_from(of).ok()).map_or(Value::Null, Value::I64);
+            map.insert("totalBytes".to_string(), bytes(root.space.map(|space| space.total)));
+            map.insert(
+                "availableBytes".to_string(),
+                bytes(root.space.map(|space| space.available)),
+            );
             Value::Map(map)
         })
         .collect();

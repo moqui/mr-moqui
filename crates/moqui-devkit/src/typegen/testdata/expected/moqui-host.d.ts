@@ -980,8 +980,10 @@ interface MoquiResourceFacade {
     getStorageStatus(location: string): { available: boolean; readOnly: boolean; message: string | null };
     /** The readOnly of getStorageStatus from the conf alone, without a look at the disk. */
     isStorageReadOnly(location: string): boolean;
-    /** The folders of the server that disk:// locations are in (the conf's resource-facade/disk-root), without their paths. */
-    getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean }[];
+    /** The folders of the server that disk:// locations are in (the conf's resource-facade/disk-root), without their paths.
+     * totalBytes and availableBytes are of the disk each is on, null where the folder is away or the platform does not say. */
+    getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean; totalBytes: number | null;
+        availableBytes: number | null }[];
     /** A version written back as the newest; the new version's name. */
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;
