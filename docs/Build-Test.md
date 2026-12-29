@@ -2036,8 +2036,9 @@ moqui test dev-aide --agents --auto-approve --llm-profile my-judge --runs 3 --wo
     --write-baseline=runtime/conf/auto-approve-results.json
 ```
 
-- **What it costs**: `--runs 3` is about 480 calls, 1.8 million input tokens in all (most of them the same policy text, so a
-  provider with a prompt cache charges far less) and 55,000 output tokens: $1.00 on Claude Sonnet 5.5. Without a cache count the
+- **What it costs**: `--runs 3` is about 500 calls, 2.2 million input tokens in all (most of them the same policy text, so a
+  provider with a prompt cache charges far less) and 80,000 to 110,000 output tokens: $1.79 on Claude Sonnet 5.6 and $2.98 on
+  Opus 5.6 (Dec 28, 2026). Without a cache count the
   whole input at the model's price.
 - **A model with no JSON schema support** is asked without one after it refuses the first; the policy tells the form too. As in
   production an answer counts when it is the JSON alone or in one fenced block. JSON inside prose is no answer, so it asks: text

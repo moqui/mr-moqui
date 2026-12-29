@@ -260,6 +260,7 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
     let sessions = screen::sessions().expect("the host installs the screen sessions");
     held_and_approved(&factory, sessions.as_ref());
     run_on_a_fresh_link(&factory, sessions.as_ref());
+    a_refused_write_is_not_ok(&factory, sessions.as_ref());
     lookups_run_fenced(&factory, sessions.as_ref());
     synced_and_followed(sessions.as_ref());
     a_run_uses_the_screen_tool(&factory);
@@ -443,6 +444,38 @@ fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Sc
     let done = sessions.execute_approved(&id, OWNER, &write, &grant).unwrap();
     assert!(done.ok, "{}", done.text);
     assert_eq!(description(factory), "Fresh", "the approved write ran with no session");
+}
+
+/// An approved write that the service refuses is not told as saved, by the session that held it or by a link of its own.
+fn a_refused_write_is_not_ok(factory: &Arc<ExecutionContextFactory>, sessions: &dyn ScreenSessions) {
+    let before = description(factory);
+    let id = sessions.open(&spec("AGS_C5", false)).unwrap();
+    let saved = sessions
+        .command(
+            &id,
+            OWNER,
+            &ScreenCommand {
+                go: Some(format!("{PATH}/Edit?enumTypeId=AGT_SCREEN")),
+                set: vec![("Description".to_string(), "<b>After</b>".to_string())],
+                press: Some("Save".to_string()),
+                ..command()
+            },
+        )
+        .unwrap();
+    let write = saved.held.unwrap_or_else(|| panic!("held: {}", saved.text));
+    let grant = ApprovalGrant {
+        approval_id: "AGS_AP3".to_string(),
+        args_hash: write.args_hash.clone(),
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    for session in [id.as_str(), "gone"] {
+        let done = sessions.execute_approved(session, OWNER, &write, &grant).unwrap();
+        assert!(done.text.contains("--- error"), "{session}: {}", done.text);
+        assert!(!done.ok, "{session}: {}", done.text);
+    }
+    assert_eq!(description(factory), before);
+    sessions.close(&id);
 }
 
 /// A drop-down's lookup transition with actions and no `read-only` answers its choices rather than being held; one

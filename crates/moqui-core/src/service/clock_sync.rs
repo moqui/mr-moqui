@@ -164,6 +164,12 @@ fn localized(text: &str) -> String {
     crate::l10n::localize(text).unwrap_or_else(|_| text.to_string())
 }
 
+/// Add the error `text` in the user's language, said before the messages are borrowed: looking a text up reads them.
+fn refuse(text: &str) {
+    let refusal = localized(text);
+    ExecutionContext::with_current(|ec| ec.message().add_error(refusal));
+}
+
 fn state_now() -> ClockSync {
     ExecutionContext::with_current(|ec| current(ec.factory())).unwrap_or(ClockSync::Unknown)
 }
@@ -270,13 +276,11 @@ fn check_clock_readiness(parameters: &BTreeMap<String, Value>, facade: &EntityFa
 /// even while it is not synchronized; N (the default) does not.
 fn store_radio_clock(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     if !permitted("ChatBridgeAdmin") {
-        ExecutionContext::with_current(|ec| {
-            ec.message().add_error(localized("Chat bridges are for administrators"));
-        });
+        refuse("Chat bridges are for administrators");
         return Ok(BTreeMap::new());
     }
     let Some(radio_id) = param(parameters, "meshRadioId") else {
-        ExecutionContext::with_current(|ec| ec.message().add_error(localized("No such radio")));
+        refuse("No such radio");
         return Ok(BTreeMap::new());
     };
     let anyway = param(parameters, "clockAnyway").as_deref() == Some("Y");
@@ -289,7 +293,7 @@ fn store_radio_clock(parameters: &BTreeMap<String, Value>, facade: &EntityFacade
             Value::string(if anyway { "Y" } else { "N" }),
         )])?;
     if changed == 0 {
-        ExecutionContext::with_current(|ec| ec.message().add_error(localized("No such radio")));
+        refuse("No such radio");
         return Ok(BTreeMap::new());
     }
     // who set a radio's clock to come from an unsure one, and when (a radio's clock never goes back)
