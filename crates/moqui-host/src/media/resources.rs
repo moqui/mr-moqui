@@ -13,26 +13,19 @@
  */
 
 //! A media job's files through the resource facade (plans/archive/Media.md §2.2 "Files in and out"): a source on the local
-//! disk (`file://`, `runtime://`, a component's file) is copied from its file; any other (`dbresource://`, `git://`, a
-//! version of a file) is read through the facade a window at a time; either way into the job's directory, at most
-//! `media@max-input-mb` (the helper reads nothing outside its root). Outputs are stored through the facade, streamed
-//! from the job's directory.
+//! disk (`file://`, `runtime://`, a component's file) is read from its file, opened once; any other (`dbresource://`,
+//! `git://`, a version of a file) through the facade's source, a window at a time. The job gives it to its helper
+//! ([`super::window`]; the helper reads nothing outside its root). Outputs are stored through the facade, streamed from the
+//! job's directory.
 
-use std::io::{self, Read};
 use std::path::Path;
-use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::resource::source::ByteSource;
 
-use super::jobdir::too_large;
 use super::jobs::SourceInput;
 use super::pool::JobError;
 use super::variant::{put_whole, SourceVersion, VariantStore};
 use super::MediaSource;
-
-/// The bytes read from a source at a time.
-const WINDOW: usize = 1024 * 1024;
 
 fn not_found() -> JobError {
     JobError::NotFound
@@ -95,12 +88,24 @@ fn extension_of(location: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `source` as a job reads it: a local file (copied in), else a reader of its bytes (refused over `max_bytes`).
-pub(crate) fn source_input(
+/// `source` opened for a job whose answer is kept as `version`'s: refused when it is no longer that version, so nothing
+/// made of a newer one is kept under an older one's name. What is opened stays the version it is ([`super::window`]).
+pub(crate) fn source_of_version(
     factory: &ExecutionContextFactory,
     source: &MediaSource,
-    max_bytes: u64,
+    version: &SourceVersion,
 ) -> Result<SourceInput, JobError> {
+    let input = source_input(factory, source)?;
+    if source_version(factory, source)? != *version {
+        return Err(JobError::Failed(
+            "the media source changed before the job read it".to_string(),
+        ));
+    }
+    Ok(input)
+}
+
+/// `source` as a job reads it: a local file, else what the resource facade opens.
+pub(crate) fn source_input(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<SourceInput, JobError> {
     let resource = factory.resource();
     if source.version_name.as_deref().is_none_or(str::is_empty) {
         let reference = resource.get(&source.location).map_err(failed)?;
@@ -108,46 +113,17 @@ pub(crate) fn source_input(
             .file_path()
             .filter(|path| !moqui_lib::vfs::is_from_overlay(path))
         {
-            if !path.is_file() {
-                return Err(not_found());
-            }
-            return Ok(SourceInput::File(path.to_path_buf()));
+            return SourceInput::file(path);
         }
     }
     let opened = resource
         .open(&opened_at(source))
         .map_err(failed)?
         .ok_or_else(not_found)?;
-    if opened.stat.size > max_bytes {
-        return Err(too_large(max_bytes));
-    }
-    Ok(SourceInput::Stream {
-        reader: Box::new(SourceReader {
-            source: opened.source,
-            offset: 0,
-        }),
-        size: Some(opened.stat.size),
+    Ok(SourceInput {
+        source: opened.source,
         extension: extension_of(&source.location),
     })
-}
-
-/// A byte source read in order, a window at a time.
-struct SourceReader {
-    source: Arc<dyn ByteSource>,
-    offset: u64,
-}
-
-impl Read for SourceReader {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let window = self
-            .source
-            .read_at(self.offset, buf.len().min(WINDOW))
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        let count = window.len().min(buf.len());
-        buf[..count].copy_from_slice(&window[..count]);
-        self.offset += count as u64;
-        Ok(count)
-    }
 }
 
 /// Outputs stored through the resource facade.

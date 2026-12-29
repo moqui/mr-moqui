@@ -25,16 +25,17 @@ along with this software (see the LICENSE.md file). If not, see
     FileServices get#Preview checks it (get#DriveAccess, view level): a file the caller cannot view, or that is not there,
     is "File not found" (reasonCode notFound). location names a resource instead (a recording, a voicemail), taken only
     from a caller with authorization disabled, which has checked its own access; versionName reads that version where
-    the storage keeps versions. Once a helper is free for it, every source is copied into the job's directory under that
-    helper's root, runtime/tmp/media/w<N> (the helper reads nothing outside it), at most media@max-input-mb, with the free
-    disk space checked first.
+    the storage keeps versions. Once a helper is free for it, the job's directory is made under that helper's root,
+    runtime/tmp/media/w<N> (the helper reads nothing outside it), and the server puts there the parts of the source the helper
+    asks for, so a source may be of any size; a call recording's files, and any source for a helper older than the server, are
+    copied there, at most media@max-input-mb. A source written to while its job reads it fails the job.
 
     Refusals and outcomes. A request refused (no source, notFound, notAllowed, badRequest, unknownPreset) adds an error.
     A job that could not run or failed answers reasonCode and a fixed message with no error, so a caller such as a
     preview goes on without it: notAvailable, busy (media@queue full, or no helper free within queueWaitSeconds),
     timeout (media@job-timeout-seconds), memory (media@memory-limit-mb), stuck (no progress for a minute), crashed,
     badInput (not media the helper reads), unsupported (an encoder the helper lacks, a WebP picture), noSpace (too
-    little free disk space), refused (a source over media@max-input-mb, an output the helper named outside its job's
+    little free disk space), refused (a source to copy over media@max-input-mb, an output the helper named outside its job's
     directory), failed. The detail is in the log and System › Monitor › Media's failures, never in the answer. An
     output's extension and contentType are what the helper made (its answer, or the file's bytes), not what was asked.
 

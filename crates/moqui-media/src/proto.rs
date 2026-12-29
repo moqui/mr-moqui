@@ -21,6 +21,9 @@
 //!   directories the request declares ([`JobDirs`]: the inputs read, the work directory written), which the helper
 //!   holds itself to (Landlock on Linux, plans/archive/Media.md D27). A line naming a path outside them, a relative path or one
 //!   with `..` is refused as it is read; the helper checks the files themselves again (links) before it opens them.
+//! - **Sources in windows.** A job may name an input that is not a file ([`Windowed`]): the helper asks for bytes at an
+//!   offset ([`ReadWindow`]), the server puts them in the job's window file and says so ([`Window`]). The bytes never
+//!   go on a line.
 //! - **Presets, not FFmpeg options** (D5): a transcode names a built-in [`Preset`] with a few typed parameters
 //!   ([`TranscodeParams`]), or an admin's preset, defined in the conf and sent in the hello ([`AdminPreset`]). No
 //!   request carries an FFmpeg option or a filter.
@@ -42,10 +45,13 @@ pub use moqui_helper::proto::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-/// The protocol version this module speaks; the hello agrees on one both sides know. 2 has `tags` ([`TAGS_VERSION`]).
-pub const PROTOCOL_VERSION: u32 = 2;
+/// The protocol version this module speaks; the hello agrees on one both sides know. 2 has `tags` ([`TAGS_VERSION`]), 3
+/// sources in windows ([`WINDOWS_VERSION`]).
+pub const PROTOCOL_VERSION: u32 = 3;
 /// The version from which a helper puts `tags` ([`TranscodeParams`]) into its output; one of an older passes them over.
 pub const TAGS_VERSION: u32 = 2;
+/// The version from which a helper reads a source in windows ([`Windowed`]); one of an older is given a copy of it.
+pub const WINDOWS_VERSION: u32 = 3;
 /// The oldest version this module still speaks.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 /// The most bytes of a name: a helper's name or version, a container, a preset, a hardware acceleration, a stream's
@@ -59,6 +65,8 @@ pub const MAX_TEXT: usize = 1024;
 pub const MAX_TAG_VALUE: usize = 256;
 /// The most bytes of a path.
 pub const MAX_PATH: usize = 4096;
+/// The most bytes of a window: what the helper asks for at a time, and so the most the window file holds.
+pub const MAX_WINDOW: u32 = 1024 * 1024;
 /// The most input directories of a job.
 pub const MAX_DIRS: usize = 16;
 /// The most codecs a hello lists, of each of decoders and encoders.
@@ -279,13 +287,31 @@ pub struct JobDirs {
     pub inputs: Vec<String>,
     /// The job's own directory, read and written: its outputs, and inputs the server put there.
     pub work: String,
-    /// The most bytes an input may be (`media@max-input-mb`): the helper refuses a larger one. None: no limit said.
+    /// The most bytes an input file may be (`media@max-input-mb`): the helper refuses a larger one. It does not hold for
+    /// a source in windows, which is not copied. None: no limit said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input_bytes: Option<u64>,
     /// The most bytes the job's output may have: the helper writes none past them and answers `unsupported`. None: no
     /// limit said. A helper that does not know it writes on, and the server ends the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_bytes: Option<u64>,
+    /// The input the helper reads in windows, when one is ([`WINDOWS_VERSION`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windowed: Option<Windowed>,
+}
+
+/// An input there is no file of: the command names its path (`input`) as any other's, and the helper reads it by asking
+/// the server for bytes at an offset ([`ReadWindow`]), one window at a time, each at most [`MAX_WINDOW`]. The server writes
+/// them to the start of `file` and answers [`Window`]; it writes the next only when the helper asks for it, so the helper
+/// has taken what it needs of the file by then.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Windowed {
+    /// The path the command names, inside an input directory.
+    pub input: String,
+    /// The size of the whole.
+    pub bytes: u64,
+    /// The job's window file, inside an input directory, there before the job is sent.
+    pub file: String,
 }
 
 impl JobDirs {
@@ -549,6 +575,17 @@ pub struct Pcm {
     pub output: String,
 }
 
+/// The answer to a job's [`ReadWindow`]: the bytes asked for are at the start of the job's window file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    /// The `read` this answers.
+    pub read: u64,
+    /// How many bytes there are: as many as were asked for, fewer only at the source's end. None: the source could not be
+    /// read, or is no longer what it was, and the job is to fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u32>,
+}
+
 /// What mr-moqui asks of the helper.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -560,6 +597,8 @@ pub enum Command {
     Compose(Compose),
     Waveform(Waveform),
     Pcm(Pcm),
+    /// The window the running job asked for. Not answered itself.
+    Window(Window),
     /// The job of this request's id is cancelled: it ends with an `error` of code `cancelled` (none when it already
     /// ended). Not answered itself.
     Cancel,
@@ -583,6 +622,7 @@ impl Command {
             Command::Compose(_) => "compose",
             Command::Waveform(_) => "waveform",
             Command::Pcm(_) => "pcm",
+            Command::Window(_) => "window",
             Command::Cancel => "cancel",
             Command::Shutdown => "shutdown",
             Command::Unknown { type_name, .. } => type_name,
@@ -598,7 +638,9 @@ impl Command {
             Command::Compose(body) => Some(&body.dirs),
             Command::Waveform(body) => Some(&body.dirs),
             Command::Pcm(body) => Some(&body.dirs),
-            Command::Hello(_) | Command::Cancel | Command::Shutdown | Command::Unknown { .. } => None,
+            Command::Hello(_) | Command::Window(_) | Command::Cancel | Command::Shutdown | Command::Unknown { .. } => {
+                None
+            }
         }
     }
 }
@@ -625,6 +667,7 @@ impl Request {
             Command::Compose(body) => object(body),
             Command::Waveform(body) => object(body),
             Command::Pcm(body) => object(body),
+            Command::Window(body) => object(body),
             Command::Cancel | Command::Shutdown => Map::new(),
             Command::Unknown { fields, .. } => fields.clone(),
         };
@@ -652,6 +695,7 @@ impl Request {
             "compose" => Command::Compose(decode_body(&type_name, id, fields)?),
             "waveform" => Command::Waveform(decode_body(&type_name, id, fields)?),
             "pcm" => Command::Pcm(decode_body(&type_name, id, fields)?),
+            "window" => Command::Window(decode_body(&type_name, id, fields)?),
             "cancel" => Command::Cancel,
             "shutdown" => Command::Shutdown,
             _ => {
@@ -708,6 +752,11 @@ impl HelperHello {
         self.protocol >= TAGS_VERSION
     }
 
+    /// Whether it reads a source in windows ([`Windowed`]).
+    pub fn reads_windows(&self) -> bool {
+        self.protocol >= WINDOWS_VERSION
+    }
+
     /// The version the helper says it agreed on, when it is one this module speaks; a hello with another is refused
     /// and the link ended.
     pub fn agreed(&self) -> Option<u32> {
@@ -735,6 +784,18 @@ pub struct Progress {
     /// that does not enforce it (macOS).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_bytes: Option<u64>,
+}
+
+/// A job asks for `bytes` of its source in windows ([`Windowed`]) from `offset`: answered by a [`Window`] with the same
+/// `read`. A job has one asked for at a time.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadWindow {
+    pub job: u64,
+    /// A number of the helper's own, another for each of the job's.
+    pub read: u64,
+    pub offset: u64,
+    /// 1 to [`MAX_WINDOW`].
+    pub bytes: u32,
 }
 
 /// A stream of a file.
@@ -789,7 +850,8 @@ pub struct MediaInfo {
     pub bit_rate: Option<u64>,
     #[serde(default)]
     pub streams: Vec<StreamInfo>,
-    /// The file's tags (title, artist, album, date), keys lowercase as FFmpeg gives them.
+    /// The file's tags (title, artist, album, date), keys lowercase as FFmpeg gives them: the container's, and those its
+    /// audio stream alone has where the file is sound (Ogg and Opus keep them there).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tags: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -885,6 +947,8 @@ pub struct ErrorReport {
 pub enum FromHelper {
     Hello(HelperHello),
     Progress(Progress),
+    /// Bytes of the job's source in windows are asked for.
+    Read(ReadWindow),
     Probed(Probed),
     Thumbnailed(Thumbnailed),
     Encoded(Encoded),
@@ -904,6 +968,7 @@ impl FromHelper {
         match self {
             FromHelper::Hello(_) => "hello",
             FromHelper::Progress(_) => "progress",
+            FromHelper::Read(_) => "read",
             FromHelper::Probed(_) => "probed",
             FromHelper::Thumbnailed(_) => "thumbnailed",
             FromHelper::Encoded(_) => "encoded",
@@ -919,6 +984,7 @@ impl FromHelper {
         match self {
             FromHelper::Hello(body) => Some(body.job),
             FromHelper::Progress(body) => Some(body.job),
+            FromHelper::Read(body) => Some(body.job),
             FromHelper::Probed(body) => Some(body.job),
             FromHelper::Thumbnailed(body) => Some(body.job),
             FromHelper::Encoded(body) => Some(body.job),
@@ -929,9 +995,13 @@ impl FromHelper {
         }
     }
 
-    /// It ends its job: an answer or an error, not progress.
+    /// It ends its job: an answer or an error, not progress and not a window asked for.
     pub fn is_final(&self) -> bool {
-        !matches!(self, FromHelper::Progress(_) | FromHelper::Unknown { .. }) && self.job().is_some()
+        let goes_on = matches!(
+            self,
+            FromHelper::Progress(_) | FromHelper::Read(_) | FromHelper::Unknown { .. }
+        );
+        !goes_on && self.job().is_some()
     }
 
     /// The line, without its newline.
@@ -939,6 +1009,7 @@ impl FromHelper {
         let fields = match self {
             FromHelper::Hello(body) => object(body),
             FromHelper::Progress(body) => object(body),
+            FromHelper::Read(body) => object(body),
             FromHelper::Probed(body) => object(body),
             FromHelper::Thumbnailed(body) => object(body),
             FromHelper::Encoded(body) => object(body),
@@ -957,6 +1028,7 @@ impl FromHelper {
         Ok(match type_name.as_str() {
             "hello" => FromHelper::Hello(decode_body(&type_name, id, fields)?),
             "progress" => FromHelper::Progress(decode_body(&type_name, id, fields)?),
+            "read" => FromHelper::Read(decode_body(&type_name, id, fields)?),
             "probed" => FromHelper::Probed(decode_body(&type_name, id, fields)?),
             "thumbnailed" => FromHelper::Thumbnailed(decode_body(&type_name, id, fields)?),
             "encoded" => FromHelper::Encoded(decode_body(&type_name, id, fields)?),
@@ -1045,7 +1117,14 @@ impl Check for JobDirs {
                 return Err("a job's directory is the root");
             }
         }
-        Ok(())
+        self.windowed.as_ref().map_or(Ok(()), |windowed| {
+            input(self, &windowed.input)?;
+            input(self, &windowed.file)?;
+            if windowed.input == windowed.file {
+                return Err("a source in windows is its own window file");
+            }
+            Ok(())
+        })
     }
 }
 
@@ -1275,6 +1354,24 @@ impl Check for Pcm {
         self.dirs.check()?;
         input(&self.dirs, &self.input)?;
         output(&self.dirs, &self.output)
+    }
+}
+
+impl Check for Window {
+    fn check(&self) -> Result<(), &'static str> {
+        match self.bytes {
+            Some(bytes) if bytes > MAX_WINDOW => Err("a window is over the most"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Check for ReadWindow {
+    fn check(&self) -> Result<(), &'static str> {
+        if self.bytes == 0 || self.bytes > MAX_WINDOW {
+            return Err("a window asked for is empty or over the most");
+        }
+        Ok(())
     }
 }
 

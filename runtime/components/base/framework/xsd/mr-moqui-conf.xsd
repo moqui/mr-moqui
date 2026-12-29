@@ -2876,7 +2876,8 @@ along with this software (see the LICENSE.md file). If not, see
                 helper's memory limit: set on itself where the system enforces one (Linux), else watched by the server
                 (macOS), which ends a helper past it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-input-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>The
-                most a source may be.</xs:documentation></xs:annotation></xs:attribute>
+                most of a source that is copied for a job (a call recording's files, and any source for a helper older than
+                the server); a source its helper reads in parts may be of any size.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="hwaccel" type="xs:string" default="none"><xs:annotation><xs:documentation>The hardware video
                 the helper may use: none, auto (vaapi, cuda, videotoolbox) or a comma list of them.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="web-format" type="xs:string" default="webm"><xs:annotation><xs:documentation>web-video and

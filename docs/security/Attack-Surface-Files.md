@@ -215,7 +215,7 @@ The script host function `resource_extract_archive` (`crates/moqui-core/src/scri
 
 The image services (`crates/moqui-core/src/service/images.rs`) decode with the format guessed from the bytes and refuse an input wider or taller than 30000 pixels. A resize is refused past 16383 pixels a side or 50000000 pixels in all. A rich text image is at most 8 MiB.
 
-Sound is read in the server's own process by `crates/moqui-audio`: WAV, Ogg Opus and the Opus of a WebM, for voice notes, voicemail, a recording's waveform and transcripts. Each Opus packet is checked before the decoder reads it, and a panic of the decoder is caught (`opus.rs`). Every other sound and video format goes to the media helper, a process of its own ([Media-Helper](../interfaces/Media-Helper.md)).
+Sound is read in the server's own process by `crates/moqui-audio`: WAV, Ogg Opus and the Opus of a WebM, for voice notes, voicemail, a recording's waveform and transcripts. Each Opus packet is checked before the decoder reads it, and a panic of the decoder is caught (`opus.rs`). Every other sound and video format goes to the media helper, a process of its own, which is given the parts of the file it asks for, or a copy, and never the file's path ([Media-Helper](../interfaces/Media-Helper.md#sources-in-windows)). A file of any size may be probed or converted so: the job's time limit, its most output and the workers bound the work.
 
 ## Open questions
 

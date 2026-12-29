@@ -37,6 +37,10 @@ use super::{
     cached, decode, encode, failure_json, failure_of, location, mark_location, marked, version_of_row, FAILED_FOR,
 };
 
+fn input_of(path: &Path) -> SourceInput {
+    SourceInput::file(path).unwrap()
+}
+
 struct NoMemory;
 
 impl ResidentMemory for NoMemory {
@@ -169,7 +173,7 @@ fn a_probe_is_kept_by_version_and_requests_at_once_share_one_job() {
             &scratch.0.join(format!("scratch-{n}.json")),
             || {
                 jobs(&pool, &job_base)
-                    .probe(SourceInput::File(source.clone()))
+                    .probe(input_of(&source))
                     .map(|info| probe_result(&info))
             },
         )
@@ -231,7 +235,7 @@ fn a_file_the_helper_cannot_read_is_marked_and_answered_so_again_for_a_while() {
     let now = 1_000_000_000;
     let probe = |at: i64| {
         marked(&store, mark, &scratch.0.join("s.json"), at, || {
-            jobs(&pool, &job_base).probe(SourceInput::File(source.clone()))
+            jobs(&pool, &job_base).probe(input_of(&source))
         })
     };
     let first = probe(now).unwrap_err();
