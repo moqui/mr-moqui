@@ -410,7 +410,8 @@
                 } };
         }
     };
-    const rum = moqui.rum = { otlp };
+    // endReplay() ends the session's replay for the rest of this page load; what was recorded until then is sent
+    const rum = moqui.rum = { otlp, endReplay() { /* set below where one is recorded */ } };
 
     let settings = null, client = null;
     try {
@@ -727,7 +728,8 @@
 
     // ---- replay ----
     // It does not begin on a private page, and ends for good as the page comes to one: begun again, it could show the
-    // private page where that lies behind another.
+    // private page where that lies behind another. A page that is loaded with a private one behind it says so itself, by
+    // endReplay, before it draws anything of that: its address does not tell.
     if (rumOn && settings.replay && !onPrivate() && sampled(sessionId.slice(16), Number(settings.replaySampleRatio))) {
         const replayId = sessionId.slice(0, 8) + "-" + randomHex(24);
         let dispose = null, reported = false;
@@ -744,7 +746,8 @@
         });
         replay = recorder;
         rum.replayId = replayId;
-        discards.push(() => recorder.stop("private page", false));
+        rum.endReplay = () => recorder.stop("private page", false);
+        discards.push(rum.endReplay);
         rum.replayStatus = { state: "starting" };
         moqui.loadScript("/libs/rrweb/rrweb.umd.min.js", null, () => !!root.rrweb).then(() => {
             if (!recorder.accepting) return;

@@ -781,15 +781,18 @@ fn still_readable(factory: &ExecutionContextFactory, picked: &RunConstitution, u
 
 /// `get#ConstitutionReferences` (READ, an agent tool): the references of `ruleIds` (all when none), each rule's in
 /// order with their localized titles and exact URLs. In an agent run, from the document that run uses; otherwise from
-/// the document that applies to the user. An unknown rule id is an error, never a guessed link.
+/// the document that applies to the user. An unknown rule id is an error, never a guessed link. A run asks for its own
+/// user, whose account may be in no group (an agent's own): its prompt has the rules already ([`run_document`]).
 fn get_constitution_references(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let Some(user_id) = reader() else {
+    let run = current_run();
+    let user = if run.is_some() { signed_in() } else { reader() };
+    let Some(user_id) = user else {
         return Ok(BTreeMap::new());
     };
     let Some(factory) = factory() else {
         return Ok(BTreeMap::new());
     };
-    let (doc, hash, source, org, requested) = if let Some(run_id) = current_run() {
+    let (doc, hash, source, org, requested) = if let Some(run_id) = run {
         match run_document(facade, &run_id, &user_id) {
             Ok((picked, doc)) => {
                 let hash = picked.hash.clone().unwrap_or_default();

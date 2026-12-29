@@ -127,11 +127,16 @@ impl Judge {
     }
 }
 
+/// Said where nobody answers a new conversation ([`Assist::has_no_agent`]), as the drawer of the browser says it.
+pub const NO_AGENT: &str =
+    "There is no general agent for you here. An agent that a page has a link to is asked from that page.";
+
 /// What `GET bootstrap` said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bootstrap {
     pub enabled: bool,
     pub reason: String,
+    /// The agent of a new conversation until another is picked; empty when every agent of `agents` is unlisted.
     pub agent_id: String,
     /// Each agent the user may use: its id and name.
     pub agents: Vec<(String, String)>,
@@ -199,7 +204,7 @@ impl Bootstrap {
                     .find(|id| !unlisted.contains(*id))
                     .cloned()
             })
-            .unwrap_or_else(|| "assist".to_string());
+            .unwrap_or_else(|| if agents.is_empty() { "assist" } else { "" }.to_string());
         let max_chars = value
             .get("limits")
             .and_then(|limits| limits.get("maxMessageChars"))
@@ -388,6 +393,16 @@ impl Assist {
         } else {
             &[]
         }
+    }
+
+    /// Nobody answers a new conversation: the agents the user is offered are opened by a link only, and none is.
+    pub fn has_no_agent(&self) -> bool {
+        self.agent_id.is_empty()
+            && self.thread.conversation_id.is_empty()
+            && self
+                .bootstrap
+                .as_ref()
+                .is_some_and(|boot| boot.enabled && boot.agent_id.is_empty())
     }
 
     /// The conversation is with Assist, whose Plan is in plainer words.

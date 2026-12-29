@@ -780,6 +780,7 @@ test("openAt: a page's button opens an agent the picker does not show, its text 
     assert.equal($(".m-assist-agent"), null, "one agent to pick is no choice");
     assist.closeDrawer();
     s.draft = "My own words";
+    s.attachments = [{ key: "f1", attachmentId: "F1", name: "count.txt", status: "ready" }];
     // not offered to this user, or Assist off: nothing changes, and no other agent takes its place
     assert.equal(assist.openAt("missing", { text: "Hello" }), false);
     s.available = false;
@@ -791,6 +792,7 @@ test("openAt: a page's button opens an agent the picker does not show, its text 
     await settle();
     assert.ok($(".m-assist-agent"), "while it is the current one it is in the picker");
     assert.deepEqual([s.agentId, s.draft, s.open], ["helper", "My own words What waits here?", true]);
+    assert.deepEqual(s.attachments.map((file) => file.attachmentId), ["F1"], "the file of the question not sent yet stays with it");
     assert.equal(made("turn").length, 0, "the user sends it");
     // again, in the empty conversation of that agent: the same one, with the new state
     const key = s.convo.key;
@@ -801,16 +803,35 @@ test("openAt: a page's button opens an agent the picker does not show, its text 
 
     answers.turn = () => ({ conversationId: "C9", runId: "R9", state: "TASK_STATE_WORKING" });
     await assist.send(s.draft, true);
+    assert.equal(assist.currentPageState().state, undefined, "a page the user goes to meanwhile is told of without it");
     await assist.send("Go on", true);
     const turns = made("turn");
     assert.equal(turns[0].agentId, "helper");
     assert.deepEqual(turns[0].state.state, { station: "Dock 4" });
+    assert.deepEqual(turns[0].attachments, ["F1"]);
     assert.equal(turns[1].state.state, undefined, "the page says its own from then on");
     // a conversation with something in it is left as it is: a new one begins
     s.draft = "";
+    s.attachments = [{ key: "f2", attachmentId: "F2", name: "other.txt", status: "ready" }];
     assert.equal(assist.openAt("helper"), true);
     assert.equal(s.convo.conversationId, null);
     assert.equal(s.draft, "");
+    assert.equal(s.attachments.length, 0, "a file of a conversation that goes on is not this one's");
+    assist.newConversation();
+});
+
+test("with only agents that a page opens, a message is not sent to one the user is not offered: that is said, and it is kept", async () => {
+    await open({ agentId: "helper", name: "Helper", listed: false, modes: [] });
+    s.agentId = null;
+    s.draft = "What waits?";
+    await settle();
+    const button = $("#m-assist-composer textarea");
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(made("turn").length, 0);
+    assert.deepEqual([s.draft, s.error], ["What waits?", assist.labels.noAgentHere]);
+    assert.equal(assist.openAt("helper"), true);
+    assert.deepEqual([s.agentId, s.draft, s.error], ["helper", "What waits?", ""]);
     assist.newConversation();
 });
 
