@@ -354,6 +354,24 @@ fn the_shells_commands_carry_the_nonce_of_its_current_load() {
     assert!(windows.contains("requireSignIn: signInAsk(ask)") && !windows.contains("signInClosed"));
 }
 
+/// The main window has the web tabs' webviews beside the shell's, and Tauri's `get_webview_window` finds no window with
+/// more than one: what the client does for the shell's page finds its webview, or its window, by itself.
+#[test]
+fn the_shells_page_is_found_with_web_tabs_beside_it() {
+    let (windows, client) = (include_str!("windows.rs"), include_str!("mod.rs"));
+    for (source, start, finds) in [
+        (windows, "fn may_show_sign_in(", ".get_window(page)"),
+        (windows, "fn clear_http_cache(", ".get_webview(super::SHELL_WINDOW)"),
+        (windows, "pub(crate) fn notify_pages(", ".get_webview(&label)"),
+        (client, "fn socket_event(", ".get_webview(page)"),
+    ] {
+        let body = &source[source.find(start).expect(start)..];
+        let end = if start.starts_with("pub") { "\n}\n" } else { "\n    }\n" };
+        let body = &body[..body.find(end).expect(start)];
+        assert!(body.contains(finds) && !body.contains("get_webview_window("), "{start}");
+    }
+}
+
 /// The runtime marks a window's own document under the name the client's scheme reads, and takes off a copy a page
 /// sent.
 #[test]

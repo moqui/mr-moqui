@@ -188,11 +188,12 @@ impl ShellHost for DesktopShell {
     }
 
     /// While the page's own window is in front, so that a page left open behind others brings the main window over
-    /// nothing; and with no call in the shell, which the sign-in would end.
+    /// nothing; and with no call in the shell, which the sign-in would end. The window is asked for as a window: the
+    /// main one, which has the web tabs' webviews beside the shell's, is no "webview window" (`crate::show_main`).
     fn may_show_sign_in(&self, page: &str) -> bool {
         let in_front = self
             .app
-            .get_webview_window(page)
+            .get_window(page)
             .and_then(|window| window.is_focused().ok())
             .unwrap_or(false);
         in_front && crate::tools::call::live_json_of(&self.app).is_null()
@@ -240,8 +241,8 @@ impl ShellHost for DesktopShell {
             let app = self.app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::printing::host::forget_removed(&app, &kept));
         }
-        if let Some(window) = self.app.get_webview_window(super::SHELL_WINDOW) {
-            if let Err(err) = window.clear_all_browsing_data() {
+        if let Some(webview) = self.app.get_webview(super::SHELL_WINDOW) {
+            if let Err(err) = webview.clear_all_browsing_data() {
                 tracing::error!("The shell's HTTP cache was not cleared: {err}");
             }
         }
@@ -275,8 +276,8 @@ pub(crate) fn notify_pages(app: &AppHandle, account: &str, event: &Value) {
     }
     let script = format!("window.__moquiOutboxEvent && window.__moquiOutboxEvent({event})");
     for label in labels {
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.eval(script.clone());
+        if let Some(webview) = app.get_webview(&label) {
+            let _ = webview.eval(script.clone());
         }
     }
 }
