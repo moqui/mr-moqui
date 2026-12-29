@@ -13,7 +13,7 @@
                 const out = ec.service.sync().name('org.moqui.monitor.MonitorServices.receive#BrowserTelemetry')
                         .parameters({signal: 'traces', bodyText: ec.web.parameters._requestBodyText || ''}).disableAuthz().call()
                 if (ec.message.hasError()) { const errors = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonError(400, errors) }
-                else ec.web.sendJsonResponse(Object.assign({level: out.level, tracing: out.tracing}, out.rejected ? {partialSuccess: {rejectedSpans: String(out.rejected)}} : {}))
+                else ec.web.sendJsonResponse(Object.assign({level: out.level, tracing: out.tracing, optedOut: out.optedOut}, out.rejected ? {partialSuccess: {rejectedSpans: String(out.rejected)}} : {}))
             }
             ]]></script></actions>
         <default-response type="none"/>
@@ -24,7 +24,7 @@
                 const out = ec.service.sync().name('org.moqui.monitor.MonitorServices.receive#BrowserTelemetry')
                         .parameters({signal: 'logs', bodyText: ec.web.parameters._requestBodyText || ''}).disableAuthz().call()
                 if (ec.message.hasError()) { const errors = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonError(400, errors) }
-                else ec.web.sendJsonResponse(Object.assign({level: out.level, tracing: out.tracing}, out.rejected ? {partialSuccess: {rejectedLogRecords: String(out.rejected)}} : {}))
+                else ec.web.sendJsonResponse(Object.assign({level: out.level, tracing: out.tracing, optedOut: out.optedOut}, out.rejected ? {partialSuccess: {rejectedLogRecords: String(out.rejected)}} : {}))
             }
             ]]></script></actions>
         <default-response type="none"/>

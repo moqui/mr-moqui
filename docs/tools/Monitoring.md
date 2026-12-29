@@ -132,10 +132,10 @@ person, in the page and at the server. The server's own spans and logs of their 
 `get#BrowserSettings` answers the session's level as `level`. A page or an app reads it there and cannot raise it. The
 server holds a browser's records to that level, and an ingest key's to the ceiling. It reads the preference through the entity
 cache, not from the database for each batch: a cached value has no time limit and is dropped when the preference is
-written, at once on this server and on the others of a cluster by the cache's own messages. A page that is open stops when
-the user turns it off in it or in another tab of that browser. In another browser it stops with its next batch, whose
-answer has the level that holds now; the server takes nothing of that batch. A higher level holds from the next page
-load.
+written, at once on this server and on the others of a cluster by the cache's own messages. The server takes nothing of a user
+from the moment they turned it off. A page that is open stops with its next batch, whose answer has the level that holds now (a
+batch goes every 10 seconds while there is something to send), and the other tabs of that browser with it. A higher level holds
+from the next page load.
 
 **Registry.** Each `<event name level attributes enums max-per-minute>` declares one event. The framework declares
 its own in `MoquiDefaultConf.xml`. A component declares its events in its `MoquiConf.xml`, in its own namespace.
@@ -186,7 +186,8 @@ span, metric, annotation or report. Any other key works as before.
   logs and spans with it from the last 7 days and refuse later ones for 7 days (`client_deletion_requests` counts the
   requests). A record still in the export queue when the request comes is stored after it. A page keeps its token in the browser's
   `localStorage`, one for each user who signs in there; the Android shell keeps one for each account. Each sends the request
-  when the user chose `off`, and collects with a new token if it is turned on again.
+  when it learns that the user chose `off`, a page by the answer to its next batch, and collects with a new token if it is turned
+  on again.
 
 The Android shell's records name no user, so only their token deletes them: that happens when the app next comes to the front
 and sees the choice, and again until the server took it. A level that an administrator lowers, or a preference of a

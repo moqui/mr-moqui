@@ -34,7 +34,7 @@
             identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept. Answers the level and whether tracing
             holds for the user now, by which an open page goes on; of a user who turned it off only a deletion request is taken.</description>
         <in-parameters><parameter name="signal" required="true"/><parameter name="bodyText" required="true" allow-html="any"/></in-parameters>
-        <out-parameters><parameter name="rejected" type="Long"/><parameter name="level"/><parameter name="tracing" type="Boolean"/></out-parameters></service>
+        <out-parameters><parameter name="rejected" type="Long"/><parameter name="level"/><parameter name="tracing" type="Boolean"/><parameter name="optedOut" type="Boolean"/></out-parameters></service>
     <service verb="receive" noun="BrowserReplay" type="rust" location="moqui_core::monitor::receive_replay">
         <description>One chunk of masked rrweb events of a signed-in page (replay-enabled), held to the replay's time and size caps.</description>
         <in-parameters><parameter name="bodyText" required="true" allow-html="any"/></in-parameters></service>

@@ -243,6 +243,7 @@ fn signed_in_pages_send_rum_under_their_own_identity_and_replays_keep_to_their_c
     let answer: Json = serde_json::from_str(&text).unwrap();
     assert_eq!(status, 200, "{text}");
     assert_eq!((&answer["level"], &answer["tracing"]), (&json!("off"), &json!(false)));
+    assert_eq!(answer["optedOut"], true, "the page has its token's records deleted");
     assert!(post(address, "/rum/replay", &cookie, Some(&token), &chunk(0)).0 >= 400);
     moqui_core::telemetry::for_factory(factory).flush();
     assert_eq!(left("otel_spans", "trace_id", trace), 0);

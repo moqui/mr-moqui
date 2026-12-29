@@ -23,9 +23,9 @@
  * abandoned forms (moqui.form.abandon). What is read of an input is its type, the names of its form and field, and a
  * pointer's position: never a value, a key or a text.
  *
- * The level only falls while a page is open: by the user's own choice on their preferences page (moqui.preferenceAppliers),
- * by the answer to each post, or by another tab of this browser. At off everything stops, tracing and replay included, what
- * was not sent is dropped, and the records of this browser's deletion token are asked to be deleted. The token is
+ * The level only falls while a page is open: by the answer to each post, by the user's own choice when a request of the page made
+ * it (moqui.preferenceAppliers), or by another tab of this browser. At off everything stops, tracing and replay included, and
+ * what was not sent is dropped; when the user chose it, the records of this browser's deletion token are asked to be deleted. The token is
  * random, kept in localStorage for the user who is signed in, and sent with each batch (moqui.deletion.id); the next one that is
  * collected with is a new one.
  */
@@ -525,11 +525,13 @@
                 return details ? { ok: response.ok, status: response.status } : response.ok;
             }, () => details ? { ok: false, status: 0 } : false);
     };
-    // The answer to a batch says what holds for the user now: turned down in another browser, or by an administrator.
+    // The answer to a batch says what holds for the user now: turned off by the user, in this browser (a form of a screen posts
+    // past moqui.request, so its answer does not tell) or in another, or turned down by an administrator.
     const heard = (response) => {
         if (typeof response.json !== "function") return;
         response.json().then((answer) => {
-            if (answer && typeof answer.level === "string") lower(answer.level, answer.tracing !== false);
+            if (answer && answer.optedOut === true) rum.choose("off");
+            else if (answer && typeof answer.level === "string") lower(answer.level, answer.tracing !== false);
         }).catch(() => { /* no answer to read */ });
     };
     // Collect at `name` from now on, when that is less than before; tracing false ends RUM and its replay. Never more: a
@@ -592,8 +594,9 @@
     const attach = () => {
         if (moqui.preferenceAppliers) moqui.preferenceAppliers["telemetry.client.level"] = (value) => { if (value) rum.choose(value); };
     };
-    if (root.document.readyState === "loading") root.document.addEventListener("DOMContentLoaded", attach);
-    else attach();
+    // the shell's scripts are deferred, and come after this one
+    if (root.document.readyState === "complete") attach();
+    else root.addEventListener("load", attach);
     if (taskLevel) {
         root.addEventListener("visibilitychange", () => { if (root.document.visibilityState === "hidden") flush(); });
         root.addEventListener("pagehide", flush);

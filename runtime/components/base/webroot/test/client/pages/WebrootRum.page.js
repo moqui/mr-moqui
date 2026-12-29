@@ -293,13 +293,21 @@ test("with the client level off, the page starts nothing: no listener, timer, ob
         assert.notEqual(localStorage.getItem(key), token);
         await send(rum);
         assert.equal(rum.level, "off");
+        // by the user, in another browser: this one's records are asked to be deleted too
+        const kept = localStorage.getItem(key);
+        await load("interaction", "level-opted-out");
+        answer = { level: "off", tracing: false, optedOut: true };
+        await send(moqui.rum);
+        assert.equal(posts.length, 5);
+        assert.ok(posts[4].body.includes("moqui.telemetry.deletion_request") && posts[4].body.includes(kept));
+        assert.equal(localStorage.getItem(key), null);
         answer = {};
         await load("interaction", "level-other-tab");
         rum = moqui.rum;
         window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
         await send(rum);
         assert.equal(rum.level, "off");
-        assert.equal(posts.length, 3);
+        assert.equal(posts.length, 5);
     } finally {
         window.addEventListener = saved.win; document.addEventListener = saved.doc; window.setInterval = saved.interval;
         window.fetch = saved.fetch; window.MutationObserver = saved.observer; config.textContent = before;

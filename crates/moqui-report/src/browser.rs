@@ -446,7 +446,8 @@ fn service_name(ec: &ExecutionContext) -> String {
 }
 
 /// `signal` (traces or logs) and the page's OTLP/JSON `bodyText`. Answers the records refused, and the `level` and
-/// `tracing` that hold for the user now, by which an open page collects from then on.
+/// `tracing` that hold for the user now, by which an open page collects from then on, and `optedOut` when the user chose
+/// `off` themselves: then the page asks for the records of its browser's token to be deleted.
 fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
     let body = text(p, "bodyText");
     let (user, visit, taken) = admit(ec, body, false)?;
@@ -512,6 +513,10 @@ fn receive_browser(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         ),
         ("level".to_string(), Value::string(client_level(ec))),
         ("tracing".to_string(), Value::Bool(taken == Taken::All)),
+        (
+            "optedOut".to_string(),
+            Value::Bool(moqui_core::telemetry::client::chose_off(ec.factory())),
+        ),
     ]))
 }
 
