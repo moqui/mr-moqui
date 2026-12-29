@@ -369,14 +369,24 @@ for who may play it and not see where it was made. For photos see [`copy#ImageWi
   alone goes: a recorder names its recording by the place.
 - **What goes**: every other word of the file, its streams and chapters, all dates, every stream of data (a phone's or an action camera's
   track of places), subtitles (a drone writes its position there), attachments, covers, a second film. What is inside
-  the picture's own data is overwritten in place, but for what a decoder or a screen needs: H.264 and HEVC messages (camcorders write date and
-  place there), AV1 metadata, the user data of MPEG-1, 2 and 4 and VC-1, the segments of Motion JPEG.
+  the picture's own data is overwritten in place, but for a list of what a decoder or a screen needs: H.264 and HEVC units and messages (camcorders write
+  date and place there), AV1 units and metadata, the units and user data of MPEG-1, 2 and 4 and VC-1, the segments of Motion JPEG. The private data of a
+  codec is made anew of what is known of it, and what FFmpeg has beside a packet is dropped, but for how much of its sound is silence.
+- **Sound is held to its frames.** MP3, AAC with ADTS headers, FLAC, AC-3 and AMR say how long each frame is (FLAC by its checksum), and what is no frame, as a tag
+  between two joined files, is left out. Of Opus, Vorbis, ALAC, WMA, PCM and the AAC of an MP4 the container says it, so the copy has each packet as it was. A WAV that
+  does not say how long its sound is ends where the chunks after it begin.
+- **A trimmed film** still has what was cut away, and the copy has less of it: nothing after the end but a picture or two that the last ones need, which are then shown,
+  and before the start the pictures from the last whole one on, up to some seconds, **marked as not shown but there** for who looks into the file. To begin at the
+  start itself the film would have to be coded again.
 - **What a copy still says**: that FFmpeg wrote it, but no version; the file's name, which the caller gives; how it was coded, which can hint at a kind of
-  camera; a clock's time of day where a stream's timing has one (H.264 picture timing), without a date; the name of an MPEG-4, ProRes, MP3 or AAC encoder
-  within its data; closed captions; and what is seen and heard.
-- **Read again**: the helper reads the finished copy to its end by the same rules. One that says more, is turned another way, lacks a stream or ends
+  camera; a clock's time of day where a stream's timing has one (H.264 picture timing, the groups of MPEG-2), without a date; the name of an MPEG-4, ProRes, MP3 or
+  AAC encoder within its data; what an encoder put inside a frame of sound beside the sound (AAC, MP3, AC-3 and ALAC have room for it), which takes decoding
+  to tell; closed captions; and what is seen and heard.
+- **Read again**: the helper reads the finished copy to its end by the same rules. One that says more, is turned another way, shows what was not shown, lacks a stream or a part, or ends
   at another time is removed and the job is `unsupported`.
-- **Not made** (`unsupported`): of a video codec that nobody has looked into, such as DV, whose tapes have the date and place in each picture. Never made
+- **Not made** (`unsupported`): of a codec that nobody has looked into, such as DV, whose tapes have the date and place in each picture, or DTS; of a film made of
+  several pieces of its file, or trimmed at the start where the copy cannot be an MP4; of one that changes how it is coded on the way; of a WAV without a length over 64 MiB, or
+  whose end cannot be told; of files joined to one whose times begin anew (Ogg). Never made
   is a copy of a file over the store's limit (`refused`), or without a helper, or with one older than protocol 4 (`notAvailable`).
 
 **It never waits.** The answer is `copyLocation`, or `preparing` while a thread of the server has the copy made (one for a file, however many ask), so a page asks
@@ -387,7 +397,7 @@ when it is the file's.
 A copy is as large as its file, so the limit is held over the whole folder before one is added: what was not played for longest goes. While a copy is made, the
 disk needs twice its size and the margin of a job; `noSpace` says that it has not.
 
-**Measured** (release build, NVMe disk): a phone's film of 4.8 GB, 78 minutes, was copied and read again in 3 to 5 s with 88 MB of the helper's memory, which holds the
+**Measured** (release build, NVMe disk): a phone's film of 4.8 GB, 78 minutes, was copied and read again in 3 to 5 s with 81 MB of the helper's memory, which holds the
 index of the copy. An audiobook of 4 hours took 0.5 s.
 
 ## Derived pictures

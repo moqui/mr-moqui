@@ -42,7 +42,7 @@ use super::variant::{put_whole, variant_base, variant_key};
 use super::{expire, jobs, lock, probe_cache};
 
 /// What a copy is, in its name's key. Another number when a copy is to leave out more than those made before it.
-const WHAT: &str = "plain 1";
+const WHAT: &str = "plain 2";
 /// The extensions a copy may have, as [`jobs::extension_of_container`] names them.
 const EXTENSIONS: [&str; 7] = ["mp4", "m4a", "webm", "mkv", "ogg", "wav", "mp3"];
 /// The copies being made or waiting for a helper at a time, and those of one user.
