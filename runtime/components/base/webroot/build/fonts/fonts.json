@@ -7,23 +7,23 @@
     "sources": [
       {
         "package": "@fontsource-variable/noto-sans-sc",
-        "version": "5.3.1",
-        "integrity": "sha512-UB96JJ17HyD5ehEU7Em0hDdh7fvTMB4B4Hzmq5c4QaNwwSLqTrdM2S+coySeBqCkXwh0DxqXT0b0wMrmzorFpQ=="
+        "version": "5.3.2",
+        "integrity": "sha512-mb8U97YKhpQdxfVJMRQr0jVWtP5yXObNSHzKTQ4NzwOd/A20pi0cOl1UFX1ZffqQ+HkBu/WplAZtMN/yjh4P8A=="
       },
       {
         "package": "@fontsource-variable/noto-sans-tc",
-        "version": "5.3.1",
-        "integrity": "sha512-gueh+AySNkihE+HvizXLHltxt5/xVFSvw6ISnKTlpb/lG5QQm6u/KwuempTJ/jDYMST3xwiERYTTyseoJ/Kxew=="
+        "version": "5.3.2",
+        "integrity": "sha512-aNag5M9caPp/WveA3mzC3fjGBDDPoQmV20lDEk9QuXqEb9q7iEyVM095J2RZ8tyagcJVPfShAyKeOHbeljQVBw=="
       },
       {
         "package": "@fontsource-variable/noto-sans-jp",
-        "version": "5.3.1",
-        "integrity": "sha512-/anGvJFc5y36f8DJ+3TSh2+KAvaRLA9PaLUMvneeY5s4j8m+8X4F3lE/sjTuG9YI5BX4sykvCk4TuJMG7ecMRQ=="
+        "version": "5.3.2",
+        "integrity": "sha512-cTSTDvPrhRmsn1Ks55chkQ364Tem6a0MVrFhgscMPf62CP6+vK27s3mLSZMyB0hwte7HafZ+g1EBtltPZGaJIA=="
       },
       {
         "package": "@fontsource-variable/noto-sans-kr",
-        "version": "5.3.1",
-        "integrity": "sha512-f5aty6Qgk2LVU5TjCtXHxiYHqUWYW8f75ll0Chn8ucCqoOlIomcACUwf1V47yUt6wTdWZiGr3dcbQk+zlOspMA=="
+        "version": "5.3.2",
+        "integrity": "sha512-WdxYhoZ76gVkTyqsRN+9nC+IkfVbeTRmg0lLkm+e7WW4h4bs2wKlRYb8nbbQqKCe+MMwQcYvNgI2vT7lVEsDcw=="
       }
     ]
   },
@@ -35,8 +35,8 @@
     "sources": [
       {
         "package": "@fontsource-variable/noto-sans-arabic",
-        "version": "5.3.0",
-        "integrity": "sha512-Rz8+DBzza3//cmN+DBQajJhx3x+Dx12eUgnQsTOgPWbOT0+In6APmE8z4I/QQnUWfAx+s8l93+60qDT5vJH1sA=="
+        "version": "5.3.1",
+        "integrity": "sha512-fNsU9VEq01HZzVZnRr0KBE2RGEFDgTKorjHloJnssqFPxon1edQ5K0IcRyijbe+eFJ351BnzraW4k/VdQmf8fg=="
       }
     ]
   },
@@ -48,8 +48,8 @@
     "sources": [
       {
         "package": "@fontsource-variable/noto-sans-devanagari",
-        "version": "5.3.0",
-        "integrity": "sha512-52XBcJS3jRvZ5ugFXJvdKgffXPYnN08LeodXkgCbepOdMKVRVTQu1yj071cq8S3zmUwT6w6XKKXRSQlQkwwNNg=="
+        "version": "5.3.2",
+        "integrity": "sha512-ofAB91kO8Nxt/FbV7GPXBN/KLSC9Gi49/b13jbLMmhYeSxxK+LyAVfiYigFtm0WE0VwAuAv5UMYK5dYxvhjWCQ=="
       }
     ]
   },
@@ -64,8 +64,8 @@
     "sources": [
       {
         "package": "@fontsource-variable/noto-sans",
-        "version": "5.3.0",
-        "integrity": "sha512-e3ZuxzY9AL2psXPZlhwhnYrHUHv6PMoyK9MQ7croF0CUgURLqu9EMjW7q2FgVLwij1tjLsIHQrnwQ8aUcg4BiA=="
+        "version": "5.3.1",
+        "integrity": "sha512-0gTcGz9cgdVkek5D/eg611+2tb+cksWMBU76i/FJZmBIUraTDUDJKRiyxWGneubCbOUY1aQURcNzvzMFJBvQug=="
       }
     ]
   },
