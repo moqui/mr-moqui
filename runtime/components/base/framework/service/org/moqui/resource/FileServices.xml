@@ -30,6 +30,10 @@ along with this software (see the LICENSE.md file). If not, see
     client contacts) reaches no records drive at all, and check#RecordVisible shows them no record. A drive or path the user cannot reach is "not found". Screens read
     these records only through these services.
 
+    An account from outside (ec.user.isOutsideAccount) has no drive of its own: ensure#PersonalDrive and create#Drive refuse it, as a drive has
+    no limit as shipped. A drive it had before, personal or shared, stays, to read and to empty, and takes nothing new (get#DriveAccess).
+    What is shared with it is as for anyone.
+
     Paths are relative to the drive's root, '/'-separated, with no '.' or '..' segment; the empty path is the drive's top
     folder. Several files in one call are one change set (one commit on a git:// drive). One item that fails is reported
     in the result and the others go on. The public-share services (open#PublicShare and those after it) are anonymous:
@@ -57,7 +61,11 @@ along with this software (see the LICENSE.md file). If not, see
             below manage). recordList is the records the path is in, innermost first (recordEntityName, idField, recordId,
             folderPath of the record's own folder), for a manager too. Without a path the level is the drive's. An external
             user (the framework permission EXTERNAL_USER) reaches no records drive at all: level 0, whatever their
-            membership, share or ownership.</description>
+            membership, share or ownership.
+
+            Nothing new comes into a drive that an account from outside (ec.user.isOutsideAccount) owns, whatever its kind: for its owner,
+            for another such account, by a public link and for a job it is read only, while canTrash (edit level: into the trash, back from it
+            and deleted for good) is as before. Somebody of the organization it is shared with writes as before.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -70,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="isOwner" type="Boolean"/>
             <parameter name="canWrite" type="Boolean"/>
             <parameter name="canUpload" type="Boolean"/>
+            <parameter name="canTrash" type="Boolean"/>
             <parameter name="viaShareId"/>
             <parameter name="drive" type="Map"/>
             <parameter name="recordList" type="List"/>
@@ -77,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const {clean, pathWithin, inTrash, hidden} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
-            level = 0; permissionEnumId = null; isOwner = false; canWrite = false; canUpload = false; viaShareId = null; drive = null
+            level = 0; permissionEnumId = null; isOwner = false; canWrite = false; canUpload = false; canTrash = false; viaShareId = null; drive = null
             recordList = []
             const currentUserId = ec.user.userId
             const authzOff = ec.artifactExecution.authzDisabled()
@@ -154,8 +163,12 @@ along with this software (see the LICENSE.md file). If not, see
                 level = 0; canUpload = false; viaShareId = null
             }
             permissionEnumId = [null, 'RdpView', 'RdpEdit', 'RdpManage'][level]
-            canWrite = level >= 2 && !readOnly
-            canUpload = !readOnly && (canWrite || canUpload)
+            canTrash = level >= 2 && !readOnly
+            // with no user and in an internal call it is a job, or whoever has a public link
+            const byAnyone = !userId || (internal && authzOff)
+            if ((level >= 2 || canUpload) && (byAnyone || ec.user.isOutsideAccount(userId)) && ec.user.isOutsideAccount(row.ownerUserId)) drive.readOnly = true
+            canWrite = level >= 2 && !drive.readOnly
+            canUpload = !drive.readOnly && (canWrite || canUpload)
         ]]></script></actions>
     </service>
 
@@ -259,7 +272,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="ensure" noun="PersonalDrive">
         <description>The user's personal drive (the current user's; another user's only with authorization disabled), made
             the first time it is asked for under the drive root (the resource-facade@drive-root setting,
-            dbresource://drive by default) at personal/userId.</description>
+            dbresource://drive by default) at personal/userId. Refused, a 403, for an account from outside
+            (ec.user.isOutsideAccount), also when it has one from before, which takes nothing new.</description>
         <in-parameters><parameter name="userId"/></in-parameters>
         <out-parameters>
             <parameter name="driveId"/>
@@ -272,6 +286,8 @@ along with this software (see the LICENSE.md file). If not, see
             if (!userId) userId = currentUserId
             if (!userId) { ec.message.addError('No user for the personal drive'); return }
             if (userId !== currentUserId && !ec.artifactExecution.authzDisabled()) { ec.message.addError(`The drive of user ${userId} is not yours`); return }
+            if (ec.user.isOutsideAccount(userId)) {
+                ec.message.addError(ec.l10n.localize('Your account cannot keep files on this server. Ask the people who run it.'), 'unauthorized'); return }
             const existing = ec.entity.find('moqui.resource.ResourceDrive').condition('ownerUserId', userId)
                     .condition('driveKindEnumId', 'RdkPersonal').orderBy('driveId').limit(1).list()
             if (existing.length) { driveId = existing[0].driveId; return }
@@ -300,7 +316,8 @@ along with this software (see the LICENSE.md file). If not, see
             interval by the fetch_AllGitRepositories_frequent job). A records drive (driveKindEnumId RdkRecords), any explicit
             rootLocation and a git drive's localPath (its repository's place on disk; runtime/git/DRIVE_id when left out)
             are for admins or internal setup (authorization disabled). memberList holds maps of userId or
-            userGroupId with a permissionEnumId (RdpView by default).</description>
+            userGroupId with a permissionEnumId (RdpView by default). An account from outside (ec.user.isOutsideAccount) is
+            refused, a 403.</description>
         <in-parameters>
             <parameter name="driveName" required="true"/>
             <parameter name="description"/>
@@ -327,6 +344,8 @@ along with this software (see the LICENSE.md file). If not, see
             const authzOff = ec.artifactExecution.authzDisabled()
             const isAdmin = authzOff || ec.user.isInGroup('ADMIN')
             if (!ec.user.userId && !authzOff) { ec.message.addError('No user for the drive'); return }
+            if (!authzOff && ec.user.isOutsideAccount()) {
+                ec.message.addError(ec.l10n.localize('Your account cannot keep files on this server. Ask the people who run it.'), 'unauthorized'); return }
             if (ownerUserId && ownerUserId !== ec.user.userId && !authzOff) { ec.message.addError('A drive is made for yourself'); return }
             if (!ownerUserId) ownerUserId = ec.user.userId || null
             const STORAGES = ['folder', 'gitDb', 'gitLocal', 'disk', 'mirror']
@@ -684,7 +703,9 @@ along with this software (see the LICENSE.md file). If not, see
             personalDriveId = null
             const userId = ec.user.userId
             if (!userId) return
-            if (!skipPersonalCreation) personalDriveId = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call().driveId
+            // an account from outside has none made, and one of before is listed
+            const makesPersonal = !skipPersonalCreation && !ec.user.isOutsideAccount()
+            if (makesPersonal) personalDriveId = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').call().driveId
             const cf = ec.entity.conditionFactory
             const groups = Array.from(ec.user.getUserGroupIdSet() || [])
             const memberIds = new Set()
@@ -699,11 +720,11 @@ along with this software (see the LICENSE.md file). If not, see
                 const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', row.driveId).call()
                 if (!access.drive || access.level < 1) continue
                 const drive = access.drive
-                if (skipPersonalCreation && drive.driveKindEnumId === "RdkPersonal" && access.isOwner) personalDriveId = row.driveId
+                if (!makesPersonal && drive.driveKindEnumId === "RdkPersonal" && access.isOwner) personalDriveId = row.driveId
                 const memberCount = ec.entity.find('moqui.resource.ResourceDriveMember').condition('driveId', row.driveId)
                         .conditionDate('fromDate', 'thruDate', null).count()
                 driveList.push(Object.assign({}, drive, {level: access.level, permissionEnumId: access.permissionEnumId,
-                    isOwner: access.isOwner, canWrite: access.canWrite, usedBytes: null, memberCount: memberCount,
+                    isOwner: access.isOwner, canWrite: access.canWrite, canTrash: access.canTrash, usedBytes: null, memberCount: memberCount,
                     isPersonal: drive.driveKindEnumId === 'RdkPersonal'}))
             }
             driveList.sort((left, right) => {
@@ -875,7 +896,7 @@ along with this software (see the LICENSE.md file). If not, see
             const location = path ? `${root}/${path}` : root
             const userId = ec.user.userId
             folder = {driveId: driveId, path: path, name: path ? path.slice(path.lastIndexOf('/') + 1) : drive.driveName,
-                level: access.level, canWrite: access.canWrite, canUpload: access.canUpload, viaShareId: access.viaShareId ?? null,
+                level: access.level, canWrite: access.canWrite, canUpload: access.canUpload, canTrash: access.canTrash, viaShareId: access.viaShareId ?? null,
                 recordList: Array.from(access.recordList || [])}
             breadcrumbList.push({name: drive.driveName, path: ''})
             let crumb = ''
@@ -1723,8 +1744,9 @@ along with this software (see the LICENSE.md file). If not, see
             name, with the time when that name is taken. Refused past the drive's quota, as upload#Resource counts. At
             most 20 MB; a capture a PNG or a PDF only, a shared file one of the types below (images, PDF, plain text and
             CSV, office documents), its first bytes checked to be that type and its extension the type's. The bytes in
-            base64 (data, within the server's body limit) or an uploaded file (file, a multipart upload). Out: driveId,
-            path.</description>
+            base64 (data, within the server's body limit) or an uploaded file (file, a multipart upload). An account from
+            outside (ec.user.isOutsideAccount) is refused, a 403, before anything of it is read: a drive has no quota as
+            shipped. Out: driveId, path.</description>
         <in-parameters>
             <parameter name="contentType" required="true"><description>image/png or application/pdf for a capture; for
                 a shared file, one of the shared types</description></parameter>
@@ -1739,6 +1761,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="path"/>
         </out-parameters>
         <actions><script><![CDATA[
+            if (ec.user.isOutsideAccount()) {
+                ec.message.addError(ec.l10n.localize('Your account cannot keep files on this server. Ask the people who run it.'), 'unauthorized')
+                return
+            }
             // each type's extension and the first bytes that say a file is one
             const at = (bytes, offset, sig) => sig.every((b, i) => bytes[offset + i] === b)
             const zip = (bytes) => at(bytes, 0, [0x50, 0x4b, 0x03, 0x04])
@@ -2258,7 +2284,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const access = accesses[index]
                 const change = access.level >= 1 ? ec.resource.getLastChange(`${root}/${item}`) : null
                 if (change == null) { trashList.push({path: item, outcome: 'failed', error: 'not found'}); continue }
-                if (!access.canWrite) { trashList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
+                if (!access.canTrash) { trashList.push({path: item, outcome: 'failed', error: 'not permitted'}); continue }
                 if (!changeReach(driveId, access).mayTake(item, change.isFile, `${root}/${item}`)) {
                     trashList.push({path: item, outcome: 'failed', error: 'Only a manager of the drive changes this folder'}); continue
                 }
@@ -2361,7 +2387,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!ec.message.hasError()) { driveId = restored.driveId; path = restored.path }
                 return
             }
-            if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!access.canTrash) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
             if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(trash.driveId, access)
                     .mayTake(trash.path, trash.isDirectory !== 'Y', trash.trashLocation || null)) {
                 ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
@@ -2381,7 +2407,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (trash == null) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId: trash.driveId, path: trash.path}).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Not in the trash')); return }
-            if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!access.canTrash) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
             if (!ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js').changeReach(trash.driveId, access)
                     .mayTake(trash.path, trash.isDirectory !== 'Y', trash.trashLocation || null)) {
                 ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
@@ -2408,7 +2434,7 @@ along with this software (see the LICENSE.md file). If not, see
             deletedCount = 0
             const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameter('driveId', driveId).call()
             if (!access.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Drive not found')); return }
-            if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
+            if (!access.canTrash) { ec.message.addError(ec.l10n.localize('You may not change this drive')); return }
             for (const trash of ec.entity.find('moqui.resource.ResourceTrash').condition('driveId', driveId).orderBy('trashId').list()) {
                 ec.message.pushErrors()
                 ec.service.sync().name('org.moqui.resource.FileServices.delete#TrashForever').parameter('trashId', trash.trashId).call()
@@ -2619,6 +2645,9 @@ along with this software (see the LICENSE.md file). If not, see
             const isDirectory = change == null || !change.isFile
             if (permissionEnumId === 'RspUpload' && !isDirectory) { ec.message.addError(ec.l10n.localize('Upload only is for a folder')); return }
             if (permissionEnumId !== 'RspView' && access.drive.readOnly) { ec.message.addError(ec.l10n.localize('This drive is read only')); return }
+            // what comes by a link is nobody's, which such a drive does not take (get#DriveAccess)
+            if (permissionEnumId !== 'RspView' && link && ec.user.isOutsideAccount(access.drive.ownerUserId)) {
+                ec.message.addError(ec.l10n.localize('Whoever made this drive is from outside now, so nothing comes in by a link')); return }
             const row = ec.entity.makeValue('moqui.resource.ResourceShare')
             row.setSequencedIdPrimary()
             shareId = row.resourceShareId

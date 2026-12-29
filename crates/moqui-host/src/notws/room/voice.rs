@@ -52,6 +52,8 @@ const LINES: usize = 4;
 const SETTLED: Duration = Duration::from_secs(1);
 /// Another line is tried after this long, and after a line that was lost.
 const LATER: Duration = Duration::from_secs(15);
+/// A line whose servers nobody told by then is given up, as one whose servers are not known.
+const ICE_WITHIN: Duration = Duration::from_secs(30);
 const SOON: Duration = Duration::from_secs(1);
 /// How long a line stays that may carry nothing, and how long a microphone is remembered whose line was lost.
 const STAYS: Duration = Duration::from_secs(10);
@@ -350,6 +352,7 @@ struct Line {
     name: Arc<str>,
     /// Told the page with the line; none while it is asked for.
     ice: Option<Json>,
+    asked: Instant,
     is_up: bool,
 }
 
@@ -637,6 +640,11 @@ impl Voices {
                 page.end_line(due);
             }
         }
+        let is_late = |line: &Line| line.ice.is_none() && now.saturating_duration_since(line.asked) >= ICE_WITHIN;
+        if page.line.as_ref().is_some_and(is_late) {
+            page.end_line(due);
+            page.retry = Some(now + LATER);
+        }
         if page.line.is_none() && page.retry.is_none_or(|at| at <= now) {
             let line = self.new_line(socket, &space, limits, now);
             let Some(page) = self.pages.get_mut(&socket) else {
@@ -649,6 +657,7 @@ impl Voices {
                     page.line = Some(Line {
                         name,
                         ice: None,
+                        asked: now,
                         is_up: false,
                     });
                 }
@@ -1052,7 +1061,7 @@ pub(super) fn go(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>, due
     for line in due.ended {
         crate::rtc::revoke_turn(factory, &line);
     }
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+    if let Some(runtime) = rooms.runtime() {
         for (socket, line) in due.asks {
             runtime.spawn(ask_ice(Arc::clone(factory), Arc::clone(rooms), socket, line));
         }

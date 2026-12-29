@@ -41,6 +41,7 @@ function as(userId, name, parameters) {
     ec.message.clearErrors()
     return Object.assign({errors}, out)
 }
+const STAFF = "SPEC_CREC_STAFF"
 const calls = name => "org.moqui.call.CallServices." + name
 function makeUser(userId) {
     sys(() => {
@@ -49,6 +50,9 @@ function makeUser(userId) {
         const username = userId.toLowerCase().replace(/_/g, ".")
         account.setFields({userId, username, userFullName: "Recording " + userId.slice(-1), disabled: "N"}, true, null, null)
         account.create()
+        // in a group, as staff are: who is in none is from outside and has no drive
+        ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: STAFF, description: "Spec: records calls"}).createOrUpdate()
+        ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId: STAFF, userId, fromDate: 0}).setSequencedIdPrimary().create()
     })
 }
 const recording = id => sys(() => ec.entity.find(RECORDING).condition("callRecordingId", id).one())

@@ -559,7 +559,9 @@ the reader's places, so they are never `busy`.
 
 ### FileServices
 
-A drive is a tree of files with members and permissions; every user has a personal drive.
+A drive is a tree of files with members and permissions. Every user has a personal drive but an account from outside
+(`ec.user.isOutsideAccount`): `ensure#PersonalDrive` and `create#Drive` refuse it, so ask first where your service keeps something
+in the user's own drive. In a drive that such an account has from before `canWrite` is false and `canTrash` true.
 
 | Service | |
 |---|---|
@@ -599,6 +601,9 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `purge#Trash` | `daysToKeep` (`resource-facade@trash-days`), `maxSeconds` → `deletedCount`: every trash, the job's |
 
 ### WikiServices
+
+An account from outside has no notes space either: `ensure#UserNotesSpace` refuses it. `get#WikiPageAccess` answers `canDelete` beside
+`canUpdate`, as a page of its notes from before may still be deleted.
 
 | Service | |
 |---|---|

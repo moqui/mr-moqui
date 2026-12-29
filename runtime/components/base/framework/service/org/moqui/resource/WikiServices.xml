@@ -913,7 +913,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="delete" noun="WikiPageAttachment">
-        <description>Remove a file from a page's attachments, for a user who may update the page (get#WikiPageAccess). On
+        <description>Remove a file from a page's attachments, for a user with canDelete there (get#WikiPageAccess). On
             dbresource:// it goes to the trash (TrashServices.trash#Location).</description>
         <in-parameters>
             <parameter name="wikiPageId"><description>The page, instead of wikiSpaceId and pagePath</description></parameter>
@@ -927,7 +927,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="updateAccessIn" from="wikiPageId ? {wikiPageId:wikiPageId} : {wikiSpaceId:wikiSpaceId}"/>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="updateAccess" in-map="updateAccessIn"/>
             <if condition="updateAccess.readOnly"><return error="true" message="This space is a read-only mirror: its pages change where it is copied from"/></if>
-            <if condition="!updateAccess.canUpdate"><return error="true" message="You may not change the files of this page"/></if>
+            <if condition="!updateAccess.canDelete"><return error="true" message="You may not change the files of this page"/></if>
             <if condition="attachmentReference == null || !attachmentReference.exists">
                 <return error="true" message="This page has no file ${filename}"/></if>
             <!-- to the trash, on dbresource:// (TrashServices.trash#Location) -->
@@ -1416,7 +1416,9 @@ along with this software (see the LICENSE.md file). If not, see
             a WikiSpace with the id NOTES_{userId} (the user id may be at most 34 characters, the id 40) on database files, as
             create#WikiSpace makes one, with restrictView and restrictUpdate Y, a WikiSpaceUser row for the owner with view,
             update and admin, and the root page. Idempotent: an existing space is answered as it is, and its owner's row added
-            when it is missing. Another user's space only with authorization disabled.</description>
+            when it is missing. Another user's space only with authorization disabled. Refused, a 403, for an account from
+            outside (ec.user.isOutsideAccount), also when it has a space from before, which takes nothing new
+            (get#WikiPageAccess): this is the one place where it is asked for by who writes there.</description>
         <in-parameters><parameter name="userId"><description>Default the current user</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="wikiSpaceId"/>
@@ -1437,6 +1439,11 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="ec.message.hasError()"><return/></if>
             <set field="wikiSpaceId" value="NOTES_${userId}"/>
             <if condition="wikiSpaceId.length &gt; 40"><return error="true" message="User ID ${userId} is too long for a notes space ID"/></if>
+            <if condition="ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js').outside(userId)">
+                <script>ec.message.addError(ec.l10n.localize(userId === ec.user.userId ? 'Your account cannot keep notes on this server. Ask the people who run it.'
+                    : 'That account cannot keep notes on this server.'), 'unauthorized')</script>
+                <return/>
+            </if>
             <script><![CDATA[
                 const wasDisabled = ec.artifactExecution.disableAuthz()
                 try {
@@ -1486,7 +1493,8 @@ along with this software (see the LICENSE.md file). If not, see
             tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
             at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links). With a malware scanner set
             (resource-facade/malware-scan) the images are scanned before the transaction that keeps the section begins, and one
-            that is refused, or that the scanner has no answer on in its time, stays a link.</description>
+            that is refused, or that the scanner has no answer on in its time, stays a link. An account from outside
+            (ec.user.isOutsideAccount) is refused, a 403, before anything of it is read: nothing limits what it could store.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="wikiPageId"/>
@@ -1510,6 +1518,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="imagesKept" type="Integer"/>
         </out-parameters>
         <actions>
+            <if condition="ec.user.isOutsideAccount()">
+                <script>ec.message.addError(ec.l10n.localize('Your account cannot keep notes on this server. Ask the people who run it.'), 'unauthorized')</script>
+                <return/>
+            </if>
             <set field="coEdited" from="false"/>
             <set field="createdRecord" from="false"/>
             <set field="imagesKept" from="0"/>
@@ -2322,7 +2334,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Delete a page (not a space's root page) with the framework rows of it: its aliases, categories,
             history, users, links (its own go; another page's links to it stay, to a page not there), reviews (a waiting
             one leaves the reviewers' approvals), a child page record's parent, and a board's co-edited document, meeting
-            boards and the meeting links it is the recurring board of (delete#WikiPageRows). For a user who may update the page
+            boards and the meeting links it is the recurring board of (delete#WikiPageRows). For a user with canDelete
             (get#WikiPageAccess; internal work with no user and authorization disabled may). A page with child pages or
             Wiki Blog references is kept; with attachments only when deleteAttachments. Each refusal is an error, so the
             transaction rolls back with what a pre-service SECA did. A page record without a file is deleted too. On
@@ -2360,7 +2372,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="updateAccessIn" from="wikiPageId ? {wikiPageId:wikiPageId} : {wikiSpaceId:pageInfo.wikiSpaceId}"/>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="updateAccess" in-map="updateAccessIn"/>
             <if condition="updateAccess.readOnly"><return error="true" message="This space is a read-only mirror: its pages change where it is copied from"/></if>
-            <if condition="!updateAccess.canUpdate"><return error="true" message="You may not delete this page"/></if>
+            <if condition="!updateAccess.canDelete"><return error="true" message="You may not delete this page"/></if>
             <!-- the page's own directory (its child pages and attachments): its file's location without the extension, or
                 a folder page's folder -->
             <set field="pageDirLocation" from="pageInfo.folderPage ? pageReference.matchingDirectoryLocation : (pageReference.exists ? pageReference.location.replace(/\.[^/.]*$/, '') : pageReference.location)"/>
@@ -2675,7 +2687,8 @@ along with this software (see the LICENSE.md file). If not, see
             allowView; an account from outside only by such rows of its own; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, nor
             on a production instance a component's folder; and restrictUpdate through allowUpdate rows, or canAdmin),
             canAdmin (allowAdmin Y on the space, or the ADMIN group), and the space's storage. A space or page that is not there is no access. With no user and
-            authorization disabled (internal work) everything but writing to a mirror.</description>
+            authorization disabled (internal work) everything but writing to a mirror. Nothing new comes into the notes space of an
+            account from outside, from itself, another such account or internal work: there canUpdate is false and canDelete is not.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="wikiPageId"><description>The page; its space is the page's</description></parameter>
@@ -2685,6 +2698,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="wikiSpaceId"/>
             <parameter name="canView" type="Boolean"/>
             <parameter name="canUpdate" type="Boolean"/>
+            <parameter name="canDelete" type="Boolean"><description>May delete the page and its files: canUpdate, and also where only
+                nothing new comes in</description></parameter>
             <parameter name="canAdmin" type="Boolean"/>
             <parameter name="storage"><description>db (database files), git, files (a file:, runtime:// or component:// root:
                 files on the server, as a plan folder), or other</description></parameter>
@@ -2695,6 +2710,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             canView = false
             canUpdate = false
+            canDelete = false
             canAdmin = false
             readOnly = false
             storage = null
@@ -2704,6 +2720,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!userId) userId = ec.user.userId || null
             const authzOff = ec.artifactExecution.authzDisabled()
             const wasDisabled = ec.artifactExecution.disableAuthz()
+            const {outside: isOutside, closedNotes} = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js')
             try {
                 let page = null
                 if (wikiPageId) {
@@ -2757,7 +2774,7 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 const spaceUser = userId ? ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition({wikiSpaceId: wikiSpaceId, userId: userId}).one() : null
-                const outside = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js').outside(userId)
+                const outside = isOutside(userId)
                 // open without a row of the space: to all but an account from outside, which a row of the page itself lets in
                 const open = (restricted, allowed) => restricted !== 'Y' && (!outside || allowed === 'Y')
                 canView = adminGroup || ((open(space.restrictView, pageUser?.allowView) || spaceUser?.allowView === 'Y' || spaceUser?.allowAdmin === 'Y') &&
@@ -2768,6 +2785,8 @@ along with this software (see the LICENSE.md file). If not, see
                 canUpdate = canView && !readOnly && !installed && (canAdmin || ((open(space.restrictUpdate, pageUser?.allowUpdate) || spaceUser?.allowUpdate === 'Y') &&
                         (!page || page.restrictUpdate !== 'Y' || pageUser?.allowUpdate === 'Y')))
             } finally {
+                canDelete = canUpdate
+                if (canUpdate && closedNotes(wikiSpaceId, userId)) canUpdate = false
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
             }
         ]]></script></actions>

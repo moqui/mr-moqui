@@ -389,6 +389,15 @@ along with this software (see the LICENSE.md file). If not, see
                         <container-dialog id="AddMemberDialog" button-text="Add member" icon="sym_o_person_add" width="560"
                                 title="Add a member to ${group.description || userGroupId}" condition="canManage">
                             <label type="p" text="The member gets this group's permissions and app gates from the date given. Ending a membership keeps it on record."/>
+                            <!-- what the registry says of a group, where a member is added -->
+                            <section name="GroupConditions" condition="found?.bundle">
+                                <widgets>
+                                    <label type="p" condition="found.bundle.description &amp;&amp; found.bundle.description !== group.description" text="${found.bundle.description}"/>
+                                    <!-- in a group of people from outside; of another group it is only what its rows are scoped by -->
+                                    <label type="p" condition="found.bundle.scopeDependency &amp;&amp; found.grants.some(row => !row.ended &amp;&amp; row.userPermissionId === 'EXTERNAL_USER')"
+                                            text="Still checked for a member: ${found.bundle.scopeDependency}"/>
+                                </widgets>
+                            </section>
                             <!-- hemp: tools:outline/AccessGroups#e8rcc -->
                             <form-single name="AddMember" transition="addMember" map="{userGroupId:userGroupId}" recent-auth="true">
                                 <field name="userGroupId"><default-field><hidden/></default-field></field>

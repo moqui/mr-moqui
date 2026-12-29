@@ -91,6 +91,9 @@ the user:
 | PROPPATCH | answered and not kept, so Finder and Windows go on; the server's own properties are refused |
 | LOCK, UNLOCK | exclusive write locks kept in the database (`ResourceLock`, so every member of a cluster holds them), up to an hour, on the file or folder (its resource location, `resource/locks.rs`), not the href: another user is refused (423), the owner is not. Every other writer keeps the lock too: the Files screens, SFTP drives and the drive services fail that one file ("locked by another user") and write the rest; a delete or move of a folder fails when something under it is locked |
 
+An account from outside has no drive of its own, over WebDAV and SFTP too: it sees the drives shared with it, or none
+([Files](../security/Attack-Surface-Files.md#an-account-from-outside)).
+
 `.DS_Store`, `._name`, `Thumbs.db` and `desktop.ini` are taken and not kept. A records drive is read below its managers, by
 the record visibility of its folder map.
 

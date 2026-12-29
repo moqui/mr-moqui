@@ -25,7 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
             recent files (FileServices.find#Recent, at most recentLimit; none with includeRecent false). hasDrive is false
             when the user may open no drive at all (the screens then leave out Attach from Files and Save to Files).
             checkOnly answers hasDrive alone and writes nothing: a user with no personal drive yet has one (it is made when
-            the picker opens), so only an archived one is looked further into.</description>
+            the picker opens), so only an archived one is looked further into, and an account from outside, which has none
+            made.</description>
         <in-parameters>
             <parameter name="checkOnly" type="Boolean" default="false"/>
             <parameter name="includeRecent" type="Boolean" default="true"/>
@@ -47,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
                 // a read only check on page open: get#UserDrives would make the personal drive
                 const own = ec.entity.find('moqui.resource.ResourceDrive').condition('ownerUserId', ec.user.userId)
                         .condition('driveKindEnumId', 'RdkPersonal').orderBy('driveId').limit(1).list()
-                if (!own.length || own[0].archivedDate == null) { hasDrive = true; return }
+                if (own.length ? own[0].archivedDate == null : !ec.user.isOutsideAccount()) { hasDrive = true; return }
                 includeRecent = false
             }
             const drives = ec.service.sync().name('org.moqui.resource.FileServices.get#UserDrives').parameter('includeUsage', false).call()

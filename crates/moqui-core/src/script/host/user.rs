@@ -61,7 +61,7 @@ pub(super) static USER: HostClass = HostClass {
         method!("ec.user", "endVisit", [Text], None, end_visit),
         method!("ec.user", "hasPermission", [Value], None, has_permission),
         method!("ec.user", "isInGroup", [Value], None, is_in_group),
-        method!("ec.user", "isOutsideAccount", [], None, is_outside_account),
+        method!("ec.user", "isOutsideAccount", [OptValue], None, is_outside_account),
         method!("ec.user", "heldBeyond", [Text], None, held_beyond),
         method!("ec.user", "operatorUid", [], None, leaf, operator_uid),
         method!("ec.user", "isPermissionWithheld", [Text], None, is_permission_withheld),
@@ -596,9 +596,14 @@ fn is_in_group(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .map_err(|err| user_error(&err))
 }
 
-/// [`crate::user::is_outside_account`] for the session's user. False with no user.
-fn is_outside_account(_call: &mut Call<'_>) -> Result<Ret, HostError> {
-    Ok(Ret::from(crate::user::current_user_outside()))
+/// [`crate::user::is_outside_account`] for the session's user, or for the user given. False with no user, also when
+/// null is given.
+fn is_outside_account(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if !call.passed(0) {
+        return Ok(Ret::from(crate::user::current_user_outside()));
+    }
+    let user_id = call.opt_text(0).unwrap_or_default();
+    Ok(Ret::from(crate::user::is_outside_account(&user_id)))
 }
 
 /// `user::withhold::permission_withheld` for the session's user: whether they turned the permission off for agents in

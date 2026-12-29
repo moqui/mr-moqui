@@ -4,7 +4,12 @@
 const S='org.moqui.agent.AgentAdminServices.'
 const list=(n,p)=>Array.from(ec.entity.find(n).condition(p).disableAuthz().list())
 function invoke(n,p){try{const result=call(n,p)||{},error=ec.message.getErrorsString();ec.message.clearErrors();return Object.assign({},result,{error})}catch(e){ec.message.clearErrors();return{error:String(e.message||e)}}}
+function adminAudit(on){const was=ec.artifactExecution.disableAuthz();try{const g=ec.entity.makeValue('moqui.security.UserGroupPermission')
+   .setFields({userGroupPermissionId:'SEED_UGP_1285',userGroupId:'ADMIN',userPermissionId:'AgentAudit',fromDate:0},true,null,null)
+  if(on)g.createOrUpdate();else g.delete()}finally{if(!was)ec.artifactExecution.enableAuthz()}}
 spec({setupSpec(){assert.ok(ec.user.internalLoginUser("john.doe"));ec.artifactExecution.disableAuthz()
+  // ADMIN has AgentAudit as shipped; here john.doe is an administrator without it
+  adminAudit(false)
   call('create#moqui.security.UserAccount',{userId:'SKILL_T_OWNER',username:'skill.owner',userFullName:'Skill owner',currentPassword:'16ac58bbfa332c1c55bd98b53e60720bfa90d394',passwordHashType:'SHA'})
   call('create#moqui.security.UserAccount',{userId:'SKILL_T_AUDITOR',username:'skill.auditor',userFullName:'Skill auditor',currentPassword:'16ac58bbfa332c1c55bd98b53e60720bfa90d394',passwordHashType:'SHA'})
   call('create#moqui.security.UserGroup',{userGroupId:'SKILL_T_AUDIT',description:'Skill auditors'})
@@ -16,6 +21,7 @@ spec({setupSpec(){assert.ok(ec.user.internalLoginUser("john.doe"));ec.artifactEx
    body:'Nothing private here.',statusId:'AgskPublished',provenance:'admin',versionNum:1})
   call('create#moqui.agent.AgentSkill',{skillId:'SKILL_T_MINE',skillName:'skill-t-private',title:'Private steps',skillKind:'how-to',
    body:'Open the vendor portal with the passphrase in the drawer note.',ownerUserId:'SKILL_T_OWNER',statusId:'AgskPublished',provenance:'learned',versionNum:1})},
+ cleanupSpec(){ec.message.clearErrors();assert.ok(ec.user.internalLoginUser("john.doe"));adminAudit(true)},
  cleanup(){ec.message.clearErrors();ec.artifactExecution.enableAuthz()}})
 feature("an AgentAdmin gets another user's personal skill without its text, and AgentAudit reads it with the read logged",{
  when(){assert.ok(ec.user.internalLoginUser("john.doe"));ec.artifactExecution.disableAuthz()

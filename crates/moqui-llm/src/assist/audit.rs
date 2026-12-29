@@ -156,8 +156,20 @@ const SAY_WHY: &str =
     "This conversation is private. Say why you open it: the reason is kept in the audit log, and its \
 user is told who read it and why.";
 
-/// Whether the viewer may read the content of `target`'s rows: their own, or with `AgentAudit`, which is logged. A
-/// private conversation is read only for a stated reason, and its user is told ([`crate::private`]).
+/// Whether an agent does the work here: one of a run, one of another program, or a render for either. It reads nothing by the
+/// `AgentAudit` of its user, whose reading is a person's and is logged as theirs.
+pub(crate) fn for_an_agent() -> bool {
+    moqui_core::user::withhold::agent_at_work().is_some() || moqui_core::screen::agent_render()
+}
+
+/// Whether `AgentAudit` is the viewer's to use here. All that asks for the permission asks this, as the scripts ask `mayAudit` of
+/// `org/moqui/agent/AgentAudit.js`, which is the same.
+pub(crate) fn may_audit() -> bool {
+    !for_an_agent() && moqui_core::user::has_permission("AgentAudit").unwrap_or(false)
+}
+
+/// Whether the viewer may read the content of `target`'s rows: their own, or with `AgentAudit`, which is logged, but not
+/// to an agent of theirs ([`for_an_agent`]). A private conversation is read only for a stated reason, and its user is told ([`crate::private`]).
 pub(crate) fn may_read(
     facade: &EntityFacade,
     target: Option<&str>,
@@ -179,7 +191,7 @@ pub(crate) fn may_read(
     if target == Some(viewer.as_str()) {
         return Ok(MayRead::Own);
     }
-    if !moqui_core::user::has_permission("AgentAudit").unwrap_or(false) {
+    if !may_audit() {
         return Ok(MayRead::No);
     }
     let stated = reason.stated.map(str::trim).filter(|reason| !reason.is_empty());

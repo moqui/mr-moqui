@@ -1135,7 +1135,9 @@ fn the_drawer_calls_over_http_on_postgres() {
     let (status, _) = john.get("read", "");
     assert_eq!(status, 400);
 
-    // the admin screens: lists for an admin; another user's content needs AgentAudit, and each such read is logged
+    // the admin screens: lists for an admin; another user's content needs AgentAudit, which ADMIN has as shipped, and each
+    // such read is logged
+    crate::common::end_grants(&factory, "AgentAudit");
     let admin = basic("john.doe", "moqui");
     let screen = |path: &str| {
         let (base, query) = path.split_once('?').unwrap_or((path, ""));
@@ -1220,38 +1222,7 @@ fn the_drawer_calls_over_http_on_postgres() {
         }
         assert!(!format!("{out:?}").contains("One."), "no answer text: {out:?}");
     }
-    {
-        let _authz = context.disable_authz();
-        let facade = factory.entity().unwrap();
-        for (entity, fields) in [
-            (
-                "moqui.security.UserGroup",
-                vec![("userGroupId", "AST_AUDIT"), ("description", "Assist auditors")],
-            ),
-            (
-                "moqui.security.UserGroupMember",
-                vec![
-                    ("userGroupId", "AST_AUDIT"),
-                    ("userId", "EX_JOHN_DOE"),
-                    ("fromDate", "2020-01-01 00:00:00"),
-                ],
-            ),
-            (
-                "moqui.security.UserGroupPermission",
-                vec![
-                    ("userGroupId", "AST_AUDIT"),
-                    ("userPermissionId", "AgentAudit"),
-                    ("fromDate", "2020-01-01 00:00:00"),
-                ],
-            ),
-        ] {
-            let mut row = facade.make_value(entity).unwrap();
-            for (name, value) in fields {
-                row.set(name, Value::string(value));
-            }
-            row.create(&facade).unwrap();
-        }
-    }
+    crate::common::renew_grants(&factory, "AgentAudit");
     let page = screen(&format!(
         "/System/Llm/Conversations/ConversationDetail?conversationId={ann_conversation}"
     ));

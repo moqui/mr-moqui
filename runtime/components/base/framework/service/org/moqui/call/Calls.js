@@ -350,10 +350,11 @@ function setShareMode(p) {
 
 /**
  * Whether userId may save the ended call's live transcript (plans/archive/Machine-Learning.md §2.9, D20): one was kept in it, its
- * rows are kept still, and the user is a host (an admitted host, or the owner of its call link; D8).
+ * rows are kept still, and the user is a host (an admitted host, or the owner of its call link; D8), who may keep one: an
+ * account from outside may not (CallTranscripts.js).
  */
 function transcriptSavable(session, userId) {
-  if (!userId || session.statusId !== 'CssEnded') return false
+  if (!userId || session.statusId !== 'CssEnded' || ec.user.isOutsideAccount(userId)) return false
   if (!one('moqui.call.CallCaptions', { callSessionId: session.callSessionId })?.transcriptStartedDate) return false
   const host = one(PARTICIPANT, { callSessionId: session.callSessionId, userId })
   if (!(host?.roleEnumId === 'CprHost' && host.admissionStatusId === 'CasAdmitted') && linkOwner(session) !== userId) return false

@@ -724,7 +724,9 @@ your notes space) or a page you name as `SPACE/path`: as markdown the app makes 
 HTML of the page, links absolute, the article without the site's navigation), under a heading with the page's title,
 its address and the time (`capture#WikiPage`). A page open in the editor gets it in its next save. Make from this page
 opens quick create in the app with the page: a task or event named by its title, its address and the text you selected
-in its notes. In the app's own node, the first keep asks you to sign in once in Quick access.
+in its notes. In the app's own node, the first keep asks you to sign in once in Quick access. An account from outside the organization
+(a customer, a visitor, a project's client) cannot keep pages or files on the server: the box says so, and what you
+selected stays on the page.
 
 ## Quick access
 

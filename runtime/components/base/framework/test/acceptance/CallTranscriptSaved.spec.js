@@ -19,6 +19,7 @@ const SAID = {
     [HOST]: "Let us meet on Tuesday morning to plan the garden.",
     [GUEST]: "Tuesday works for me, and I will bring the seeds.",
 }
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 const log = (label, value) => ec.logger.warn("CallTranscriptSaved: " + label + " " + JSON.stringify(value))
 /** The recording's transcript job once it ended (done or failed), or as it is after ten minutes. */
 function transcribed(callRecordingId) {
@@ -46,7 +47,7 @@ function as(userId, name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name).parameters(parameters || {}).call()) || {}
+        out = callAccess.invoke(name, parameters)
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -91,6 +92,8 @@ spec({
         for (const userId of [HOST, GUEST]) {
             if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
                 make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: userId === HOST ? "Hana Host" : "Omar Other", disabled: "N"})
+            // of the organization: an account in no group is one from outside, which keeps no files and notes of its own
+            sys(() => callAccess.grant(userId))
         }
         sys(() => {
             for (const [featureId, modelId, providerModel] of [["transcribe", P + "ASR", ASR], ["speak", P + "TTS", TTS]]) {
