@@ -29,12 +29,13 @@ const PAGE: &str = r#"<screen require-authentication="false">
     ]]></script></actions><default-response type="none"/></transition>
     <subscreens default-item="apps"/><widgets><subscreens-active/></widgets></screen>"#;
 
-/// A room of the house is the one named HOUSE; the service has no answer for BROKEN.
+/// A room of the house is the one named HOUSE, and its page is one of the house H&1; the service has no answer for BROKEN.
 const SERVICES: &str = r#"<services><service verb="get" noun="RoomSuite" authenticate="false">
-    <in-parameters><parameter name="chatRoomId"/></in-parameters><out-parameters><parameter name="suite"/></out-parameters>
+    <in-parameters><parameter name="chatRoomId"/></in-parameters><out-parameters><parameter name="suite"/><parameter name="pageParameters" type="Map"/></out-parameters>
     <actions><script><![CDATA[
         if (chatRoomId === 'BROKEN') throw new Error('no answer')
         suite = chatRoomId === 'HOUSE' ? 'house' : null
+        pageParameters = suite ? {houseId: 'H&1', floor: null} : null
     ]]></script></actions></service></services>"#;
 
 struct Comms {
@@ -166,7 +167,13 @@ fn the_links_for_others_prefer_the_suite_of_the_room() {
         "/qapps/PlainComms?chatRoomId=R1",
     );
     assert_eq!(links("ANY"), [work, house, plain]);
-    assert_eq!(links("HOUSE"), [house, plain, work]);
+    // in the apps of its suite the page is the room's
+    let in_house = "/qapps/HouseComms?chatRoomId=R1&houseId=H%261";
+    assert_eq!(links("HOUSE"), [in_house, plain, work]);
+    assert_eq!(
+        comms_roots::room_links(factory, "/Chat", "HOUSE")[0],
+        "/qapps/HouseComms/Chat?houseId=H%261"
+    );
     // a service that fails says nothing of the room
     assert_eq!(links("BROKEN"), [work, house, plain]);
 
@@ -180,7 +187,7 @@ fn the_links_for_others_prefer_the_suite_of_the_room() {
     assert_eq!(
         addressed,
         [
-            (house.to_string(), users(&["bob", "carol", "fay"])),
+            (in_house.to_string(), users(&["bob", "carol", "fay"])),
             (plain.to_string(), users(&["eve"])),
             (work.to_string(), users(&["dan"])),
         ]

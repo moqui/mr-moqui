@@ -18,7 +18,7 @@
 //!
 //! - For the current user ([`own`]): the one of the page's suite, else one of no suite, else any they may open.
 //! - For others ([`links`]): the same path under each, in an order that prefers the suite of the room it is about where that is known
-//!   ([`suite_of_room`]); each recipient gets the first they may open ([`crate::notify::links`]).
+//!   ([`room_links`]); each recipient gets the first they may open ([`crate::notify::links`]).
 //!
 //! The setting `comms@app-root` says which goes first where no suite decides, and is the answer for who may open none. It counts too
 //! when its app does not say that it is a Comms app. For others, with one app nobody is asked anything.
@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::string::url_encode;
 
 use crate::context::{conf_env, ExecutionContext, ExecutionContextFactory};
 use crate::notify::opens_link;
@@ -150,12 +151,19 @@ pub(crate) fn for_all(factory: &Arc<ExecutionContextFactory>, mut links: Vec<Str
     links
 }
 
-/// The suite of the room `room_id`, as the service that `comms@room-suite-service` names says; empty where it is not known. A service
-/// that fails is logged, and the room's is not known.
-pub(crate) fn suite_of_room(factory: &ExecutionContextFactory, room_id: &str) -> String {
+/// What the service that `comms@room-suite-service` names says of a room: the suite it is of, empty where that is not known, and the page
+/// parameters of its page in the apps of that suite.
+#[derive(Default)]
+struct RoomPlace {
+    suite: String,
+    page_parameters: Vec<(String, String)>,
+}
+
+/// The place of the room `room_id`. A service that fails is logged, and the room's is not known.
+fn place_of_room(factory: &ExecutionContextFactory, room_id: &str) -> RoomPlace {
     let service = conf_env::setting_on(factory, ROOM_SUITE_SETTING);
     if service.is_empty() || room_id.is_empty() {
-        return String::new();
+        return RoomPlace::default();
     }
     let options = crate::service::call::CallOptions {
         disable_authz: true,
@@ -163,19 +171,43 @@ pub(crate) fn suite_of_room(factory: &ExecutionContextFactory, room_id: &str) ->
     };
     let parameters = BTreeMap::from([("chatRoomId".to_string(), Value::string(room_id))]);
     match crate::service::shell::call_tolerant_with(&service, &parameters, &options) {
-        Ok(out) => out
-            .get("suite")
-            .filter(|suite| !suite.is_null())
-            .map(to_plain_string)
-            .unwrap_or_default(),
+        Ok(out) => RoomPlace {
+            suite: text_of(out.get("suite")).unwrap_or_default(),
+            page_parameters: match out.get("pageParameters") {
+                Some(Value::Map(named)) => named
+                    .iter()
+                    .filter_map(|(name, value)| Some((name.clone(), text_of(Some(value))?)))
+                    .collect(),
+                _ => Vec::new(),
+            },
+        },
         Err(err) => {
             tracing::error!(service, error = %err, "The suite of a chat room was not found out");
-            String::new()
+            RoomPlace::default()
         }
     }
 }
 
-/// [`links`] of a room's path, its suite's first.
+fn text_of(value: Option<&Value>) -> Option<String> {
+    value
+        .filter(|value| !value.is_null())
+        .map(to_plain_string)
+        .filter(|text| !text.is_empty())
+}
+
+/// [`links`] of a room's path, its suite's first, those with its page parameters.
 pub(crate) fn room_links(factory: &Arc<ExecutionContextFactory>, tail: &str, room_id: &str) -> Vec<String> {
-    links(factory, tail, &suite_of_room(factory, room_id))
+    let RoomPlace { suite, page_parameters } = place_of_room(factory, room_id);
+    let mut roots = registered(factory);
+    prefer(&mut roots, &suite);
+    let query: String = page_parameters
+        .iter()
+        .map(|(name, value)| format!("&{}={}", url_encode(name), url_encode(value)))
+        .collect();
+    let there = match tail.contains('?') {
+        true => format!("{tail}{query}"),
+        false => format!("{tail}{}", query.replacen('&', "?", 1)),
+    };
+    let tail_in = |root: &CommsRoot| if !suite.is_empty() && root.suite == suite { &there } else { tail };
+    roots.iter().map(|root| format!("{}{}", root.path, tail_in(root))).collect()
 }

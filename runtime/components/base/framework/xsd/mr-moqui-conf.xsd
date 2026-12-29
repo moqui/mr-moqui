@@ -3839,7 +3839,8 @@ along with this software (see the LICENSE.md file). If not, see
                 app where no suite decides, and who may open none: an app that mounts the BasicComms screens under its own
                 root (IronStone BOSS: /qapps/Comms) sets it to that root.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="room-suite-service" type="xs:string" default=""><xs:annotation><xs:documentation>A service that
-                says which suite of apps a chat room is of (in: chatRoomId; out: suite, empty where it does not know), so a notice
+                says which suite of apps a chat room is of (in: chatRoomId; out: suite, empty where it does not know, and
+                pageParameters, a Map of what the room's page there is to have beside the room), so a notice
                 of the room opens in that suite's Comms app for who may open several. Run with authorization disabled. Empty asks
                 none.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
