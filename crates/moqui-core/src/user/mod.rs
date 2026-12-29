@@ -114,8 +114,9 @@ pub use policy::{log_sign_in_settings, password_acceptable};
 pub(crate) use pre_authc::{keep_password_proof, open_enrolment, pre_authenticated, Step, AUTHC_FACTOR_REQUIRED};
 pub use pre_authc::{PreAuthenticated, Proof};
 pub use preference::{
-    assert_own_preference, current_user_external, get_own_preference, get_preference, get_preference_cached, get_preference_for, get_preferences, has_permission,
-    is_external_user, is_in_group, set_preference, user_group_ids, user_has_permission, AGENT_PERMISSIONS,
+    assert_own_preference, current_user_external, current_user_outside, get_own_preference, get_preference,
+    get_preference_cached, get_preference_for, get_preferences, has_permission, is_external_user, is_in_group,
+    is_outside_account, outside_account, set_preference, user_group_ids, user_has_permission, AGENT_PERMISSIONS,
     EXTERNAL_USER,
 };
 pub use screen::password_refused;

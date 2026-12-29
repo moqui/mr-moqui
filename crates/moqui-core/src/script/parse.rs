@@ -202,7 +202,7 @@ pub(crate) fn module_not_inert(source: &str) -> Option<String> {
                     }
                 }
                 BindingPattern::ArrayPattern(array) => {
-                    for element in array.elements.iter().flatten() {
+                    for element in array.elements.iter().filter_map(|element| element.as_binding_pattern()) {
                         bound(element, names);
                     }
                     if let Some(rest) = &array.rest {

@@ -1,14 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Merged into the conf only when the component loads. It selects the tool factory this component's crate links, by
     the class it registers in its catalogue (src/example_tool.rs), and mounts the screen archetype gallery under the
-    apps root (/apps/gallery and /qapps/gallery). -->
+    apps root (/apps/gallery and /qapps/gallery), and the app and the browser files of the example mod for the town of
+    mr-three (mod/example-yard), which are only an app where mr-three is not installed. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <tools>
         <tool-factory class="example::ExampleToolFactory" init-priority="20"/>
     </tools>
     <screen-facade>
+        <screen location="component://webroot/screen/webroot.xml">
+            <subscreens-item name="exampleyardstatic" menu-include="false" location="component://example/screen/exampleyardstatic.xml"/>
+        </screen>
         <screen location="component://webroot/screen/webroot/apps.xml">
             <subscreens-item name="gallery" menu-title="Gallery" menu-index="90" location="component://example/screen/Gallery.xml"/>
+            <subscreens-item name="exampleYard" menu-title="Example Yard" menu-index="91" location="component://example/screen/ExampleYard.xml"/>
         </screen>
     </screen-facade>
 </moqui-conf>

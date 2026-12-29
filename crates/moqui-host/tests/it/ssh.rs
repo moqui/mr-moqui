@@ -912,14 +912,18 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     drop(context);
 }
 
-/// Users of the `apps` tests: one with no SSH permission, and one with `SSH_SHELL` alone. john.doe (ADMIN) has the
-/// shell too.
+/// Users of the `apps` tests: one with no SSH permission, one with `SSH_SHELL` alone, and one in no group, whose account is
+/// one from outside. john.doe (ADMIN) has the shell too.
 #[cfg(feature = "tui")]
 const APPS_DATA: &str = r#"<entity-facade-xml type="seed">
     <!-- password=moqui, as john.doe -->
     <moqui.security.UserAccount userId="APPS_ONLY" username="apps.only" userFullName="Apps Only"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserAccount userId="SHELL_ONLY" username="shell.only" userFullName="Shell Only"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroup userGroupId="APPS_ONLY" description="A group with no grants"/>
+    <moqui.security.UserGroupMember userGroupId="APPS_ONLY" userId="APPS_ONLY" fromDate="1265184000000"/>
+    <moqui.security.UserAccount userId="OUTSIDE_USER" username="outside.user" userFullName="In No Group"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserGroup userGroupId="SHELL_ONLY" description="SSH shell only"/>
     <moqui.security.UserGroupMember userGroupId="SHELL_ONLY" userId="SHELL_ONLY" fromDate="1265184000000"/>
@@ -1163,6 +1167,16 @@ fn apps_runs_the_terminal_client_over_ssh() {
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
 
+        // An account from outside logs in, for what else it may do, and gets no terminal.
+        let outside = connect(address, "outside.user", "moqui")
+            .await
+            .expect("outside.user logs in");
+        let mut channel = pty(&outside, 100, 40).await;
+        channel.exec(true, "apps").await.unwrap();
+        let mut seen = Vec::new();
+        assert_eq!(exit_status(&mut channel, &mut seen).await, Some(1));
+        assert!(text(&seen).contains("not open to this account"), "{}", text(&seen));
+
         // Without a pty, apps says to ask for one.
         let mut channel = handle.channel_open_session().await.unwrap();
         channel.exec(true, "apps").await.unwrap();
@@ -1274,6 +1288,13 @@ fn agent_apps_answers_one_command_per_exec() {
     let (out, status) = run("shell.only", &format!("agent-apps {other} close"));
     assert_eq!(status, 0, "{out}");
 
+    // An account from outside gets none, and no line mode.
+    for command in ["agent-apps open", "agent-apps"] {
+        let (out, status) = run("outside.user", command);
+        assert_eq!(status, 2, "{command}: {out}");
+        assert!(out.contains("not open to this account"), "{command}: {out}");
+    }
+
     // close frees the slot.
     let (out, status) = run("john.doe", &format!("agent-apps {id} close"));
     assert_eq!(status, 0, "{out}");
@@ -1291,6 +1312,44 @@ fn agent_apps_answers_one_command_per_exec() {
     assert_eq!(out.matches("--- ok").count(), 4, "{out}");
     assert!(out.contains("focus dialog"), "{out}");
     assert!(out.trim_end().ends_with("closed\n--- ok"), "{out}");
+
+    // One whose account is from outside by its next line gets no more answers.
+    let (handle, mut channel, mut seen) = moqui_host::edge::block_on(async move {
+        let handle = apps::connect(address, "shell.only", "moqui").await.expect("logs in");
+        let mut channel = handle.channel_open_session().await.unwrap();
+        channel.exec(true, "agent-apps").await.unwrap();
+        let mut seen = Vec::new();
+        apps::read_until(&mut channel, &mut seen, "--- ok", false)
+            .await
+            .unwrap();
+        (handle, channel, seen)
+    })
+    .unwrap();
+    {
+        let context = gate.server.factory().new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = gate.server.factory().entity().unwrap();
+        let mut member = facade
+            .find("moqui.security.UserGroupMember")
+            .unwrap()
+            .eq("userId", moqui_lib::object::Value::string("SHELL_ONLY"))
+            .one()
+            .unwrap()
+            .expect("shell.only is in a group");
+        member.set("thruDate", moqui_core::user::now_value());
+        member.update(&facade).unwrap();
+    }
+    let (out, status) = moqui_host::edge::block_on(async move {
+        apps::send(&channel, b"look\nclose\n").await;
+        let status = apps::exit_status(&mut channel, &mut seen).await;
+        drop(handle);
+        (String::from_utf8_lossy(&seen).into_owned(), status)
+    })
+    .unwrap();
+    assert_eq!(status, Some(2), "{out}");
+    assert_eq!(out.matches("--- ok").count(), 1, "{out}");
+    assert!(out.contains("not open to this account"), "{out}");
 }
 
 /// The login dialog over SSH: a client with no key is let in with no user (keyboard-interactive, no questions), gets
@@ -1406,6 +1465,21 @@ fn the_login_dialog_lets_in_a_client_with_no_key() {
         send(&channel, b"\x11").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
         assert!(!text(&seen).contains("moqui> "), "{}", text(&seen));
+
+        // An account from outside is told so once its password is right, and is not logged in: the dialog stays.
+        let outside = connect_for_dialog(address, "outside.user")
+            .await
+            .expect("keyboard-interactive lets the client in");
+        let mut channel = pty(&outside, 120, 40).await;
+        channel.request_shell(true).await.unwrap();
+        let mut seen = Vec::new();
+        read_until(&mut channel, &mut seen, "Log in", false).await.unwrap();
+        send(&channel, b"moqui\r").await;
+        read_until(&mut channel, &mut seen, "the terminal is not open", false)
+            .await
+            .unwrap();
+        assert!(!text(&seen).contains("App List"), "{}", text(&seen));
+        drop(outside);
 
         // Five refused logins close the session.
         let handle = connect_for_dialog(address, "nobody.here")
@@ -1649,6 +1723,51 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
             .any(|text| text.contains(r#""type":"role""#) && text.contains(r#""viewer":true"#)),
         "{texts:?}"
     );
+
+    // shared with a user, who watches it over SSH: out of their last group, their account is one from outside, and the
+    // window is let go though watching needs no permission
+    let shared = page.call(
+        "share",
+        Some(serde_json::json!({"sessionId": id, "username": "shell.only"})),
+    );
+    assert_eq!(shared["session"]["shares"][0]["username"], "shell.only", "{shared}");
+    let (whole, factory) = (id.clone(), gate.server.factory().clone());
+    moqui_host::edge::block_on(async move {
+        let handle = connect(address, "shell.only", "moqui")
+            .await
+            .expect("shell.only logs in");
+        let mut channel = apps::pty(&handle, 100, 40).await;
+        channel.request_shell(true).await.unwrap();
+        let mut seen = Vec::new();
+        read_until(&mut channel, &mut seen, "moqui> ", false).await.unwrap();
+        send(&channel, format!("attach {whole}\r").as_bytes()).await;
+        read_until(&mut channel, &mut seen, "y-9", true).await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            let _authz = context.disable_authz();
+            let ended = factory
+                .entity()
+                .unwrap()
+                .find("moqui.security.UserGroupMember")
+                .unwrap()
+                .eq("userId", Value::string("SHELL_ONLY"))
+                .update_all([("thruDate".to_string(), moqui_core::user::now_value())])
+                .unwrap();
+            assert_eq!(ended, 1);
+        })
+        .await
+        .unwrap();
+        read_until(
+            &mut channel,
+            &mut seen,
+            "the terminal is not open to this account",
+            true,
+        )
+        .await
+        .unwrap();
+    })
+    .unwrap();
     page.call("close", Some(serde_json::json!({"sessionId": id})));
 }
 

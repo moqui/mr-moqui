@@ -181,6 +181,7 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     let status_row = composer_row - 1;
     let (status, look) = match &assist.bootstrap {
         Some(boot) if !boot.enabled => (boot.reason.clone(), Look::role(Role::Negative)),
+        _ if assist.has_no_agent() => (super::NO_AGENT.to_string(), Look::role(Role::Negative)),
         _ if assist.composer.starts_with("/doc") => (
             r#"/document {"kind":"board","wikiPageId":"…"}"#.to_string(),
             Look::role(Role::Muted),

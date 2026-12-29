@@ -2111,6 +2111,87 @@ fn an_agent_does_not_act_in_a_room_with_a_guarded_account() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An agent offered by a permission (usePermissionId) is no agent of the room to a member who does not hold it: a
+/// mention of it is answered by nobody and nothing is said of why; granted, it answers.
+#[test]
+fn an_agent_in_a_room_answers_only_those_it_is_offered_to() {
+    let bed = bed("offered", "");
+    let _entered = bed.ctx.enter();
+    let dir = install("offered");
+    users(&bed.facade, &["erin"]);
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", AGENT_USER),
+            ("username", "_agent_assist_"),
+            ("userFullName", "Assist"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer,chat"),
+            ("chatUserId", AGENT_USER),
+            ("usePermissionId", "TestOffer"),
+        ],
+    );
+    login("erin");
+    let room = field(
+        &call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[("roomTypeEnumId", text("private")), ("roomName", text("Office"))],
+        ),
+        "chatRoomId",
+    );
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[
+            ("chatRoomId", text(&room)),
+            ("userId", text(AGENT_USER)),
+            ("roleEnumId", text("agent")),
+            ("agentRef", text("org.moqui.agent.AgentServices.handle#ChatMessage")),
+        ],
+    );
+    let ask = || {
+        call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", text(&room)),
+                (
+                    "body",
+                    text(&format!(
+                        "<p><span data-mention-id=\"{AGENT_USER}\">@Assist</span> what is open?</p>"
+                    )),
+                ),
+            ],
+        );
+        drain(&bed);
+    };
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Two tasks.")]);
+    ask();
+    assert!(agent_messages(&bed.facade, &room).is_empty(), "nothing is said");
+    assert!(fake::requests(&bed.endpoint).is_empty(), "the model was not called");
+    crate::run::test_support::grant(&bed.facade, "erin", "TestOffer");
+    ask();
+    let answered = || {
+        agent_messages(&bed.facade, &room)
+            .iter()
+            .any(|(_, _, content)| content["body"].as_str().unwrap_or_default().contains("Two tasks."))
+    };
+    let ends = std::time::Instant::now() + WAIT;
+    while !answered() && std::time::Instant::now() < ends {
+        std::thread::sleep(Duration::from_millis(20));
+        drain(&bed);
+    }
+    assert!(answered(), "{:?}", agent_messages(&bed.facade, &room));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A model call made for an external user (EXTERNAL_USER) or a guarded account (GUARDED_ACCOUNT), by any app's code, is
 /// refused; another user's goes through.
 #[test]

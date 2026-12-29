@@ -47,6 +47,7 @@
 //! ```xml
 //! <token-path pattern="/preview/{token}"/>          <!-- at the root only -->
 //! <token-path pattern="/**/held-mail/{token}"/>     <!-- after any segments, such as a mount's -->
+//! <token-path pattern="/**/place/{token}" min-length="1"/>   <!-- an id that may be short, which is no credential -->
 //! ```
 
 use std::collections::BTreeMap;
@@ -103,7 +104,12 @@ pub struct TokenPath {
     pub anywhere: bool,
     /// The literal segments before the token's.
     pub before: Vec<String>,
+    /// The fewest characters of a segment taken for the token; a shorter one is an operation's name, say, and kept.
+    pub min_length: usize,
 }
+
+/// [`TokenPath::min_length`] where the conf sets none: shorter than any bearer token.
+const TOKEN_MIN_LENGTH: usize = 8;
 
 impl TokenPath {
     /// A pattern `/a/b/{token}` or `/**/a/b/{token}`: literal segments (at least one), the token's last. `None` for any
@@ -116,7 +122,11 @@ impl TokenPath {
         };
         let before: Vec<String> = rest.split('/').map(str::to_string).collect();
         let literal = |segment: &String| !segment.is_empty() && !segment.contains(['*', '{', '}', '?', '#', ';']);
-        before.iter().all(literal).then_some(TokenPath { anywhere, before })
+        before.iter().all(literal).then_some(TokenPath {
+            anywhere,
+            before,
+            min_length: TOKEN_MIN_LENGTH,
+        })
     }
 }
 
@@ -154,8 +164,14 @@ fn routes(factory: &ExecutionContextFactory) -> Arc<Redaction> {
             for node in webapp.named_iter("token-path") {
                 let pattern = node.attribute("pattern").unwrap_or_default();
                 match TokenPath::parse(&pattern) {
-                    Some(path) if !paths.contains(&path) => paths.push(path),
-                    Some(_) => {}
+                    Some(mut path) => {
+                        if let Some(min) = node.attribute("min-length").and_then(|text| text.trim().parse().ok()) {
+                            path.min_length = min;
+                        }
+                        if !paths.contains(&path) {
+                            paths.push(path);
+                        }
+                    }
                     None => {
                         tracing::error!(pattern = %pattern, "token-path pattern is not /a/{{token}} or /**/a/{{token}}; left out")
                     }
@@ -278,8 +294,8 @@ fn route_redacted(routes: &[TokenRoute], path: &str) -> Option<String> {
 }
 
 /// [`redact_path`] for the token paths: each segment a token path names as its token, when it is a token (8 to 200 of
-/// `A-Z a-z 0-9 . _ ~ -`, as PASS's links have), is [`REDACTED_TOKEN`]; `None` when none is. A query or fragment is
-/// kept as it is.
+/// `A-Z a-z 0-9 . _ ~ -`, as PASS's links have, or from its `min-length`), is [`REDACTED_TOKEN`]; `None` when none is. A
+/// query or fragment is kept as it is.
 fn paths_redacted(paths: &[TokenPath], path: &str) -> Option<String> {
     if paths.is_empty() {
         return None;
@@ -287,9 +303,9 @@ fn paths_redacted(paths: &[TokenPath], path: &str) -> Option<String> {
     let rest = path.strip_prefix('/')?;
     let (path_part, tail) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
     let mut segments: Vec<&str> = path_part.split('/').collect();
-    let is_token = |segment: &str| {
+    let is_token = |segment: &str, min_length: usize| {
         let token = segment.split(';').next().unwrap_or_default();
-        (8..=200).contains(&token.len())
+        (min_length.max(1)..=200).contains(&token.len())
             && token
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
@@ -311,7 +327,7 @@ fn paths_redacted(paths: &[TokenPath], path: &str) -> Option<String> {
                 .iter()
                 .zip(&token_path.before)
                 .all(|(segment, literal)| segment == literal);
-            if literals && is_token(segments[at]) {
+            if literals && is_token(segments[at], token_path.min_length) {
                 segments[at] = REDACTED_TOKEN;
                 changed = true;
             }

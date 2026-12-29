@@ -686,6 +686,36 @@ pub(super) fn ready(bed: &Bed) -> (String, String) {
     (key, other)
 }
 
+/// The server's agent, when a permission offers it (usePermissionId), is there for those who hold that alone.
+#[test]
+fn the_servers_agent_is_there_for_those_it_is_offered_to() {
+    let bed = bed("");
+    let _entered = bed.ctx.enter();
+    let (key, other) = ready(&bed);
+    let mut agent = bed
+        .facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("mcp"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", Value::string("TestOffer"));
+    agent.update(&bed.facade).unwrap();
+    grant(&bed, USER, "TestOffer");
+    let read = |key: &str| call(&bed, key, "enum_find", json!({"enumTypeId": "McpType"}), json!({}));
+    let refused = read(&other);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|why| why.contains("is not set up on this server")),
+        "{refused}"
+    );
+    assert!(!refused.to_string().contains("MCP_E1"), "{refused}");
+    let found = read(&key);
+    assert!(text_of(&found["result"]).contains("MCP_E1"), "{found}");
+}
+
 #[test]
 fn a_read_runs_fenced_with_no_run() {
     let bed = bed("");

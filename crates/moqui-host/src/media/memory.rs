@@ -31,13 +31,18 @@ pub(crate) fn watched_here() -> bool {
 
 /// The process table through `sysinfo`, refreshing only the one process each read.
 pub(crate) struct SystemMemory {
-    system: Mutex<sysinfo::System>,
+    /// None when the system's process table cannot be read, which is logged.
+    system: Mutex<Option<sysinfo::System>>,
 }
 
 impl SystemMemory {
     pub(crate) fn new() -> SystemMemory {
         SystemMemory {
-            system: Mutex::new(sysinfo::System::new()),
+            system: Mutex::new(
+                sysinfo::System::new()
+                    .map_err(|err| tracing::error!("the media helper's memory cannot be read: {err}"))
+                    .ok(),
+            ),
         }
     }
 }
@@ -46,6 +51,7 @@ impl ResidentMemory for SystemMemory {
     fn resident_bytes(&self, pid: Option<u32>) -> Option<u64> {
         let pid = sysinfo::Pid::from_u32(pid?);
         let mut system = self.system.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let system = system.as_mut()?;
         system.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::Some(&[pid]),
             true,

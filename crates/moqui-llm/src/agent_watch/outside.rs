@@ -97,10 +97,10 @@ pub(super) fn origin(
     facade: &EntityFacade,
     connection: &Connection,
 ) -> Result<Option<(AgentOrigin, Vec<String>)>, Error> {
-    let Some(agent) = quietly(|| crate::mcp::tools::server_agent(factory, facade))? else {
+    let user_id = connection.user_id.as_str();
+    let Some(agent) = quietly(|| crate::mcp::tools::server_agent(factory, facade, user_id))? else {
         return Ok(None);
     };
-    let user_id = connection.user_id.as_str();
     let stands = quietly(|| -> Result<bool, Error> {
         if let Some(grant_id) = grant_of(&connection.id) {
             // its keys have no `LlmApiClient`, as each lasts an hour

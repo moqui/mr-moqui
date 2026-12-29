@@ -494,7 +494,7 @@ pub(crate) fn enqueue(
     if client_refused > 0 {
         decoded.rejected += client_refused;
         let note = format!(
-            "{client_refused} client records refused: not declared, above the client level, over their rate or deleted"
+            "{client_refused} client records refused: not declared, above the client level, over their rate, deleted or of a private path"
         );
         decoded.message = if decoded.message.is_empty() {
             note

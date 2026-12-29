@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "7cf1d6fc0908fbfabd59399fb64c0a10b80fbb32506e6fdf00114e49df37a4f9"
+    "sha256": "b98436a56d9f770ad04a4a3d6c3d14ccdf3555e1bdfb00b18457965b8ac51245"
   },
   "libraries": [
     {
@@ -267,8 +267,8 @@
         {
           "path": "vue/compiler-dom.cjs.js",
           "from": "build",
-          "size": 477634,
-          "sha256": "bc802a0e4a11bbbc5a31a634b7ff821c67d56529fd163665ff36d9484a7009ef"
+          "size": 477718,
+          "sha256": "92c81955fe449b2efaefbafdb2799afb710ffb42f8d95501bd624515ab2e696f"
         }
       ]
     },
@@ -416,11 +416,11 @@
     {
       "id": "atkinson-next",
       "name": "Atkinson Hyperlegible Next (variable, latin and latin-ext)",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/atkinson-hyperlegible-next/-/atkinson-hyperlegible-next-5.3.0.tgz",
-      "npm": "@fontsource-variable/atkinson-hyperlegible-next@5.3.0",
-      "tarballIntegrity": "sha512-UnLzNUy1RWoLDfydAatP4NaRm99X/WbQEph7q/PymJnCFIOOwKOx3pBmp5ys8trO0dM+CKGuJgeZP9fAR4mQpA==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/atkinson-hyperlegible-next/-/atkinson-hyperlegible-next-5.3.1.tgz",
+      "npm": "@fontsource-variable/atkinson-hyperlegible-next@5.3.1",
+      "tarballIntegrity": "sha512-5WrRLGrLfPmNgLWayN2e5PF7VUk6UE9D1FhQ0QVWZJ4vvCyet5+4n0egqBYTtituEr6JGl/L3DUk2Rd11sl3uA==",
       "files": [
         {
           "path": "atkinson-next/atkinson-hyperlegible-next-latin-wght-normal.woff2",
@@ -451,11 +451,11 @@
     {
       "id": "atkinson-mono",
       "name": "Atkinson Hyperlegible Mono (variable, latin and latin-ext)",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/atkinson-hyperlegible-mono/-/atkinson-hyperlegible-mono-5.3.0.tgz",
-      "npm": "@fontsource-variable/atkinson-hyperlegible-mono@5.3.0",
-      "tarballIntegrity": "sha512-0IbthhO18EEpLe69h+cmrsxCkl4yk80gMk+fAN3+9M5zQvoR1JlkzoJRR6U9/UXLYpVBGEXu+Md2LO8TIp30dw==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/atkinson-hyperlegible-mono/-/atkinson-hyperlegible-mono-5.3.1.tgz",
+      "npm": "@fontsource-variable/atkinson-hyperlegible-mono@5.3.1",
+      "tarballIntegrity": "sha512-IH4JIbT3nCSfE59JmTNwR4WEixnvHmPDAWSO3v9hnamV4dn96418CjW1Y9YpaoqOH+TWZvbxxkaFflgfNlncCQ==",
       "files": [
         {
           "path": "atkinson-mono/atkinson-hyperlegible-mono-latin-wght-normal.woff2",
@@ -486,11 +486,11 @@
     {
       "id": "orbitron",
       "name": "Orbitron (variable, latin)",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/orbitron/-/orbitron-5.3.0.tgz",
-      "npm": "@fontsource-variable/orbitron@5.3.0",
-      "tarballIntegrity": "sha512-KwW0YX1DJNqF0v86W1hZonuauypCFaltGdpB6qwCeu5bUyHoFpeZ84aAjChZSRF7RWZFithg/il0nMwYxJgqDA==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/orbitron/-/orbitron-5.3.1.tgz",
+      "npm": "@fontsource-variable/orbitron@5.3.1",
+      "tarballIntegrity": "sha512-0+QdxEAhUfhdNWCOGPcZSwZWFgpHYfsCMjag+jBUJX0ngq4Hzu8MSjiCv3qBTpVKuci8xIy6UZXNyCGC+RT63g==",
       "files": [
         {
           "path": "orbitron/orbitron-latin-wght-normal.woff2",
@@ -503,11 +503,11 @@
     {
       "id": "barlow",
       "name": "Barlow (400 to 700 and 400 italic, latin and latin-ext)",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource/barlow/-/barlow-5.3.0.tgz",
-      "npm": "@fontsource/barlow@5.3.0",
-      "tarballIntegrity": "sha512-tGR0y6QObRtKv71MOth44222+mdNFM/ZWFWDV1VLzNbG4oK9PNRlyJzmkck4vHAi9ibHBXgt4SlY51amFP55CA==",
+      "source": "https://registry.npmjs.org/@fontsource/barlow/-/barlow-5.3.1.tgz",
+      "npm": "@fontsource/barlow@5.3.1",
+      "tarballIntegrity": "sha512-DCT5hgbBgsoRyDKOyUfEppybRNfS8VNpyUSt6VhHmkqR1ZcFu4Iq+XJmXY+tnBnnRSDuACs0makE/TT04WMoaA==",
       "files": [
         {
           "path": "barlow/barlow-latin-400-normal.woff2",
@@ -574,17 +574,17 @@
     {
       "id": "chartjs",
       "name": "Chart.js",
-      "version": "4.6.2",
+      "version": "4.6.3",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.2.tgz",
-      "npm": "chart.js@4.6.2",
-      "tarballIntegrity": "sha512-xachB+pPHjp0syJi7llUBA1w3kMYl6NF3o7eVrvjnWCT+IB2zMaF2pX5UYDiwbbfsioFEIRnAjreNOMsGj5TIA==",
+      "source": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.3.tgz",
+      "npm": "chart.js@4.6.3",
+      "tarballIntegrity": "sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==",
       "files": [
         {
           "path": "chartjs/chart.umd.min.js",
           "from": "dist/chart.umd.min.js",
-          "size": 212619,
-          "sha256": "3f288f4f26882c26b58931fb586a9b4f30370b5de38d69dc005b0bd05b08e113"
+          "size": 222343,
+          "sha256": "aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8"
         }
       ]
     },
@@ -653,18 +653,18 @@
     {
       "id": "marked",
       "name": "Marked",
-      "version": "18.4.0",
+      "version": "18.4.2",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/marked/-/marked-18.4.0.tgz",
-      "npm": "marked@18.4.0",
-      "tarballIntegrity": "sha512-evbvoaiBPFO2lk2kSkIbrwjPMuX/HjKyefPdZbtwccsJWY91xlLF/SzB5hRsAOwStztmKC09i+IGsUcTYMt//A==",
+      "source": "https://registry.npmjs.org/marked/-/marked-18.4.2.tgz",
+      "npm": "marked@18.4.2",
+      "tarballIntegrity": "sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==",
       "build": "esbuild --minify --legal-comments=none on lib/marked.umd.js (a transform, no bundling), banner kept as one line.",
       "files": [
         {
           "path": "marked/marked.umd.min.js",
           "from": "build",
-          "size": 57021,
-          "sha256": "cb1ab72d6b812d4e57f1e57ce39eb2c5aed6ace693815b6ae0c3b0da6fa7b65b"
+          "size": 62472,
+          "sha256": "ad02bb38fe641f58b8cf8b95d1228d1eb87ce6d51d73104d6abde55a29f7aa0b"
         }
       ]
     },
@@ -689,11 +689,11 @@
     {
       "id": "highlightjs",
       "name": "highlight.js",
-      "version": "11.12.0",
+      "version": "11.13.0",
       "license": "BSD-3-Clause",
-      "source": "https://registry.npmjs.org/highlight.js/-/highlight.js-11.12.0.tgz",
-      "npm": "highlight.js@11.12.0",
-      "tarballIntegrity": "sha512-nbfWpyRMcMrPMmDwJB+dhX/eiaPKtc2RB+0QZskqJ3WjRA/FDS0e9hZrx8EC/lbEv8gXy98FcDbNa/dspAaJMg==",
+      "source": "https://registry.npmjs.org/highlight.js/-/highlight.js-11.13.0.tgz",
+      "npm": "highlight.js@11.13.0",
+      "tarballIntegrity": "sha512-eyn4tCkC3kKevzvqd8cCxa2q32BRvWj9unB3+4X+2O1JYYuet+bOcKi5eSmnj/T4efffovvinVoYZa0qO/PgQw==",
       "build": "esbuild --bundle --minify --format=iife --global-name=hljs of lib/core plus the languages bash, css, diff, groovy, java, javascript, json, kotlin, markdown, plaintext, python, rust, sql, typescript, xml, yaml. Exposes the global hljs.",
       "files": [
         {
@@ -711,46 +711,46 @@
         {
           "path": "highlightjs/highlight.min.js",
           "from": "build",
-          "size": 80699,
-          "sha256": "92f609b468164d824140c9f66d3738e24af2c79b57ee15802bac75b298a56c70"
+          "size": 86192,
+          "sha256": "16355cf698aa7285697dfee1c6b64971f3c640369eba4a15d9aba6a5ad63060f"
         }
       ]
     },
     {
       "id": "tiptap",
       "name": "Tiptap (with ProseMirror, bundled)",
-      "version": "3.35.1",
+      "version": "3.35.2",
       "license": "MIT",
       "note": "Bundles @tiptap/core, starter-kit (and the extensions it includes), extension-link, extension-image, extension-mention, extension-placeholder, extension-table, extension-table-row, extension-table-cell, extension-table-header, extension-collaboration, extension-collaboration-caret, extensions, suggestion and pm 3.31.4, the prosemirror-* packages, @tiptap/y-tiptap, lib0, @floating-ui/*, linkifyjs, orderedmap, rope-sequence and w3c-keyname: all MIT. yjs and y-protocols are the Yjs library's (libs/yjs), which the bundle reads from the global Yjs. Each license text is below once, with the packages it is the license of.",
-      "source": "https://registry.npmjs.org/@tiptap/core/-/core-3.35.1.tgz",
-      "npm": "@tiptap/core@3.35.1",
-      "tarballIntegrity": "sha512-pxyFhv/CesM+Flo8Tz9Ppv5pdOiwfmeDYMVd8JYvEF2zycrA1B7geu4BgFU06Ok+3aQH8g1SmE0mjrS9G9jjaQ==",
+      "source": "https://registry.npmjs.org/@tiptap/core/-/core-3.35.2.tgz",
+      "npm": "@tiptap/core@3.35.2",
+      "tarballIntegrity": "sha512-6Fndv0Pz1pEMneVUzwtf+RpwrU+6YzjR9Ic7JOdSJzHsI+Q6LJwT7Q/hTvkmYdYQLr9FnG4F4VSUO7Gznqalqw==",
       "build": "esbuild --bundle --minify --format=iife --global-name=Tiptap --platform=browser --target=es2020 --legal-comments=none of an entry that exports Editor, Extension, Node, Mark, mergeAttributes, StarterKit, Link, Image, Mention, Placeholder, Table, TableRow, TableCell, TableHeader, PluginKey, Collaboration, CollaborationCaret, Y (the yjs namespace), Awareness, encodeAwarenessUpdate, applyAwarenessUpdate and removeAwarenessStates, with yjs and y-protocols aliased to shims that read the global Yjs (libs/yjs/yjs.min.js, loaded first). Exposes the global Tiptap.",
       "files": [
         {
           "path": "tiptap/tiptap.min.js",
           "from": "build",
-          "size": 538258,
-          "sha256": "50301af2cac9cb3960e9d967e5542bbf26b92d4da5d1df145f6d2e3640b6aa07"
+          "size": 543916,
+          "sha256": "b887d505c8d173ff8ce60e4f143d3e59fd9c918fd9ced91728c7bb2eedc66e5f"
         }
       ]
     },
     {
       "id": "codemirror",
       "name": "CodeMirror 6 (bundled)",
-      "version": "6.44.2",
+      "version": "6.44.3",
       "license": "MIT",
       "note": "Bundles @codemirror/state, view, language, commands, search, autocomplete, lint, merge, streamparser, lang-xml, lang-javascript, lang-markdown, lang-json, lang-css, lang-html, lang-vue, lang-sql, lang-yaml and lang-rust, the @lezer/* parsers they use, @marijn/find-cluster-break, crelt, style-mod, w3c-keyname and @replit/codemirror-indentation-markers: all MIT. Each license text is below once, with the packages it is the license of.",
-      "source": "https://registry.npmjs.org/@codemirror/view/-/view-6.44.2.tgz",
-      "npm": "@codemirror/view@6.44.2",
-      "tarballIntegrity": "sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg==",
+      "source": "https://registry.npmjs.org/@codemirror/view/-/view-6.44.3.tgz",
+      "npm": "@codemirror/view@6.44.3",
+      "tarballIntegrity": "sha512-mPhbIjcKO7ZM87ewSWnpQzatJgteDP9MQ8SFUtn0rluXiCPPot18Cu1PNlcrg+Ckt0+1uO2L0/2HqTC0eboi+g==",
       "build": "esbuild --bundle --minify --format=iife --global-name=CodeMirror --platform=browser --target=es2020 --legal-comments=none of an entry (CODEMIRROR_ENTRY) that exports the state, view, commands, search, autocomplete, lint, language and merge APIs, the language packages, the highlight tags and indentationMarkers. Exposes the global CodeMirror.",
       "files": [
         {
           "path": "codemirror/codemirror.min.js",
           "from": "build",
-          "size": 827821,
-          "sha256": "bc5a1d0f9c8c77c4921383f3ab155d8f572aa16b73442530ac564e3e0a3b38e1"
+          "size": 830506,
+          "sha256": "a18493e177981848f71cf5e22313d68c10cad3fba2ac72f65eb41b6ce087ebc3"
         }
       ]
     },
@@ -963,16 +963,16 @@
           "sha256": "cc5515dd950e1a17a24a5062520a6ecb4c0d56a607ff6b6eeb020c9e7420638f"
         },
         {
-          "path": "openlayers/ol-map-QEBELEKX.min.js",
+          "path": "openlayers/ol-map-UM2AFMBE.min.js",
           "from": "build",
-          "size": 590758,
-          "sha256": "5f69a49e43940182bc015889bf647624a0b8ff290d9b5c51b98abebcb3635acb"
+          "size": 596036,
+          "sha256": "c41abf03662e2e982e23813fdfb46bc65f004dafc441856ea8c1680f661e7bde"
         },
         {
           "path": "openlayers/ol-map.json",
           "from": "build",
           "size": 115,
-          "sha256": "3204ae0c1deb6fe501cd44d65b29c6a2616b7c81239aa2efa04eefa1aa85049e"
+          "sha256": "6b20814bae5be4dcaf0c359a5862235814e079b3553f28f756508e0eb53a3e99"
         },
         {
           "path": "openlayers/ol-raster-EEJ2SCDQ.min.js",
@@ -990,19 +990,19 @@
           "path": "openlayers/parts.json",
           "from": "build",
           "size": 121,
-          "sha256": "b782efa8d30a17e9519077d5ef28146521475665c1150a9361e5309da5111459"
+          "sha256": "1bb83bc5471d4760713ca2f2ea51c23e26e1c95d4ea1095e0323fabd660125bd"
         }
       ]
     },
     {
       "id": "mapfonts",
       "name": "Noto Sans (map label fonts)",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
       "note": "The faces 400, 400-italic, 500, 700, every subset, woff2 only.",
-      "source": "https://registry.npmjs.org/@fontsource/noto-sans/-/noto-sans-5.3.0.tgz",
-      "npm": "@fontsource/noto-sans@5.3.0",
-      "tarballIntegrity": "sha512-fBCog2PY7DiVVTEEqtI/Qdinx/knobHYfoGpjFXdfBX5RoJaBp1Prw2G75p0OIsdlMZg3cLo0c+YbIUYOxnQJw==",
+      "source": "https://registry.npmjs.org/@fontsource/noto-sans/-/noto-sans-5.3.1.tgz",
+      "npm": "@fontsource/noto-sans@5.3.1",
+      "tarballIntegrity": "sha512-jCGTbYXOPiAZJXQdxQU9DXhjBxLyfd4htSC8rcy0S7KQg0jsHQ7XfCasA4Uoth4ehDe4r+dhSpFb+Jy7ZRoohA==",
       "build": "For each face of 400, 400-italic, 500, 700: its Fontsource CSS with only the woff2 source of each @font-face, at mapfonts/noto-sans/<face>.css, and those woff2 files under mapfonts/noto-sans/files/.",
       "files": [
         {
@@ -1364,18 +1364,18 @@
     {
       "id": "rrweb",
       "name": "rrweb",
-      "version": "2.3.1",
+      "version": "2.4.0",
       "license": "MIT",
       "note": "The UMD bundle includes rrweb-snapshot, rrdom, @rrweb/types, @rrweb/utils, mitt, base64-arraybuffer and @xstate/fsm, all MIT.",
-      "source": "https://registry.npmjs.org/rrweb/-/rrweb-2.3.1.tgz",
-      "npm": "rrweb@2.3.1",
-      "tarballIntegrity": "sha512-Z17eHhVeotKyqKNe6TC5QU7yGanF0G1zd1mfCgbmb1j2o2iNru0/Hy87XIsFFce9PQ1TxpWsDwEgohQ3aeFmJw==",
+      "source": "https://registry.npmjs.org/rrweb/-/rrweb-2.4.0.tgz",
+      "npm": "rrweb@2.4.0",
+      "tarballIntegrity": "sha512-TBxpTLSjktAgSLzV42g380eKEOCe16mxLdAAZQJIkKql+4NTiSX9LxHplBxVPAc6T2drNFeNW2RtVy0QfQe+mQ==",
       "files": [
         {
           "path": "rrweb/rrweb.umd.min.js",
           "from": "dist/rrweb.umd.min.cjs",
-          "size": 280226,
-          "sha256": "68396dc721467a23e59a6ef8607ec44fd5afa762cd2c0659f3b8210418b7bca2"
+          "size": 280182,
+          "sha256": "de68badde2dd798643356809cca6dbee6280a7096777f7f3c5239f7fff6bbbad"
         },
         {
           "path": "rrweb/style.min.css",
@@ -1388,12 +1388,12 @@
     {
       "id": "matrix-sdk-crypto",
       "name": "matrix-sdk-crypto-wasm",
-      "version": "19.1.0",
+      "version": "19.3.0",
       "license": "Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0",
       "note": "The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.",
-      "source": "https://registry.npmjs.org/@matrix-org/matrix-sdk-crypto-wasm/-/matrix-sdk-crypto-wasm-19.1.0.tgz",
-      "npm": "@matrix-org/matrix-sdk-crypto-wasm@19.1.0",
-      "tarballIntegrity": "sha512-MVK6KQN/Mk19KFGJYL7kjvwlikl0dfjf7GSHrFttgSDQiRXOsVtqk4avzW8VggNZhLTR5JskGHh3t6zLbMmqMw==",
+      "source": "https://registry.npmjs.org/@matrix-org/matrix-sdk-crypto-wasm/-/matrix-sdk-crypto-wasm-19.3.0.tgz",
+      "npm": "@matrix-org/matrix-sdk-crypto-wasm@19.3.0",
+      "tarballIntegrity": "sha512-IY/rEh4hjznCYxlD2W8imqZXjBl8vCIsHd0D9rpPtAzEdrAgMS79nFfXMEGBoHs9loxDADDGVDAau5J3+77g+Q==",
       "files": [
         {
           "path": "matrix-sdk-crypto/index.mjs",
@@ -1404,25 +1404,25 @@
         {
           "path": "matrix-sdk-crypto/pkg/matrix_sdk_crypto_wasm_bg.js",
           "from": "pkg/matrix_sdk_crypto_wasm_bg.js",
-          "size": 465415,
-          "sha256": "63bbee95d2aa12d058e0a7a364a2b06ae969247b763a07a0999fc84133c1f035"
+          "size": 465836,
+          "sha256": "dfb14094c47ff8bce350d696af179f073611397e2d0de36f8d8d24e771e08b02"
         },
         {
           "path": "matrix-sdk-crypto/pkg/matrix_sdk_crypto_wasm_bg.wasm",
           "from": "pkg/matrix_sdk_crypto_wasm_bg.wasm",
-          "size": 4924703,
-          "sha256": "8a3d31e39a20bf6caec63e0bc05d14dcc10183a0b58e739b448437503e30ae07"
+          "size": 4928536,
+          "sha256": "46e05c42f0e840a5a0bae419ef02f7a7abaf1cc3c9f0c7d6f997559333ff14a1"
         }
       ]
     },
     {
       "id": "font-noto-sans-sc",
       "name": "@fontsource-variable/noto-sans-sc",
-      "version": "5.3.1",
+      "version": "5.3.2",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-sc/-/noto-sans-sc-5.3.1.tgz",
-      "npm": "@fontsource-variable/noto-sans-sc@5.3.1",
-      "tarballIntegrity": "sha512-UB96JJ17HyD5ehEU7Em0hDdh7fvTMB4B4Hzmq5c4QaNwwSLqTrdM2S+coySeBqCkXwh0DxqXT0b0wMrmzorFpQ==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-sc/-/noto-sans-sc-5.3.2.tgz",
+      "npm": "@fontsource-variable/noto-sans-sc@5.3.2",
+      "tarballIntegrity": "sha512-mb8U97YKhpQdxfVJMRQr0jVWtP5yXObNSHzKTQ4NzwOd/A20pi0cOl1UFX1ZffqQ+HkBu/WplAZtMN/yjh4P8A==",
       "files": [
         {
           "path": "fonts-extra/cjk/noto-sans-sc-4-wght-normal.woff2",
@@ -2108,11 +2108,11 @@
     {
       "id": "font-noto-sans-tc",
       "name": "@fontsource-variable/noto-sans-tc",
-      "version": "5.3.1",
+      "version": "5.3.2",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-tc/-/noto-sans-tc-5.3.1.tgz",
-      "npm": "@fontsource-variable/noto-sans-tc@5.3.1",
-      "tarballIntegrity": "sha512-gueh+AySNkihE+HvizXLHltxt5/xVFSvw6ISnKTlpb/lG5QQm6u/KwuempTJ/jDYMST3xwiERYTTyseoJ/Kxew==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-tc/-/noto-sans-tc-5.3.2.tgz",
+      "npm": "@fontsource-variable/noto-sans-tc@5.3.2",
+      "tarballIntegrity": "sha512-aNag5M9caPp/WveA3mzC3fjGBDDPoQmV20lDEk9QuXqEb9q7iEyVM095J2RZ8tyagcJVPfShAyKeOHbeljQVBw==",
       "files": [
         {
           "path": "fonts-extra/cjk/noto-sans-tc-0-wght-normal.woff2",
@@ -2847,11 +2847,11 @@
     {
       "id": "font-noto-sans-jp",
       "name": "@fontsource-variable/noto-sans-jp",
-      "version": "5.3.1",
+      "version": "5.3.2",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-jp/-/noto-sans-jp-5.3.1.tgz",
-      "npm": "@fontsource-variable/noto-sans-jp@5.3.1",
-      "tarballIntegrity": "sha512-/anGvJFc5y36f8DJ+3TSh2+KAvaRLA9PaLUMvneeY5s4j8m+8X4F3lE/sjTuG9YI5BX4sykvCk4TuJMG7ecMRQ==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-jp/-/noto-sans-jp-5.3.2.tgz",
+      "npm": "@fontsource-variable/noto-sans-jp@5.3.2",
+      "tarballIntegrity": "sha512-cTSTDvPrhRmsn1Ks55chkQ364Tem6a0MVrFhgscMPf62CP6+vK27s3mLSZMyB0hwte7HafZ+g1EBtltPZGaJIA==",
       "files": [
         {
           "path": "fonts-extra/cjk/noto-sans-jp-0-wght-normal.woff2",
@@ -3698,11 +3698,11 @@
     {
       "id": "font-noto-sans-kr",
       "name": "@fontsource-variable/noto-sans-kr",
-      "version": "5.3.1",
+      "version": "5.3.2",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-kr/-/noto-sans-kr-5.3.1.tgz",
-      "npm": "@fontsource-variable/noto-sans-kr@5.3.1",
-      "tarballIntegrity": "sha512-f5aty6Qgk2LVU5TjCtXHxiYHqUWYW8f75ll0Chn8ucCqoOlIomcACUwf1V47yUt6wTdWZiGr3dcbQk+zlOspMA==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-kr/-/noto-sans-kr-5.3.2.tgz",
+      "npm": "@fontsource-variable/noto-sans-kr@5.3.2",
+      "tarballIntegrity": "sha512-WdxYhoZ76gVkTyqsRN+9nC+IkfVbeTRmg0lLkm+e7WW4h4bs2wKlRYb8nbbQqKCe+MMwQcYvNgI2vT7lVEsDcw==",
       "files": [
         {
           "path": "fonts-extra/cjk/noto-sans-kr-0-wght-normal.woff2",
@@ -4556,11 +4556,11 @@
     {
       "id": "font-noto-sans-arabic",
       "name": "@fontsource-variable/noto-sans-arabic",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-arabic/-/noto-sans-arabic-5.3.0.tgz",
-      "npm": "@fontsource-variable/noto-sans-arabic@5.3.0",
-      "tarballIntegrity": "sha512-Rz8+DBzza3//cmN+DBQajJhx3x+Dx12eUgnQsTOgPWbOT0+In6APmE8z4I/QQnUWfAx+s8l93+60qDT5vJH1sA==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-arabic/-/noto-sans-arabic-5.3.1.tgz",
+      "npm": "@fontsource-variable/noto-sans-arabic@5.3.1",
+      "tarballIntegrity": "sha512-fNsU9VEq01HZzVZnRr0KBE2RGEFDgTKorjHloJnssqFPxon1edQ5K0IcRyijbe+eFJ351BnzraW4k/VdQmf8fg==",
       "files": [
         {
           "path": "fonts-extra/arabic/noto-sans-arabic-arabic-wght-normal.woff2",
@@ -4581,24 +4581,24 @@
     {
       "id": "font-noto-sans-devanagari",
       "name": "@fontsource-variable/noto-sans-devanagari",
-      "version": "5.3.0",
+      "version": "5.3.2",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-devanagari/-/noto-sans-devanagari-5.3.0.tgz",
-      "npm": "@fontsource-variable/noto-sans-devanagari@5.3.0",
-      "tarballIntegrity": "sha512-52XBcJS3jRvZ5ugFXJvdKgffXPYnN08LeodXkgCbepOdMKVRVTQu1yj071cq8S3zmUwT6w6XKKXRSQlQkwwNNg==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans-devanagari/-/noto-sans-devanagari-5.3.2.tgz",
+      "npm": "@fontsource-variable/noto-sans-devanagari@5.3.2",
+      "tarballIntegrity": "sha512-ofAB91kO8Nxt/FbV7GPXBN/KLSC9Gi49/b13jbLMmhYeSxxK+LyAVfiYigFtm0WE0VwAuAv5UMYK5dYxvhjWCQ==",
       "files": [
         {
           "path": "fonts-extra/devanagari/noto-sans-devanagari-devanagari-wght-normal.woff2",
           "from": "build",
-          "size": 121192,
-          "sha256": "3b3cae4d2600cb502286577fcfbc7f0caa05d9bb3c28d6699aeb56302d35e730",
+          "size": 120056,
+          "sha256": "6c354352c14e6c5507f8c0fc8985134407d09f12c1577f5706ca58e62fb4cd2f",
           "pack": "devanagari"
         },
         {
           "path": "fonts-extra/devanagari/devanagari.css",
           "from": "build",
-          "size": 340,
-          "sha256": "a10076616f147863ab2b6b03c3368a95b043f46334f5adcadbb9c71ba3bd51c6",
+          "size": 352,
+          "sha256": "fa5dc05241ba7c178ec371240a8b78ae17a48c0f966ac19b4f4bb02253ec34d2",
           "pack": "devanagari"
         }
       ]
@@ -4606,11 +4606,11 @@
     {
       "id": "font-noto-sans",
       "name": "@fontsource-variable/noto-sans",
-      "version": "5.3.0",
+      "version": "5.3.1",
       "license": "OFL-1.1",
-      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans/-/noto-sans-5.3.0.tgz",
-      "npm": "@fontsource-variable/noto-sans@5.3.0",
-      "tarballIntegrity": "sha512-e3ZuxzY9AL2psXPZlhwhnYrHUHv6PMoyK9MQ7croF0CUgURLqu9EMjW7q2FgVLwij1tjLsIHQrnwQ8aUcg4BiA==",
+      "source": "https://registry.npmjs.org/@fontsource-variable/noto-sans/-/noto-sans-5.3.1.tgz",
+      "npm": "@fontsource-variable/noto-sans@5.3.1",
+      "tarballIntegrity": "sha512-0gTcGz9cgdVkek5D/eg611+2tb+cksWMBU76i/FJZmBIUraTDUDJKRiyxWGneubCbOUY1aQURcNzvzMFJBvQug==",
       "files": [
         {
           "path": "fonts-extra/cyrillic-greek/noto-sans-cyrillic-ext-wght-normal.woff2",
@@ -6387,7 +6387,7 @@
           "path": "excalidraw/NOTICES.txt",
           "from": "build",
           "size": 75244,
-          "sha256": "6d7c5102437b3d5e1cbeead21c57d1c71b6810b2e22788ac1421df007d07a2ed"
+          "sha256": "f68b12f97c0618c674b9b49d735f577cc416691c3f4951995a26c29e456f97a1"
         }
       ]
     }

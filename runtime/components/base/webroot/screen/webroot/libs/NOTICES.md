@@ -619,7 +619,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @babel/parser 7.29.17: LICENSE ---
+--- @babel/parser 7.29.19: LICENSE ---
 Copyright (C) 2012-2014 by various contributors (see AUTHORS)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -640,7 +640,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @babel/types 7.29.17: LICENSE ---
+--- @babel/types 7.29.18: LICENSE ---
 MIT License
 
 Copyright (c) 2014-present Sebastian McKenzie and other contributors
@@ -1184,9 +1184,9 @@ License: Apache-2.0. Source: npm `@material-symbols/font-400@0.49.0`.
    limitations under the License.
 ```
 
-## Atkinson Hyperlegible Next (variable, latin and latin-ext) 5.3.0
+## Atkinson Hyperlegible Next (variable, latin and latin-ext) 5.3.1
 
-License: OFL-1.1. Source: npm `@fontsource-variable/atkinson-hyperlegible-next@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource-variable/atkinson-hyperlegible-next@5.3.1`.
 
 ```text
 --- LICENSE ---
@@ -1285,9 +1285,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Atkinson Hyperlegible Mono (variable, latin and latin-ext) 5.3.0
+## Atkinson Hyperlegible Mono (variable, latin and latin-ext) 5.3.1
 
-License: OFL-1.1. Source: npm `@fontsource-variable/atkinson-hyperlegible-mono@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource-variable/atkinson-hyperlegible-mono@5.3.1`.
 
 ```text
 --- LICENSE ---
@@ -1386,9 +1386,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Orbitron (variable, latin) 5.3.0
+## Orbitron (variable, latin) 5.3.1
 
-License: OFL-1.1. Source: npm `@fontsource-variable/orbitron@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource-variable/orbitron@5.3.1`.
 
 ```text
 --- LICENSE ---
@@ -1487,9 +1487,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Barlow (400 to 700 and 400 italic, latin and latin-ext) 5.3.0
+## Barlow (400 to 700 and 400 italic, latin and latin-ext) 5.3.1
 
-License: OFL-1.1. Source: npm `@fontsource/barlow@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource/barlow@5.3.1`.
 
 ```text
 --- LICENSE ---
@@ -1588,9 +1588,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Chart.js 4.6.2
+## Chart.js 4.6.3
 
-License: MIT. Source: npm `chart.js@4.6.2`.
+License: MIT. Source: npm `chart.js@4.6.3`.
 
 ```text
 --- LICENSE.md ---
@@ -1690,9 +1690,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Marked 18.4.0
+## Marked 18.4.2
 
-License: MIT. Source: npm `marked@18.4.0`.
+License: MIT. Source: npm `marked@18.4.2`.
 
 ```text
 --- LICENSE ---
@@ -2328,9 +2328,9 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-## highlight.js 11.12.0
+## highlight.js 11.13.0
 
-License: BSD-3-Clause. Source: npm `highlight.js@11.12.0`.
+License: BSD-3-Clause. Source: npm `highlight.js@11.13.0`.
 
 ```text
 --- LICENSE ---
@@ -2365,13 +2365,13 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## Tiptap (with ProseMirror, bundled) 3.35.1
+## Tiptap (with ProseMirror, bundled) 3.35.2
 
-License: MIT. Source: npm `@tiptap/core@3.35.1`.
+License: MIT. Source: npm `@tiptap/core@3.35.2`.
 Bundles @tiptap/core, starter-kit (and the extensions it includes), extension-link, extension-image, extension-mention, extension-placeholder, extension-table, extension-table-row, extension-table-cell, extension-table-header, extension-collaboration, extension-collaboration-caret, extensions, suggestion and pm 3.31.4, the prosemirror-* packages, @tiptap/y-tiptap, lib0, @floating-ui/*, linkifyjs, orderedmap, rope-sequence and w3c-keyname: all MIT. yjs and y-protocols are the Yjs library's (libs/yjs), which the bundle reads from the global Yjs. Each license text is below once, with the packages it is the license of.
 
 ```text
---- @tiptap/core 3.35.1: LICENSE.md, @tiptap/extension-blockquote 3.35.1: LICENSE.md, @tiptap/extension-bold 3.35.1: LICENSE.md, @tiptap/extension-bullet-list 3.35.1: LICENSE.md, @tiptap/extension-code 3.35.1: LICENSE.md, @tiptap/extension-code-block 3.35.1: LICENSE.md, @tiptap/extension-collaboration 3.35.1: LICENSE.md, @tiptap/extension-collaboration-caret 3.35.1: LICENSE.md, @tiptap/extension-document 3.35.1: LICENSE.md, @tiptap/extension-dropcursor 3.35.1: LICENSE.md, @tiptap/extension-gapcursor 3.35.1: LICENSE.md, @tiptap/extension-hard-break 3.35.1: LICENSE.md, @tiptap/extension-heading 3.35.1: LICENSE.md, @tiptap/extension-horizontal-rule 3.35.1: LICENSE.md, @tiptap/extension-image 3.35.1: LICENSE.md, @tiptap/extension-italic 3.35.1: LICENSE.md, @tiptap/extension-link 3.35.1: LICENSE.md, @tiptap/extension-list 3.35.1: LICENSE.md, @tiptap/extension-list-item 3.35.1: LICENSE.md, @tiptap/extension-list-keymap 3.35.1: LICENSE.md, @tiptap/extension-mention 3.35.1: LICENSE.md, @tiptap/extension-ordered-list 3.35.1: LICENSE.md, @tiptap/extension-paragraph 3.35.1: LICENSE.md, @tiptap/extension-placeholder 3.35.1: LICENSE.md, @tiptap/extension-strike 3.35.1: LICENSE.md, @tiptap/extension-table 3.35.1: LICENSE.md, @tiptap/extension-table-cell 3.35.1: LICENSE.md, @tiptap/extension-table-header 3.35.1: LICENSE.md, @tiptap/extension-table-row 3.35.1: LICENSE.md, @tiptap/extension-text 3.35.1: LICENSE.md, @tiptap/extension-underline 3.35.1: LICENSE.md, @tiptap/extensions 3.35.1: LICENSE.md, @tiptap/pm 3.35.1: LICENSE, @tiptap/starter-kit 3.35.1: LICENSE.md, @tiptap/suggestion 3.35.1: LICENSE.md ---
+--- @tiptap/core 3.35.2: LICENSE.md, @tiptap/extension-blockquote 3.35.2: LICENSE.md, @tiptap/extension-bold 3.35.2: LICENSE.md, @tiptap/extension-bullet-list 3.35.2: LICENSE.md, @tiptap/extension-code 3.35.2: LICENSE.md, @tiptap/extension-code-block 3.35.2: LICENSE.md, @tiptap/extension-collaboration 3.35.2: LICENSE.md, @tiptap/extension-collaboration-caret 3.35.2: LICENSE.md, @tiptap/extension-document 3.35.2: LICENSE.md, @tiptap/extension-dropcursor 3.35.2: LICENSE.md, @tiptap/extension-gapcursor 3.35.2: LICENSE.md, @tiptap/extension-hard-break 3.35.2: LICENSE.md, @tiptap/extension-heading 3.35.2: LICENSE.md, @tiptap/extension-horizontal-rule 3.35.2: LICENSE.md, @tiptap/extension-image 3.35.2: LICENSE.md, @tiptap/extension-italic 3.35.2: LICENSE.md, @tiptap/extension-link 3.35.2: LICENSE.md, @tiptap/extension-list 3.35.2: LICENSE.md, @tiptap/extension-list-item 3.35.2: LICENSE.md, @tiptap/extension-list-keymap 3.35.2: LICENSE.md, @tiptap/extension-mention 3.35.2: LICENSE.md, @tiptap/extension-ordered-list 3.35.2: LICENSE.md, @tiptap/extension-paragraph 3.35.2: LICENSE.md, @tiptap/extension-placeholder 3.35.2: LICENSE.md, @tiptap/extension-strike 3.35.2: LICENSE.md, @tiptap/extension-table 3.35.2: LICENSE.md, @tiptap/extension-table-cell 3.35.2: LICENSE.md, @tiptap/extension-table-header 3.35.2: LICENSE.md, @tiptap/extension-table-row 3.35.2: LICENSE.md, @tiptap/extension-text 3.35.2: LICENSE.md, @tiptap/extension-underline 3.35.2: LICENSE.md, @tiptap/extensions 3.35.2: LICENSE.md, @tiptap/pm 3.35.2: LICENSE, @tiptap/starter-kit 3.35.2: LICENSE.md, @tiptap/suggestion 3.35.2: LICENSE.md ---
 MIT License
 
 Copyright (c) 2025, Tiptap GmbH
@@ -2394,7 +2394,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- @tiptap/y-tiptap 3.3.1: LICENSE ---
+--- @tiptap/y-tiptap 3.3.2: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -2418,7 +2418,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- lib0 0.2.120: LICENSE ---
+--- lib0 0.2.121: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -2505,7 +2505,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- prosemirror-changeset 2.4.6: LICENSE ---
+--- prosemirror-changeset 2.4.7: LICENSE ---
 Copyright (C) 2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2526,7 +2526,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- prosemirror-commands 1.7.2: LICENSE, prosemirror-dropcursor 1.8.4: LICENSE, prosemirror-gapcursor 1.4.1: LICENSE, prosemirror-history 1.5.3: LICENSE, prosemirror-inputrules 1.7.0: LICENSE, prosemirror-keymap 1.2.3: LICENSE, prosemirror-model 1.25.13: LICENSE, prosemirror-schema-list 1.6.1: LICENSE, prosemirror-state 1.4.4: LICENSE, prosemirror-transform 1.12.8: LICENSE, prosemirror-view 1.44.1: LICENSE ---
+--- prosemirror-commands 1.7.2: LICENSE, prosemirror-dropcursor 1.8.4: LICENSE, prosemirror-gapcursor 1.4.1: LICENSE, prosemirror-history 1.5.3: LICENSE, prosemirror-inputrules 1.7.0: LICENSE, prosemirror-keymap 1.2.3: LICENSE, prosemirror-model 1.25.13: LICENSE, prosemirror-schema-list 1.6.1: LICENSE, prosemirror-state 1.4.4: LICENSE, prosemirror-transform 1.13.0: LICENSE, prosemirror-view 1.44.4: LICENSE ---
 Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2590,13 +2590,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## CodeMirror 6 (bundled) 6.44.2
+## CodeMirror 6 (bundled) 6.44.3
 
-License: MIT. Source: npm `@codemirror/view@6.44.2`.
+License: MIT. Source: npm `@codemirror/view@6.44.3`.
 Bundles @codemirror/state, view, language, commands, search, autocomplete, lint, merge, streamparser, lang-xml, lang-javascript, lang-markdown, lang-json, lang-css, lang-html, lang-vue, lang-sql, lang-yaml and lang-rust, the @lezer/* parsers they use, @marijn/find-cluster-break, crelt, style-mod, w3c-keyname and @replit/codemirror-indentation-markers: all MIT. Each license text is below once, with the packages it is the license of.
 
 ```text
---- @codemirror/state 6.7.6: LICENSE, @codemirror/view 6.44.2: LICENSE, @codemirror/language 6.13.1: LICENSE, @codemirror/commands 6.11.2: LICENSE, @codemirror/search 6.7.3: LICENSE, @codemirror/autocomplete 6.20.4: LICENSE, @codemirror/lint 6.9.8: LICENSE, @codemirror/lang-xml 6.1.0: LICENSE, @codemirror/lang-javascript 6.2.5: LICENSE, @codemirror/lang-markdown 6.5.3: LICENSE, @codemirror/lang-json 6.0.2: LICENSE, @codemirror/lang-css 6.3.1: LICENSE, @codemirror/lang-html 6.4.12: LICENSE, @codemirror/lang-vue 0.1.3: LICENSE, @codemirror/lang-sql 6.10.0: LICENSE, @codemirror/lang-rust 6.0.2: LICENSE, @codemirror/streamparser 6.0.0: LICENSE ---
+--- @codemirror/state 6.7.6: LICENSE, @codemirror/view 6.44.3: LICENSE, @codemirror/language 6.13.1: LICENSE, @codemirror/commands 6.11.2: LICENSE, @codemirror/search 6.7.3: LICENSE, @codemirror/autocomplete 6.20.4: LICENSE, @codemirror/lint 6.9.8: LICENSE, @codemirror/lang-xml 6.1.0: LICENSE, @codemirror/lang-javascript 6.2.5: LICENSE, @codemirror/lang-markdown 6.5.3: LICENSE, @codemirror/lang-json 6.0.2: LICENSE, @codemirror/lang-css 6.3.1: LICENSE, @codemirror/lang-html 6.4.12: LICENSE, @codemirror/lang-vue 0.1.3: LICENSE, @codemirror/lang-sql 6.10.0: LICENSE, @codemirror/lang-rust 6.0.2: LICENSE, @codemirror/streamparser 6.0.0: LICENSE ---
 MIT License
 
 Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2642,7 +2642,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @codemirror/lang-yaml 6.1.3: LICENSE ---
+--- @codemirror/lang-yaml 6.1.4: LICENSE ---
 MIT License
 
 Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2665,7 +2665,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @lezer/common 1.5.7: LICENSE, @lezer/css 1.3.9: LICENSE, @lezer/highlight 1.2.5: LICENSE, @lezer/html 1.3.13: LICENSE, @lezer/javascript 1.5.7: LICENSE, @lezer/lr 1.4.13: LICENSE, @lezer/rust 1.0.3: LICENSE, @lezer/xml 1.0.6: LICENSE ---
+--- @lezer/common 1.5.7: LICENSE, @lezer/css 1.3.9: LICENSE, @lezer/highlight 1.2.5: LICENSE, @lezer/html 1.3.14: LICENSE, @lezer/javascript 1.5.8: LICENSE, @lezer/lr 1.4.14: LICENSE, @lezer/rust 1.0.3: LICENSE, @lezer/xml 1.0.7: LICENSE ---
 MIT License
 
 Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
@@ -2734,7 +2734,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
---- @lezer/yaml 1.0.4: LICENSE ---
+--- @lezer/yaml 1.1.0: LICENSE ---
 MIT License
 
 Copyright (C) 2024 by Marijn Haverbeke <marijnh@gmail.com> and others
@@ -2898,7 +2898,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- y-protocols 1.0.7: LICENSE, lib0 0.2.120: LICENSE ---
+--- y-protocols 1.0.7: LICENSE, lib0 0.2.121: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -2952,7 +2952,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
---- lib0 0.2.120: LICENSE ---
+--- lib0 0.2.121: LICENSE ---
 The MIT License (MIT)
 
 Copyright (c) 2019 Kevin Jahns <kevin.jahns@protonmail.com>.
@@ -3596,7 +3596,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
---- ol-mapbox-style 13.10.0: LICENSE ---
+--- ol-mapbox-style 13.11.0: LICENSE ---
 Copyright 2016-present ol-mapbox-style contributors
 
 Redistribution and use in source and binary forms, with or without
@@ -3878,7 +3878,7 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
---- fflate 0.8.3: LICENSE ---
+--- fflate 0.8.4: LICENSE ---
 MIT License
 
 Copyright (c) 2026 Arjun Barrett
@@ -4213,9 +4213,9 @@ Copyright (c) 2012, Mike Adair, Richard Greenwood, Didier Richard, Stephen Irons
  DEALINGS IN THE SOFTWARE._
 ```
 
-## Noto Sans (map label fonts) 5.3.0
+## Noto Sans (map label fonts) 5.3.1
 
-License: OFL-1.1. Source: npm `@fontsource/noto-sans@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource/noto-sans@5.3.1`.
 The faces 400, 400-italic, 500, 700, every subset, woff2 only.
 
 ```text
@@ -4922,9 +4922,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-## rrweb 2.3.1
+## rrweb 2.4.0
 
-License: MIT. Source: npm `rrweb@2.3.1`.
+License: MIT. Source: npm `rrweb@2.4.0`.
 The UMD bundle includes rrweb-snapshot, rrdom, @rrweb/types, @rrweb/utils, mitt, base64-arraybuffer and @xstate/fsm, all MIT.
 
 ```text
@@ -4946,9 +4946,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## matrix-sdk-crypto-wasm 19.1.0
+## matrix-sdk-crypto-wasm 19.3.0
 
-License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@19.1.0`.
+License: Apache-2.0 AND MIT AND BSD-3-Clause AND ISC AND Zlib AND Unicode-3.0 AND BSL-1.0 AND MPL-2.0. Source: npm `@matrix-org/matrix-sdk-crypto-wasm@19.3.0`.
 The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a dual license taken on its permissive side); each, with its version, license and license text, is in licenses/matrix-sdk-crypto-wasm-19.0.1-crates.txt. Seven are MPL-2.0 (as_variant, eyeball, eyeball-im, readlock, readlock-tokio, imbl, imbl-sized-chunks), unmodified: their source is on crates.io at the versions listed there.
 
 ```text
@@ -5132,110 +5132,9 @@ The package is Apache-2.0. Its WebAssembly module has 247 Rust crates inside (a 
    END OF TERMS AND CONDITIONS
 ```
 
-## @fontsource-variable/noto-sans-sc 5.3.1
+## @fontsource-variable/noto-sans-sc 5.3.2
 
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-sc@5.3.1`.
-
-```text
---- LICENSE ---
-Google Inc.
-
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
-
-
------------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
-```
-
-## @fontsource-variable/noto-sans-tc 5.3.1
-
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-tc@5.3.1`.
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-sc@5.3.2`.
 
 ```text
 --- LICENSE ---
@@ -5334,110 +5233,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## @fontsource-variable/noto-sans-jp 5.3.1
+## @fontsource-variable/noto-sans-tc 5.3.2
 
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-jp@5.3.1`.
-
-```text
---- LICENSE ---
-Google Inc.
-
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
-
-
------------------------------------------------------------
-SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
------------------------------------------------------------
-
-PREAMBLE
-The goals of the Open Font License (OFL) are to stimulate worldwide
-development of collaborative font projects, to support the font creation
-efforts of academic and linguistic communities, and to provide a free and
-open framework in which fonts may be shared and improved in partnership
-with others.
-
-The OFL allows the licensed fonts to be used, studied, modified and
-redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded,
-redistributed and/or sold with any software provided that any reserved
-names are not used by derivative works. The fonts and derivatives,
-however, cannot be released under any other type of license. The
-requirement for fonts to remain under this license does not apply
-to any document created using the fonts or their derivatives.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this license and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Reserved Font Name" refers to any names specified as such after the
-copyright statement(s).
-
-"Original Version" refers to the collection of Font Software components as
-distributed by the Copyright Holder(s).
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to a
-new environment.
-
-"Author" refers to any designer, engineer, programmer, technical
-writer or other person who contributed to the Font Software.
-
-PERMISSION & CONDITIONS
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Font Software, to use, study, copy, merge, embed, modify,
-redistribute, and sell modified and unmodified copies of the Font
-Software, subject to the following conditions:
-
-1) Neither the Font Software nor any of its individual components,
-in Original or Modified Versions, may be sold by itself.
-
-2) Original or Modified Versions of the Font Software may be bundled,
-redistributed and/or sold with any software, provided that each copy
-contains the above copyright notice and this license. These can be
-included either as stand-alone text files, human-readable headers or
-in the appropriate machine-readable metadata fields within text or
-binary files as long as those fields can be easily viewed by the user.
-
-3) No Modified Version of the Font Software may use the Reserved Font
-Name(s) unless explicit written permission is granted by the corresponding
-Copyright Holder. This restriction only applies to the primary font name as
-presented to the users.
-
-4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-Software shall not be used to promote, endorse or advertise any
-Modified Version, except to acknowledge the contribution(s) of the
-Copyright Holder(s) and the Author(s) or with their explicit written
-permission.
-
-5) The Font Software, modified or unmodified, in part or in whole,
-must be distributed entirely under this license, and must not be
-distributed under any other license. The requirement for fonts to
-remain under this license does not apply to any document created
-using the Font Software.
-
-TERMINATION
-This license becomes null and void if any of the above conditions are
-not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-OTHER DEALINGS IN THE FONT SOFTWARE.
-```
-
-## @fontsource-variable/noto-sans-kr 5.3.1
-
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-kr@5.3.1`.
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-tc@5.3.2`.
 
 ```text
 --- LICENSE ---
@@ -5536,9 +5334,211 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## @fontsource-variable/noto-sans-arabic 5.3.0
+## @fontsource-variable/noto-sans-jp 5.3.2
 
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-arabic@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-jp@5.3.2`.
+
+```text
+--- LICENSE ---
+Google Inc.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## @fontsource-variable/noto-sans-kr 5.3.2
+
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-kr@5.3.2`.
+
+```text
+--- LICENSE ---
+Google Inc.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## @fontsource-variable/noto-sans-arabic 5.3.1
+
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-arabic@5.3.1`.
 
 ```text
 --- LICENSE ---
@@ -5637,9 +5637,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## @fontsource-variable/noto-sans-devanagari 5.3.0
+## @fontsource-variable/noto-sans-devanagari 5.3.2
 
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-devanagari@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans-devanagari@5.3.2`.
 
 ```text
 --- LICENSE ---
@@ -5738,9 +5738,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## @fontsource-variable/noto-sans 5.3.0
+## @fontsource-variable/noto-sans 5.3.1
 
-License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans@5.3.0`.
+License: OFL-1.1. Source: npm `@fontsource-variable/noto-sans@5.3.1`.
 
 ```text
 --- LICENSE ---

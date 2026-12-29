@@ -29,7 +29,7 @@ use moqui_core::entity::EntityFacade;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::record::Keep;
-use super::services::{answer, factory, refuse, text, username, usernames_of, Out};
+use super::services::{account, answer, factory, refuse, text, username, usernames_of, Out};
 use super::session::{Kind, Recording, Session};
 
 const ENTITY: &str = "moqui.terminal.TerminalRecording";
@@ -327,13 +327,9 @@ fn rows(facade: &EntityFacade, user_id: Option<&str>) -> Result<Vec<serde_json::
     Ok(found.values().iter().map(|row| listed(row, &names)).collect())
 }
 
-/// The signed-in user's account id, or a refusal.
+/// The signed-in user's account id, or a refusal, as every service of the terminal gives it.
 fn own_id() -> Result<String, Out> {
-    username()?;
-    match moqui_core::user::current_user_id() {
-        Ok(Some(user_id)) if !user_id.is_empty() => Ok(user_id),
-        _ => Err(refuse("notSignedIn", "Sign in to use the terminal")),
-    }
+    Ok(account()?.id)
 }
 
 /// `find#TerminalRecordings`: the caller's own recordings, newest first.

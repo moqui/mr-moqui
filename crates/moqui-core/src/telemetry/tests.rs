@@ -980,15 +980,16 @@ mod enabled {
     }
 
     /// A validation error is written as a `moqui.form.validation` event when its frame ends, with its form (the
-    /// service), field and rule and never its message; with the level below `interaction` nothing is written.
+    /// service), field and rule and never its message; with the level below `interaction` nothing is written, nor in a
+    /// request for a private path.
     #[test]
     fn a_validation_error_is_a_form_validation_event_with_its_field_and_rule() {
-        let written = |level: &str| {
+        let written = |level: &str, path: &str| {
             let context = crate::context::ExecutionContextFactory::test_context_with_conf(&format!(
                 r#"<moqui-conf><telemetry sample-ratio="1"><client level="{level}">
                 <event name="moqui.form.validation" level="interaction"
                        attributes="moqui.form.name,moqui.form.field,moqui.validation.rule"/>
-                </client></telemetry></moqui-conf>"#
+                </client><private-path path="/apps/village"/></telemetry></moqui-conf>"#
             ));
             let facade = crate::testing::open();
             context.factory().set_entity(facade.clone());
@@ -1002,6 +1003,9 @@ mod enabled {
                 account.set("username", Value::string("someone"));
                 account.create(&facade).unwrap();
                 crate::user::internal_login_user("someone").unwrap();
+                let _web = crate::web::install(Default::default());
+                let request = crate::web::WebRequest::new("POST", path);
+                crate::web::set_request(Arc::new(request), Default::default());
                 context.push("AT_SERVICE", "orders.place#Order", "view");
                 context.message().add_validation_error_rule(
                     "",
@@ -1025,7 +1029,7 @@ mod enabled {
             telemetry.shutdown();
             events
         };
-        let events = written("interaction");
+        let events = written("interaction", "/apps/orders/place");
         assert_eq!(events.len(), 1, "{events:?}");
         let attributes = match events[0].get("attributes") {
             Some(Value::Map(attributes)) => attributes.clone(),
@@ -1045,7 +1049,8 @@ mod enabled {
             !all.contains("4711") && !all.contains("stock"),
             "the message is not written: {all}"
         );
-        assert!(written("error").is_empty());
+        assert!(written("error", "/apps/orders/place").is_empty());
+        assert!(written("interaction", "/qapps/village/place").is_empty());
     }
 
     /// An untracked frame (a REST path, a screen's always-actions) has no span or metric of its own, and what runs

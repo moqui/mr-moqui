@@ -16,7 +16,7 @@
 // No screen render or database is needed for the policy/choice precedence rule.
 spec({database: false})
 
-function configFor(policy, savedMode, getConfValue = () => null, accountPolicy = null) {
+function configFor(policy, savedMode, getConfValue = () => null, {accountPolicy = null, ...options} = {}) {
     const configModule = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
         System: {getProperty: () => ''}
     })
@@ -35,8 +35,16 @@ function configFor(policy, savedMode, getConfValue = () => null, accountPolicy =
         logger: {error: message => { throw new Error(message) }}
     }
     const sri = {getThemeValues: () => [], getCurrentThemeId: () => 'DEFAULT_QUASAR', buildUrl: path => ({url: path})}
-    return configModule.build(context, sri, {localeTag: 'en-US', quasarLang: 'en-US'})
+    return configModule.build(context, sri, {localeTag: 'en-US', quasarLang: 'en-US', ...options})
 }
+
+feature('the page is told where its browser reports nothing', {
+    expect() {
+        assert.equal(configFor({}).clientTelemetry.privatePaths.length, 0)
+        const told = configFor({}, 'true', () => null, {privatePaths: ['/apps/village']})
+        assert.equal(told.clientTelemetry.privatePaths.join(), '/apps/village')
+    }
+})
 
 feature('the shell ignores obsolete printer preferences on upgraded accounts', {
     expect() {
@@ -101,7 +109,7 @@ feature('the find by meaning is loaded only with an embedding model, for a signe
 
 feature('the shell is told whether a guarded account opens links to other sites, and of no other account anything', {
     expect() {
-        const guarded = policy => configFor({}, 'true', () => null, policy).guardedAccount
+        const guarded = policy => configFor({}, 'true', () => null, {accountPolicy: policy}).guardedAccount
         assert.equal(guarded(null), null)
         assert.deepEqual(guarded({allowOutsideSites: true, allowLinks: false}), {allowOutsideSites: true})
         assert.deepEqual(guarded({allowOutsideSites: false, allowLinks: true}), {allowOutsideSites: false})

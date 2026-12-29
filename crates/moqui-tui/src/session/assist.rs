@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
 use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, Effect, Follow};
-use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
+use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread, NO_AGENT};
 use crate::assist::{plan, tool, workers};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
@@ -77,6 +77,34 @@ impl Session {
         if self.assist.bootstrap.is_none() {
             self.assist_call("bootstrap", "bootstrap", "get", BTreeMap::new());
         }
+    }
+
+    /// Open the pane at `agent_id`, which a link to this page named: with that agent in a new conversation, or the one
+    /// shown when nothing is in it and it is that agent's. What was typed stays, with the documents chosen for it, and
+    /// nothing is sent. An agent the user is not offered is left alone, as is any while Assist is not available.
+    fn open_assist_at(&mut self, agent_id: String) {
+        let Some(boot) = &self.assist.bootstrap else {
+            self.assist.waiting_agent = Some(agent_id);
+            self.assist_call("bootstrap", "bootstrap", "get", BTreeMap::new());
+            return;
+        };
+        if !boot.enabled || !boot.agents.iter().any(|(id, _)| *id == agent_id) {
+            return;
+        }
+        let thread = &self.assist.thread;
+        let is_empty = thread.conversation_id.is_empty() && thread.items.is_empty();
+        if !is_empty || self.assist.agent_id != agent_id {
+            let documents = if is_empty {
+                std::mem::take(&mut self.assist.documents)
+            } else {
+                Vec::new()
+            };
+            self.run_assist_act(Act::PickAgent(agent_id));
+            self.assist.documents = documents;
+        }
+        self.assist.open = true;
+        self.assist.focused = true;
+        self.assist.area = Area::Composer;
     }
 
     /// Alt+X: stop the active run; the text so far is kept.
@@ -399,12 +427,22 @@ impl Session {
             ),
             Act::Tasks => self.assist_call("tasks", "tasks", "get", BTreeMap::new()),
             Act::Agent => {
-                let agents = self
+                let current = if self.assist.thread.agent_id.is_empty() {
+                    &self.assist.agent_id
+                } else {
+                    &self.assist.thread.agent_id
+                };
+                let agents: Vec<(String, String)> = self
                     .assist
                     .bootstrap
-                    .as_ref()
-                    .map(|boot| boot.agents.clone())
-                    .unwrap_or_default();
+                    .iter()
+                    .flat_map(|boot| {
+                        boot.agents
+                            .iter()
+                            .filter(move |(id, _)| id == current || !boot.unlisted.contains(id))
+                    })
+                    .cloned()
+                    .collect();
                 let items = agents
                     .into_iter()
                     .map(|(id, name)| MenuEntry {
@@ -922,6 +960,12 @@ impl Session {
             self.set_message(format!("A message holds at most {max} characters."), true);
             return;
         }
+        if self.assist.has_no_agent() {
+            self.assist.composer = text.to_string();
+            self.assist.cursor = text.chars().count();
+            self.set_message(NO_AGENT.to_string(), true);
+            return;
+        }
         let message_id = self.assist.message_id();
         self.assist.thread.outgoing(&message_id, text);
         self.assist.scroll = 0;
@@ -1063,6 +1107,7 @@ impl Session {
                     self.read_conversation(&id);
                 }
                 if lane == "bootstrap" {
+                    self.assist.waiting_agent = None;
                     self.assist.bootstrap = Some(Bootstrap {
                         reason: format!("Assist is not available: {error}"),
                         ..Bootstrap::default()
@@ -1107,6 +1152,9 @@ impl Session {
                     self.assist.agent_id.clone_from(&boot.agent_id);
                 }
                 self.assist.bootstrap = Some(boot);
+                if let Some(agent_id) = self.assist.waiting_agent.take() {
+                    self.open_assist_at(agent_id);
+                }
             }
             "turn" => {
                 let message_id = lane.strip_prefix("turn:").unwrap_or_default();
@@ -1307,6 +1355,7 @@ impl Session {
         if navigate {
             self.assist.filled.clear();
         }
+        let link_agent = self.assist.link_agent.take().filter(|_| navigate);
         if std::mem::take(&mut self.assist.follow_nav) {
             self.assist_drain();
             return;
@@ -1318,6 +1367,9 @@ impl Session {
             params.insert("conversationId".to_string(), id);
             params.insert("state".to_string(), self.page_state());
             self.assist_call("context", "context", "post", params);
+        }
+        if let Some(agent_id) = link_agent {
+            self.open_assist_at(agent_id);
         }
         self.assist_drain();
     }

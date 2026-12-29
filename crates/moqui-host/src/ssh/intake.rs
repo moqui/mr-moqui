@@ -251,18 +251,17 @@ pub(super) struct Configs {
 impl Configs {
     pub(super) fn new(key: &PrivateKey) -> Self {
         let config = |access: Access| {
-            Arc::new(russh::server::Config {
-                server_id: russh::SshId::Standard(SERVER_ID.into()),
-                keys: vec![key.clone()],
-                methods: MethodSet::from(super::live::offered(access, cfg!(feature = "tui"))),
-                inactivity_timeout: Some(IDLE),
-                auth_rejection_time: Duration::from_millis(500),
-                auth_rejection_time_initial: Some(Duration::from_millis(0)),
-                max_auth_attempts: 6,
-                nodelay: true,
-                preferred: super::algorithms::preferred(),
-                ..russh::server::Config::default()
-            })
+            let mut config = russh::server::Config::default();
+            config.server_id = russh::SshId::Standard(SERVER_ID.into());
+            config.keys = vec![key.clone()];
+            config.methods = MethodSet::from(super::live::offered(access, cfg!(feature = "tui")));
+            config.inactivity_timeout = Some(IDLE);
+            config.auth_rejection_time = Duration::from_millis(500);
+            config.auth_rejection_time_initial = Some(Duration::from_millis(0));
+            config.max_auth_attempts = 6;
+            config.nodelay = true;
+            config.preferred = super::algorithms::preferred();
+            Arc::new(config)
         };
         Self {
             open: config(Access::Open),

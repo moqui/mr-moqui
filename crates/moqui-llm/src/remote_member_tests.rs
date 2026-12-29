@@ -785,6 +785,27 @@ fn no_wake_for_an_agent_a_sender_without_agent_use_or_a_room_with_an_outsider() 
     assert!(rooms.contains(&outside), "still listed: {rooms}");
 }
 
+/// A remote agent offered by a permission (usePermissionId) is not woken by one who does not hold it, and nobody is told
+/// why.
+#[test]
+fn a_member_is_woken_only_by_those_it_is_offered_to() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let room = room_with(&["olaf"]);
+    let mut agent = bed.facade.make_value("moqui.agent.AgentDefinition").unwrap();
+    agent.set("agentId", text("claude"));
+    agent.set("usePermissionId", text("TestOffer"));
+    agent.update(&bed.facade).unwrap();
+    send(&bed, "erin", &room, &mention("what changed overnight?"));
+    no_wake(&bed);
+    assert_eq!(turns(&bed, &room), 0);
+    assert!(messages_of(&bed, &room, MEMBER).is_empty());
+    crate::run::test_support::grant(&bed.facade, "erin", "TestOffer");
+    send(&bed, "erin", &room, &mention("and now?"));
+    next_wake(&bed);
+    assert_eq!(turns(&bed, &room), 1);
+}
+
 #[test]
 fn a_write_in_the_turn_is_a_room_card_a_person_decides_then_the_retry_runs_it() {
     let bed = bed();

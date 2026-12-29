@@ -1,6 +1,5 @@
 use super::*;
 use crate::telemetry::ingest::Decoder;
-use moqui_lib::object::Value;
 
 fn identity() -> BrowserIdentity<'static> {
     BrowserIdentity {
@@ -57,4 +56,61 @@ fn a_batch_keeps_at_most_its_record_limit() {
     let decoded = Decoder::default().decode_value(Signal::Logs, &request, "browser", "browser");
     assert_eq!(decoded.documents.len(), 2);
     assert_eq!(decoded.documents[0].get("user.id"), Some(&Value::string("EX_JOHN_DOE")));
+}
+
+fn village() -> PrivatePaths {
+    PrivatePaths::from_conf(r#"<moqui-conf><telemetry><private-path path="/apps/village"/></telemetry></moqui-conf>"#)
+}
+
+/// A page's spans that name a private path are dropped, with the others of their trace; those of a neighbour with a longer
+/// name are kept. So it is when the page writes the request in OTLP's other spelling.
+#[test]
+fn a_span_that_names_a_private_path_takes_its_trace_along() {
+    let span = |trace: char, span: char, name: &str, path: &str| {
+        json!({"traceId":trace.to_string().repeat(32),"spanId":span.to_string().repeat(16),"name":name,"kind":1,
+            "startTimeUnixNano":"1000000000","endTimeUnixNano":"2000000000",
+            "attributes":[{"key":"url.path","value":{"stringValue":path}}]})
+    };
+    let spans = json!([
+        span('a', '1', "navigation", "/qapps/village/Town"),
+        span('a', '2', "GET", "/apps/orders/list"),
+        span('b', '3', "navigation", "/qapps/villages"),
+        span('c', '4', "GET", "/menuData/qapps/village"),
+        span('d', '5', "GET /apps/village.qvt", "")
+    ]);
+    for request in [
+        json!({"resourceSpans":[{"scopeSpans":[{"spans":spans}]}]}),
+        json!({"resource_spans":[{"scope_spans":[{"spans":spans}]}]}),
+    ] {
+        let mut documents = Decoder::default()
+            .decode_value(Signal::Traces, &request, "browser", "browser")
+            .documents;
+        assert_eq!(documents.len(), 5);
+        assert_eq!(drop_private("otel_spans", &mut documents, &PrivatePaths::default()), 0);
+        assert_eq!(drop_private("otel_spans", &mut documents, &village()), 4);
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].get("url.path"), Some(&Value::string("/qapps/villages")));
+    }
+}
+
+/// An error whose stack or message names a private path is dropped, whatever page it says it is of, and so is a click there;
+/// the other records of the batch stay, also those of the same trace.
+#[test]
+fn an_error_or_event_that_names_a_private_path_is_dropped() {
+    let log = |body: &str, key: &str, value: &str| {
+        json!({"timeUnixNano":"1000000000","severityNumber":17,"traceId":"a".repeat(32),"body":{"stringValue":body},
+            "attributes":[{"key":key,"value":{"stringValue":value}}]})
+    };
+    let request = json!({"resourceLogs":[{"scopeLogs":[{"logRecords":[
+        log("x is null", "exception.stacktrace", "at walk (https://town.example/qapps/village/town.mjs:12:5)"),
+        log("GET /apps/village/Town/hud failed", "url.path", "/qapps/orders"),
+        log("", "moqui.screen.path", "/qapps/village/Map"),
+        log("y is null", "exception.stacktrace", "at open (https://town.example/js/WebrootVue.qvt.js:1:2)")
+    ]}]}]});
+    let mut documents = Decoder::default()
+        .decode_value(Signal::Logs, &request, "browser", "browser")
+        .documents;
+    assert_eq!(drop_private("otel_logs", &mut documents, &village()), 3);
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].get("body"), Some(&Value::string("y is null")));
 }

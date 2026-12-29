@@ -1007,7 +1007,7 @@ the previous revision for changes. Concurrent replacements create a conflict cop
 
 ## The terminal store
 
-`js/WebrootTerminal.js`, loaded for a signed-in user when the server serves `/termws`, holds `moqui.terminal`
+`js/WebrootTerminal.js`, loaded for a signed-in user (no account from outside) when the server serves `/termws`, holds `moqui.terminal`
 ([Terminal](Terminal.md)): the user's sessions as the server lists them (`state.sessions`, `state.order`, reactive), the
 options they may open, their settings, and per session, not reactive, its xterm.js instance, socket and element. A
 view (`m-terminal-view`: a pane of the Terminal screen, or a floating window's body) moves the session's element into

@@ -54,6 +54,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "reasoningLevel",
     "surfaces",
     "startPath",
+    "screenPaths",
     "maxSteps",
     "maxToolCalls",
     "maxTokens",
@@ -69,6 +70,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "a2aSkillsJson",
     "disabled",
     "usePermissionId",
+    "isListed",
     "sessionMaxTokens",
     "sessionMaxCost",
     "sessionCapMaxTokens",
@@ -345,7 +347,7 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             plain
         }
-        "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" => flag(text)?,
+        "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" | "isListed" => flag(text)?,
         "startPath" => {
             let plain = text.starts_with('/')
                 && !text.starts_with("//")
@@ -360,6 +362,20 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
                 return Err(format!("startPath is a path on this server such as /apps, not {text}"));
             }
             text.to_string()
+        }
+        "screenPaths" => {
+            let mut paths: Vec<String> = Vec::new();
+            for name in list_of(text) {
+                let path = crate::screen::path_prefix(name)
+                    .filter(|path| !path.chars().any(|c| c.is_whitespace() || c == ',' || c == '%'))
+                    .ok_or_else(|| {
+                        format!("screenPaths are paths of screens on this server such as /apps/Warehouse, not {name}")
+                    })?;
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+            paths.join(",")
         }
         "instructionsLocation" | "planInstructionsLocation" => {
             // read into every prompt of the agent: a component's Markdown file, never a file or database location
@@ -395,9 +411,9 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
 
 /// `store#AgentDefinition` (AgentAdmin): make or change an agent. A field left out keeps its value, one given empty
 /// takes its default. Refused, with nothing stored: a field the runtime would not read as written ([`normalized`]), a
-/// role group or user that does not exist, a run-as or chat user other than the caller without `ADMIN_LOGIN_AS` or
-/// holding access the caller lacks, a new agent's id that is not a plain name, and a row changed since the
-/// `lastUpdatedStamp` the editor read. An agent is disabled, not deleted. Out `agentId` and `created`.
+/// role group, permission or user that does not exist, a run-as or chat user other than the caller without
+/// `ADMIN_LOGIN_AS` or holding access the caller lacks, a new agent's id that is not a plain name, and a row changed
+/// since the `lastUpdatedStamp` the editor read. An agent is disabled, not deleted. Out `agentId` and `created`.
 fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         add_error("this needs the AgentAdmin permission");
@@ -512,15 +528,20 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         if text_of(&row, "chatUserId").is_none() {
             problems.push("a presenter needs chatUserId, the member it joins the call as".to_string());
         }
-        if let Some(permission) = text_of(&row, "usePermissionId") {
-            let found = facade
-                .find("moqui.security.UserPermission")?
-                .eq("userPermissionId", Value::string(&permission))
-                .count()?;
-            if found == 0 {
-                problems.push(format!("usePermissionId: there is no permission {permission}"));
-            }
+    }
+    // whom any agent is offered to: a permission nobody can hold would hide it from everyone
+    if let Some(permission) = text_of(&row, "usePermissionId") {
+        let found = facade
+            .find("moqui.security.UserPermission")?
+            .eq("userPermissionId", Value::string(&permission))
+            .count()?;
+        if found == 0 {
+            problems.push(format!("usePermissionId: there is no permission {permission}"));
         }
+    }
+    let agent = crate::run::AgentDef::of(&row);
+    if let Some(start) = agent.start_path.as_deref().filter(|path| !agent.may_be_at(path)) {
+        problems.push(format!("startPath: {start} is not under one of screenPaths"));
     }
     for worker in text_of(&row, "allowedWorkers")
         .as_deref()

@@ -1656,6 +1656,94 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
     run::start_run(&bed.factory, &request).unwrap();
 }
 
+/// A trigger's run may be of an agent's own account, which is in no group: the tool that its prompt's Constitution names
+/// answers from the run's document all the same, though such an account reads no Constitution by itself.
+#[test]
+fn a_run_of_an_account_in_no_group_reads_the_references_of_its_constitution() {
+    const LONE: &str = "lone.tester";
+    let bed = bed("references");
+    let _entered = bed.ctx.enter();
+    {
+        let _authz = bed.ctx.disable_authz();
+        row(
+            &bed.facade,
+            "moqui.security.UserAccount",
+            &[("userId", LONE), ("username", LONE), ("userFullName", "Lone Tester")],
+        );
+        let mut agent = bed
+            .facade
+            .find("moqui.agent.AgentDefinition")
+            .unwrap()
+            .eq("agentId", Value::string("assist"))
+            .one()
+            .unwrap()
+            .unwrap();
+        agent.set("runAsUserId", Value::string(LONE));
+        agent.update(&bed.facade).unwrap();
+        row(
+            &bed.facade,
+            catalog::EXPOSURE,
+            &[
+                ("toolName", "constitution_references"),
+                (
+                    "serviceName",
+                    "org.moqui.admin.ConstitutionServices.get#ConstitutionReferences",
+                ),
+                ("title", "Constitution references"),
+                ("description", "Constitution references"),
+                ("lockVersion", "1"),
+            ],
+        );
+    }
+    assert!(moqui_core::user::is_outside_account(LONE));
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tool_step(
+                "r1",
+                "run_tool",
+                json!({"name": "constitution_references", "parameters": {"ruleIds": "C03"}}),
+            ),
+            fake::Reply::text("Done."),
+        ],
+    );
+    let request = StartRequest {
+        user_id: LONE.to_string(),
+        text: "Do it".to_string(),
+        extra_caps: vec![TEST_CAP.to_string()],
+        by_trigger: true,
+        defer_submit: true,
+        ..StartRequest::default()
+    };
+    let started = run::start_run(&bed.factory, &request).unwrap();
+    // as trigger.rs marks and submits it
+    let mut own = bed
+        .facade
+        .find(run::RUN)
+        .unwrap()
+        .eq("agentRunId", Value::string(&started.run_id))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    own.set("triggerId", Value::string("LONE_TRIGGER"));
+    {
+        let _authz = bed.ctx.disable_authz();
+        own.update(&bed.facade).unwrap();
+    }
+    run::submit_started(&bed.factory, &started).unwrap();
+    assert_eq!(
+        run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    let results = results(&bed);
+    assert!(
+        results[0].contains("\"ok\":true") && results[0].contains("\"C03-R01\""),
+        "{}",
+        results[0]
+    );
+}
+
 /// The parameters within a list or a map are given under it, as many as fit in an answer, and the rest counted.
 #[test]
 fn the_parameters_within_parameters_are_given_to_a_bound() {

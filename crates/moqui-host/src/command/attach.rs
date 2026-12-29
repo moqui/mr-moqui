@@ -74,8 +74,12 @@ pub(super) async fn may_attach(access: &HostAccess, kind: Kind) -> Result<(), St
 }
 
 /// [`may_attach`], for a window that only watches when `viewer`: the place, the switch and a recent sign-in, but not
-/// the kind's own permission, which is for typing (plans/archive/Terminal-Fancy2.md D3).
+/// the kind's own permission, which is for typing (plans/archive/Terminal-Fancy2.md D3). An account from outside is
+/// refused either way, as in the browser.
 pub(super) async fn may_join(access: &HostAccess, kind: Kind, viewer: bool) -> Result<(), String> {
+    if crate::term::refused_to(&access.factory, access.user.user_id()).await {
+        return Err(crate::term::NOT_OPEN.to_string());
+    }
     if kind == Kind::Apps {
         return Ok(());
     }
@@ -186,6 +190,11 @@ pub(crate) async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         tokio::select! {
             // as the browser's window is asked (`termws`): one that only watches needs no permission of the kind
             _ = check.tick() => {
+                if crate::term::now_outside(&access.factory, access.user.user_id()).await {
+                    tracing::info!("attach {} by {}: detached, their account is one from outside now", kept.id, access.user.username);
+                    reason = crate::term::NOT_OPEN.to_string();
+                    break;
+                }
                 if !viewer && kept.kind != Kind::Apps && !super::host::still_allowed(access, kept.kind).await {
                     tracing::info!("attach {} by {}: detached, they may no longer open it", kept.id, access.user.username);
                     reason = access::Refusal::NotAvailable.message().to_string();

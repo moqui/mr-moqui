@@ -387,6 +387,75 @@ fn an_external_user_is_external_on_the_clock_whatever_the_effective_time() {
     session::reset_session();
 }
 
+/// An account is one from outside with no group in date besides `ALL_USERS`, or with the external permission; any other
+/// group makes it an insider's. No user is no account, and rows that cannot be read count as outside.
+#[test]
+fn an_account_in_no_group_or_with_the_external_permission_is_one_from_outside() {
+    session::reset_session();
+    {
+        // no entity facade: nothing can be read
+        let ctx = ExecutionContextFactory::test_context();
+        let _guard = ctx.enter();
+        assert!(is_outside_account("ada"));
+        assert!(
+            outside_account("ada").is_err(),
+            "a check of something open tells it from an answer"
+        );
+        assert!(!is_outside_account(""));
+    }
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    seed(&facade);
+    let member = |user: &str, group: &str, thru: Option<i64>| {
+        let mut fields = vec![
+            ("userGroupId", Value::string(group)),
+            ("userId", Value::string(user)),
+            ("fromDate", crate::user::stamp_value(1)),
+        ];
+        fields.extend(thru.map(|thru| ("thruDate", crate::user::stamp_value(thru))));
+        row(&facade, GROUP_MEMBER, &fields);
+    };
+    member("listed", ALL_USERS, None);
+    member("former", "EDITORS", Some(2));
+    member("admin", "ADMIN", None);
+    member("client", "EDITORS", None);
+    member("client", "CLIENTS", None);
+    row(
+        &facade,
+        GROUP_PERMISSION,
+        &[
+            ("userGroupId", Value::string("CLIENTS")),
+            ("userPermissionId", Value::string(EXTERNAL_USER)),
+            ("fromDate", crate::user::stamp_value(1)),
+        ],
+    );
+    for user in ["nobody", "listed", "former", "client"] {
+        assert!(is_outside_account(user), "{user}");
+        assert!(outside_account(user).unwrap(), "{user}");
+    }
+    for user in ["ada", "admin", ""] {
+        assert!(!is_outside_account(user), "{user:?}");
+    }
+
+    let asked = || crate::script::eval_value("ec.user.isOutsideAccount()").unwrap();
+    assert!(!current_user_outside(), "system work has no user");
+    assert_eq!(asked(), Value::Bool(false));
+    crate::user::internal_login_user("ada").unwrap();
+    assert!(!current_user_outside());
+    row(
+        &facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", Value::string("nobody")),
+            ("username", Value::string("nobody")),
+        ],
+    );
+    crate::user::internal_login_user("nobody").unwrap();
+    assert!(current_user_outside());
+    assert_eq!(asked(), Value::Bool(true));
+    session::reset_session();
+}
+
 /// The cached reads follow the user's own changes at once, and the own preference is never a group's.
 #[test]
 fn a_cached_preference_follows_a_write_and_the_own_one_is_not_the_groups() {

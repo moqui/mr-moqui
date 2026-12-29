@@ -6,7 +6,9 @@
 //! person's data ([`super::rejected_value`]), is dropped; attempt spans (`moqui.attempt`) keep only their declared
 //! attributes and no span event. A form, a field, a control and a task are coded names ([`coded_name`]). A
 //! `moqui.telemetry.deletion_request` event deletes the records that carry its token and refuses later records that
-//! carry it for seven days; [`delete_person`] deletes what the pages of one user sent. The refusals are counted for
+//! carry it for seven days; [`delete_person`] deletes what the pages of one user sent. A record that names a private path
+//! ([`super::private_path`]) is refused, and so is a browser's attempt or abandoned form that does not say on which page it
+//! was, as nobody can tell then. The refusals are counted for
 //! `/metrics` ([`metrics_text`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -18,6 +20,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
 
+use super::private_path::PrivatePaths;
 use crate::context::ExecutionContextFactory;
 use crate::entity::document::Document;
 use crate::search::query::Query;
@@ -32,6 +35,11 @@ pub const DELETION_REQUEST: &str = "moqui.telemetry.deletion_request";
 pub const DELETION_ID: &str = "moqui.deletion.id";
 /// The span name of a client's attempt at a task (C3.3).
 pub const ATTEMPT: &str = "moqui.attempt";
+/// The event of a form left with input and not sent.
+const ABANDON: &str = "moqui.form.abandon";
+/// The page of a record. An attempt and an abandoned form are sent with it to be held to the private paths, and stored
+/// without it.
+const SCREEN_PATH: &str = "moqui.screen.path";
 /// How long a deletion token is refused after its request.
 const TOKEN_DAYS: i64 = 7;
 const DAY: i64 = 86_400_000;
@@ -132,6 +140,8 @@ pub struct Registry {
     /// The first name segment of each declared event (`moqui`, `app`, `browser`): an event of an ingest key in one of
     /// them must be declared.
     namespaces: HashSet<String>,
+    /// The parts of the site that no client record may name.
+    pub private: PrivatePaths,
     /// Configuration problems, logged when the registry is built.
     pub warnings: Vec<String>,
 }
@@ -148,6 +158,7 @@ impl Default for Registry {
             semconv_version: String::new(),
             events: HashMap::new(),
             namespaces: HashSet::new(),
+            private: PrivatePaths::default(),
             warnings: Vec::new(),
         }
     }
@@ -165,6 +176,7 @@ impl Registry {
         let Ok(root) = MNode::parse_shared("telemetry-conf", text) else {
             return registry;
         };
+        registry.private = PrivatePaths::of(&root);
         let Some(client) = root
             .first_named("telemetry")
             .and_then(|telemetry| telemetry.first_named("client"))
@@ -378,7 +390,8 @@ pub fn server_event(registry: &Registry, level: Level, name: &str, attributes: &
 /// Write the server's client event `name` for the signed-in user's work (docs/tools/Monitoring.md, Client events:
 /// `moqui.form.validation`, `moqui.search`, `moqui.export`) as a log record with its event name, held to the
 /// registry and to the user's level ([`server_event`]). Nothing is read or written with the ceiling `off`, with no
-/// one signed in, or for an event that is not declared.
+/// one signed in, for an event that is not declared, or in a request for a private path: what someone does there is no
+/// event, whoever would tell of it.
 pub fn emit(factory: &ExecutionContextFactory, name: &str, attributes: &[(&str, Value)]) {
     if ceiling(factory) == Level::Off || super::is_suppressed() {
         return;
@@ -387,7 +400,9 @@ pub fn emit(factory: &ExecutionContextFactory, name: &str, attributes: &[(&str, 
         return;
     }
     let registry = registry(factory);
-    if registry.event(name).is_none() {
+    if registry.event(name).is_none()
+        || crate::web::current_request().is_some_and(|request| registry.private.matches(&request.path))
+    {
         return;
     }
     let Some(kept) = server_event(&registry, user_level(factory), name, attributes) else {
@@ -435,8 +450,8 @@ pub struct Sender<'a> {
 /// What [`admit_documents`] refused and dropped.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Admission {
-    /// Records refused, by reason: `undeclared`, `level`, `rate`, `deleted`, and `failed` for a deletion request that was
-    /// not carried out ([`carry_out`]).
+    /// Records refused, by reason: `undeclared`, `level`, `rate`, `deleted`, `private`, and `failed` for a deletion request
+    /// that was not carried out ([`carry_out`]).
     pub refused: BTreeMap<&'static str, u64>,
     /// Attributes (and event bodies) dropped from the records kept.
     pub attributes_dropped: u64,
@@ -573,7 +588,7 @@ fn filter_attributes(document: &mut Document, keep: impl Fn(&str, &Value) -> Opt
     let mut dropped = 0;
     attributes.retain(|key, value| match keep(key, value) {
         Some(true) => true,
-        // a key left out without counting it (the event name's fallback attribute)
+        // a key left out without counting it (the event name's fallback attribute, the page of a record not kept with it)
         None => {
             removed.push((key.clone(), value.clone()));
             false
@@ -670,6 +685,15 @@ pub fn admit_documents(
     admission
 }
 
+/// Whether an attribute or the body of a record names a private path. Asked before anything is dropped from it.
+fn names_private(registry: &Registry, document: &Document) -> bool {
+    ["attributes", "body"].iter().any(|part| {
+        document
+            .get(*part)
+            .is_some_and(|value| registry.private.named_in(value))
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn admit_log(
     registry: &Registry,
@@ -721,6 +745,11 @@ fn admit_log(
         document.insert("body".into(), Value::Null);
         return true;
     }
+    let names_no_page =
+        sender.origin == Origin::Browser && name == ABANDON && attribute_text(document, SCREEN_PATH).is_empty();
+    if names_no_page || names_private(registry, document) {
+        return admission.refuse("private");
+    }
     if event.level > sender.level {
         return admission.refuse("level");
     }
@@ -737,7 +766,8 @@ fn admit_log(
             return Some(value.as_str().is_some_and(valid_token));
         }
         if !event.attributes.contains(key) {
-            return Some(false);
+            // the page was sent to be judged by, not to be kept
+            return if key == SCREEN_PATH { None } else { Some(false) };
         }
         if let Some(values) = event.enums.get(key) {
             return Some(value.as_str().is_some_and(|value| values.contains(value)));
@@ -758,6 +788,10 @@ fn admit_log(
 }
 
 fn admit_attempt(registry: &Registry, document: &mut Document, sender: &Sender<'_>, admission: &mut Admission) -> bool {
+    let names_no_page = sender.origin == Origin::Browser && attribute_text(document, SCREEN_PATH).is_empty();
+    if names_no_page || names_private(registry, document) {
+        return admission.refuse("private");
+    }
     // a failed attempt is an error; the others are interactions
     let needs = match attribute_text(document, "moqui.attempt.outcome") {
         "failed" | "timeout" => Level::Error,
@@ -773,6 +807,9 @@ fn admit_attempt(registry: &Registry, document: &mut Document, sender: &Sender<'
         }
         if key == "session.id" {
             return Some(session_id && value.as_str().is_some_and(valid_token));
+        }
+        if key == SCREEN_PATH {
+            return None;
         }
         let Some((_, number)) = ATTEMPT_ATTRIBUTES.iter().find(|(name, _)| *name == key) else {
             return Some(false);
@@ -805,6 +842,7 @@ pub struct Counters {
     level: AtomicU64,
     rate: AtomicU64,
     deleted: AtomicU64,
+    private: AtomicU64,
     failed: AtomicU64,
     attributes_dropped: AtomicU64,
     deletions: AtomicU64,
@@ -822,6 +860,7 @@ impl Counters {
                 "undeclared" => &self.undeclared,
                 "level" => &self.level,
                 "rate" => &self.rate,
+                "private" => &self.private,
                 "failed" => &self.failed,
                 _ => &self.deleted,
             };
@@ -833,14 +872,25 @@ impl Counters {
             .fetch_add(admission.deletions.len() as u64, Ordering::Relaxed);
     }
 
-    fn refused(&self) -> [(&'static str, u64); 5] {
+    fn refused(&self) -> [(&'static str, u64); 6] {
         [
             ("undeclared", self.undeclared.load(Ordering::Relaxed)),
             ("level", self.level.load(Ordering::Relaxed)),
             ("rate", self.rate.load(Ordering::Relaxed)),
             ("deleted", self.deleted.load(Ordering::Relaxed)),
+            ("private", self.private.load(Ordering::Relaxed)),
             ("failed", self.failed.load(Ordering::Relaxed)),
         ]
+    }
+}
+
+/// Count what was refused of a browser for a private path before [`admit`] saw it: other spans and logs, and replay chunks.
+pub fn note_private(factory: &ExecutionContextFactory, count: u64) {
+    if count > 0 {
+        factory
+            .extension(|_| Counters::default())
+            .private
+            .fetch_add(count, Ordering::Relaxed);
     }
 }
 

@@ -57,6 +57,22 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- the permissions an agent is offered by -->
+    <transition name="getPermissionList" method="get" read-only="true">
+        <actions>
+            <!-- as in getGroupList: without AgentAdmin the read stops here -->
+            <if condition="ec.message.hasError()"><return/></if>
+            <entity-find entity-name="moqui.security.UserPermission" list="permissionList" limit="20">
+                <econditions combine="or">
+                    <econdition field-name="userPermissionId" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                    <econdition field-name="description" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                </econditions>
+                <order-by field-name="userPermissionId"/>
+            </entity-find>
+            <script>ec.web.sendJsonResponse(permissionList.map((permission) => ({value: permission.userPermissionId, label: (permission.description || permission.userPermissionId) + ' [' + permission.userPermissionId + ']'})))</script>
+        </actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="promptPreview" method="get"><default-response url="../../PromptPreview" parameter-map="{agentId: agentId}"/></transition>
     <transition name="models" method="get"><default-response url="../../Models/ModelList"/></transition>
     <transition name="toolPolicies" method="get"><default-response url="../../Tools/Policies" parameter-map="{agentId: agentId}"/></transition>
@@ -134,6 +150,11 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="planInstructionsLocation"><default-field title="Plan instructions location" tooltip="A component's Markdown file that says what its plans give, such as component://dev-aide/prompt/dev-plan.md; sent when Plan begins"><text-line size="60"/></default-field></field>
                     <field name="surfaces"><default-field title="Surfaces" tooltip="Comma separated: drawer, chat, a2a, mcp, job, tui; empty is drawer and tui"><text-line size="40"/></default-field></field>
                     <field name="startPath"><default-field title="Start path" tooltip="The screen a headless session starts on, such as /apps"><text-line size="40"/></default-field></field>
+                    <field name="screenPaths"><default-field title="Screens" tooltip="Comma separated paths its screen tool may be at, such as /apps/Warehouse; empty is any the user may see. It keeps the agent to its work, and is no limit on what the user may see."><text-line size="40"/></default-field></field>
+                    <field name="usePermissionId"><default-field title="Offered to" tooltip="The holders of this permission, besides needing AgentUse; empty is all who may use agents. Anyone else does not see it.">
+                        <drop-down allow-empty="true"><dynamic-options transition="getPermissionList" server-search="true" min-length="0"/></drop-down></default-field></field>
+                    <field name="isListed"><default-field title="In the agent lists" tooltip="No: reached by its name only, as from a page that opens Assist at it">
+                        <drop-down allow-empty="true"><option key="Y" text="Yes"/><option key="N" text="No"/></drop-down></default-field></field>
                     <field name="featureId"><default-field title="Feature" tooltip="The model binding it uses (System › LLM › Models), such as assist, which an empty one uses. As a worker an empty one uses the feature of its own name, and one bound to no model its manager's model"><text-line size="20"/></default-field></field>
                     <field name="tier"><default-field title="Tier" tooltip="The tier of its model when its feature is bound to none; with one set the user picks no tier">
                         <drop-down allow-empty="true"><option key="fast"/><option key="balanced"/><option key="thorough"/></drop-down></default-field></field>
@@ -173,6 +194,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-row><field-ref name="featureId"/><field-ref name="tier"/></field-row>
                         <field-row><field-ref name="reasoningLevel"/><field-ref name="localOnly"/></field-row>
                         <field-row><field-ref name="roleGroupId"/><field-ref name="startPath"/></field-row>
+                        <field-row><field-ref name="usePermissionId"/><field-ref name="isListed"/></field-row>
+                        <field-ref name="screenPaths"/>
                         <field-row><field-ref name="runAsUserId"/><field-ref name="chatUserId"/></field-row>
                         <field-row><field-ref name="maxSteps"/><field-ref name="maxToolCalls"/></field-row>
                         <field-row><field-ref name="maxTokens"/><field-ref name="maxCost"/></field-row>

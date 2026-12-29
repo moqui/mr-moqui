@@ -850,9 +850,16 @@ impl Transport for InProcess {
             let answer = moqui_core::user::login_with_code(&name, &secret, &code, attempt.as_deref());
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(answer.is_err() && refused, std::sync::atomic::Ordering::Release);
-            *lock(&kept) = standing.filter(|_| matches!(answer, Ok(CodeLogin::LoggedIn)));
             // the account that logged in, read where it did: by a later call the username may be another's
-            Ok((answer?, moqui_core::user::current_user_id()?))
+            let user_id = moqui_core::user::current_user_id()?;
+            // the terminal is for the organization's people (`crate::term`): told once the password, and the code, are right
+            if matches!(answer, Ok(CodeLogin::LoggedIn))
+                && moqui_core::user::is_outside_account(user_id.as_deref().unwrap_or_default())
+            {
+                return Err(Error::new(crate::term::NOT_OPEN));
+            }
+            *lock(&kept) = standing.filter(|_| matches!(answer, Ok(CodeLogin::LoggedIn)));
+            Ok((answer?, user_id))
         })?;
         match answer {
             CodeLogin::LoggedIn => {

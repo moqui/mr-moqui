@@ -79,7 +79,7 @@ none, inherit or override, the organization and `documentText`). It runs under t
 | The instance's document (store, customize, reset) and the trusted reference origins | The sealed `ADMIN_CONSTITUTION_GLOBAL` (framework, granted to `ADMIN`) |
 | An organization's own document | `ORG_CONSTITUTION_EDIT` (Mantle, granted to `ADMIN`) for an organization the user works in, or any internal organization for a holder of `ADMIN_CONSTITUTION_GLOBAL`; called with organization entity filters (as IronStone Admin's screen calls it), for an organization in the filtered find on `mantle.party.InternalOrganization` instead (every one for `ADMIN` with no active organization, the active one otherwise) |
 
-Reading needs only a signed-in user: the global document for anyone, an organization's for its members, and, under organization entity filters, for an organization in that filtered find. `AgentAdmin`
+Reading needs only a signed-in user whose account is not one from outside (`ec.user.isOutsideAccount()`: it holds `EXTERNAL_USER`, or is in no group besides `ALL_USERS`): the global document for anyone, an organization's for its members, and, under organization entity filters, for an organization in that filtered find. `AgentAdmin`
 grants nothing here. An application that edits (IronStone Admin) adds its own screen checks over these.
 
 ## Services
@@ -156,7 +156,7 @@ the section a new run would get.
   `sandbox="allow-scripts allow-same-origin"` (no top navigation, popups, forms or downloads), no referrer, and unloaded
   on close; focus returns to the link. A framed page that does not load cannot be told apart from one that does, so the
   dialog always offers Open in a new tab. `/assist/constitution` and `/assist/constitutionReference` need a signed-in
-  user, not `AgentUse`.
+  user, not one from outside, and no `AgentUse`.
 - **Trusted origins** are instance policy in `runtime/conf/ConstitutionOrigins.json` (`https://grok-the-rock.org` when
   there is none): exact `https://` origins on the default port. A file that cannot be used trusts nothing. A
   Constitution reset leaves them; an organization's document cannot add one; they are not CORS. A new or changed

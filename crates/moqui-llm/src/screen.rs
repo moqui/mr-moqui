@@ -155,6 +155,9 @@ pub struct ScreenAnswer {
     pub path: String,
     pub parameters: BTreeMap<String, String>,
     pub title: String,
+    /// Something of all the user's apps lies over the screen (the search of screens and records, the messages of the
+    /// session, the tray, a form of the Create menu), so the text is not only that of the screen at `path`.
+    pub over: bool,
     /// The write a press would have run, held for the user's approval.
     pub held: Option<PendingWrite>,
     /// For the user's page, when the session follows: `ui.navigate`, `ui.fill`, `ui.dialog`, `ui.focus`,
@@ -440,6 +443,51 @@ pub fn path_problem(path: &str) -> Option<String> {
     None
 }
 
+/// The names of a screen path as the resolver reads them (decoded, no empty ones), to compare with another's: `/qapps`
+/// and `/tapps` show the screens of `/apps`. `None` for a path that is not plain: relative, or with a name that is a
+/// step up or holds a separator.
+fn path_names(path: &str) -> Option<Vec<String>> {
+    let bare = path.split(['?', '#']).next().unwrap_or(path);
+    let mut names: Vec<String> = bare
+        .strip_prefix('/')?
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .map(moqui_core::web::percent_decode_path)
+        .collect();
+    if names
+        .iter()
+        .any(|name| name == "." || name == ".." || name.contains(['/', '\\']))
+    {
+        return None;
+    }
+    if let Some(first) = names
+        .first_mut()
+        .filter(|first| matches!(first.as_str(), "qapps" | "tapps"))
+    {
+        *first = "apps".to_string();
+    }
+    Some(names)
+}
+
+/// Whether the screen path `path` is `above` or below it, by whole names: `/apps/Warehouse` holds
+/// `/qapps/Warehouse/Home` and not `/apps/WarehouseOld`.
+pub fn is_under(above: &str, path: &str) -> bool {
+    match (path_names(above), path_names(path)) {
+        (Some(above), Some(path)) => path.starts_with(&above),
+        _ => false,
+    }
+}
+
+/// A path prefix as an agent's `screenPaths` keep it (`/apps/Warehouse`, with no query and no slash at its end), or
+/// `None` for one that is not a plain path or is the root.
+pub(crate) fn path_prefix(path: &str) -> Option<String> {
+    if path.contains(['?', '#']) || path_problem(path).is_some() {
+        return None;
+    }
+    let names = path_names(path).filter(|names| !names.is_empty())?;
+    Some(format!("/{}", names.join("/")))
+}
+
 /// Why a screen path is refused ([`refused_screen_path`]): the words for the model, and whether the path names no
 /// screen at all, where the nearest screens of the user's menus are a help (not for an action or a malformed path).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -676,6 +724,38 @@ mod tests {
             "/apps/\u{7}",
         ] {
             assert!(path_problem(bad).is_some(), "{bad}");
+        }
+    }
+
+    /// The prefixes of `screenPaths` hold whole names, whichever root shows the screens.
+    #[test]
+    fn a_path_is_under_another_by_whole_names() {
+        for inside in [
+            "/apps/Warehouse",
+            "/apps/Warehouse/",
+            "/apps/Warehouse/Home?facilityId=1",
+            "/qapps/Warehouse/Home",
+            "/tapps/Warehouse/Home#top",
+            "/apps/%57arehouse/Home",
+        ] {
+            assert!(is_under("/apps/Warehouse", inside), "{inside}");
+        }
+        for outside in [
+            "/apps",
+            "/apps/WarehouseOld",
+            "/apps/warehouse",
+            "/apps/Accounting/Warehouse",
+            "/apps/Warehouse/../Accounting",
+            "/apps/Warehouse/%2e%2e/Accounting",
+            "/apps/Warehouse/a%2F..%2Fb",
+            "apps/Warehouse",
+            "",
+        ] {
+            assert!(!is_under("/apps/Warehouse", outside), "{outside}");
+        }
+        assert_eq!(path_prefix("/qapps/Warehouse/").as_deref(), Some("/apps/Warehouse"));
+        for bad in ["/", "apps/x", "/apps/../x", "/apps/x?a=1", "https://example.com/apps"] {
+            assert_eq!(path_prefix(bad), None, "{bad}");
         }
     }
 

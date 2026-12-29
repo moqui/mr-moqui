@@ -118,7 +118,8 @@
         <limits user-daily-cost="100"/>
         <!-- Dev Assist's Auto-approve mode: a classifier judges each write (docs/ai/Assist.md, Auto-approve). A conversation
             still begins in Manual. Any model may judge; how it did in our test is said where the mode is chosen and on
-            System > LLM > Models (claude-sonnet passed, 2026-12-15). Dev Assist's own model judges unless one is bound here:
+            System > LLM > Models (Claude Sonnet 5.6 and Opus 5.6 passed, 2026-12-28). Dev Assist's own model
+            judges unless one is bound here:
             <bind feature="auto-approve" model="claude-sonnet" reasoning="low"/> -->
         <auto-approve enabled="true"/>
         <!-- Claude Haiku 5.5 on the Claude API, native Messages. Thinking is adaptive and on
@@ -133,20 +134,19 @@
             <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
         </model>
-        <!-- Claude Sonnet 5.5, Opus 5.5 and Fable 5.2 on the same endpoint, for the dev instance and the live agent evals
-            (their ids are the agent tests' llm-profile names). All three refuse {"thinking":{"type":"disabled"}}:
-            Sonnet turns thinking off with between_tools (only at effort high or below), and Opus and Fable cannot turn
-            it off, so their none level is low effort. The conf has no xhigh level, so max sends xhigh. Opus's own default
-            effort is medium; Fable needs the organization's 30-day data retention (a zero-retention one gets a 400). -->
-        <model id="claude-sonnet" endpoint="anthropic" name="claude-sonnet-5-5" tier="balanced" context-window="1000000"
+        <!-- Claude Sonnet 5.6, Opus 5.6 and Fable 5.2 on the same endpoint, for the dev instance and the live agent evals
+            (their ids are the agent tests' llm-profile names). None of the three can turn thinking off, so their none
+            level is low effort. The conf has no xhigh level, so max sends xhigh. The default effort of Sonnet and Opus
+            is medium; Opus and Fable need the organization's 30-day data retention (a zero-retention one gets a 400). -->
+        <model id="claude-sonnet" endpoint="anthropic" name="claude-sonnet-5-6" tier="balanced" context-window="1000000"
                 max-output="32000" image-max-side="2576" price-input="2.00" price-cache-write="2.50" price-cached-input="0.10" price-output="10.00">
-            <reasoning level="none">{"thinking":{"type":"between_tools"},"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>
             <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
             <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
-        <model id="claude-opus" endpoint="anthropic" name="claude-opus-5-5" tier="thorough" context-window="1000000"
+        <model id="claude-opus" endpoint="anthropic" name="claude-opus-5-6" tier="thorough" context-window="1000000"
                 max-output="32000" image-max-side="2576" price-input="4.00" price-cache-write="5.00" price-cached-input="0.20" price-output="20.00">
             <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>
             <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
@@ -165,15 +165,15 @@
         <!-- Sonnet, Opus and Fable on a 64k window, for the compaction checks: a dev task's conversation, or one with
             large pictures (the tools component's test/agent/images.agent.js), passes it, so the window's compaction
             rewrites a history with thinking blocks in it, which these models check -->
-        <model id="claude-sonnet-64k" endpoint="anthropic" name="claude-sonnet-5-5" tier="balanced" context-window="64000"
+        <model id="claude-sonnet-64k" endpoint="anthropic" name="claude-sonnet-5-6" tier="balanced" context-window="64000"
                 max-output="16000" image-max-side="2576" price-input="2.00" price-cache-write="2.50" price-cached-input="0.10" price-output="10.00">
-            <reasoning level="none">{"thinking":{"type":"between_tools"},"output_config":{"effort":"low"}}</reasoning>
+            <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>
             <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>
             <reasoning level="medium">{"output_config":{"effort":"medium"}}</reasoning>
             <reasoning level="high">{"output_config":{"effort":"high"}}</reasoning>
             <reasoning level="max">{"output_config":{"effort":"xhigh"}}</reasoning>
         </model>
-        <model id="claude-opus-64k" endpoint="anthropic" name="claude-opus-5-5" tier="thorough" context-window="64000"
+        <model id="claude-opus-64k" endpoint="anthropic" name="claude-opus-5-6" tier="thorough" context-window="64000"
                 max-output="16000" image-max-side="2576" price-input="4.00" price-cache-write="5.00" price-cached-input="0.20" price-output="20.00">
             <reasoning level="none">{"output_config":{"effort":"low"}}</reasoning>
             <reasoning level="low">{"output_config":{"effort":"low"}}</reasoning>

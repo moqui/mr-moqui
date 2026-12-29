@@ -516,6 +516,8 @@ impl ScreenSessions for ScreenRegistry {
             };
             let step = held.agent.run(&format!("go {to}"));
             let mut answer = answer_of(&held, &step, &before, None);
+            // the step is the screen gone to afterwards: whether it was saved the transition says
+            answer.ok &= !is_refused(&outcome.messages);
             answer.text = with_messages(&answer.text, &outcome.messages);
             return Ok(answer);
         }
@@ -526,7 +528,7 @@ impl ScreenSessions for ScreenRegistry {
         let outcome = approved_outcome(&link, link.transition(&write.url, &write.method, &write.fields))?;
         let text = with_messages(&format!("path {}\n--- ok", outcome.screen_url), &outcome.messages);
         Ok(ScreenAnswer {
-            ok: outcome.messages.errors.is_empty(),
+            ok: !is_refused(&outcome.messages),
             text,
             path: outcome.screen_url.clone(),
             ..ScreenAnswer::default()
@@ -603,6 +605,11 @@ fn approved_outcome(
         }));
     }
     outcome.map_err(|error| ScreenError::Failed(error.to_string()))
+}
+
+/// Whether the transition answered with an error of any kind, so that nothing was saved.
+fn is_refused(messages: &Messages) -> bool {
+    !messages.errors.is_empty() || !messages.validation_errors.is_empty()
 }
 
 /// `text` with the transition's messages before its outcome line, and an error outcome when it reported errors.
@@ -756,6 +763,7 @@ fn answer_of(held: &Held, answer: &AgentAnswer, before: &moqui_tui::AgentSnapsho
         path: session.path().to_string(),
         parameters: session.parameters().clone(),
         title: session.crumbs().join(" ▸ "),
+        over: session.shows_other_screens(),
         held: pending,
         follow,
         state: ScreenState {

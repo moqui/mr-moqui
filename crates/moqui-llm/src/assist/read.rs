@@ -82,15 +82,17 @@ pub(super) fn surface_code(row: &EntityValue) -> Json {
         .map_or(Json::Null, |surface| json!(surface.as_str()))
 }
 
-/// The agents the user may use in the drawer: not disabled, serving the drawer surface, in id order.
-pub(super) fn drawer_agents(facade: &EntityFacade) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
-    surface_agents(facade, Surface::Drawer)
+/// The agents the user may use in the drawer ([`surface_agents`]).
+pub(super) fn drawer_agents(caller: &Caller) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
+    surface_agents(&caller.facade, Surface::Drawer, &caller.user_id)
 }
 
-/// The agents the user may use on `surface`: not disabled, serving it, in id order.
+/// The agents `user_id` may use on `surface`: not disabled, serving it, offered to them, in id order. Those reached by
+/// name only ([`AgentDef::unlisted`]) are among them.
 pub(crate) fn surface_agents(
     facade: &EntityFacade,
     surface: Surface,
+    user_id: &str,
 ) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
     let rows = quietly(|| {
         facade
@@ -104,8 +106,16 @@ pub(crate) fn surface_agents(
         .values()
         .iter()
         .map(|row| (AgentDef::of(row), row.clone()))
-        .filter(|(agent, _)| !agent.disabled && agent.serves(surface))
+        .filter(|(agent, _)| !agent.disabled && agent.serves(surface) && agent.offered_to(user_id))
         .collect())
+}
+
+/// The agent a user starts with who picked none: `assist`, else the first, of those that are listed.
+pub(super) fn first_agent(agents: &[(AgentDef, EntityValue)]) -> Option<&AgentDef> {
+    let listed = || agents.iter().map(|(agent, _)| agent).filter(|agent| !agent.unlisted);
+    listed()
+        .find(|agent| agent.agent_id == "assist")
+        .or_else(|| listed().next())
 }
 
 /// When the last completed self audit began (docs/ai/Self-Audit.md); `None` for none, and when it cannot be read.
@@ -135,7 +145,7 @@ fn last_audit(facade: &EntityFacade) -> Option<i64> {
 pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let llm = crate::facade(&caller.factory);
     let registry = quietly(|| llm.registry(&caller.facade));
-    let agents = drawer_agents(&caller.facade)?;
+    let agents = drawer_agents(caller)?;
     // the development-only dialects (screen-xml) for a user of the development tools on a dev instance
     let dev = moqui_core::devtools::dev_aide_user(&caller.factory, &caller.user_id);
     let mut drawer_caps = crate::tools::ClientCaps::for_surface(crate::prompt::Surface::Drawer);
@@ -200,6 +210,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,
+                // false: reached by its name only (a page that opens Assist at it), in no list to pick from
+                "listed": !agent.unlisted,
                 // the modes the user may choose; empty is Manual only, with no chip
                 "modes": super::mode::names(agent),
                 // who judges in Auto-approve and how it did in our test, by the tier the user picks; null without the mode
@@ -210,11 +222,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             })
         })
         .collect();
-    let default_agent = agents
-        .iter()
-        .find(|(agent, _)| agent.agent_id == "assist")
-        .or_else(|| agents.first())
-        .map(|(agent, _)| agent.agent_id.clone());
+    let default_agent = first_agent(&agents).map(|agent| agent.agent_id.clone());
     let conf = llm.conf();
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
     let speak = registry.bindings.contains_key(crate::speak::FEATURE)
@@ -1266,12 +1274,14 @@ pub(super) fn prompts(caller: &Caller, params: &Params) -> Answer {
             .disable_authz()
             .list()
     })?;
+    // the prompts of an agent the user is not offered would tell of it
+    let offered = quietly(|| AgentDef::load(facade, &agent_id))?.is_none_or(|agent| agent.offered_to(&caller.user_id));
     let mut out: Vec<Json> = Vec::new();
     for row in rows.values() {
         if text_of(row, "disabled").as_deref() == Some("Y") {
             continue;
         }
-        if text_of(row, "agentId").is_some_and(|agent| agent != agent_id) {
+        if text_of(row, "agentId").is_some_and(|agent| agent != agent_id || !offered) {
             continue;
         }
         if let Some(pattern) = text_of(row, "screenPathPattern") {
@@ -1422,8 +1432,9 @@ pub(super) fn mentions(caller: &Caller, params: &Params) -> Answer {
     };
     match kind.as_str() {
         "agents" => {
-            let items: Vec<Json> = drawer_agents(&caller.facade)?
+            let items: Vec<Json> = drawer_agents(caller)?
                 .into_iter()
+                .filter(|(agent, _)| !agent.unlisted)
                 .filter(|(agent, row)| {
                     fits(&[
                         Some(agent.agent_id.clone()),

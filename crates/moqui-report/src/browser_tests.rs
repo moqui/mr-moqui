@@ -171,3 +171,29 @@ fn the_levels_offered_are_those_up_to_the_ceiling() {
     // a server that traces browsers with the client level off: the tracing, or nothing
     assert_eq!(offered(Level::Off, true, true), [TRACING_ALONE, Level::Off]);
 }
+
+/// A replay chunk recorded on a private page is refused, by its own address or by one its events say the page had; one of
+/// another page is taken though it shows a link to a private one.
+#[test]
+fn a_replay_chunk_of_a_private_page_is_known_by_its_addresses() {
+    let private = PrivatePaths::from_conf(
+        r#"<moqui-conf><telemetry><private-path path="/apps/village"/></telemetry></moqui-conf>"#,
+    );
+    let chunk = |url: &str, href: &str| {
+        serde_json::json!({"url": url, "events": [
+            {"type": 4, "data": {"href": href, "width": 800}},
+            {"type": 2, "data": {"node": {"attributes": {"href": "/qapps/village"}}}},
+            {"type": 3, "data": {"source": 0}}
+        ]})
+    };
+    let town = "https://town.example/qapps/village/Town?room=store";
+    let orders = "https://town.example/qapps/orders?back=/qapps/village";
+    assert!(of_private_page(&chunk("/qapps/village/Town", orders), &private));
+    assert!(of_private_page(&chunk("/qapps/orders", town), &private));
+    assert!(!of_private_page(&chunk("/qapps/orders", orders), &private));
+    assert!(!of_private_page(&chunk("/qapps/villages", orders), &private));
+    assert!(!of_private_page(
+        &chunk("/qapps/village", town),
+        &PrivatePaths::default()
+    ));
+}

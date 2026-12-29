@@ -138,6 +138,13 @@ fn sent_codes_sign_in(gate: &crate::common::Gate, server: &str) {
     let mailed = |code: &str| crate::common::know_sent_code(factory, "MAIL_USER", code);
     let (user, password) = ("mail.user", "moqui");
     crate::common::add_mail_user(factory);
+    {
+        // the terminal's own dialog takes nobody from outside
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        crate::common::put_in_a_group(&factory.entity().unwrap(), "MAIL_USER");
+    }
 
     let terminal = HttpLink::connect(server, None).unwrap();
     terminal.send_code(user, password, "MAIL_FACTOR").unwrap();
@@ -184,6 +191,7 @@ fn add_code_user(factory: &std::sync::Arc<moqui_core::context::ExecutionContextF
     let _authz = ctx.disable_authz();
     let facade = factory.entity().unwrap();
     crate::common::add_user_like_john(&facade, "CODE_USER", "code.user");
+    crate::common::put_in_a_group(&facade, "CODE_USER");
     for (factor_id, user_id, kind, option) in [
         (
             "CODE_USER_1",

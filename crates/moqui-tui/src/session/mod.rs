@@ -89,6 +89,8 @@ const SEARCH_MILLIS: u64 = 300;
 /// The most text a copy carries: OSC 52 is limited by terminals, 64 KiB is safe for xterm, kitty and tmux.
 const COPY_MAX: usize = 64 * 1024;
 const MESSAGE_SECONDS: u64 = 3;
+/// The parameter of a link that opens Assist at an agent beside the page it leads to.
+const ASSIST_AGENT: &str = "assistAgent";
 
 /// An open drop-down list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,6 +413,8 @@ pub struct Session {
     log_open: bool,
     /// The log pane is offered: always in local mode, over SSH to a user who may view the System app.
     log_offered: bool,
+    /// A link with `assistAgent` opens Assist at that agent.
+    assist_links: bool,
     /// The username the login dialog starts with when the shell has no user yet.
     login_name: Option<String>,
     page_rows: Option<usize>,
@@ -551,6 +555,7 @@ impl Session {
             redraw: false,
             log_open: false,
             log_offered: true,
+            assist_links: true,
             login_name: None,
             page_rows: None,
             mobile: false,
@@ -1035,6 +1040,16 @@ impl Session {
         &self.overlays
     }
 
+    /// Whether something that is not of the screen at [`Self::path`] is open over it: the palette, whose rows are of
+    /// all the user's apps, the messages of the screens before, the tray, or a form of the Create menu.
+    pub fn shows_other_screens(&self) -> bool {
+        self.overlays.iter().any(|overlay| match overlay {
+            Overlay::Palette(_) | Overlay::Messages => true,
+            Overlay::Dialog(id) => id == shell::TRAY || id == shell::QUICK,
+            _ => false,
+        })
+    }
+
     pub fn top_overlay(&self) -> Option<&Overlay> {
         self.overlays.last()
     }
@@ -1260,6 +1275,12 @@ impl Session {
     pub fn set_log_offered(&mut self, offered: bool) {
         self.log_offered = offered;
         self.log_open &= offered;
+    }
+
+    /// Whether a link with [`ASSIST_AGENT`] opens Assist here: not for a session an agent works, which would find
+    /// another agent's pane over its screen.
+    pub fn set_assist_links(&mut self, on: bool) {
+        self.assist_links = on;
     }
 
     /// The username the login dialog starts with while no one is logged in.
@@ -2323,9 +2344,14 @@ impl Session {
     }
 
     /// Ask for a screen; the request's id, unless its lane already holds the same request.
-    fn request_level(&mut self, path: &str, parameters: BTreeMap<String, String>, intent: Intent) -> Option<u64> {
+    fn request_level(&mut self, path: &str, mut parameters: BTreeMap<String, String>, intent: Intent) -> Option<u64> {
         if matches!(intent, Intent::Navigate { .. }) {
             self.together_go_now();
+            // said once, by the link: not the page's, so Back and a refresh do not open Assist again
+            let asked = parameters.remove(ASSIST_AGENT).filter(|id| !id.is_empty());
+            // the agent's own navigation, which the screen follows, is no link the user took
+            self.assist.link_agent = asked.filter(|_| self.assist_links && !self.assist.follow_nav);
+            self.assist.waiting_agent = None;
         }
         self.last_location = Some(Location {
             path: path.to_string(),

@@ -32,7 +32,9 @@ use serde_json::json;
 use super::tell::{say, Said};
 use super::{as_watcher, of_conversation, on_row, Settings, WatchRow};
 use crate::prompt::Surface;
-use crate::run::{load_run, now_millis, quietly, start_run, RunRow, RunState, StartRequest, CONVERSATION, RUN};
+use crate::run::{
+    load_run, now_millis, quietly, start_run, AgentDef, RunRow, RunState, StartRequest, CONVERSATION, RUN,
+};
 use crate::{millis_of, text_of};
 
 /// What the client request id of a woken run begins with: it says that no user started it.
@@ -138,6 +140,12 @@ fn wakeable(
         || text_of(&conversation, "parentRunId").is_some()
         || crate::private::is_private(facade, conversation_id)
     {
+        return Ok(None);
+    }
+    // an agent the user is offered no more starts nothing, and is not tried again for each change
+    let text = |field: &str| text_of(&conversation, field).unwrap_or_default();
+    let agent = quietly(|| AgentDef::load(facade, &text("agentId")))?;
+    if agent.is_some_and(|agent| !agent.offered_to(&text("userId"))) {
         return Ok(None);
     }
     Ok(Some((conversation, surface)))

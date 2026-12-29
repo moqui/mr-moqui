@@ -1,0 +1,34 @@
+{
+    "theme": "blueprint",
+    "title": "Blueprint",
+    "api": 1,
+    "extends": "millrace",
+    "fits": ["millrace"],
+    "roles": {
+        "limewash": "#EEF3F8",
+        "ironstone": "#6C86A6",
+        "stone": "#B9C6D4",
+        "road": "#D5DEE8",
+        "roofOchre": "#3E6A9E",
+        "roofSlate": "#2B4A73",
+        "oak": "#8FA9C4",
+        "oakDark": "#4A6583",
+        "doorBlue": "#1F4E86",
+        "grass": "#9DB9CF",
+        "leaf": "#7FA3BF",
+        "leafDark": "#587F9F"
+    },
+    "light": {"day": {"sky": "#DCE8F5"}},
+    "buildings": {"repair": {"roof": "hip"}},
+    "words": {"Repair shed": "Tool store"},
+    "mods": {"example-yard": {"words": {"Example yard": "Drawing board"}}},
+    "chrome": {
+        "--m-town-paper": "#F4F8FC",
+        "--m-town-ink": "#1B2F47",
+        "--m-town-soft": "#48607C",
+        "--m-town-straw": "#A9CBEB",
+        "--m-town-person": "#B23A24",
+        "--m-town-ground": "#9DB9CF",
+        "dark": {"--m-town-paper": "#16263A", "--m-town-ink": "#E6EFF8", "--m-town-soft": "#A9BDD2", "--m-town-ground": "#33485F"}
+    }
+}

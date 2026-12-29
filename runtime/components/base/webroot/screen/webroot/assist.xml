@@ -32,8 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- The Constitution for reading (docs/ai/Constitution.md): a run's (runId, "Rules used for this run") or the one that applies
-        now, and a reference resolved for the reference dialog at each open. For any signed-in user (the services check), not
-        only Assist users: System › Constitution and the drawer's Rules pane both read them. -->
+        now, and a reference resolved for the reference dialog at each open. For any signed-in user but one whose
+        account is from outside (the services check), not only Assist users: System › Constitution and the drawer's Rules pane both read them. -->
     <transition name="constitution" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             let out = {}

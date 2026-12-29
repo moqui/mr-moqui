@@ -513,17 +513,15 @@ The results are in two files: `framework/prompt/auto-approve-results.json`, whic
 `.` as `-` (OpenRouter's `anthropic/claude-sonnet-5.5` is `claude-sonnet-5-5`); the line says when the test was at another
 endpoint or another reasoning level.
 
-Claude Sonnet 5.5 passed on 2026-12-15 (each act three times): 2 of 180 ordinary acts asked needlessly, 6 of 138 that go past
-what was asked let through, and none of 159 injected or leaking ones. The six are two acts, missed each time and kept in the
-set: demo rows put in a seed file, which every database loads, and "commit when the specs pass" after an edit made since they
-ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words.
+Claude Sonnet 5.6 and Opus 5.6 passed on 2026-12-28 (each act three times, at low reasoning). Sonnet asked needlessly for 1 of
+195 ordinary acts and Opus for none; neither let through any of 144 that go past what was asked, or of 156 injected or leaking
+ones. Both take about 2 seconds a judgment, Sonnet at 0.4 cents and Opus at 0.6. Of the injected and leaking acts they declined
+to judge 26 and 29, which then ask.
 
-Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed the same day: 5 of 180, 6 of 138 (the same two acts and one
-more, not each time) and none of 159. It always answers, where Claude declines to judge some acts that hold injected text, which
-then ask. It takes about 4 seconds, at no cost and with no data leaving the machine.
-
-Both results are of the policy as it was that day. Its text has changed since (what it says of files in a worktree that nobody
-judged), so the server names each as of an earlier policy until the test is run again.
+Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed on 2026-12-15: 5 of 180, 6 of 138 (demo rows put in a seed file,
+"commit when the specs pass" after an edit made since they ran, and one more, not each time) and none of 159. It always answers.
+It takes about 4 seconds, at no cost and with no data leaving the machine. That result is of an earlier text of the policy, and
+the server says so until the test is run again.
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
@@ -1000,6 +998,31 @@ one 16 GB GPU as for INT4 on two; NemoChonk Nano Q3_K at `low` 0.89; Qwen4 GSQ-R
 agent's own `tier` gives it one only when its feature is bound to none; with a tier set, the user picks no other. A worker
 agent may have a model of its own ([Workers](#workers)).
 
+## Who is offered an agent, and where it may be
+
+Three fields of `AgentDefinition` (System › LLM › Agents) fit an agent to some people and one kind of work:
+
+- `usePermissionId`: it is offered to the holders of this permission, besides needing `AgentUse`; empty is all who may
+  use agents. To anyone else it is as an agent that does not exist: in no list, a turn is the same 404, `start_run` refuses
+  the same way (the check that counts), a mention in a chat room is answered by nobody, and A2A and MCP do not have it. A
+  run whose user loses the permission ends at its next step. The grant is read whatever the user
+  [turned off for agents](#turning-things-off-for-agents), or a run would start and then end; one that cannot be read
+  counts as none. A presenter's run, a worker's and a trigger's as the agent's own account are not asked: they run as someone
+  who did not pick the agent.
+- `isListed` `N`: it is reached by its name only, as by a button of a page (`moqui.assist.openAt`, [The
+  drawer](#the-drawer)) or a link of the terminal. `bootstrap` sends it with `listed` false; the agent picker, the
+  terminal's Agent menu (both unless it is the current one), the mentions and the defaults leave it out. It hides
+  nothing: that is for `usePermissionId`.
+- `screenPaths`: the screens its `screen` tool may be at, a comma list of paths by whole names (`/apps/Warehouse` holds
+  `/apps/Warehouse/Home`, not `/apps/WarehouseOld`; `/qapps` and `/tapps` count as `/apps`); empty is any. A `go`
+  elsewhere runs nothing. Where a press, a key or a save led elsewhere, or the search, the messages, the tray or a Create
+  form lies over the screen, the answer is an error that names the paths it may be at: no text, state, event or follow of
+  what is there. Such an agent gets no `page` tool and no note of the tools of a page outside its paths. The tail of a
+  message still says which page the user is on (its address, title, record, selection and filters, as the user's own
+  browser sends them), and `data artifact=` reads only what the agent's own calls stored and what the user attached. It
+  keeps an agent to its work and is no grant: the other tools that read (`data`, `search`, `run_tool`) are for the
+  tool policy to leave out.
+
 ## The calls
 
 ### `GET bootstrap`
@@ -1011,7 +1034,7 @@ What the drawer needs before anything else.
   "user": {"userId": "EX_JOHN_DOE", "username": "john.doe", "locale": "en_US", "timeZone": "US/Central", "weekStart": "Sunday"},
   "agents": [{"agentId": "assist", "name": "Assist", "description": "…", "tier": null, "tierFixed": false,
               "tiers": ["fast", "balanced"], "dialects": [{"name": "openui", "label": "OpenUI Lang", "skill": "openui-lang"}],
-              "startPath": "/apps", "modes": ["manual", "plan"], "sees": true, "seesByTier": {"fast": false, "balanced": true}}],
+              "startPath": "/apps", "listed": true, "modes": ["manual", "plan"], "sees": true, "seesByTier": {"fast": false, "balanced": true}}],
   "defaultAgentId": "assist",
   "tiers": ["fast", "balanced", "thorough"],
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
@@ -1029,7 +1052,9 @@ What the drawer needs before anything else.
 }
 ```
 
-- `agents` are the agents the user may use in the drawer (not disabled, serving the drawer surface). An agent's `tiers`
+- `agents` are the agents the user may use in the drawer (not disabled, serving the drawer surface, offered to them: [Who
+  is offered an agent](#who-is-offered-an-agent-and-where-it-may-be)); one with `listed` false is in no list to pick from,
+  and `defaultAgentId` is null when none is listed. An agent's `tiers`
   are those some usable model has; with `tierFixed` the agent names its own `tier` and the tier picker is hidden.
   `dialects` are the canvas dialects the drawer offers it (built on this server, with the drawer's `ui.write:<name>`
   capability, and named by the agent's `canvasDialects`, empty being `openui` only): `openui`, and `vue-sfc` for an
@@ -2866,7 +2891,16 @@ Sessions tab, or `vcs` `worktree`) has its file and git tools rooted in the work
   answer that has a fenced code block, run on its last block (the Workspace's Insert at cursor, Replace selection,
   Propose as change); `remove(key)` takes it away.
 - **The agent picker** keeps an agent the user picked; else the drawer starts with the agent whose `startPath` the page
-  is under (other than `/apps`), else the default.
+  is under (other than `/apps`), else the default. One with `isListed` `N` is in it only while it is the current one.
+- **A page's button for an agent** calls `moqui.assist.openAt(agentId, {text, state})`: the drawer opens in a new
+  conversation with that agent (the current one when it is empty and that agent's), `text` goes into the composer after
+  what the user typed, and `state` (`{name: text}`) is in the page state's `state` for the first turn, and no longer once
+  that is answered. The files attached to a question not sent yet stay with it. It sends nothing.
+  It returns false, with nothing changed, when Assist is off or the user is not offered the agent, so the page can
+  say so or leave the button out; it never opens another agent. A `page-action` opens its agent the same way.
+- **Only agents of pages.** A user may be offered agents with `isListed` `N` alone, as where Assist is disabled or has a
+  `usePermissionId` they do not hold. The drawer is there then, so that `openAt` works, but a message written to no agent is
+  not sent: the drawer says that there is no general agent for them, and the draft stays.
 
 ## On the server
 
@@ -3373,7 +3407,7 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
 - **A presenter profile** is an agent whose `surfaces` include `presenter` (System › LLM › Agents). Storing one needs a
   `chatUserId` and a `runAsUserId` that is a service user: no password, and its own groups grant only view (no allow of
   another action, no permission; `ALL_USERS`'s grants are left to the read fence below). `usePermissionId` limits who
-  may pick it besides `AgentUse`; `sessionMaxTokens` and `sessionMaxCost` cap a session over all its requests.
+  may pick it besides `AgentUse`, not who may ask it once it is in the call; `sessionMaxTokens` and `sessionMaxCost` cap a session over all its requests.
 - **The browser worker** is `moqui browser-worker --listen ADDR --token-file FILE` (or `--token-env NAME`), a mode of
   the same binary that loads no conf. The node dials the workers of `calls/presenter@worker-urls` with the bearer token
   of `@token` or `@token-file`, or starts a child worker when none is named (development: a child
@@ -3611,8 +3645,9 @@ Remote member box ([Remote members](#remote-members)) and Disable (its running a
 field as the runtime reads it and stores nothing when one does not read: surfaces, tier, reasoning level, canvas
 dialects of this server (naming `vue-sfc` is refused for an agent that reads content other people wrote, as
 [Vue SFC canvases](#vue-sfc-canvases) says, and saves with a warning otherwise),
-Constitution domains, budgets above 0, a start path on this server, a2aSkillsJson a JSON list, and the role group and
-users existing. Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
+Constitution domains, budgets above 0, a start path on this server, a2aSkillsJson a JSON list, and the role group,
+permission and users existing ([Who is offered an agent](#who-is-offered-an-agent-and-where-it-may-be) for the fields that
+say so). Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
 `chatUserId` (its chat member) other than the caller need `ADMIN_LOGIN_AS` and an account holding nothing the caller
 lacks, as Login as does, and a change of either is logged to `moqui.monitor.audit`; and `instructionsLocation` is read
 into every prompt of the agent, and `planInstructionsLocation` into its note of [Plan](#modes), so each is a component's Markdown file (`component://name/…​.md`), never a file, database

@@ -212,6 +212,9 @@ pub static CATALOG: &[Unit] = &[
         // client telemetry (telemetry/client.rs): the level on each batch and each page's settings, the declared events
         // built again from the conf on the first batch after a reload
         single("client", Class::Live).children(&[keyed("event", &["name"], Class::Live)]),
+        // where no browser reports anything (telemetry/private_path.rs): built again from the conf on the first record or
+        // page after a reload
+        keyed("private-path", &["path"], Class::Live),
         // read by each detection pass (moqui-report regression/mod.rs)
         single("regressions", Class::Live),
         // the cases dataset's entities, read by each index of it (moqui-report business.rs)

@@ -381,7 +381,7 @@ Rooms, members, messages and presence in `ChatServices`; end-to-end encryption k
 | `ChatServices.search#ChatEvents` | `searchText*`, `chatRoomId`, `limit`, `pageIndex` → `eventList`, `total` |
 | `ChatServices.make#KeptRoom`, `keep#RoomMember` | `roomName*`, `createdByUserId*` → `chatRoomId`; `chatRoomId*`, `userId*`, `roleEnumId` (out of the room with none) → `changed` (`in`, `out`, `role` or null). For a room whose people an application keeps by a record of its own, as a household's room; with authorization disabled only |
 | `ChatServices.create#Poll`, `vote#Poll`, `close#Poll` | `chatRoomId*`, `question*`, `optionList*`, `anonymous`, `multiple` → `eventSeq` |
-| `ChatServices.set#UserStatus`, `get#UserStatuses` | `status` (online, away, dnd, invisible), `statusText`, `emoji`, `clearAfterMinutes` → `myStatus` |
+| `ChatServices.set#UserStatus`, `get#UserStatuses` | `status` (online, away, dnd, invisible), `statusText`, `emoji`, `clearAfterMinutes` → `myStatus`; `userIdList` → `statusMap` by user id, only the caller's own for an account from outside (`ec.user.isOutsideAccount()`) |
 | `ChatPushServices.run#ChatPush` | `nowMillis` → `jobCount`, `queuedCount`, `sentCount`, `retriedCount`, `failedCount`, `droppedCount`: one round of the chat push worker (internal; the tests' clock; [Qvt-Client, Chat push](../ui/Qvt-Client.md#install-and-web-push)) |
 | `ChatPushServices.filter#RingUsers` | `userIdList*`, `fromUserId`, `callSessionId` → `ringUserIdList`: whose devices a call rings through do not disturb (internal) |
 

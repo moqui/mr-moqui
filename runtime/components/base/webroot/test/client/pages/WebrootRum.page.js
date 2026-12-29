@@ -361,6 +361,7 @@ test("inputs are counted without reading a value, a key or a text", () => {
         assert.equal(attempts.length, 1);
         const attempt = attempts[0].attributes;
         assert.equal(attempt["moqui.attempt.task"], "EditOrder");
+        assert.equal(attempt["moqui.screen.path"], "/qapps/orders", "the server takes none without its page");
         assert.equal(attempt["moqui.attempt.outcome"], "abandoned");
         assert.equal(attempt["moqui.input.keys"], 3);
         assert.equal(attempt["moqui.input.count"], 4);
@@ -370,6 +371,7 @@ test("inputs are counted without reading a value, a key or a text", () => {
         const abandon = events.find((event) => event.name === "moqui.form.abandon");
         assert.equal(abandon.attributes["moqui.form.name"], "EditOrder");
         assert.equal(abandon.attributes["moqui.input.count"], 4);
+        assert.equal(abandon.attributes["moqui.screen.path"], "/qapps/orders");
         assert.equal(JSON.stringify(events).includes("Save"), false, "no label is sent");
     } finally {
         box.remove();
@@ -543,4 +545,129 @@ test("a client event is a log record with its event name and no body, and a cont
         }
         assert.equal(otlp.controlOf(box.querySelector("#plain")), "");
     } finally { box.remove(); }
+});
+
+// ---- private pages (telemetry/private-path) ----
+
+test("a private path is matched by whole segments, under any render mount, and found in a text", () => {
+    const pages = otlp.privatePages(["/apps/village", "/threestatic"]);
+    for (const url of ["/apps/village", "/qapps/village/Town?room=store", "/apps/village.qvt", "/qapps//village/", "/apps/%76illage",
+        "/menuData/qapps/village", "/threestatic/js/hud.mjs", location.origin + "/qapps/village"]) assert.equal(pages.has(url), true, url);
+    for (const url of ["/apps/villages", "/apps/village-old", "/apps/orders/village", "/village", "/apps", "/qapps/orders?back=/qapps/village",
+        "/threestatics/a.js"]) assert.equal(pages.has(url), false, url);
+    assert.equal(pages.named("at walk (https://town.example/threestatic/js/town.mjs:12:5)"), true);
+    assert.equal(pages.named("GET /qapps/village failed"), true);
+    assert.equal(pages.named("GET /apps/villages failed"), false);
+    assert.equal(pages.named(undefined), false);
+    assert.equal(otlp.privatePages(undefined).has("/apps/village"), false);
+});
+
+test("nothing is recorded on a private page, of the way to it or of what names it, and a replay ends there for good", async () => {
+    const config = document.getElementById("moqui-config");
+    const previous = { url: location.href, config: config.textContent, request: moqui.request, fetch: window.fetch, token: moqui.sessionToken,
+        loadScript: moqui.loadScript, rrweb: window.rrweb, info: console.info };
+    config.textContent = JSON.stringify({ rum: { sampleRatio: 1, errorSampleRatio: 1, replay: true, replaySampleRatio: 1 },
+        clientTelemetry: { level: "interaction", privatePaths: ["/apps/village", "/threestatic"] } });
+    const sent = [], asked = [], waiting = [];
+    let emit = null, recordings = 0, disposed = 0;
+    const box = fixture();
+    box.addEventListener("click", (event) => event.preventDefault());
+    const link = box.querySelector("#create"), input = box.querySelector("[name=quantity]");
+    const click = (href) => { link.setAttribute("href", href); link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); };
+    const type = () => input.dispatchEvent(new InputEvent("input", { data: "4", bubbles: true }));
+    const load = (tag) => new Promise((resolve, reject) => {
+        moqui.request = (url, options) => { asked.push({ url, options }); return new Promise((answer) => waiting.push(() => answer({ status: 200 }))); };
+        const script = document.createElement("script");
+        script.src = "/js/WebrootRum.js?" + tag; script.onload = () => { script.remove(); resolve(); }; script.onerror = reject;
+        document.head.appendChild(script);
+    });
+    const answered = async () => { waiting.splice(0).forEach((answer) => answer()); for (let i = 0; i < 4; i++) await Promise.resolve(); };
+    const traced = () => !!(asked[asked.length - 1].options && asked[asked.length - 1].options.headers || {}).traceparent;
+    // what a flush sends, read before anything else can send
+    const flushed = (path) => { sent.length = 0; moqui.rum.flush(); return sent.filter((item) => item.url === path).map((item) => JSON.parse(item.body)); };
+    const recorded = () => { sent.length = 0; moqui.rum.flush(); return sent.filter((item) => item.url !== "/rum/replay").map((item) => item.body).join("\n"); };
+    try {
+        window.fetch = (url, init) => { sent.push({ url, body: init.body }); return Promise.resolve({ ok: true, status: 200 }); };
+        moqui.sessionToken = "token-1"; moqui.loadScript = () => Promise.resolve(); console.info = () => {};
+        window.rrweb = { record(options) { recordings++; emit = options.emit; return () => { disposed++; }; } };
+        history.replaceState(null, "", "/qapps/orders");
+        await load("private-enter");
+        await Promise.resolve(); await Promise.resolve();
+        assert.equal(moqui.rum.replayStatus.state, "recording");
+        emit({ type: 4, timestamp: 1000, data: { href: "/qapps/orders" } });
+
+        // enter: with a form filled in, an attempt open and a request under way
+        type();
+        moqui.request("/apps/orders/list");
+        assert.equal(traced(), true);
+        moqui.rum.navigate("/qapps/village/Town");
+        assert.equal(moqui.rum.measure.current(), null, "the open attempt is forgotten");
+        const chunks = sent.filter((item) => item.url === "/rum/replay").map((item) => JSON.parse(item.body));
+        assert.deepEqual(chunks.map((chunk) => chunk.url), ["/qapps/orders"], "what was recorded before is sent");
+        moqui.request("/menuData/qapps/village/Town");
+        assert.equal(traced(), false, "also before the address changes");
+        history.replaceState(null, "", "/qapps/village/Town");
+        assert.equal(moqui.rum.replayStatus.state + " " + moqui.rum.replayStatus.reason, "stopped private page");
+        assert.equal(disposed, 1);
+
+        // act
+        type(); click("/qapps/orders/createOrder");
+        moqui.request("/apps/orders/list");
+        assert.equal(traced(), false);
+        moqui.rum.error(new TypeError("in the town"), "test");
+        assert.equal(moqui.rum.event("browser.user_action.click", { "moqui.ui.control": "door" }), false);
+        assert.equal(moqui.rum.beginTask("orders:EditOrder/abcd"), undefined);
+        await answered();
+        moqui.rum.navigate("/qapps/village/Map");
+        assert.equal(recorded(), "", "nothing is queued");
+
+        // leave, for a neighbour with a longer name
+        moqui.rum.navigate("/apps/villages");
+        history.replaceState(null, "", "/apps/villages");
+        assert.equal(recorded(), "", "nor of the way out");
+        click("/qapps/village/Town");
+        assert.equal(moqui.rum.measure.current(), null, "a link to the town is no click to tell of");
+        moqui.request("/apps/village/Town/hud");
+        assert.equal(traced(), false);
+        const behind = new TypeError("behind the page");
+        behind.stack = "TypeError: behind the page\n    at walk (" + location.origin + "/threestatic/js/town.mjs:12:5)";
+        moqui.rum.error(behind, "test");
+        click("/qapps/orders/createOrder");
+        moqui.request("/apps/villages/list");
+        assert.equal(traced(), true);
+        moqui.rum.error(new TypeError("a neighbour"), "test");
+        await answered();
+        moqui.rum.measure.leave("pagehide");
+        const told = recorded();
+        assert.equal(/\/[a-z]?apps\/village(?![\w-])|threestatic|behind the page|in the town/.test(told), false, told);
+        for (const text of ["/apps/villages/list", "a neighbour", "createOrder", "moqui.attempt"]) assert.ok(told.includes(text), text);
+        emit({ type: 3, timestamp: 2000, data: {} });
+        assert.deepEqual(flushed("/rum/replay"), [], "the replay does not go on");
+        assert.equal(recordings, 1);
+
+        // a page of another address that has a private one behind it ends its own, once: what the recorder tells after is not kept
+        await load("private-behind");
+        await Promise.resolve(); await Promise.resolve();
+        assert.equal(moqui.rum.replayStatus.state, "recording");
+        moqui.rum.endReplay(); moqui.rum.endReplay();
+        assert.equal(moqui.rum.replayStatus.state + " " + moqui.rum.replayStatus.reason, "stopped private page");
+        assert.equal(disposed, 2);
+        emit({ type: 3, timestamp: 3000, data: {} });
+        assert.deepEqual(flushed("/rum/replay"), []);
+
+        // a page that opens on a private one records no replay, wherever it goes from there
+        history.replaceState(null, "", "/qapps/village");
+        await load("private-start");
+        await Promise.resolve(); await Promise.resolve();
+        history.replaceState(null, "", "/qapps/orders");
+        moqui.rum.flush();
+        assert.equal(recordings, 2);
+        assert.equal(moqui.rum.replayId, undefined);
+        moqui.rum.endReplay();
+    } finally {
+        box.remove();
+        history.replaceState(null, "", previous.url);
+        config.textContent = previous.config; moqui.request = previous.request; window.fetch = previous.fetch; moqui.sessionToken = previous.token;
+        moqui.loadScript = previous.loadScript; window.rrweb = previous.rrweb; console.info = previous.info;
+    }
 });

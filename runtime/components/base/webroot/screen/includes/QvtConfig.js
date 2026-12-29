@@ -25,7 +25,7 @@ function commsRoots(ec) {
 //
 // options: staticOnly (the runtime build of Vue, server-static templates only), localeTag, quasarLang, rumSettings,
 // clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events),
-// optedOut and reportsOffered (from the same service).
+// privatePaths (where the page reports nothing), optedOut and reportsOffered (from the same service).
 function build(ec, sri, options) {
     const staticOnly = !!options.staticOnly
     const localeTag = options.localeTag
@@ -90,7 +90,8 @@ function build(ec, sri, options) {
     return {
         pageTraceId: ec.context.sharedMap.telemetryPageTraceId || '', rum: rumSettings,
         // optedOut: the user chose off themselves, on which an app has its earlier records deleted
-        clientTelemetry: { level: clientLevel, optedOut: !!options.optedOut, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600 },
+        clientTelemetry: { level: clientLevel, optedOut: !!options.optedOut, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600,
+            privatePaths: Array.from(options.privatePaths || [], String) },
         appHost: ec.web.getHostName(true), appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
         userId: ec.user.userId, username: ec.user.username, userFullName: (ec.user.userAccount && ec.user.userAccount.userFullName) || '',
         locale: localeTag, timeZone: ec.user.timeZone, quasarLang: quasarLang.replace(/-([a-zA-Z])/g, (m, ch) => ch.toUpperCase()),
@@ -104,8 +105,9 @@ function build(ec, sri, options) {
         // calls (js/WebrootCall.js): the Comms app the call links and transitions are under, for a signed-in user with the socket;
         // appRoots, all they may open ({path, suite}), as a page goes on from one suite to another without a load
         calls: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) ? commsRoots(ec) : null,
-        // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint)
-        terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) ? '/qapps/Terminal' : '',
+        // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint), but for an account from
+        // outside, to which no client of the terminal is open
+        terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint') && !ec.user.isOutsideAccount()) ? '/qapps/Terminal' : '',
         // the account menu's page of what one's pages report, while the server offers a choice (apps/ReportsOfUse.xml)
         reportsUrl: options.reportsOffered ? '/qapps/ReportsOfUse' : '',
         navPlugins: sri.getThemeValues('STRT_HEADER_NAVBAR_COMP'), accountPlugins: sri.getThemeValues('STRT_HEADER_ACCOUNT_COMP'),

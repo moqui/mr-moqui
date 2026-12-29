@@ -432,6 +432,34 @@ fn a_drawers_message_carries_its_page_also_when_it_is_sent_again_or_queued() {
     );
 }
 
+/// An agent kept to some screens (`screenPaths`) is not told of the tools of a page outside them that its user has open,
+/// and has no tool that reads whatever page that is.
+#[test]
+fn an_agent_kept_to_some_screens_has_nothing_of_another_page() {
+    let boards = boards("note-kept");
+    let bed = &boards.bed;
+    let turn_on_the_board = |id: &str, screen_paths: Value| {
+        let mut agent = bed.facade.make_value("moqui.agent.AgentDefinition").unwrap();
+        agent.set("agentId", Value::string("assist"));
+        agent.set("screenPaths", screen_paths);
+        agent.update(&bed.facade).unwrap();
+        fake::script(&bed.endpoint, ok());
+        let ctx = bed.factory.new_context();
+        let _entered = ctx.enter();
+        moqui_core::user::internal_login_user(USER).unwrap();
+        let body = json!({"text": "Draw", "clientId": "tab", "clientMessageId": id, "pageView": 1,
+            "state": {"path": "/qapps/Board", "parameters": {}}});
+        let answer = assist::call("turn", &Params::of_json(&body)).unwrap_or_else(|error| panic!("{}", error.message));
+        let run_id = answer["runId"].as_str().unwrap();
+        wait_for(&bed.factory, run_id, WAIT).unwrap();
+        let run = load_run(&bed.facade, run_id).unwrap().unwrap();
+        (!blocks(&boards.sent()).is_empty(), run.caps.has(caps::PAGE))
+    };
+    assert_eq!(turn_on_the_board("m1", Value::Null), (true, true));
+    assert_eq!(turn_on_the_board("m2", Value::string("/apps/Plain")), (false, false));
+    assert_eq!(turn_on_the_board("m3", Value::string("/apps/Board")), (true, false));
+}
+
 /// What the page shows is kept for its tools as the tab last told it: with a message, and by itself while the agent works,
 /// which leaves the conversation's screen where it is; another tab tells nothing.
 #[test]

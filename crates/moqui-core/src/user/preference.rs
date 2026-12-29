@@ -319,9 +319,10 @@ pub fn user_has_permission(user_id: &str, user_permission_id: &str) -> Result<bo
 /// or partner's user. Such a user reaches no room bound to a record (`org.moqui.chat.ChatServices`: not as a member
 /// either, and `check#RecordVisible` answers false for them whatever the app's hook says), no public room but as a
 /// member, no record folder of a records drive (`FileServices.get#DriveAccess`, over the screens, WebDAV and SFTP),
-/// sees no other user's presence, and never holds the agent permissions ([`AGENT_PERMISSIONS`]: no Assist, chat agents,
-/// AI tasks, A2A, MCP or the LLM gateway). The framework grants it to no group; an app grants it to its group of outside
-/// users (IronStone BOSS: `BOSS_PROJECT_CLIENT`).
+/// is an outside account ([`is_outside_account`]: no other user's presence, no Constitution, no terminal), and never
+/// holds the agent permissions ([`AGENT_PERMISSIONS`]: no Assist, chat agents, AI tasks, A2A, MCP or the LLM gateway).
+/// The framework grants it to no group; an app grants it to its group of outside users (IronStone BOSS:
+/// `BOSS_PROJECT_CLIENT`).
 pub const EXTERNAL_USER: &str = "EXTERNAL_USER";
 
 /// The permissions a user the models are refused to ([`models_refused`]: an external user, a guarded account) never holds.
@@ -359,6 +360,46 @@ pub fn current_user_external() -> bool {
         Ok(None) => false,
         Err(err) => {
             tracing::error!("Could not read the current user, treating them as external: {err}");
+            true
+        }
+    }
+}
+
+/// Whether the account `user_id` is one from outside: it holds [`EXTERNAL_USER`], or is in no group besides `ALL_USERS`
+/// (nobody gave it anything, such as a customer who registered). Any other group makes it an insider's, `ADMIN` too. An
+/// empty id is no account: false. A failure to read the rows counts as outside (logged). What an outside account is
+/// refused: others' presence, the Constitution, the terminal. The rules of records, rooms and models ask
+/// [`is_external_user`].
+pub fn is_outside_account(user_id: &str) -> bool {
+    outside_account(user_id).unwrap_or_else(|err| {
+        tracing::error!("Could not read whether the account {user_id} is one from outside, treating it as one: {err}");
+        true
+    })
+}
+
+/// [`is_outside_account`], for a check of something already open, which a failed read does not end.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub fn outside_account(user_id: &str) -> Result<bool, Error> {
+    if user_id.is_empty() {
+        return Ok(false);
+    }
+    // on the clock, as is_external_user
+    let now = now_value();
+    if groups_at(user_id, &now)?.iter().all(|group| group == ALL_USERS) {
+        return Ok(true);
+    }
+    user_granted(user_id, EXTERNAL_USER, &now)
+}
+
+/// Whether the logged-in user's account is one from outside ([`is_outside_account`]); false without a user (system work).
+pub fn current_user_outside() -> bool {
+    match session::current_user_id() {
+        Ok(user_id) => is_outside_account(user_id.as_deref().unwrap_or_default()),
+        Err(err) => {
+            tracing::error!("Could not read the current user, treating their account as one from outside: {err}");
             true
         }
     }

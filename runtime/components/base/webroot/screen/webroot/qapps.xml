@@ -106,7 +106,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const rumSettings = browserSettings.settings || null
                 // the client telemetry level an app reads here, as a page reads it from its config (docs/tools/Monitoring.md, Client events)
                 const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings,
-                    clientLevel: browserSettings.level || 'off', optedOut: browserSettings.optedOut, reportsOffered: browserSettings.offered })
+                    clientLevel: browserSettings.level || 'off', optedOut: browserSettings.optedOut, reportsOffered: browserSettings.offered,
+                    privatePaths: browserSettings.privatePaths })
                 config.pageTraceId = ''
                 config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: config.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}
@@ -734,8 +735,9 @@ along with this software (see the LICENSE.md file). If not, see
         if (ec.user.userId) footer_scripts.add('/js/WebrootCrypto.js')
         // end-to-end encrypted calls (moqui.callKeys): the call-key protocol; its SFrame worker loads only in such a call
         if (ec.user.userId) footer_scripts.add('/js/WebrootCallKeys.js')
-        // the browser terminal's store and views (moqui.terminal), when this server serves its socket
-        if (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) footer_scripts.add('/js/WebrootTerminal.js')
+        // the browser terminal's store and views (moqui.terminal), when this server serves its socket, which is not open to an
+        // account from outside
+        if (ec.user.userId && System.getProperty('webapp_terminal_endpoint') && !ec.user.isOutsideAccount()) footer_scripts.add('/js/WebrootTerminal.js')
         // the find by meaning (moqui.find, Ctrl+F), where an embedding model is set up; a page attaches it to its text
         if (qvtLib.findByMeaning(ec)) footer_scripts.add('/js/MoquiFind.js')
         // the render functions of the components, precompiled from their templates; WebrootVue.qvt.js applies them when it starts
@@ -745,7 +747,7 @@ along with this software (see the LICENSE.md file). If not, see
         // The settings of the client: one JSON block in the shell, WebrootVue.qvt.html.fancy; built in QvtConfig.js, which the
         // desktop client's clientConfig (above) shares, with this page's session token added.
         qvtConfig = qvtLib.build(ec, sri, { staticOnly: staticOnly, localeTag: localeTag, quasarLang: quasarLang, rumSettings: rumSettings,
-            clientLevel: clientLevel, reportsOffered: browserSettings.offered })
+            clientLevel: clientLevel, reportsOffered: browserSettings.offered, privatePaths: browserSettings.privatePaths })
         qvtConfig.sessionToken = ec.web.sessionToken
         // the vault screens' names (vault@screen-names): this page loads a vault screen as a new page, which the
         // server serves with the vault screens' policy (docs/security/Vaults.md, "The vault screens' policy")

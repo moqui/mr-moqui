@@ -36,7 +36,7 @@ use crate::state::Purpose;
 /// The extra dialog of the tray, and of a quick create's form, a document and an export as text. No `#` in them: that
 /// is the separator of a field's parts.
 pub const TRAY: &str = "shell-tray";
-const QUICK: &str = "shell-quick";
+pub(super) const QUICK: &str = "shell-quick";
 const DOC: &str = "shell-doc";
 const TEXT: &str = "shell-text";
 

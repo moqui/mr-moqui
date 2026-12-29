@@ -152,11 +152,9 @@ download-cef = { path = "patches/download-cef" }
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
 candle-core = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
 candle-nn = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
-stun-proto = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
-stun-types = { git = "https://github.com/moqui/stun-proto", rev = "8eadebcbc9c3165e1d8ff17a5a419deb2b582c11" }
 # yrs 0.28.2 at moqui's fork, its decode depth and reservations bounded (docs/Build-Test.md Forks; SEC-TLS-95, -117),
 # with upstream's #780 (an out-of-order update no longer stays pending)
-yrs = { git = "https://github.com/moqui/y-crdt", rev = "6d6d0765918caa1dc02b3da60e79a48747f35488" }
+yrs = { git = "https://github.com/moqui/y-crdt", rev = "7769f1c0ca05d91cc86e8823136730806e050cfa" }
 
 # As in the repository's workspace and target/moqui-app: a debug build leaves the framework and component crates at
 # opt-level 0 with full debug info and optimizes the other dependencies (.cargo/config.toml). Here they are not

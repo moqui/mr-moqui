@@ -855,7 +855,8 @@ fn kept_shell_providers_follow_their_screens_and_the_session() {
 }
 
 /// A token route's token is its credential: the Visit a request starts records `/<name>/:token` for a request path or a
-/// Referer under the route (token_route.rs), and keeps a path under no route; a `token-path`'s token is left out too.
+/// Referer under the route (token_route.rs), and keeps a path under no route; a `token-path`'s token is left out too,
+/// and so are the query and the fragment of a private path's address, each of the two addresses judged by itself.
 #[test]
 fn a_visit_leaves_out_a_token_routes_token() {
     let dir = tree("visit-token");
@@ -864,6 +865,7 @@ fn a_visit_leaves_out_a_token_routes_token() {
         "<moqui-conf><webapp-list><webapp name=\"webroot\"><token-route name=\"tk\" \
          screen-location=\"component://none/Shared.xml\" token-service=\"none.check#Token\"/>\
          <token-path pattern=\"/**/held-mail/{token}\"/></webapp></webapp-list>\
+         <telemetry><private-path path=\"/savePreference\"/><private-path path=\"/apps/venue\"/></telemetry>\
          <artifact-execution-facade><artifact-execution type=\"AT_XML_SCREEN\" authz-enabled=\"true\"/>\
          </artifact-execution-facade></moqui-conf>",
     );
@@ -881,6 +883,12 @@ fn a_visit_leaves_out_a_token_routes_token() {
         "https://example.com/apps/tk/Something12345/held-mail/HeldMailToken01?x=1",
     );
     serve_at(&world.factory, get, &root);
+    // both of private pages, whose queries name a room and a meeting
+    let mut private = request("POST", "/savePreference");
+    private.query.push(("room".to_string(), "seal".to_string()));
+    private.set_header("authorization", basic("grouped"));
+    private.set_header("referer", "https://example.com/qapps/venue?chatRoomId=100123#agenda");
+    serve_at(&world.factory, private, &root);
     let ctx = world.factory.new_context();
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
@@ -899,8 +907,15 @@ fn a_visit_leaves_out_a_token_routes_token() {
     };
     assert_eq!(
         visit("plain", "initialReferrer"),
-        "https://example.com/tk/:token/files?x=1"
+        "https://example.com/tk/:token/files?x=1",
+        "a referrer keeps its query though the page it led to is a private one"
     );
+    assert!(
+        visit("grouped", "initialRequest").ends_with("/savePreference"),
+        "{}",
+        visit("grouped", "initialRequest")
+    );
+    assert_eq!(visit("grouped", "initialReferrer"), "https://example.com/qapps/venue");
     assert!(
         visit("other", "initialRequest").ends_with("/tk/:token"),
         "{}",

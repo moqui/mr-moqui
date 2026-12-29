@@ -13,8 +13,9 @@
         <description>What a signed-in qvt page sends (telemetry/browser): its sample ratios and the replay settings; empty settings when RUM is off or no one is signed in.
             level is the session's client telemetry level (telemetry/client): the conf's ceiling, lowered by the user's telemetry.client.level preference, off with no one signed in.
             A user whose preference is off is given no settings either. optedOut: the user chose off themselves, so an app asks for its earlier records to be
-            deleted. offered: they have a choice (get#ClientTelemetryChoice), so the shell links to its page.</description>
-        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/><parameter name="optedOut" type="Boolean"/><parameter name="offered" type="Boolean"/></out-parameters></service>
+            deleted. offered: they have a choice (get#ClientTelemetryChoice), so the shell links to its page.
+            privatePaths are the parts of the site where the page sends nothing whatever these say (telemetry/private-path).</description>
+        <out-parameters><parameter name="settings" type="Map"/><parameter name="level"/><parameter name="optedOut" type="Boolean"/><parameter name="offered" type="Boolean"/><parameter name="privatePaths" type="List"/></out-parameters></service>
     <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="get" noun="ClientTelemetryChoice" type="rust" location="moqui_core::monitor::client_choice">
         <description>For the signed-in user's preferences page: their client telemetry level and the levels they may choose, the server's ceiling
@@ -32,7 +33,8 @@
     <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="receive" noun="BrowserTelemetry" type="rust" location="moqui_core::monitor::receive_browser">
         <description>A signed-in page's OTLP/JSON spans or logs, from /rum/traces and /rum/logs (webroot rum.xml). The page's
-            identity is replaced with the session's, and only CLIENT and INTERNAL spans are kept. Answers the level and whether tracing
+            identity is replaced with the session's, only CLIENT and INTERNAL spans are kept, and what names a private path
+            (telemetry/private-path) is dropped. Answers the level and whether tracing
             holds for the user now, by which an open page goes on; of a user who turned it off only a deletion request is taken.</description>
         <in-parameters><parameter name="signal" required="true"/><parameter name="bodyText" required="true" allow-html="any"/></in-parameters>
         <out-parameters><parameter name="rejected" type="Long"/><parameter name="level"/><parameter name="tracing" type="Boolean"/><parameter name="optedOut" type="Boolean"/></out-parameters></service>

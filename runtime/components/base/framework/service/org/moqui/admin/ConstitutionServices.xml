@@ -47,7 +47,9 @@ along with this software (see the LICENSE.md file). If not, see
             reference marked trusted when its origin is trusted now or it is a path on this server. Agent instructions
             are included only for holders of ADMIN_CONSTITUTION_GLOBAL; includeDocument adds the whole JSON, from which an
             editor starts. diagnosticList names sources passed over. globalHash is what store#Constitution
-            and reset#Constitution expect. Needs a signed-in user.</description>
+            and reset#Constitution expect. Needs a signed-in user, not one whose account is from outside
+            (ec.user.isOutsideAccount), as preview#ConstitutionPrompt, get#ConstitutionReferences (but for a run's
+            own), get#ConstitutionSnapshot and resolve#ConstitutionReference do.</description>
         <in-parameters>
             <parameter name="scope"><description>global or shipped; empty for the document that applies</description></parameter>
             <parameter name="organizationPartyId"/>

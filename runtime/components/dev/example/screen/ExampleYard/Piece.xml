@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- One example: its facts. It is changed in the gallery (gallery/Views), whose record it is. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Example" default-menu-include="false">
+    <parameter name="exampleId" required="true"/>
+    <actions><entity-find-one entity-name="moqui.example.Example" value-field="example"/></actions>
+    <widgets>
+        <link url="../Work" text="Back to the work" icon="sym_o_arrow_back" link-type="anchor"/>
+        <section name="PieceFound" condition="example"><widgets>
+            <label type="h6" text="${example.exampleName}" style="q-my-sm"/>
+            <form-single name="PieceFacts" map="example" transition=".">
+                <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
+                <field name="exampleTypeEnumId"><default-field title="Type"><display-entity entity-name="moqui.basic.Enumeration"/></default-field></field>
+                <field name="exampleSize"><default-field title="Size"><display/></default-field></field>
+                <field name="exampleDate"><default-field title="Starts"><display format="EEE MMM d, HH:mm"/></default-field></field>
+                <field name="description"><default-field title="Description"><display/></default-field></field>
+            </form-single>
+        </widgets><fail-widgets><label type="p" text="There is no such example" style="m-muted"/></fail-widgets></section>
+    </widgets>
+</screen>

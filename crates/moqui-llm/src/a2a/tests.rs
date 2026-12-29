@@ -686,6 +686,26 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
         ..limited.clone()
     };
     assert_eq!(skills(&any), vec!["open".to_string()]);
+
+    // an agent offered by a permission (usePermissionId) is for those who hold it
+    let mut agent = facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", moqui_lib::object::Value::string("open"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", moqui_lib::object::Value::string("TestOffer"));
+    agent.update(&facade).unwrap();
+    assert_eq!(skills(&any), vec!["moqui".to_string()]);
+    let any_ctx = super::ops::Ctx::new(context.factory(), &any).unwrap();
+    let why = refused(
+        &any_ctx,
+        json!({"messageId": "m4", "role": "ROLE_USER", "parts": [{"text": "hi"}], "metadata": {"agentId": "open"}}),
+    );
+    assert!(why.contains("no agent open"), "{why}");
+    crate::run::test_support::grant(&facade, "ann", "TestOffer");
+    assert_eq!(skills(&any), vec!["open".to_string()]);
 }
 
 /// SEC-AI-86: `authenticate` reads the `LlmApiClient` rows of the credential: one with the `a2a` scope gives the

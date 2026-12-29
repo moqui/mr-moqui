@@ -2727,17 +2727,13 @@ fn reject_html_for_entity_auto(transition: &TransitionDef) {
     for (field, _, _) in &shape.fields {
         if let Some(Value::String(text)) = script::context_value(field) {
             if text.contains('<') {
+                // said first: a text that is not cached is looked up, which reads the messages that are borrowed below
+                let refusal =
+                    crate::l10n::localize("HTML not allowed including less-than (<), greater-than (>), etc symbols")
+                        .unwrap_or_else(|_| "HTML not allowed".to_string());
                 ExecutionContext::with_current(|ec| {
-                    ec.message().add_validation_error_rule(
-                        "",
-                        field,
-                        service,
-                        "html",
-                        &crate::l10n::localize(
-                            "HTML not allowed including less-than (<), greater-than (>), etc symbols",
-                        )
-                        .unwrap_or_else(|_| "HTML not allowed".to_string()),
-                    );
+                    ec.message()
+                        .add_validation_error_rule("", field, service, "html", &refusal);
                 });
             }
         }
