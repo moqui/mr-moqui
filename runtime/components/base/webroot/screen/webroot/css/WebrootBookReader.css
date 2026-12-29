@@ -5,6 +5,7 @@
 .m-book { --m-book-ground:#fff; --m-book-text:#1b1b1b; --m-book-line:rgba(0,0,0,.14); --m-book-raised:#fff; --m-book-strong:var(--m-link);
     position:relative; display:flex; flex-direction:column; height:var(--m-book-height, 100%); min-height:280px; overflow:hidden;
     background:var(--m-book-ground); color:var(--m-book-text); color-scheme:light; }
+.m-book:focus { outline:none; }
 .m-book--sepia { --m-book-ground:#f7eedc; --m-book-text:#43352a; --m-book-line:rgba(67,53,42,.22); --m-book-raised:#fdf7ea; --m-book-strong:#8a4b08; }
 .m-book--dark { --m-book-ground:#17181a; --m-book-text:#d9d6d0; --m-book-line:rgba(255,255,255,.2); --m-book-raised:#26282b; --m-book-strong:#8ab4f8; color-scheme:dark; }
 .m-book.is-full { position:fixed; inset:0; z-index:5900; height:auto; }
@@ -74,7 +75,7 @@
 .m-book-pop-note textarea { width:min(260px, 60vw); padding:6px; border:1px solid var(--m-book-line); border-radius:4px; background:transparent; color:inherit; font:inherit; resize:vertical; }
 .m-book-footnote { position:absolute; inset:auto 0 0; z-index:6; max-height:50%; display:flex; flex-direction:column; padding:14px 16px 6px; border-top:1px solid var(--m-book-line); background:var(--m-book-raised); box-shadow:0 -3px 14px rgba(0,0,0,.22); }
 .m-book-footnote:focus { outline:none; }
-.m-book-footnote-text { flex:1 1 auto; min-height:0; max-width:46em; overflow-y:auto; line-height:1.5; }
+.m-book-footnote-text { overflow-wrap:anywhere; flex:1 1 auto; min-height:0; max-width:46em; overflow-y:auto; line-height:1.5; }
 .m-book-outside { width:min(480px, 92vw); }
 .m-book-address { max-height:40vh; overflow:auto; padding:8px; border:1px solid var(--m-border); border-radius:4px; font-family:monospace; overflow-wrap:anywhere; user-select:text; }
 

@@ -27,6 +27,7 @@ use serde_json::{json, Value as Json};
 use super::contents::{self, Lists};
 use super::refs::{Kind, Refs};
 use super::search::{self, Hit, Room};
+use super::sheets::Sheet;
 use super::{opf, pages, Fault};
 use crate::apart::{self, Failed};
 
@@ -47,6 +48,11 @@ pub(super) enum Ask {
     Clean {
         path: String,
         kind: Kind,
+        members: HashMap<String, Kind>,
+    },
+    /// Style sheets, by their paths, for what each takes in of the others: a [`Sheet`] for each.
+    Sheets {
+        paths: Vec<String>,
         members: HashMap<String, Kind>,
     },
     /// Pages to look for words in, and how much may be found: [`Finds`].
@@ -70,6 +76,8 @@ pub(super) struct Contents {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Cleaned {
     pub(super) size: Option<(u32, u32)>,
+    /// The paths of the style sheets that it takes in.
+    pub(super) sheets: Vec<String>,
 }
 
 /// What was found in the pages of an [`Ask::Find`].
@@ -142,7 +150,20 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
                 let tree = pages::cleaned(bytes, kind, &refs)?;
                 (pages::size(&tree), tree.write())
             };
-            return Ok((said(serde_json::to_value(Cleaned { size }))?, Some(text)));
+            let sheets = refs.sheets();
+            return Ok((said(serde_json::to_value(Cleaned { size, sheets }))?, Some(text)));
+        }
+        Ask::Sheets { paths, members } => {
+            let mut sheets = Vec::new();
+            for path in paths {
+                let refs = Refs::new(&path, members.clone());
+                let css = pages::style(next(true)?.unwrap_or_default(), &refs);
+                sheets.push(Sheet {
+                    bytes: css.len() as u64,
+                    imports: refs.sheets(),
+                });
+            }
+            said(serde_json::to_value(sheets))?
         }
         Ask::Find { query, pages, mut room } => {
             let none = Refs::new("", HashMap::new());

@@ -91,7 +91,8 @@ pub(super) fn clean(tree: &mut Tree, refs: &Refs) {
         if is_style {
             restyle(tree, id, &children, refs);
         } else {
-            next.extend(children.into_iter().map(|child| (child, space)));
+            // in the order of the page: of a style sheet that is named again the first counts
+            next.extend(children.into_iter().rev().map(|child| (child, space)));
         }
     }
 }
@@ -258,10 +259,12 @@ fn address(element: &str, space: Space, name: &str, value: &str, refs: &Refs) ->
     if name != "href" {
         return None;
     }
+    if element == "link" {
+        return refs.sheet(value).map(|address| plain_attr("href", address));
+    }
     match refs.find(value) {
         Found::Own(id) if is_link || space == Space::Svg => Some(plain_attr("href", format!("#{id}"))),
         Found::Member(_, address) if is_link => Some(plain_attr("href", address)),
-        Found::Member(Kind::Style, address) if element == "link" => Some(plain_attr("href", address)),
         Found::Outside(address) if is_link => Some(plain_attr("data-moqui-href", address)),
         _ => None,
     }

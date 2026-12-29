@@ -16,7 +16,7 @@
 //! nothing is not written.
 //!
 //! - **What a style may load** is a member of the package: a picture by `url()`, a font by `url()` in `@font-face`, another style
-//!   sheet by `@import`, each written in the form of [`super::refs`]. Any other `url()` becomes `none`, or is taken out of
+//!   sheet by `@import` (once, [`Refs::sheet`]), each written in the form of [`super::refs`]. Any other `url()` becomes `none`, or is taken out of
 //!   the list of a font's sources. A small picture or font in the address itself stays.
 //! - **Functions** are those of [`FUNCTIONS`], since a later one may load something by a plain string, as `image-set()` does. A
 //!   declaration with any other goes, `expression()` too, and so do `behavior` and `-moz-binding`.
@@ -274,9 +274,7 @@ impl Sheet<'_> {
     /// The sheet that `@import` names, a member of the package, and when it counts.
     fn import(&self, head: &mut Parser<'_>) -> Written {
         let address = head.expect_url_or_string()?;
-        let Found::Member(Kind::Style, address) = self.refs.find(&address) else {
-            return Err(refused());
-        };
+        let address = self.refs.sheet(&address).ok_or_else(refused)?;
         let when = self.tokens(head, Part::Head, 0)?;
         let between = if when.is_empty() { "" } else { " " };
         Ok(format!("url(\"{address}\"){between}{when}"))

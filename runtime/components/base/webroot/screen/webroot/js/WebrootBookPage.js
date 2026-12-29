@@ -7,7 +7,7 @@
  * the steps of a position (EPUB CFI) are those of the book. Nothing is put into it but behind its body.
  *
  * It takes a port once, from the document around it. m-book-reader (js/WebrootBookReader.js) sends over it
- *   show {page: {text, isDrawing, path, base, language, ids}, view, at, marks}   what to show, once
+ *   none   that there is no such page   show {page: {text, isDrawing, path, base, language, ids}, view, at, marks}   what to show, once
  *   view {view}   go {at, reason}   turn {by, reason}   marks {kind, list}   member {id, text | bytes, contentType}   unselect
  * and is told
  *   ready   need {id, path, what, isLater}   size {width, height} (of a fixed page)   laid {ms}   place {...}   edge {by}
@@ -63,59 +63,171 @@
 
     // ---- the styles of the book ----
 
-    const IMPORT = /@import url\("(book:[^"]*)"\)([^;]*);/g, URLS = /url\("(book:[^"]*)"\)/g;
-    // A size in px or pt grows with the reader's, as one in em does by itself
-    const growing = (css) => css.replace(/(font(?:-size)?\s*:[^;{}]*?)(\d*\.?\d+)(px|pt)\b/g, (all, before, size, unit) => before + "calc(" + size + unit + "*var(--m-book-size,1))");
-    async function sheetText(text, seen) {
-        const parts = [];
-        let last = 0;
-        for (const found of text.matchAll(IMPORT)) {
-            parts.push(text.slice(last, found.index));
-            last = found.index + found[0].length;
-            const path = memberOf(found[1]);
-            if (!path || seen.includes(path[0]) || seen.length > 8) continue;
-            const other = await member(path[0], "style");
-            if (!other || !other.text) continue;
-            const inner = await sheetText(other.text, seen.concat(path[0])), media = found[2].trim();
-            parts.push(media && !/^(layer|supports)/i.test(media) ? "@media " + media + "{" + inner + "}" : inner);
+    // A page has so many sheets, each once wherever it is named, and so much text of them; what is over is left out. So many of the
+    // files they name are asked for.
+    const MOST_SHEETS = 64, MOST_CSS = 4 * 1024 * 1024, MOST_FILES = 300;
+    const isWord = (code) => (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 45 || code === 95 || code > 127;
+    const isDigit = (code) => code >= 48 && code <= 57;
+    const isBlank = (code) => code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+
+    // CSS as pieces: a text, {sheet, media} for an @import and {file} for a url() of the book. It is read once from its start to its
+    // end, past strings and comments, so its length is all that it costs. A size of a font in px or pt grows with the reader's, as one
+    // in em does by itself.
+    function cssPieces(css) {
+        const pieces = [], { length } = css;
+        let from = 0, at = 0, isFont = false;
+        const past = (test, n) => { while (n < length && test(css.charCodeAt(n))) n++; return n; };
+        // the end of the string that begins at n
+        const pastString = (n) => { const quote = css[n++]; while (n < length && css[n] !== quote && css[n] !== "\n") n += css[n] === "\\" ? 2 : 1; return Math.min(length, n + 1); };
+        // the address in url("...") whose bracket is before n, and the end of it
+        const address = (n) => {
+            n = past(isBlank, n);
+            if (css[n] !== '"' && css[n] !== "'") return null;
+            const end = pastString(n), close = past(isBlank, end);
+            return css[close] === ")" ? { href: css.slice(n + 1, end - 1), end: close + 1 } : null;
+        };
+        const put = (piece, end) => { if (at > from) pieces.push(css.slice(from, at)); if (piece) pieces.push(piece); from = at = end; };
+        while (at < length) {
+            const code = css.charCodeAt(at), char = css[at];
+            if (char === '"' || char === "'") at = pastString(at);
+            else if (char === "/" && css[at + 1] === "*") { const end = css.indexOf("*/", at + 2); at = end < 0 ? length : end + 2; }
+            else if (char === "\\") at += 2;
+            else if (char === ";" || char === "{" || char === "}") { isFont = false; at++; }
+            else if (char === "#") at = past(isWord, at + 1);
+            else if (char === "@") {
+                const end = past(isWord, at + 1);
+                if (css.slice(at, end).toLowerCase() !== "@import") { at = end; continue; }
+                const open = past(isBlank, end), found = css.slice(open, open + 4).toLowerCase() === "url(" ? address(open + 4) : null;
+                if (!found) { at = end; continue; }
+                let last = found.end;
+                while (last < length && !";{}".includes(css[last])) last = css[last] === '"' || css[last] === "'" ? pastString(last) : last + 1;
+                put({ sheet: found.href, media: css.slice(found.end, last).trim().slice(0, 1000) }, css[last] === ";" ? last + 1 : last);
+            } else if (isDigit(code) || (char === "." && isDigit(css.charCodeAt(at + 1)))) {
+                let end = past(isDigit, at);
+                if (css[end] === "." && isDigit(css.charCodeAt(end + 1))) end = past(isDigit, end + 1);
+                const unit = past(isWord, end), name = unit - end === 2 ? css.slice(end, unit).toLowerCase() : "";
+                if (isFont && (name === "px" || name === "pt")) put("calc(" + css.slice(at, unit) + "*var(--m-book-size,1))", unit);
+                else at = unit;
+            } else if (isWord(code)) {
+                const end = past(isWord, at), name = end - at <= 9 ? css.slice(at, end).toLowerCase() : "";
+                if (name === "url" && css[end] === "(") {
+                    const found = address(end + 1);
+                    if (found && found.href.startsWith("book:")) put({ file: found.href }, found.end); else at = found ? found.end : end + 1;
+                    continue;
+                }
+                if ((name === "font" || name === "font-size") && css[past(isBlank, end)] === ":") isFont = true;
+                at = end;
+            } else at++;
         }
-        return parts.join("") + text.slice(last);
+        at = length;
+        put(null, length);
+        return pieces;
     }
+    // The pieces of a sheet with those of the sheets it imports in their place
+    async function sheetPieces(first, seen) {
+        const out = [];
+        // sheets within sheets, by hand: how deep they go is the book's to say
+        const open = [{ pieces: first, n: 0, end: "" }];
+        while (open.length) {
+            const now = open[open.length - 1];
+            if (now.n >= now.pieces.length) { if (now.end) out.push(now.end); open.pop(); continue; }
+            const piece = now.pieces[now.n++];
+            if (!piece.sheet) { out.push(piece); continue; }
+            const text = await sheetOf(piece.sheet, seen);
+            if (!text) continue;
+            const isMedia = piece.media && !/^(layer|supports)/i.test(piece.media) && !/[{}]/.test(piece.media);
+            if (isMedia) out.push("@media " + piece.media + "{");
+            open.push({ pieces: cssPieces(text), n: 0, end: isMedia ? "}" : "" });
+        }
+        return out;
+    }
+    // The text of a sheet of the book; none for one that the page has already, and for what is over the limits
+    async function sheetOf(href, seen) {
+        const at = memberOf(href);
+        if (!at || seen.paths.has(at[0]) || seen.paths.size >= MOST_SHEETS) return "";
+        seen.paths.add(at[0]);
+        const found = await member(at[0], "style");
+        return within((found && found.text) || "", seen);
+    }
+    const within = (text, seen) => { if (seen.length + text.length > MOST_CSS) return ""; seen.length += text.length; return text; };
     // Each sheet of the page as a style element in its place. The pictures and fonts it names are waited for a moment; those that
     // come later are put in then.
     async function styles(root) {
-        const list = [];
-        for (const el of root.querySelectorAll("link, style")) {
-            const isLink = el.localName === "link";
-            const at = isLink ? memberOf(el.getAttribute("href")) : null;
-            if (isLink && (!at || /alternate/i.test(el.getAttribute("rel")))) continue;
-            const own = root.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "style");
+        const list = [], seen = { paths: new Set(), length: 0 };
+        for (const el of Array.from(root.querySelectorAll("link, style"))) {
+            const own = root.ownerDocument.createElementNS(XHTML, "style");
             if (el.getAttribute("media")) own.setAttribute("media", el.getAttribute("media"));
             if (el.id) own.id = el.id;
-            list.push({ own, text: isLink ? member(at[0], "style").then((found) => (found && found.text) || "") : Promise.resolve(el.textContent), path: at ? at[0] : page.path });
+            list.push({ own, pieces: [], href: el.localName === "link" ? el.getAttribute("href") : "", text: el.localName === "link" ? "" : el.textContent });
             el.replaceWith(own);
         }
-        for (const one of list) one.text = growing(await sheetText(await one.text, [one.path]));
-        const wanted = new Set(list.flatMap((one) => Array.from(one.text.matchAll(URLS), (found) => found[1])));
-        const fill = () => list.forEach((one) => {
-            one.own.textContent = one.text.replace(URLS, (all, href) => 'url("' + (urls.get((memberOf(href) || [""])[0]) || "data:,") + '")');
-        });
-        const all = Promise.all(Array.from(wanted, (href) => { const at = memberOf(href); return at ? blobUrl(at[0], "part") : null; }));
+        // asked for at once, taken in their order
+        list.forEach((one, n) => { const at = one.href && n < MOST_SHEETS && memberOf(one.href); if (at) member(at[0], "style"); });
+        for (const one of list) one.pieces = await sheetPieces(cssPieces(one.href ? await sheetOf(one.href, seen) : within(one.text, seen)), seen);
+        const wanted = new Set();
+        list.forEach((one) => one.pieces.forEach((piece) => { if (piece.file && wanted.size < MOST_FILES) wanted.add(piece.file); }));
+        const pathOf = (href) => (memberOf(href) || [""])[0];
+        const fill = () => list.forEach((one) => { one.own.textContent = one.pieces.map((piece) => (piece.file ? 'url("' + (urls.get(pathOf(piece.file)) || "data:,") + '")' : piece)).join(""); });
+        const all = Promise.all(Array.from(wanted, (href) => { const path = pathOf(href); return path ? blobUrl(path, "part") : null; }));
         let isAll = false;
         await Promise.race([all.then(() => { isAll = true; }), new Promise((resolve) => window.setTimeout(resolve, 800))]);
         fill();
         if (!isAll) all.then(() => { fill(); again(); });
     }
 
+    // ---- the page's own guard ----
+
+    // What an element of a page may load or lead to by itself is taken from it while it is in the document it was parsed in, which loads
+    // nothing. The server's cleaning leaves none of it (docs/interfaces/Books.md); this is for a page that it did not see through.
+    // Each element stays in its place, as the steps of a position count it.
+    const XHTML = "http://www.w3.org/1999/xhtml", SVG = "http://www.w3.org/2000/svg", MATH = "http://www.w3.org/1998/Math/MathML";
+    const EMPTIED = new Set(["script", "link", "meta", "base", "iframe", "frame", "frameset", "object", "embed", "applet", "template", "portal", "fencedframe", "video", "audio", "source", "track",
+        "animate", "animatemotion", "animatetransform", "set", "discard", "annotation-xml"]);
+    const LEADING = new Set(["href", "src", "background", "data", "poster", "srcdoc", "srcset", "imagesrcset", "action", "formaction", "ping", "target", "manifest", "codebase", "archive", "classid", "code", "lowsrc", "dynsrc", "longdesc", "cite", "profile",
+        "attributionsrc", "popovertarget", "commandfor", "command", "is"]);
+    // The address of a link out of the book as it is opened, or "": an address of the web in full, and nothing that this site would complete
+    const outside = (href) => { try { const url = new URL(String(href).slice(0, 4000)); return url.protocol === "https:" || url.protocol === "http:" ? url.href : ""; } catch (err) { return ""; } };
+    // What a form is and has by the browser's own getters: a field in it may have the name of one
+    const ownOf = (name) => { const { get } = Object.getOwnPropertyDescriptor(window.Element.prototype, name); return (el) => get.call(el); };
+    const nameOf = ownOf("localName"), attributesOf = ownOf("attributes");
+    function guard(root) {
+        for (const el of [root].concat(Array.from(root.querySelectorAll("*")))) {
+            // one in what was emptied
+            if (el !== root && !root.contains(el)) continue;
+            const name = nameOf(el).toLowerCase(), drop = (attr) => window.Element.prototype.removeAttributeNode.call(el, attr);
+            const isSheet = name === "link" && /(^|\s)stylesheet(\s|$)/i.test((el.getAttribute("rel") || "").slice(0, 200)) && !/alternate/i.test((el.getAttribute("rel") || "").slice(0, 200)) && !!memberOf(el.getAttribute("href"));
+            if (el !== root && EMPTIED.has(name) && !isSheet) {
+                const space = el.namespaceURI === SVG || el.namespaceURI === MATH ? el.namespaceURI : XHTML;
+                const empty = root.ownerDocument.createElementNS(space, space === SVG ? "g" : space === MATH ? "mrow" : "x-removed");
+                if (el.id) empty.id = el.id;
+                el.replaceWith(empty);
+                continue;
+            }
+            for (const attr of Array.from(attributesOf(el))) {
+                const own = attr.localName.toLowerCase();
+                if (own.startsWith("on")) drop(attr);
+                else if (own === "data-moqui-href") { const href = outside(attr.value); if (href) attr.value = href; else drop(attr); }
+                else if (LEADING.has(own)) {
+                    const start = attr.value.slice(0, 12).toLowerCase();
+                    const isKept = own === "href" ? start.startsWith("#") || start.startsWith("book:") || (name === "image" && start.startsWith("data:image/"))
+                        : own === "src" ? start.startsWith("book:") || start.startsWith("data:image/") : false;
+                    // an area leads where it is asked to by this script alone
+                    if (name === "area" && own === "href" && isKept) el.setAttribute("data-moqui-to", attr.value);
+                    if (!isKept || name === "area") drop(attr);
+                }
+            }
+        }
+    }
+
     // ---- the pictures ----
 
-    const XLINK = "http://www.w3.org/1999/xlink";
+    const XLINK = "http://www.w3.org/1999/xlink", MOST_PICTURES = 5000;
     function pictures(root) {
         const list = [];
         root.querySelectorAll("img[src], image, input[src]").forEach((el) => {
             const name = el.localName === "image" ? "href" : "src";
             const at = memberOf(el.getAttribute(name) || el.getAttributeNS(XLINK, "href"));
-            if (!at) return;
+            if (!at || list.length >= MOST_PICTURES) return;
             el.removeAttribute(name);
             el.removeAttributeNS(XLINK, "href");
             list.push({ el, name, path: at[0] });
@@ -143,7 +255,13 @@
     const MARGINS = { narrow: [0.025, 46], normal: [0.06, 38], wide: [0.11, 31] };
 
     function rulesOf(natural, width, height) {
-        const colors = view.colors, size = view.size / 100;
+        const size = view.size / 100;
+        let { colors } = view;
+        // in the theme of the book's own colors its letters lie on its own ground; where the two cannot be read, both are the reader's
+        if (colors.isOwn && natural.letters) {
+            const ground = natural.ground || [255, 255, 255, 1], isRead = contrast(natural.letters, ground) >= 2;
+            colors = Object.assign({}, colors, isRead ? { ground: "rgb(" + ground.slice(0, 3).join(",") + ")", isDark: light(ground) < 0.18 } : { isOwn: false });
+        }
         const font = natural.fontSize * size;
         const [share, most] = MARGINS[view.margin] || MARGINS.normal;
         const isVertical = natural.isVertical;
@@ -170,7 +288,9 @@
         all.push("pre{white-space:pre-wrap!important}", "x-removed{display:none!important}", "x-part[data-moqui-was=form],x-part[data-moqui-was=noscript]{display:block}",
             "a[href],[data-moqui-href]{cursor:pointer}", "[data-moqui-href]{text-decoration:underline}", ":focus-visible{outline:2px solid " + colors.link + "!important;outline-offset:2px}",
             "::selection{background:" + colors.selection + "}");
-        if (!colors.isOwn) all.push("body,body *:not(svg):not(svg *){" + important({ color: "inherit", "background-color": "transparent", "border-color": "color-mix(in srgb, currentColor 40%, transparent)", "text-shadow": "none" }) + "}",
+        // lines drawn in black on nothing are seen on a light ground alone; one that is not see-through covers it
+        if (colors.isDark && !colors.isOwn) all.push("img,:not(svg)>svg{background-color:#ece9e2!important;color:#1b1b1b}");
+        if (!colors.isOwn) all.push("body,body *:not(svg):not(svg *):not(img){" + important({ color: "inherit", "background-color": "transparent", "border-color": "color-mix(in srgb, currentColor 40%, transparent)", "text-shadow": "none" }) + "}",
             ":root:root>body{color:" + colors.text + "!important}", "body a[href],body [data-moqui-href]{color:" + colors.link + "!important}");
         if (FONTS[view.family]) all.push("body,body *:not(code):not(pre):not(kbd):not(samp):not(math *):not(svg *){font-family:" + FONTS[view.family] + "!important}");
         if (view.line) all.push("body,body :is(p,li,div,dd,dt,blockquote,td,th,span,a,em,strong,i,b){line-height:" + view.line + "!important}");
@@ -197,12 +317,28 @@
 
     // What the book says of its own text, once its styles are there and before the reader's are
     let natural = null, end = null;
+    // A color of a computed style as [red, green, blue, alpha], whatever its form
+    const rgbOf = (color) => {
+        const plain = /^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/.exec(color);
+        if (plain) return [Number(plain[1]), Number(plain[2]), Number(plain[3]), plain[4] === undefined ? 1 : Number(plain[4])];
+        try {
+            const paper = new window.OffscreenCanvas(1, 1).getContext("2d");
+            paper.fillStyle = color;
+            paper.fillRect(0, 0, 1, 1);
+            const [red, green, blue, alpha] = paper.getImageData(0, 0, 1, 1).data;
+            return [red, green, blue, alpha / 255];
+        } catch (err) { return null; }
+    };
+    const light = (rgb) => rgb.slice(0, 3).reduce((sum, value, n) => { const part = value / 255; return sum + [0.2126, 0.7152, 0.0722][n] * (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4); }, 0);
+    const contrast = (a, b) => { const [low, high] = [light(a), light(b)].sort((x, y) => x - y); return (high + 0.05) / (low + 0.05); };
     function measureNatural() {
         const root = document.documentElement, body = document.body;
         const own = window.getComputedStyle(body), outer = window.getComputedStyle(root);
         const isVertical = /^vertical/.test(own.writingMode);
-        natural = { fontSize: parseFloat(outer.fontSize) || 16, isVertical, writingMode: own.writingMode, direction: own.direction === "rtl" ? "rtl" : outer.direction };
-        end = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+        // the ground that the page lies on by its own styles, if they say one, and its letters
+        const ground = [own, outer].map((one) => rgbOf(one.backgroundColor)).find((rgb) => rgb && rgb[3] > 0.5) || null;
+        natural = { ground, letters: rgbOf(own.color), fontSize: parseFloat(outer.fontSize) || 16, isVertical, writingMode: own.writingMode, direction: own.direction === "rtl" ? "rtl" : outer.direction };
+        end = document.createElementNS(XHTML, "div");
         end.setAttribute("aria-hidden", "true");
     }
     function layout() {
@@ -273,7 +409,8 @@
             if (span[1] > value + 1) high = middle; else low = n + 1;
         }
         const node = nodes[low];
-        if (!node) return nodes.length ? { node: nodes[nodes.length - 1], offset: 0 } : null;
+        // past all of them: the end of the last
+        if (!node) { const last = nodes[nodes.length - 1]; return last ? { node: last, offset: last.nodeType === 3 ? last.length : 0 } : null; }
         if (node.nodeType !== 3) return { node, offset: 0 };
         let from = 0, to = node.length;
         while (from < to) {
@@ -287,14 +424,17 @@
     }
     const spotSpan = (spot) => {
         if (!spot || !spot.node.isConnected) return null;
-        const { node, offset } = spot;
-        if (node.nodeType !== 3) return spanOf(node) || (node.firstChild ? spotSpan({ node: node.firstChild, offset: 0 }) : null);
+        let { node } = spot, span = null;
+        const { offset } = spot;
+        while (node.nodeType !== 3 && !(span = spanOf(node)) && node.firstChild) node = node.firstChild;
+        if (node.nodeType !== 3) return span;
         const from = pastBlanks(node, Math.min(offset, Math.max(0, node.length - 1)));
         return spanOf(node, from, from + 1) || spanOf(node, from) || spanOf(node);
     };
     const cfiOf = (spot) => {
         const range = document.createRange();
-        try { range.setStart(spot.node, spot.node.nodeType === 3 ? spot.offset : 0); return joined(range); } catch (err) { return ""; }
+        // one too long to be kept whole is none: the text and the share of the page say the place
+        try { range.setStart(spot.node, spot.node.nodeType === 3 ? spot.offset : 0); const cfi = joined(range); return cfi.length > 4000 ? "" : cfi; } catch (err) { return ""; }
     };
     const joined = (range) => { range = range.cloneRange(); return Foliate.joinIndir(page.base, Foliate.fromRange(range)); };
     // The range of a position in this page, or null
@@ -310,8 +450,10 @@
     const textFrom = (spot, most) => {
         let text = "", n = nodes.indexOf(spot.node);
         if (n < 0) return "";
-        if (spot.node.nodeType === 3) { text = spot.node.data.slice(spot.offset, spot.offset + most * 4); n++; }
-        for (; n < nodes.length && bare(text).length < most; n++) if (nodes[n].nodeType === 3) text += (/\s$/.test(text) || nodes[n].parentNode === nodes[n - 1]?.parentNode ? "" : " ") + nodes[n].data.slice(0, most * 4);
+        // so much of so many texts, whatever blanks they are of
+        const part = (data, from) => bare(data.slice(from, from + most * 4));
+        if (spot.node.nodeType === 3) { text = part(spot.node.data, spot.offset); n++; }
+        for (const end = Math.min(nodes.length, n + 200); n < end && text.length < most + 2; n++) if (nodes[n].nodeType === 3) text += (text.endsWith(" ") || nodes[n].parentNode === nodes[n - 1]?.parentNode ? "" : " ") + part(nodes[n].data, 0);
         return bare(text).trim().slice(0, most);
     };
     // Where a text is, whatever its blanks: of several places the one nearest to `near`
@@ -333,7 +475,11 @@
         while (offset < data.length && (left > 0 || /\s/.test(data[offset]))) { if (!/\s/.test(data[offset])) left--; offset++; }
         return { node: nodes[n], offset };
     }
-    const named = (fragment) => document.getElementById(fragment) || Array.from(document.querySelectorAll("a[name]")).find((one) => one.getAttribute("name") === fragment) || null;
+    let names = null;
+    const named = (fragment) => {
+        if (!names) { names = new Map(); document.querySelectorAll("a[name]").forEach((one) => { if (!names.has(one.getAttribute("name"))) names.set(one.getAttribute("name"), one); }); }
+        return document.getElementById(fragment) || names.get(fragment) || null;
+    };
     const spotOfRange = (range) => {
         let { startContainer: node, startOffset: offset } = range;
         if (node.nodeType !== 3 && node.childNodes[offset]) { node = node.childNodes[offset]; offset = 0; }
@@ -365,24 +511,27 @@
 
     // ---- going there ----
 
-    let turning = 0, goal = 0, isTurning = false;
+    // isAtEnd: the person paged back into the page, and is at its end however long it still gets
+    let turning = 0, goal = 0, isTurning = false, isAtEnd = false, turnedBy = "";
     function moveTo(value, isSmooth) {
         window.cancelAnimationFrame(turning);
         const from = at(), long = value - from, begin = window.performance.now();
         goal = value;
-        if (!isSmooth || !view.isMoving || Math.abs(long) < 2 || Math.abs(long) > laid.size * 1.5) { isMoving = false; scrollTo(value); return Promise.resolve(); }
+        if (!isSmooth || !view.isMoving || Math.abs(long) < 2 || Math.abs(long) > laid.size * 1.5) { isMoving = false; scrollTo(value); goal = at(); return Promise.resolve(); }
         isMoving = true;
         return new Promise((resolve) => {
             const step = (now) => {
                 const share = Math.min(1, Math.max(0, (now - begin) / REST));
                 scrollTo(from + long * (1 - (1 - share) * (1 - share)));
-                if (share < 1) turning = window.requestAnimationFrame(step); else { isMoving = false; resolve(); }
+                if (share < 1) turning = window.requestAnimationFrame(step); else { isMoving = false; goal = at(); resolve(); }
             };
             turning = window.requestAnimationFrame(step);
         });
     }
     const go = (to, reason) => {
         const found = resolve(to);
+        isTurning = false;
+        isAtEnd = !!found && found.how === "edge" && to.edge === "end";
         if (!found) { say({ t: "place", isLost: true, reason }); return; }
         anchor = found.spot || null;
         moveTo(view.isPaged ? screenAt(found.value) * laid.size : Math.min(Math.max(0, found.value - (found.how === "edge" || found.how === "start" ? 0 : 24)), Math.max(0, laid.total - laid.size)), false);
@@ -404,39 +553,65 @@
         }
         // a picture that comes meanwhile has the page laid out again where the turn leads, not where it began
         isTurning = true;
+        isAtEnd = false;
+        turnedBy = reason;
         anchor = firstAfter(goal) || anchor;
-        moved.then(() => settle("turn"));
+        moved.then(() => settle("turn", reason));
     };
     // after a move of the person's: the place is what they see now
-    const settle = (reason) => { if (!laid || isMoving) return; isTurning = false; anchor = firstAfter(at()) || anchor; report(reason); };
+    const settle = (reason, how) => { if (!laid || isMoving) return; isTurning = isAtEnd = false; anchor = firstAfter(at()) || anchor; report(reason, how); };
 
     function report(reason, how) {
         const now = at(), last = screens();
         const spot = view.isPaged || !anchor ? firstAfter(now) : anchor;
         if (!places) places = (page.ids || []).map((id) => { const el = named(id), span = el && spotSpan({ node: el, offset: 0 }); return span ? { id, value: span[0] } : null; }).filter(Boolean);
         const passed = places.filter((one) => one.value <= now + laid.size * (laid.count === 2 ? 0.98 : 0.6)).sort((a, b) => a.value - b.value);
-        const until = nodes.length ? firstAfter(Math.min(laid.total - 1, now + laid.size - 1)) : null;
+        const until = nodes.length ? firstAfter(now + laid.size >= laid.total - 2 ? Infinity : now + laid.size - 1) : null;
         say({ t: "place", reason, how, cfi: spot ? cfiOf(spot) : Foliate.joinIndir(page.base, "epubcfi(/4)"), until: until ? cfiOf(until) : "", text: spot ? textFrom(spot, 80) : "", isWhole: now + laid.size >= laid.total - 2,
             screen: view.isPaged ? Math.round(now / laid.size) : Math.min(last - 1, Math.round(now / laid.size)), screens: last, share: Math.min(1, now / laid.total), ids: passed.map((one) => one.id).slice(-60), isVertical: natural.isVertical });
     }
 
+    // When the person last moved something: a scroll that follows is theirs, and goes on being so while it runs
+    let person = 0;
+    const isByPerson = (within) => Date.now() - person < (within || 250);
+    // Whether the text is no longer as it was laid out
+    const isStale = () => {
+        if (window.innerWidth !== laid.width || window.innerHeight !== laid.height) return true;
+        if (!view.isPaged) return Math.abs((laid.axis === "y" ? document.scrollingElement.scrollHeight : document.scrollingElement.scrollWidth) - laid.total) > 1;
+        const range = document.createRange();
+        range.selectNodeContents(document.body);
+        const rect = range.getBoundingClientRect();
+        return Math.max(1, Math.ceil((endOf(rect) - 2) / laid.size)) !== laid.screens;
+    };
     // The layout again, in the same place
     let relay = 0;
     const again = () => { window.clearTimeout(relay); relay = window.setTimeout(relayout, 40); };
     function relayout() {
-        if (!laid || !layout()) return;
-        const span = spotSpan(anchor);
-        const value = span ? span[0] : at();
+        if (!laid) return;
+        // the person is on the way by the wheel or a finger: the place is what they see now
+        if (!view.isPaged && !isMoving && isByPerson() && Math.abs(at() - goal) > 2) { anchor = firstAfter(at()) || anchor; isAtEnd = false; isTurning = true; turnedBy = "scroll"; }
+        if (!layout()) return;
+        const span = isAtEnd ? null : spotSpan(anchor);
+        const value = isAtEnd ? laid.total - 1 : span ? span[0] : at();
         moveTo(view.isPaged ? screenAt(value) * laid.size : span ? Math.max(0, value - 24) : value, false);
-        report(isTurning ? "turn" : "layout");
+        if (isAtEnd) anchor = firstAfter(at()) || anchor;
+        report(isTurning ? "turn" : "layout", isTurning ? turnedBy : "");
         isTurning = false;
     }
 
     // ---- marks and what is found ----
 
-    const marks = { note: [], find: [] };
-    function draw(kind, list) {
-        marks[kind] = list.map((one) => ({ id: one.id, color: one.color, isNoted: one.isNoted, range: rangeOf(one.cfi) })).filter((one) => one.range && !one.range.collapsed);
+    const marks = { note: [], find: [] }, drawing = { note: 0, find: 0 };
+    // To find a place takes the longer the more its page has beside it, so many are found a few at a time
+    async function draw(kind, list) {
+        const mine = ++drawing[kind], found = [];
+        let since = window.performance.now();
+        for (const one of list) {
+            const range = rangeOf(one.cfi);
+            if (range && !range.collapsed) found.push({ id: one.id, color: one.color, isNoted: one.isNoted, range });
+            if (window.performance.now() - since > 30) { await new Promise((resolve) => window.setTimeout(resolve, 0)); since = window.performance.now(); if (mine !== drawing[kind]) return; }
+        }
+        marks[kind] = found;
         if (!window.CSS || !window.CSS.highlights) return;
         const groups = kind === "find" ? { find: marks.find.filter((one) => one.id !== "found"), found: marks.find.filter((one) => one.id === "found") }
             : Object.fromEntries(Object.keys(view.colors.marks).map((name) => [name, marks.note.filter((one) => one.color === name)]).concat([["noted", marks.note.filter((one) => one.isNoted)]]));
@@ -473,7 +648,7 @@
     async function follow(link, event) {
         const outside = link.getAttribute("data-moqui-href");
         if (outside) { say({ t: "out", href: outside }); return; }
-        const href = link.getAttribute("href") || link.getAttributeNS(XLINK, "href") || "";
+        const href = link.getAttribute("data-moqui-to") || link.getAttribute("href") || link.getAttributeNS(XLINK, "href") || "";
         const to = href.startsWith("#") ? [page.path, decode(href.slice(1))] : memberOf(href);
         if (!to) return;
         const isNote = /(^|\s)noteref(\s|$)/.test(link.getAttributeNS(NS_OPS, "type") || link.getAttribute("epub:type") || "") || /doc-noteref/.test(link.getAttribute("role") || "");
@@ -492,14 +667,15 @@
         }
         let el = from.getElementById(fragment);
         // an id on the number alone: the paragraph it is in
-        while (el && el.parentElement && el.localName !== "body" && bare(el.textContent).trim().length < 8) el = el.parentElement;
-        return el && el.localName !== "body" ? bare(el.textContent).trim().slice(0, 4000) : "";
+        const words = () => bare(el.textContent.slice(0, 40000)).trim();
+        for (let n = 0; n < 8 && el && el.parentElement && el.localName !== "body" && words().length < 8; n++) el = el.parentElement;
+        return el && el.localName !== "body" ? words().slice(0, 4000) : "";
     }
 
     // ---- pointers and keys ----
 
     let press = null;
-    const linkOf = (target) => { const el = target && target.closest ? target : target && target.parentElement; return el && el.closest ? el.closest("a, [data-moqui-href]") : null; };
+    const linkOf = (target) => { const el = target && target.closest ? target : target && target.parentElement; return el && el.closest ? el.closest("a, area, [data-moqui-href]") : null; };
     const forward = () => (page.isRtl ? -1 : 1);
     function onDown(event) {
         if (!event.isPrimary) { press = null; return; }
@@ -553,14 +729,17 @@
         turn(by, "wheel");
     }
     function onKey(event) {
-        if (!laid || event.defaultPrevented || event.isComposing) return;
+        if ((!laid && !isFailed) || event.defaultPrevented || event.isComposing) return;
         const { key } = event, plain = !event.ctrlKey && !event.metaKey && !event.altKey;
         const link = key === "Enter" && linkOf(event.target);
         if (link) { event.preventDefault(); follow(link, event); return; }
         // shift and an arrow select
         if (plain && !(event.shiftKey && /^Arrow/.test(key))) {
-            const isDownward = view.isPaged || page.size, by = { ArrowRight: forward(), ArrowLeft: -forward(), PageDown: 1, PageUp: -1, " ": event.shiftKey ? -1 : 1, ArrowDown: isDownward ? 1 : 0, ArrowUp: isDownward ? -1 : 0 }[key];
+            const isDownward = !page || view.isPaged || page.size, by = !page ? { ArrowRight: 1, ArrowLeft: -1, PageDown: 1, PageUp: -1, " ": 1 }[key] : { ArrowRight: forward(), ArrowLeft: -forward(), PageDown: 1, PageUp: -1, " ": event.shiftKey ? -1 : 1, ArrowDown: isDownward ? 1 : 0, ArrowUp: isDownward ? -1 : 0 }[key];
+            // from what cannot be shown the keys lead on
+            if (by && isFailed) { event.preventDefault(); say({ t: "edge", by }); return; }
             if (by) { event.preventDefault(); if (!event.repeat || view.isPaged) turn(by, "key"); return; }
+            if (isFailed && !/^([bcfs+\-=/]|Escape)$/i.test(key)) return;
             if (key === "Home" || key === "End") { event.preventDefault(); go({ edge: key === "Home" ? "start" : "end" }, "go"); return; }
         }
         const isOurs = plain ? /^([bcfs+\-=/]|Escape)$/i.test(key) : /^(f|Home|End)$/i.test(key) && !event.altKey;
@@ -580,20 +759,28 @@
         on(document, "selectionchange", onSelection);
         on(document, "keydown", onKey);
         on(window, "wheel", onWheel, { passive: false });
-        on(window, "resize", () => { if (laid && (window.innerWidth !== laid.width || window.innerHeight !== laid.height)) again(); });
+        on(window, "resize", () => { if (laid && (window.innerWidth !== laid.width || window.innerHeight !== laid.height)) { isAtEnd = false; again(); } });
         // a browser scrolls to what has the focus, and a screen reader as it reads on: whole screens stay whole
         let resting = 0;
+        ["wheel", "touchmove", "pointerdown", "focusin"].forEach((type) => on(window, type, () => { person = Date.now(); }, { passive: true }));
+        on(window, "keydown", (event) => { if (/^(Arrow|Page|Home|End|Tab| )/.test(event.key)) person = Date.now(); });
+        on(window, "pointermove", (event) => { if (event.buttons) person = Date.now(); }, { passive: true });
         on(window, "scroll", () => {
-            if (!laid || Date.now() - ownScroll < 60 || isMoving) return;
+            if (!laid || isMoving) return;
+            if (isByPerson()) person = Date.now();
+            else if (Date.now() - ownScroll < 60) return;
             window.clearTimeout(resting);
             resting = window.setTimeout(() => {
-                if (isDown || isMoving) return;
+                if (isDown || isMoving || Math.abs(at() - goal) < 2) return;
+                // a browser moves a text too, when a picture came into it or it got shorter: that is no wish to be elsewhere
+                if (!isByPerson(400) && isStale()) { again(); return; }
                 if (view.isPaged) {
                     const focus = document.activeElement, span = focus && focus !== document.body && spotSpan({ node: focus, offset: 0 });
                     const near = Math.round(at() / laid.size), wanted = span && Math.abs(screenAt(span[0]) - near) <= 1 ? screenAt(span[0]) : near;
                     scrollTo(Math.min(wanted, laid.screens - 1) * laid.size);
                 }
-                settle("turn");
+                goal = at();
+                settle("turn", "scroll");
             }, 120);
         });
     }
@@ -601,37 +788,43 @@
     // ---- the page ----
 
     const sizeOf = (root) => {
-        const say = root.querySelector('meta[name="viewport"]'), text = say ? say.getAttribute("content") || "" : "";
+        const say = root.querySelector('meta[name="viewport"]'), text = say ? (say.getAttribute("content") || "").slice(0, 1000) : "";
         const [width, height] = ["width", "height"].map((name) => parseFloat((new RegExp(name + "\\s*=\\s*([\\d.]+)").exec(text) || [])[1]));
         if (width && height) return { width, height };
         const drawing = root.localName === "svg" ? root : root.querySelector("body > svg");
-        const box = drawing && (drawing.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+        const box = drawing && (drawing.getAttribute("viewBox") || "").slice(0, 200).trim().split(/[\s,]+/).map(Number);
         return box && box[2] > 0 && box[3] > 0 ? { width: box[2], height: box[3] } : null;
     };
+    let isFailed = false;
+    const fail = (why) => {
+        isFailed = true;
+        window.addEventListener("keydown", onKey, { capture: true });
+        say({ t: "failed", why });
+    };
     async function show(message) {
-        if (page) return;
+        if (page || isFailed) return;
         const begin = window.performance.now();
         page = message.page;
         view = message.view;
         const parsed = new window.DOMParser().parseFromString(String(page.text), page.isDrawing ? "image/svg+xml" : "application/xhtml+xml");
         page.text = "";
         let root = parsed.documentElement;
-        if (parsed.getElementsByTagName("parsererror").length || !root) { say({ t: "failed", why: "markup" }); return; }
+        if (parsed.getElementsByTagName("parsererror").length || !root) { fail("markup"); return; }
         const own = page.isFixed || page.isDrawing ? sizeOf(root) || page.size || { width: 1000, height: 1400 } : null;
         page.size = own && { width: Math.min(20000, Math.round(own.width)), height: Math.min(20000, Math.round(own.height)) };
         if (root.localName === "svg") {
-            const outer = parsed.implementation.createDocument("http://www.w3.org/1999/xhtml", "html", null), body = outer.createElementNS("http://www.w3.org/1999/xhtml", "body");
+            const outer = parsed.implementation.createDocument(XHTML, "html", null), body = outer.createElementNS(XHTML, "body");
             body.setAttribute("class", "m-book-drawing");
             body.appendChild(outer.adoptNode(root));
-            outer.documentElement.append(outer.createElementNS("http://www.w3.org/1999/xhtml", "head"), body);
+            outer.documentElement.append(outer.createElementNS(XHTML, "head"), body);
             root = outer.documentElement;
         }
-        if (!Array.from(root.children).some((el) => el.localName === "body")) root.appendChild(root.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "body"));
+        if (root.localName !== "html" || root.namespaceURI !== XHTML) { fail("markup"); return; }
+        if (!Array.from(root.children).some((el) => el.localName === "body")) root.appendChild(root.ownerDocument.createElementNS(XHTML, "body"));
         if (page.size) say({ t: "size", width: page.size.width, height: page.size.height });
-        // the server takes these out (docs/interfaces/Books.md); the policy would stop what they ask for too
-        root.querySelectorAll("meta[http-equiv], base, script").forEach((el) => el.remove());
+        guard(root);
         const list = pictures(root);
-        root.querySelectorAll("[data-moqui-href]").forEach((el) => { el.setAttribute("tabindex", "0"); el.setAttribute("role", "link"); });
+        root.querySelectorAll("[data-moqui-href], [data-moqui-to]").forEach((el) => { el.setAttribute("tabindex", "0"); el.setAttribute("role", "link"); });
         const language = root.getAttribute("lang") || root.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang") || page.language;
         if (language) root.setAttribute("lang", language);
         await styles(root);
@@ -642,7 +835,7 @@
         collect();
         // a frame has its size before it has a page
         for (let n = 0; n < 100 && !layout(); n++) await new Promise((resolve) => window.setTimeout(resolve, 20));
-        if (!laid) { say({ t: "failed", why: "size" }); return; }
+        if (!laid) { fail("size"); return; }
         Object.entries(message.marks || {}).forEach(([kind, some]) => draw(kind, some));
         const first = load(list, root);
         // a page of pictures is shown with them
@@ -658,11 +851,12 @@
         window.removeEventListener("message", onPort);
         port = event.ports[0];
         port.onmessage = ({ data }) => {
-            if (data.t === "show") show(data).catch((err) => { console.error("The page of the book", err); say({ t: "failed", why: String((err && err.message) || err).slice(0, 200) }); });
+            if (data.t === "show") show(data).catch((err) => { console.error("The page of the book", err); laid = null; fail(String((err && err.message) || err).slice(0, 200)); });
+            else if (data.t === "none") fail("missing");
             else if (data.t === "member") { const done = needs.get(data.id); needs.delete(data.id); if (done) done(data.text !== undefined || data.bytes ? data : null); }
             else if (data.t === "fonts") data.list.forEach((one) => { const face = new window.FontFace(one.family, one.bytes, { style: one.style, weight: "200 800", unicodeRange: one.range }); document.fonts.add(face); face.load().then(again, () => {}); });
             else if (!laid) return;
-            else if (data.t === "view") { view = data.view; relayout(); draw("note", data.marks || []); }
+            else if (data.t === "view") { view = data.view; isAtEnd = false; relayout(); }
             else if (data.t === "go") go(data.at, data.reason || "go");
             else if (data.t === "turn") turn(data.by, data.reason);
             else if (data.t === "marks") draw(data.kind, data.list);

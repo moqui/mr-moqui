@@ -58,14 +58,16 @@ own attributes never begin with `data-moqui`. `lists.rs` has the elements and at
 every event's too.
 
 **Addresses.** An `href` or `src` is a member's, a place in the page or gone. An address out of the book (`http`, `https`, `mailto`,
-`tel`) is in `data-moqui-href` with no `href`: the reader shows it and asks. A small picture in the address itself (`data:`,
+`tel`) is in `data-moqui-href` with no `href`: the reader shows one of the web and asks, and takes the others for no link. A small picture in the address itself (`data:`,
 base64) stays when its bytes are a JPEG, PNG, GIF or WebP.
 
 **CSS** is written anew from its tokens. `url()` names a picture of the package, `@font-face` a font, `@import` a style sheet; any
 other `url()` is `none`. A function that is not on the list goes with its declaration (`image-set()`, `expression()`), and so do
 `behavior`, `-moz-binding`, at-rules that are not known, and what a browser would drop as broken. `position` stays, as the frame
-holds the page. A style sheet is UTF-8 and has no `@charset`, so a blob of it says `text/css;charset=UTF-8`. Sheets may
-import each other in a circle: whoever puts them together stops at one it has seen.
+holds the page. A style sheet is UTF-8 and has no `@charset`, so a blob of it says `text/css;charset=UTF-8`. A
+page or a sheet takes in each sheet once, however often it names it. What the sheets of a book import is read with its package, and an
+import is left out that would close a circle or by which a sheet or a page came to more than 64 sheets or 4 MB, each counted as often as it
+is in there: put together as they are written they stay within that.
 
 ## What a reader does
 
@@ -99,6 +101,11 @@ something through in would still reach nothing:
   host, so it is the same in the Android and desktop apps, whose pages have an origin of their own.
 - **Everything comes as bytes** over a `MessageChannel` that the reader gives each inner frame. What a frame says back is taken as text and
   numbers of limited size, and what a person does counts only from a page that is shown.
+- **The page's own guard** goes over each page while it is in the document that it was parsed in, which loads nothing: `link`, `meta`, `base`, frames,
+  objects, `template`, films and the like are put empty in their places, HTML or SVG and however deep, and an address stays only where it is a member's, a picture in itself or a place in the page. A policy does not stop all that a page can
+  lead to (a connection made ahead, for one), so nothing of that kind gets as far as the frame's own document.
+- **Limits in the browser**, whatever the server let through: a page takes in each style sheet once, at most 64 and 4 MB of them, 300 of the files they name and 5000 pictures; the styles are read once from start to end.
+  A frame may say 120 things a second and ask for 6000 members, else it is closed.
 - A page that leads its frame elsewhere is stopped by `frame-src 'none'`, and its frame is closed.
 - The page takes the whole document of its frame, `html` element and all, so the steps of a CFI are those of the book. The reader's styles are
   `adoptedStyleSheets` and marks the CSS Custom Highlight API: neither adds an element to the text.
@@ -116,7 +123,7 @@ On 24 books of several makers (0.2 to 147 MB, 8 to 152 pages), a release build:
 
 | | Time |
 | --- | --- |
-| The first `read#BookPackage`, two to four processes included | 11 to 20 ms; 15 ms for the book of 147 MB |
+| The first `read#BookPackage`, two to five processes included | 11 to 20 ms; 15 ms for the book of 147 MB |
 | Another | up to 3 ms |
 | A page, a process included | 4 to 7 ms on average, at most 12 (a page of 250 KB) |
 | A cover | 1 to 4 ms, one 11 |
@@ -128,6 +135,7 @@ every element had its steps and every text its length.
 ## Code and tests
 
 `archive.rs` the zip, `package.rs` the book as it is kept, `away.rs` what goes to the process, `opf.rs` and `contents.rs` the lists of the
-package, `tree.rs` markup as a tree and written, `clean.rs` with `lists.rs`, `css.rs`, `refs.rs` the addresses, `search.rs`,
+package, `tree.rs` markup as a tree and written, `clean.rs` with `lists.rs`, `css.rs`, `sheets.rs` the imports, `refs.rs` the addresses, `search.rs`,
 `limits.rs`. Tests on fragments and books made there: `cargo test -p moqui-core --lib service::book`; the access of the services:
-`./moq test framework --spec BookReading`.
+`./moq test framework --spec BookReading`. The reader's page alone: `moqui test-client webroot --spec WebrootBookPage`; the whole reader:
+`./moq test-client example --spec BookReader`.

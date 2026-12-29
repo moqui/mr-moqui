@@ -948,17 +948,21 @@ service: the page gives it functions, and keeps what it says. How a book is held
 
 **Functions.** Each is to ask on the server whether the person may read the book, at every call, and to name the book by its record: no location comes from the page.
 
-- `loadPackage()` answers what `read#BookPackage` does; with a `reasonCode` its `message` is shown (`busy` is asked again).
-- `loadMember(path, {what, structureTag, signal})` answers a `Response` of `fetch` (429 or 503 is asked again, by its `Retry-After`; 409 says that the
-  book is another by now, and it is opened anew) or `{text}` or `{bytes}` with `contentType`, or a `reasonCode` of `get#BookMember`. `what` is `page`, `style` or `part`.
+- `loadPackage()` answers what `read#BookPackage` does, or the `Response` of `fetch` with it; with a `reasonCode` its `message` is shown (`busy` is asked again).
+  A `Response` of 401 to any of the three, or an error with that `status`, is said as a lost sign-in.
+- `loadMember(path, {what, structureTag, signal})`, which an EPUB needs and another kind of file may not, answers a `Response` of `fetch` (429 or 503 is asked again, by its `Retry-After`; 409 says that the
+  book is another by now, and it is opened anew) or `{text}` or `{bytes}` with `contentType`, or a `reasonCode` of `get#BookMember`. `what` is `page`, `style` or `part`. `bytes` (an `ArrayBuffer`, a view of one or a `Blob`) stay the page's own: they are copied.
   Give an address that answers at once (`/apps/...`, not `/qapps/...`): the app on a phone follows no redirect.
   Three are asked for at a time, those of the shown page first.
-- `searchBook({query, after, limit, signal})` answers what `search#Book` does. Without it there is no search.
+- `searchBook({query, after, limit, signal})` answers what `search#Book` does, or the `Response` with it. Without it there is no search.
 
 **Position.** `position` is what the event of that name gave before; it is read when the book is opened (`source-key` changes, or the first time), so a page may give
 back each at once. The event has `cfi`, `text` (80 characters there), `memberPath`, `structureTag`, `fraction` (of the book), `spineIndex`, `chapter`, `page` (the printed one, where the
 book has a list), `screen`, `screens`, `isEnd`, `isFixed`, and `isMoved`: false at the opening and after a change of the layout, when there is nothing to save. With another `structureTag` the place is
 looked for by its text, in its page and then by `searchBook`; else the reader goes to `fraction` and says that the book changed. It is saved only once the person moves.
+
+In a book that is open the method `goTo(position)` of the component goes to such a position, as after "Go there, or stay here?" about a place read on another device. It answers a promise of `same`,
+`text` or `share`, by what the place was found (`start` for one that says none), and the way back leads to where the person was. The event that follows has `isMoved`.
 
 **Marks.** `highlights` are `[{id, cfi, text, color, note}]` (`yellow`, `green`, `blue`, `pink`) and `bookmarks` `[{id, cfi, text, chapter, label}]`. Nothing is kept in the reader: `highlight`
 (`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is
@@ -968,7 +972,7 @@ drawn when the lists change. With `is-read-only` there are none. A selection can
 2), `margin` (`narrow`, `normal`, `wide`), `theme` (`auto` follows the application, `light`, `sepia`, `dark`), `isHyphenated`.
 
 **Reading.** Arrows, Page up, Page down and space turn; Home and End are of the chapter, with Ctrl of the book; C contents, B bookmark, S settings, `/` or Ctrl+F search, `+` and `-` size, F full
-screen, Escape closes what is open and then goes to the tools. A swipe or a tap at the sides turns on a phone, one in the middle brings the tools. A link in the book is followed, with a way back; a note is shown below the text; an address out of the book is shown whole
+screen, Escape closes what is open and then goes to the tools. A swipe or a tap at the sides turns on a phone, one in the middle brings the tools. A link in the book is followed, with a way back; a note is shown below the text; an address out of the book (`http`, `https`) is shown whole, as it is opened,
 and opened in a new tab only when the person says so (for a guarded account as the shell asks). Other events: `ready`, `error` (`reasonCode`, `message`), `close` (with `is-closable`). The slot `actions` (`place`, `isDark`) is in the bar.
 
 `format` names what reads the file: `epub`, of `moqui.bookReader.engines`. One for another kind has the same methods, listed at the top of the script.

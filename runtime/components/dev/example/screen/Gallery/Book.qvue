@@ -30,9 +30,9 @@ module.exports = {
     methods: {
         open(kind) { this.marks = []; this.bookmarks = []; this.kind = kind; },
         address(name, more) { return '/apps/gallery/Book/' + name + '?' + new URLSearchParams(Object.assign({kind: this.kind}, more)); },
-        async loadPackage() { return (await fetch(this.address('book'))).json(); },
+        loadPackage() { return fetch(this.address('book')); },
         loadMember(memberPath, { structureTag, signal }) { return fetch(this.address('member', {memberPath, structureTag}), {signal}); },
-        async searchBook({ query, after, signal }) { return (await fetch(this.address('search', after ? {query, after} : {query}), {signal})).json(); },
+        searchBook({ query, after, signal }) { return fetch(this.address('search', after ? {query, after} : {query}), {signal}); },
         mark(one) { this.marks.push(Object.assign({id: ++this.last}, one)); },
         change(one) { this.marks = this.marks.map((mark) => mark.id === one.id ? Object.assign({}, mark, one) : mark); }
     }

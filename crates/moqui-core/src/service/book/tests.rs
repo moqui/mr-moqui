@@ -21,6 +21,7 @@ use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
 use super::refs::{Found, Refs};
+use super::sheets::{Sheet, Sheets};
 use super::tree::{Rules, Tree, What};
 use super::*;
 use crate::apart::tests::apart;
@@ -386,6 +387,74 @@ fn css_keeps_its_looks_and_names_members_only() {
         ")".repeat(5000)
     );
     assert_eq!(css::sheet(&deep, &refs).trim_end(), "p{}\nb{color:red;}");
+}
+
+#[test]
+fn a_page_takes_in_each_style_sheet_once() {
+    let link = "<link rel=\"stylesheet\" href=\"../styles/book.css\"/>";
+    let source = format!(
+        "{XHTML}<head>{link}{link}<style>@import '../styles/book.css'; p {{ color: red }}</style></head><body><p>a</p></body></html>"
+    );
+    let refs = refs();
+    let written = pages::cleaned(source.as_bytes(), Kind::Markup, &refs).unwrap().write();
+    assert!(
+        written.contains(
+            "<link rel=\"stylesheet\" href=\"book:OEBPS/styles/book.css\"/><link rel=\"stylesheet\"/><style>p{color:red;}"
+        ),
+        "{written}"
+    );
+    assert_eq!(refs.sheets(), ["OEBPS/styles/book.css"]);
+}
+
+/// Sheets that take in others, each of `bytes`.
+fn sheets(bytes: u64, imports: &[(&str, &[&str])]) -> Sheets {
+    let sheet = |imports: &[&str]| Sheet {
+        bytes,
+        imports: imports.iter().map(ToString::to_string).collect(),
+    };
+    Sheets::of(
+        &imports
+            .iter()
+            .map(|(path, imports)| (path.to_string(), sheet(imports)))
+            .collect(),
+    )
+}
+
+#[test]
+fn style_sheets_take_in_so_much_of_each_other() {
+    // in a circle each has the others in it, but for the way back
+    let circle = sheets(10, &[("a", &["b"]), ("b", &["a", "c"]), ("c", &[])]);
+    assert_eq!(circle.imports("a"), ["b"]);
+    assert_eq!(circle.imports("b"), ["c"]);
+    // each has the next two in it, which have the two after them
+    let names: Vec<String> = (0..40).map(|at| format!("{at:02}")).collect();
+    let layers: Vec<(&str, Vec<&str>)> = (0..40)
+        .map(|at| {
+            (
+                names[at].as_str(),
+                names.iter().skip(at / 2 * 2 + 2).take(2).map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    let layers: Vec<(&str, &[&str])> = layers.iter().map(|(path, next)| (*path, next.as_slice())).collect();
+    let layers = sheets(10, &layers);
+    let count = |path: &str| {
+        let mut next = vec![path.to_string()];
+        let mut count = 0;
+        while let Some(path) = next.pop() {
+            count += 1;
+            assert!(count <= 64, "{path}");
+            next.extend(layers.imports(&path).iter().cloned());
+        }
+        count
+    };
+    assert_eq!((count("38"), count("36"), count("34")), (1, 3, 7));
+    assert!(names.iter().all(|path| count(path) <= 64));
+    // of a page's sheets those stay for which there is room
+    let large = sheets(3 << 20, &[("a", &["b"]), ("b", &[])]);
+    assert!(large.imports("a").is_empty());
+    let named = ["a", "b", "small"].map(String::from);
+    assert_eq!(large.over(&named, &HashMap::from([("small", 100)])), ["b"]);
 }
 
 #[test]
@@ -883,6 +952,26 @@ fn a_large_book_is_read_in_parts() {
     Book::read(&source, &limits()).unwrap();
     let read = source.1.load(std::sync::atomic::Ordering::Relaxed);
     assert!(read < 200_000, "{read} bytes of {} were read", source.len());
+}
+
+#[test]
+fn a_style_sheet_names_those_it_takes_in() {
+    let book = Made::new()
+        .package(
+            "<item id=\"js\"",
+            "<item id=\"c1\" href=\"styles/one.css\" media-type=\"text/css\"/><item id=\"c2\" href=\"styles/two.css\" media-type=\"text/css\"/><item id=\"js\"",
+        )
+        .with("OEBPS/styles/one.css", "@import 'two.css'; @import 'two.css'; p { color: red }")
+        .with("OEBPS/styles/two.css", "@import 'one.css'; p { color: blue }");
+    let book = apart(|| book.book()).unwrap();
+    let named = |path: &str| {
+        let named = book.named(book.member("", path).unwrap());
+        let sheets = named.into_iter().filter(|(_, kind)| *kind == Kind::Style);
+        sheets.map(|(path, _)| path).collect::<Vec<_>>()
+    };
+    assert_eq!(named("OEBPS/styles/one.css"), ["OEBPS/styles/two.css"]);
+    assert!(named("OEBPS/styles/two.css").is_empty());
+    assert!(named("OEBPS/text/one.xhtml").len() > 2);
 }
 
 #[test]

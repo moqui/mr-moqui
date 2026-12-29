@@ -1,6 +1,6 @@
 // m-book-reader over the made book of /qapps/gallery/Book, by its keys as a person reads: the text in its frame, the place given out and taken
-// again at the opening, a note, a link out of the book, and the search. A page as a hostile book could bring it, not cleaned by the server,
-// shows its words and runs nothing.
+// again at the opening, a note, a link out of the book, the search, and what is asked for while a chapter is laid out. What a page that the
+// server had not cleaned may do is in webroot's WebrootBookPage.spec.js.
 // Run: moqui test-client example --serve --spec BookReader
 const user = params.user ?? "john.doe"
 const password = params.password ?? "moqui"
@@ -35,6 +35,8 @@ feature("by the keys: a page is turned, a note is shown beside the text, and a l
     expect() {
         page.goto("/qapps/gallery/Book")
         isAt("0%")
+        // a page of the book is of no origin, and may run nothing but the reader's script
+        page.evaluate(() => Array.from(document.querySelector(".m-book iframe").contentDocument.querySelectorAll("iframe"), (el) => el.getAttribute("sandbox")).every((text) => text === "allow-scripts"))
         page.settle()
         page.keyboard.press("ArrowRight")
         isAt("1 of ")
@@ -66,34 +68,62 @@ feature("the book opens again where it was left, and words are found", {
         isAt("2 of ")
         count() == place
         press("[data-book-search]")
+        press("[data-book-bookmark]")
+        page.waitFor(() => document.querySelector("[data-book-bookmark]").getAttribute("aria-pressed") === "true")
         page.fill("[data-book-query] input, input[data-book-query]", "twentieth")
         press(".m-book-ask button")
         page.waitFor(() => document.querySelectorAll("[data-book-find]").length === 1)
     },
 })
 
-feature("a page that the server had not cleaned shows its words and runs nothing", {
+feature("what is asked for while a chapter is laid out waits for it: a turn, and a new size of the text", {
     expect() {
-        page.allowProblems(/Content Security Policy/)
+        const lines = (label) => page.waitFor((label) => { const one = Array.from(document.querySelectorAll(".m-book-line")).find((el) => el.innerText === label); if (one) one.click(); return !!one }, { arg: label })
+        const isIn = (chapter) => page.waitFor((chapter) => document.querySelector(".m-book-chapter").innerText === chapter, { arg: chapter })
+        const screens = () => Number(/of (\d+)/.exec(count())[1])
+        press("[data-book-tab=contents]")
+        lines("The Gate")
+        isIn("The Gate")
+        const before = screens()
+        lines("The Lane")
+        isIn("The Lane")
         page.evaluate(() => {
-            const own = window.fetch
-            window.ran = 0
-            window.addEventListener("message", () => { window.ran += 1 })
-            const text = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title><script>top.postMessage(1, "*")</script></head>
-                <body onload="top.postMessage(1, '*')"><p>Bob wrote these words</p><img src="${location.origin}/none.png" onerror="top.postMessage(1, '*')"/>
-                <svg xmlns="http://www.w3.org/2000/svg" onload="top.postMessage(1, '*')"><script>top.postMessage(1, "*")</script></svg>
-                <iframe srcdoc="&lt;script&gt;top.postMessage(1, '*')&lt;/script&gt;"></iframe></body></html>`
-            window.fetch = (url, more) => String(url).includes("four.xhtml") && String(url).includes("/member?")
-                ? Promise.resolve(new Response(text, { headers: { "Content-Type": "application/xhtml+xml" } })) : own(url, more)
+            Array.from(document.querySelectorAll(".m-book-line")).find((el) => el.innerText === "The Gate").click()
+            document.querySelector("[data-book-step='1']").click()
+            for (let n = 0; n < 5; n++) document.querySelector(".m-book").dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true, cancelable: true }))
             return true
         })
-        press("[data-book-tab=contents]")
-        page.waitFor(() => { const one = Array.from(document.querySelectorAll(".m-book-line")).find((el) => el.innerText === "The Gate"); if (one) one.click(); return !!one })
-        page.waitFor(() => document.querySelector(".m-book-chapter").innerText === "The Gate")
-        press("[data-book-bookmark]")
-        page.waitFor(() => document.querySelector("[data-book-bookmark]").getAttribute("aria-pressed") === "true")
-        press("[data-book-tab=bookmarks]")
-        page.waitFor(() => document.querySelector(".m-book-panel-body").innerText.includes("Bob wrote these words"))
-        page.evaluate(() => window.ran) == 0
+        isIn("The Gate")
+        isAt("2 of ")
+        screens() > before
+    },
+})
+
+feature("the end of the book is its last page of text, also after a page of notes was read beside it", {
+    expect() {
+        const key = (key) => page.evaluate((key) => { document.querySelector(".m-book").dispatchEvent(new KeyboardEvent("keydown", Object.assign({ bubbles: true, cancelable: true }, key))); return true }, key)
+        key({ key: "End", ctrlKey: true })
+        isAt("100%")
+        page.evaluate(() => {
+            const own = window.fetch
+            const text = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><p>One <a href="book:OEBPS/notes.xhtml">note</a></p></body></html>'
+            window.fetch = (url, more) => decodeURIComponent(String(url)).includes("title.xhtml") ? Promise.resolve(new Response(text, { headers: { "Content-Type": "application/xhtml+xml" } })) : own(url, more)
+            return true
+        })
+        // with the contents closed the page has the keys
+        key({ key: "c" })
+        key({ key: "Home", ctrlKey: true })
+        isAt("0%")
+        page.settle()
+        page.keyboard.press("Tab")
+        page.keyboard.press("Enter")
+        // the notes stand after all of the text, and are not its end
+        isAt("99%")
+        key({ key: "End", ctrlKey: true })
+        isAt("100%")
+        press("[data-book-back]")
+        isAt("99%")
+        press("[data-book-step='-1']")
+        isAt("100%")
     },
 })

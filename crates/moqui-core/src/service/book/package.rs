@@ -26,6 +26,7 @@ use super::away::{ask, Ask, Contents};
 use super::contents::Place;
 use super::opf::{Container, Hidden, Package};
 use super::refs::{fragment, located, type_of, written, Kind};
+use super::sheets::{Sheet, Sheets};
 use super::{Fault, Limits};
 use crate::resource::source::ByteSource;
 
@@ -69,6 +70,7 @@ pub(super) struct Book {
     pub(super) members: Vec<Member>,
     pub(super) spine: Vec<Leaf>,
     contents: Contents,
+    sheets: Sheets,
     /// The paths that addresses are from: those of the page of lists, of the ncx and of the guide.
     nav_path: String,
     ncx_path: String,
@@ -143,6 +145,7 @@ impl Book {
         let mut book = Self {
             spine: Vec::new(),
             contents: Contents::default(),
+            sheets: Sheets::default(),
             nav_path: String::new(),
             ncx_path: String::new(),
             package_path,
@@ -156,6 +159,7 @@ impl Book {
         book.set_spine()?;
         book.cover = book.find_cover();
         book.read_contents(&text, limits)?;
+        book.read_sheets(&text, limits)?;
         if book.names() > MOST_NAMES {
             return Err(Fault::TooLarge);
         }
@@ -314,6 +318,62 @@ impl Book {
         self.nav_path = from_nav.unwrap_or_default();
         self.ncx_path = from_ncx.unwrap_or_default();
         Ok(())
+    }
+
+    /// Read what the style sheets take in of each other. Those that cannot be read, or are more than are looked at, take in none.
+    fn read_sheets(&mut self, text: Reader<'_>, limits: &Limits) -> Result<(), Fault> {
+        // what may be an import: the word, one written with escapes, or letters of two bytes
+        let has_some = |css: &[u8]| {
+            css.windows(6).any(|word| word.eq_ignore_ascii_case(b"import")) || css.contains(&b'\\') || css.contains(&0)
+        };
+        let (mut paths, mut parts, mut room) = (Vec::new(), Vec::new(), limits.text_bytes);
+        let sheets = self.members.iter().filter(|member| member.kind == Kind::Style);
+        for member in sheets.filter(|member| !member.locked).take(Sheets::MOST) {
+            let Some(left) = room.checked_sub(member.work()) else {
+                continue;
+            };
+            room = left;
+            match text(&member.path) {
+                Some(Ok(css)) => {
+                    paths.push(member.path.clone());
+                    parts.push(css);
+                }
+                // the storage's fault, or that of the time, is none of the book's
+                Some(Err(fault @ (Fault::Failed(_) | Fault::TooMuch))) => return Err(fault),
+                _ => {}
+            }
+        }
+        if !parts.iter().any(|css| has_some(css)) {
+            return Ok(());
+        }
+        let question = Ask::Sheets {
+            paths: paths.clone(),
+            members: self.kinds(),
+        };
+        let sheets: Vec<Sheet> = match ask(question, &parts, limits.left()?) {
+            Ok((sheets, _)) => sheets,
+            Err(Fault::Failed(why)) => return Err(Fault::Failed(why)),
+            Err(_) => return Ok(()),
+        };
+        self.sheets = Sheets::of(&paths.into_iter().zip(sheets).collect());
+        Ok(())
+    }
+
+    /// What `member` may name: [`Self::kinds`], and of the style sheets, for one of them, those that it takes in.
+    pub(super) fn named(&self, member: &Member) -> HashMap<String, Kind> {
+        let mut kinds = self.kinds();
+        if member.kind == Kind::Style {
+            let imports = self.sheets.imports(&member.path);
+            kinds.retain(|path, kind| *kind != Kind::Style || imports.contains(path));
+        }
+        kinds
+    }
+
+    /// Those of `named`, the style sheets of a page in their order, that are too much for it with what they take in.
+    pub(super) fn over(&self, named: &[String]) -> Vec<String> {
+        let sheets = self.members.iter().filter(|member| member.kind == Kind::Style);
+        let sizes = sheets.map(|member| (member.path.as_str(), member.entry.size)).collect();
+        self.sheets.over(named, &sizes)
     }
 
     /// The member that a manifest's id or a path within the package names.

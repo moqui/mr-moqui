@@ -19,7 +19,7 @@
 //!   store of derived pictures ([`super::derived::store`]), as reading it takes some processes.
 //! - [`away`] has a process of its own read each member: [`opf`] and [`contents`] the lists of the package, [`pages`] a page by
 //!   [`tree`], [`clean`] and [`css`], and [`search`] the words of one.
-//! - [`refs`] is the form in which one member names another.
+//! - [`refs`] is the form in which one member names another, and [`sheets`] how much the style sheets may take in of each other.
 //! - **Access** is as the other services of MediaServices have it ([`super::photo::location`]), at every call.
 //! - **Refusals** of the request are errors with a `reasonCode`; a book that cannot be read answers its `reasonCode` and
 //!   `message` with no error.
@@ -36,6 +36,7 @@ mod package;
 mod pages;
 mod refs;
 mod search;
+mod sheets;
 mod tree;
 
 use std::collections::BTreeMap;
@@ -63,9 +64,9 @@ use crate::resource::source::ByteSource;
 pub(crate) use away::{work_apart, APART};
 
 /// The end of the name that a book's package is kept by. Raise the number when what is read of one changes.
-const KEPT: &str = ".book-2.json";
+const KEPT: &str = ".book-3.json";
 /// Raise this when what cleaning leaves of a member changes: a browser then asks for it anew.
-const CLEANED: u32 = 2;
+const CLEANED: u32 = 3;
 /// The longest words that are looked for, in characters, and the most finds of an answer.
 const MOST_QUERY: usize = 200;
 const MOST_FINDS: usize = 200;
@@ -302,12 +303,22 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
             (kind, content_type, None, Some(Value::Bytes(bytes)), None)
         }
         kind => {
-            let question = Ask::Clean {
-                path: member.path.clone(),
-                kind,
-                members: book.kinds(),
+            let parts = [bytes];
+            let clean = |members| -> Result<(Cleaned, _), Fault> {
+                let path = member.path.clone();
+                ask(Ask::Clean { path, kind, members }, &parts, limits.left()?)
             };
-            let (cleaned, text): (Cleaned, _) = ask(question, &[bytes], limits.left()?)?;
+            let mut members = book.named(member);
+            let (mut cleaned, mut text) = clean(members.clone())?;
+            let over = if kind == Kind::Style {
+                Vec::new()
+            } else {
+                book.over(&cleaned.sheets)
+            };
+            if !over.is_empty() {
+                members.retain(|path, _| !over.contains(path));
+                (cleaned, text) = clean(members)?;
+            }
             let (kind, content_type) = match kind {
                 Kind::Style => ("style", "text/css;charset=UTF-8"),
                 Kind::Drawing => ("drawing", "image/svg+xml;charset=UTF-8"),
