@@ -85,6 +85,23 @@ function serverFacts() {
         conf: attribute => text(conf[attribute])
     }
 }
+// The same facts as the server reads them for itself (ServiceStatus.js), where there is no caller whom get#ProtocolFacts could
+// ask for a permission: the startup report and the conf, which only a server script reads.
+function ownFacts() {
+    const report = ec.factory.getStartupReport() || {}
+    const entries = new Map()
+    for (const row of [...Array.from(report.listeners || []), ...Array.from(report.integrations || [])])
+        entries.set(String(row.name), {state: String(row.state), detail: text(row.detail)})
+    for (const name of Array.from(report.notBuilt || [])) entries.set(String(name), {state: "notBuilt", detail: ""})
+    return {
+        features: {has: name => !!ec.factory.hasFeature(name)},
+        entries,
+        serverStarted: entries.has("HTTP"),
+        packageName: text(report.package),
+        prop: name => text(name.includes("@") ? ec.factory.getConfValue(name) : System.getProperty(name)),
+        conf: attribute => text(ec.factory.getConfValue(attribute.replace("/@", "@")))
+    }
+}
 
 // ===== SMTP trust =====
 // An entry of smtp-server@allowed-addresses: an address or a range (CIDR). {ok, every: a range of every address, loopback: it holds
@@ -623,6 +640,16 @@ const operations = {getProtocolReadiness, testProtocol}
             new Map(),
             false
         ),
+    // the state of each protocol named, for the server itself (ServiceStatus.js), with no caller check: {protocolKey: state}
+    statesOf: protocolKeys => {
+        const facts = ownFacts()
+        const stored = storedChecks()
+        return Object.fromEntries(
+            protocols
+                .filter(definition => protocolKeys.includes(definition.protocolKey))
+                .map(definition => [definition.protocolKey, described(definition, facts, stored, false).state])
+        )
+    },
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown configuration protocols operation " + op)
         return operations[op](parameters)

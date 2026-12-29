@@ -685,6 +685,13 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.admin\.ReadinessServices\.(get#Readiness|request#Refresh|get#Overview|get#HealthCards|get#SupportSummary|find#Settings|check#InstanceSetup)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminReadinessServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminReadinessServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- Whether what people use here works, for every signed-in user (org.moqui.admin.ServiceStatusServices): states and times
+        alone, which the server reads for itself. Not inheritable: what it reads it reads as the server. -->
+    <moqui.security.ArtifactGroup artifactGroupId="AdminServiceStatus" description="Service status for every user"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminServiceStatus" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N"
+            artifactName="org.moqui.admin.ServiceStatusServices.get#ServiceStatus"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AdminServiceStatusALL" userGroupId="ALL_USERS" artifactGroupId="AdminServiceStatus"
+            authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
     <!-- The registries' kinds. An app adds what is its own: a scope (an organization, a store), a settings group. -->
     <moqui.basic.EnumerationType enumTypeId="AdminHealthGroup" description="Admin Health group"/>
     <moqui.basic.Enumeration enumId="AdmHgIdentity" enumTypeId="AdminHealthGroup" description="Identity" sequenceNum="1"/>

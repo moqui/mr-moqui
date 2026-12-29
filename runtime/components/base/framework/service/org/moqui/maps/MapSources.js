@@ -1244,6 +1244,9 @@ function readiness(p) {
         throw ec.resource
             .script("component://framework/service/org/moqui/Refusals.js")
             .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
+    return {checks: archiveChecks()}
+}
+function archiveChecks() {
     const layers = Array.from(
         ec.entity
             .find(LAYER_SOURCE)
@@ -1280,7 +1283,7 @@ function readiness(p) {
             reasonCode: "NO_ARCHIVES",
             message: L("No map archive is registered: maps draw from a provider or the country outlines")
         })
-    return {checks}
+    return checks
 }
 
 const operations = {sourceAccess, archiveTile, register, findArchives, readiness}
@@ -1289,6 +1292,8 @@ const operations = {sourceAccess, archiveTile, register, findArchives, readiness
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown map source operation " + op)
         return operations[op](parameters || {})
     },
+    // the checks for the server itself (admin/ServiceStatus.js), with no caller check
+    archiveChecks,
     // for the effective configuration (MapConfig.js)
     servedUrl,
     tileUrl,

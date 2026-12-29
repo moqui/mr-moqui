@@ -1309,7 +1309,6 @@ function cspBlocked(urls, directives) {
 }
 const outsideUrl = url => /^https?:\/\//i.test(text(url))
 function providerChecks() {
-    if (!ec.user.hasPermission(VIEW) && !ec.user.hasPermission(MANAGE)) denied(VIEW)
     // the fields the checks and the test state read, not an OGC provider's recorded capabilities
     const enabled = Array.from(find(PROVIDER, {}).selectFields(PROVIDER_FIELDS).orderBy("providerId").limit(500).list())
         .filter(row => row.disabled !== "Y")
@@ -1512,7 +1511,10 @@ function providerChecks() {
 function readiness(p) {
     const key = text(p.providerKey)
     if (key === "maps.profile") return {checks: profileChecks()}
-    if (key === "maps.providers") return {checks: providerChecks()}
+    if (key === "maps.providers") {
+        if (!ec.user.hasPermission(VIEW) && !ec.user.hasPermission(MANAGE)) denied(VIEW)
+        return {checks: providerChecks()}
+    }
     throw new Error("Unknown Maps readiness check " + key)
 }
 
@@ -1522,6 +1524,8 @@ const operations = {runMapProviderAdapter, readiness, providerAsset}
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown map provider operation " + op)
         return operations[op](parameters || {})
     },
+    // the checks for the server itself (admin/ServiceStatus.js), with no caller check
+    providerChecks,
     // for the effective configuration (MapConfig.js): a provider's test state, and a proxied provider's URLs and access
     tested,
     // for the COG readiness check (MapSources.js): the page's policy, each directive with its sources
