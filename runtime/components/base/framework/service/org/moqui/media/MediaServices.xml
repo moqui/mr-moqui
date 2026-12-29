@@ -221,7 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
             name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, whether it
-            puts tags into a file (tags), the workers
+            puts tags into a file (tags) and copies a film or a sound without its metadata (strips), the workers
             (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
             failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
             waited for a few seconds.</description>
