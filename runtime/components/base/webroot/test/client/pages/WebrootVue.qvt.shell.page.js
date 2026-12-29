@@ -775,14 +775,17 @@ test("the shell is that of the suite of the app in the page, and an app of none 
         assert.equal(vm.countOf("today"), 2);
         vm.onShellNotification({ topic: "shellCounts", message: { today: 6 } });
         assert.equal(vm.countOf("today"), 2);
-        // a count that a push cannot tell stays, and the page asks for its own; another suite's null asks for nothing
+        // a count that a push cannot tell stays, and the page asks for its own; another suite's asks for nothing
         const { loadShellCounts } = vm;
         let asked = 0;
         vm.loadShellCounts = () => { asked++; };
-        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { today: null, chat: 4 }, other: { today: null } } } });
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { byPage: ["today"], chat: 4 }, other: { byPage: ["today"] } } } });
         assert.deepEqual([vm.countOf("today"), vm.countOf("chat"), asked], [2, 4, 1]);
-        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { today: 2 }, other: { today: null } } } });
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { today: 2 }, other: { byPage: ["today"] } } } });
         assert.equal(asked, 1);
+        // one that failed is taken as it is, and is not asked for again
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { today: 2, chat: null } } } });
+        assert.deepEqual([vm.countOf("today"), vm.countOf("chat"), asked], [2, 0, 1]);
         vm.loadShellCounts = loadShellCounts;
         vm.recentRecords = [{ app: "Work", title: "Order" }, { app: "House", title: "Chore" }, { app: "Maps", title: "Place" }];
         vm.navHistoryList = [];

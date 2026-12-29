@@ -33,7 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
             The counts service takes userId and answers counts, a map the shell reads by key: today, chat, email (external
             mail unread), messages (internal messages and the mailbox posts delivered to the Inbox), notifications (unviewed
             in the NinNotifications inbox and approvals waiting), approvals and updates (unviewed in NinUpdates, which no
-            header badge shows), each a number or a map with a total; the framework sends it as it is.
+            header badge shows), each a number or a map with a total; the framework sends it as it is. In a push, which is of no
+            page, byPage may name counts that depend on what a page is opened for: the page keeps those it has and asks for its own.
 
             suites has the counts of each suite with a shell and a counts service of its own (mr-xml-screen.xsd shell-suite) that the
             user has, by its name; empty without any. Each service runs as for a page of its suite.</description>

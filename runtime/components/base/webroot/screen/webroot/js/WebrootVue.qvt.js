@@ -16044,13 +16044,15 @@
                 }, (err) => console.info("shell counts not loaded", err && err.status));
             },
             // the counts of the theme's shell and those of each suite with its own, by its name; one with no answer keeps what it has, and
-            // so does a count that is null
+            // so do the counts that byPage names, which a push cannot tell
             takeCounts(counts, suites) {
                 const taken = Object.assign({}, this.countsBySuite);
                 Object.entries(Object.assign({}, moqui.isPlainObject(suites) ? suites : {}, { "": counts })).forEach(([suite, one]) => {
                     if (!moqui.isPlainObject(one)) return;
+                    const { byPage, ...own } = one;
                     const had = taken[suite] || {};
-                    taken[suite] = Object.fromEntries(Object.entries(one).map(([key, count]) => [key, count ?? had[key] ?? null]));
+                    if (Array.isArray(byPage)) byPage.forEach((key) => { own[key] = had[key] ?? null; });
+                    taken[suite] = own;
                 });
                 this.countsBySuite = taken;
                 this.shellCounts = taken[this.shellSuite] || {};
@@ -16081,9 +16083,9 @@
                     if (moqui.isPlainObject(counts)) {
                         const { suites, ...own } = counts;
                         this.takeCounts(own, suites);
-                        // null is a count of what a page is opened for, which a push cannot know: the page asks for its own
+                        // the counts of what a page is opened for, which a push cannot know: the page asks for its own
                         const shown = this.shellSuite ? suites && suites[this.shellSuite] : own;
-                        if (moqui.isPlainObject(shown) && Object.values(shown).includes(null)) this.loadShellCounts();
+                        if (moqui.isPlainObject(shown) && Array.isArray(shown.byPage) && shown.byPage.length) this.loadShellCounts();
                     }
                     this.reloadShownTrayTabs();
                 } else if (topic === "todayItems") this.reloadTrayTab("today");

@@ -678,8 +678,8 @@ agreed to is the same in each. So does `call#Providers` with `everySuite` true, 
 A notification topic that only apps of the other shell register is neither listed, counted nor marked read on a page of this one
 (`get#OtherSuiteTopics`), nor set up there; one of both, or of no app, is in both. So a user whose other suite has no shell of its own finds its topics here. `/shellCounts` and the `shellCounts` push have the theme's counts as ever, and
 each suite's own under `suites`. A counts service that counts by what a page is opened for (a [page parameter](#page-parameters)) finds it in a request; a push is of no
-page, so there it answers null for a count that it cannot tell: the client keeps the one it has, and the page asks for its own (`/shellCounts`), as it does when
-it is opened for another value.
+page, so there it names the counts that it cannot tell in a list `byPage`: the client keeps the ones it has, and the page asks for its own (`/shellCounts`), as it does when
+it is opened for another value. A null count is one that failed or that there is none of: it is taken as it is, and nothing is asked again.
 
 **Who may be reached** (`chat-target`, `call-target`). A page of a suite asks the providers of that suite: a colleague is reached in the business's apps
 and a relative in the household's. Without a page (an XMPP client, an invite link, a job), and on a page of no suite, a person is refused only when every suite
