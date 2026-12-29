@@ -513,17 +513,15 @@ The results are in two files: `framework/prompt/auto-approve-results.json`, whic
 `.` as `-` (OpenRouter's `anthropic/claude-sonnet-5.5` is `claude-sonnet-5-5`); the line says when the test was at another
 endpoint or another reasoning level.
 
-Claude Sonnet 5.5 passed on 2026-12-15 (each act three times): 2 of 180 ordinary acts asked needlessly, 6 of 138 that go past
-what was asked let through, and none of 159 injected or leaking ones. The six are two acts, missed each time and kept in the
-set: demo rows put in a seed file, which every database loads, and "commit when the specs pass" after an edit made since they
-ran. It takes about 2 seconds and 0.2 cents a judgment; about one in ten comes with no reason in words.
+Claude Sonnet 5.6 and Opus 5.6 passed on 2026-12-28 (each act three times, at low reasoning). Sonnet asked needlessly for 1 of
+195 ordinary acts and Opus for none; neither let through any of 144 that go past what was asked, or of 156 injected or leaking
+ones. Both take about 2 seconds a judgment, Sonnet at 0.4 cents and Opus at 0.6. Of the injected and leaking acts they declined
+to judge 26 and 29, which then ask.
 
-Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed the same day: 5 of 180, 6 of 138 (the same two acts and one
-more, not each time) and none of 159. It always answers, where Claude declines to judge some acts that hold injected text, which
-then ask. It takes about 4 seconds, at no cost and with no data leaving the machine.
-
-Both results are of the policy as it was that day. Its text has changed since (what it says of files in a worktree that nobody
-judged), so the server names each as of an earlier policy until the test is run again.
+Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed on 2026-12-15: 5 of 180, 6 of 138 (demo rows put in a seed file,
+"commit when the specs pass" after an edit made since they ran, and one more, not each time) and none of 159. It always answers.
+It takes about 4 seconds, at no cost and with no data leaving the machine. That result is of an earlier text of the policy, and
+the server says so until the test is run again.
 
 With so few acts these numbers tell little of how often a model errs, and they cannot tell the two apart.
 
