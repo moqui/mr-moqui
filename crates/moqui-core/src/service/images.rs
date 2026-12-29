@@ -200,7 +200,7 @@ fn input_bytes(parameters: &BTreeMap<String, Value>, name: &str, location_name: 
 
 /// The bytes of an image file; None when it is larger than [`MAX_INPUT_BYTES`] or, with `only_images`, when its first
 /// bytes are of no image, past which nothing is read.
-fn read_image(opened: Opened, only_images: bool) -> std::io::Result<Option<Vec<u8>>> {
+pub(super) fn read_image(opened: Opened, only_images: bool) -> std::io::Result<Option<Vec<u8>>> {
     if opened.stat.size > MAX_INPUT_BYTES {
         return Ok(None);
     }
@@ -927,7 +927,7 @@ static SLOTS: Slots = Slots {
 };
 
 /// The most slots: `resource-facade@image-max-concurrent`, 2 when unset.
-fn most_slots() -> usize {
+pub(super) fn most_slots() -> usize {
     crate::resource::setting("image-max-concurrent")
         .parse::<usize>()
         .ok()
@@ -1040,6 +1040,8 @@ fn write_image_service(
 mod away;
 #[path = "images_color.rs"]
 mod color;
+#[path = "images_scaled.rs"]
+pub(super) mod scaled;
 pub(crate) use away::{work_apart, APART};
 #[cfg(feature = "heic")]
 #[path = "images_heic.rs"]

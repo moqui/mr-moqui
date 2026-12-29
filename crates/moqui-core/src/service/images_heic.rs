@@ -61,6 +61,14 @@ pub(super) fn decode(bytes: &[u8], max_side: u32, max_pixels: u64, colors: Color
     .unwrap_or_else(|_| Err(LibError::new("Could not read image: the HEIC decoder failed on it")))
 }
 
+/// The sides that a HEIC or HEIF says it has, before any pixel is decoded.
+pub(super) fn sides(bytes: &[u8]) -> Option<(u32, u32)> {
+    let info = std::panic::catch_unwind(AssertUnwindSafe(|| heifer::read_info(bytes)))
+        .ok()?
+        .ok()?;
+    Some((info.width, info.height))
+}
+
 /// heifer's options for a decode within `max_pixels`. The memory limit is what the largest accepted image needs in
 /// heifer's model of a derived image (4 samples, three times over: 12 bytes a pixel at 8 bits, 24 at the 16 bits of a
 /// sequence's frame), so the pixel limit is the one that applies, for a still image and a sequence alike. A sequence

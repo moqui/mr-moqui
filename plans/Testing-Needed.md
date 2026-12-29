@@ -523,6 +523,7 @@ The listener registry and its switches ([Runtime-Config](archive/Runtime-Config.
 | Edge | On a deployed edge node and local node: call media, TURN, SIP, mail and XMPP turned on and off on the edge node reaching the local node within a Ping, and a TURN `auth-secret` change reaching it | [RC11 follow-ups](archive/Runtime-Config.md#rc11-follow-ups) |
 | SIP | A SIP listener opened by the retry while a real trunk is registered and a call is up | [RC11 follow-ups](archive/Runtime-Config.md#rc11-follow-ups) |
 | Object stores | `org.moqui.storage.ObjectStoreServices` against a real bucket of AWS and of one S3-compatible store: a put, a range, an upload in parts taken up again after a cut, a list of more than 1,000 objects, a delete; its tests have a store of their own on loopback only | [Attack-Surface-Files, Object stores](../docs/security/Attack-Surface-Files.md#object-stores) |
+| Phones | A video of several GB sent to a drive from the Android and iOS apps and from Safari: progress, the screen locked and unlocked, Wi-Fi changed for mobile data, the app left and opened again ([Uploads](../docs/data/Uploads.md)) | none yet |
 | Podman | The image's health check on `https://127.0.0.1:8443/health` with 8443 and 2222 published | [§3.9](archive/Runtime-Config.md#39-defaults) |
 
 ### A public server: claude.ai and Claude Code routines

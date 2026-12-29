@@ -100,6 +100,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         #[cfg(feature = "xlsx")]
         super::spreadsheet::register(&mut map),
         super::photo::register(&mut map),
+        super::derived::register(&mut map),
         super::shell::register(&mut map),
         super::initial_admin::register(&mut map),
         super::user_keys::register(&mut map),
@@ -130,6 +131,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::client_lan::register(&mut map),
         super::clock_sync::register(&mut map),
         crate::resource::malware::services::register(&mut map),
+        crate::resource::upload::register(&mut map),
         super::edge_claims::register(&mut map),
         crate::llm_hooks::get().map_or(Ok(()), |hooks| (hooks.register_services)(&mut map)),
     ] {

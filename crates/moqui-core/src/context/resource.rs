@@ -32,7 +32,7 @@ pub use changes::millis_of;
 pub(crate) use changes::{
     apply_changes_each, delete_provider_tree, last_change_by_stat, not_walked, tree_total_by_walk,
 };
-pub use changes::{ChangeLogEntry, ChangeSetOutcome, ResourceChange};
+pub use changes::{ChangeLogEntry, ChangeSetOutcome, ChangeSource, ResourceChange};
 
 /// A resolved resource with its logical location.
 ///

@@ -17,7 +17,7 @@
 //! text of a file for search, zip archives, and signed grants. Guide: `docs/data/Revision-Management.md`.
 //!
 //! ```text
-//! ec.resource.makeChangeSet(root)          -> builder: write(path, content), delete(path), move(from, to), mkdir(path),
+//! ec.resource.makeChangeSet(root)          -> builder: write(path, content, {isNew}), delete(path), move(from, to), mkdir(path),
 //!                                             author(userId, date): the versions are by that user at that date,
 //!                                             commit(message) -> {versionName, applied, failures: [{path, error}]}
 //! ref.putText(text, note), ref.putBytes(bytes, note), ref.putStream(stream, note): a version with a note
@@ -65,6 +65,7 @@
 
 #[cfg(feature = "image")]
 use std::io::Cursor;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -74,17 +75,19 @@ use moqui_lib::object::Value;
 use moqui_lib::resource::SizeWalk;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
-use crate::context::{ResourceChange, VersionAuthor};
+use crate::context::{ChangeSource, ResourceChange, VersionAuthor};
+use crate::resource::source::{ByteSource, MemorySource};
 
 /// `(function (ec, host) { ... })`: the `ec.resource` functions over the hidden functions.
 macro_rules! files_js {
     () => {
         r#"(function (ec, host) {
-    // the bytes of a change: text, a Uint8Array or ArrayBuffer, an uploaded file (it stays the file), or a stream
+    // the bytes of a change: text, a Uint8Array or ArrayBuffer, an uploaded file or a stream of the server's (each stays what
+    // it is, and is read as it is written)
     const content = (value) => {
         if (value == null) return "";
         if (typeof value === "string") return value;
-        if (typeof value.readAllBytes === "function") return value.readAllBytes();
+        if (typeof value.readAllBytes === "function" && typeof value.write !== "function") return value.readAllBytes();
         return value;
     };
     ec.resource.makeChangeSet = function (root) {
@@ -93,7 +96,11 @@ macro_rules! files_js {
         let author = null;
         const builder = {
             root: String(root),
-            write(path, value) { changes.push({ op: "write", path: String(path), content: content(value) }); return builder; },
+            // isNew: nothing was there, and on a storage that keeps no versions what came since is not written over
+            write(path, value, options) {
+                changes.push({ op: "write", path: String(path), content: content(value), isNew: !!(options && options.isNew) });
+                return builder;
+            },
             delete(path) { changes.push({ op: "delete", path: String(path) }); return builder; },
             move(from, to) { changes.push({ op: "move", from: String(from), to: String(to) }); return builder; },
             mkdir(path) { changes.push({ op: "mkdir", path: String(path) }); return builder; },
@@ -345,6 +352,21 @@ fn content_bytes(value: Value) -> Result<Vec<u8>, HostError> {
     }
 }
 
+/// A change's content that is read as it is written: a stream, or an uploaded file that is not in memory.
+fn content_source(value: &Value) -> Result<Option<Arc<dyn ByteSource>>, HostError> {
+    let Value::Object(object) = value else { return Ok(None) };
+    if let Some(stream) = object.downcast::<super::StreamBytes>() {
+        return Ok(Some(Arc::clone(&stream.source)));
+    }
+    match object.downcast::<crate::web::multipart::UploadedFile>() {
+        Some(file) if !file.is_in_memory() => {
+            let source = file.source().map_err(|err| HostError::message(err.message()))?;
+            Ok(Some(source))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The text of a field of a change or an entry, as the script gave it; empty for none.
 fn text_field(item: &moqui_lib::object::ValueMap, name: &str) -> String {
     match item.get(name) {
@@ -410,10 +432,27 @@ fn files_apply_change_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
     for mut item in list {
         let op = text_field(&item, "op");
         changes.push(match op.as_str() {
-            "write" => ResourceChange::Write {
-                path: text_field(&item, "path"),
-                bytes: content_bytes(item.swap_remove("content").unwrap_or(Value::Null))?,
-            },
+            "write" => {
+                let content = item.swap_remove("content").unwrap_or(Value::Null);
+                let path = text_field(&item, "path");
+                let is_new = matches!(item.get("isNew"), Some(Value::Bool(true)));
+                match content_source(&content)? {
+                    Some(content) => ResourceChange::WriteFrom {
+                        path,
+                        content: ChangeSource(content),
+                        is_new,
+                    },
+                    None if is_new => ResourceChange::WriteFrom {
+                        path,
+                        content: ChangeSource(Arc::new(MemorySource::new(content_bytes(content)?))),
+                        is_new,
+                    },
+                    None => ResourceChange::Write {
+                        path,
+                        bytes: content_bytes(content)?,
+                    },
+                }
+            }
             "delete" => ResourceChange::Delete {
                 path: text_field(&item, "path"),
             },

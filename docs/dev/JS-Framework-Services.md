@@ -296,7 +296,8 @@ color profile says, so what is written of it has the photo's colors and no profi
 
 What a photo says of itself (when and where it was taken, camera, rating, keywords) and a copy of it without that are
 `org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
-([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)).
+([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)). The pictures of a page of many photos, videos or covers are
+its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)).
 
 ### ExpressionServices: decimal formulas
 
@@ -565,6 +566,7 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
 | `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy`, `expectedDigest` → `uploadedList`, `versionName`, `conflict`, `gone`, `currentDigest`. With `expectedDigest`, for one file with `conflictPolicy` `replace`, the right to edit is asked of that file (a share of it alone is enough), and a file that is not as it was read is left as it is, and `conflict`, `gone` and `currentDigest` say so as `save#Text`'s do; `uploadedList` is then empty |
+| `UploadServices.start#Upload` | `uploadId*`, `uploadGroupId`, `fileName*`, `totalSize*`, `relativePath`, `contentType`, `modifiedDate`, `contentHash`, `driveId`, `path`, `conflictPolicy`, `versionNote`, `targetServiceName`, `writtenServiceName`, `target` → `status`, `receivedSize`, `partBytes`: a file that arrives in parts, up to 50 GB; then `send#UploadPart`, `get#Upload`, `list#Uploads`, `finish#Upload` and `cancel#Upload` by its `uploadId`, and `finish#UploadGroup` by the group's ([Uploads in parts](../data/Uploads.md)) |
 | `convert#ImageFile` | `driveId*`, `path*` → `newPath`, `name`, `size`: a picture (HEIC, TIFF, BMP, ...) as a PNG beside it, under a free name |
 | `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |

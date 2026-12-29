@@ -24,6 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="designs" ref="story/FilesAndPages#a03ph" pin="30da4e4e"/>
     <link type="designs" ref="story/FilesAndPages#al3cz" pin="8535f9ed"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.upload#Resource"/>
+    <link type="implements" artifact="service:org.moqui.resource.UploadServices.finish#Upload"/>
+    <link type="implements" artifact="service:org.moqui.resource.UploadServices.finish#UploadGroup"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.save#Text"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.create#Drive"/>
     <link type="implements" artifact="service:org.moqui.resource.FileServices.share#Resource"/>

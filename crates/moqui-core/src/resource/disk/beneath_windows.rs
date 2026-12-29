@@ -208,6 +208,18 @@ impl Folder {
             .open(self.at(name)?)
     }
 
+    /// The regular file of that name, open to write in what it has; `None` for anything else.
+    pub(in super::super) fn file_to_write(&self, name: &str) -> io::Result<Option<File>> {
+        if self.meta(name)?.is_none_or(|meta| meta.kind != Kind::File) {
+            return Ok(None);
+        }
+        let file = OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.at(name)?)?;
+        Ok((Self::file_meta(&file)?.kind == Kind::File).then_some(file))
+    }
+
     pub(in super::super) fn make_folder(&self, name: &str) -> io::Result<()> {
         std::fs::create_dir(self.at(name)?)
     }

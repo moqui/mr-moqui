@@ -492,6 +492,9 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     merge_edge(base, over);
     // media processing (plans/archive/Media.md §2.3), with an admin's presets by name
     base.merge_child_with_child_key(over, "media", "preset", keys(&["media", "preset"]), None);
+    if let (Some(base_media), Some(over_media)) = (base.first_named("media"), over.first_named("media")) {
+        base_media.merge_single_child(&over_media, "derived-pictures");
+    }
     // the mail client, with this deployment's OAuth client at each provider by its id
     base.merge_child_with_child_key(
         over,
@@ -892,6 +895,7 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         base_resource.merge_single_child(&over_resource, "rich-text-images");
         base_resource.merge_single_child(&over_resource, "malware-scan");
         base_resource.merge_single_child(&over_resource, "uploads");
+        base_resource.merge_single_child(&over_resource, "upload-parts");
         base_resource.merge_single_child(&over_resource, "document-reader");
         base_resource.merge_single_child(&over_resource, "parsers");
     }

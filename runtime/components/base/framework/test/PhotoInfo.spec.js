@@ -1,6 +1,7 @@
 // org.moqui.media.MediaServices read#ImageInfo and copy#ImageWithoutMetadata: a photo's file by its drive is read only for who
 // may view it, a location is taken only from a caller with authorization disabled, and a file that cannot be copied leaves
-// no copy. What is read of each kind of photo is tested in crates/moqui-core/src/service/photo/tests.rs.
+// no copy. What is read of each kind of photo is tested in crates/moqui-core/src/service/photo/tests.rs. And the pictures made of
+// it, get#DerivedPicture with make and remove, whose store and turns are tested in crates/moqui-core/src/service/derived/tests.rs.
 // Run: ./moq test framework --spec PhotoInfo
 const P = "SPEC_PHOTO_"
 const [ownerId, otherId, driveId] = [P + "OWNER", P + "OTHER", P + "DRIVE"]
@@ -48,7 +49,7 @@ spec({
             make("moqui.security.UserGroupMember", {userGroupId: P + "USERS", userId, fromDate: 0})
         }
         make("moqui.security.ArtifactGroup", {artifactGroupId: P + "SERVICES", description: "Spec photo services"})
-        for (const name of ["read#ImageInfo", "copy#ImageWithoutMetadata"])
+        for (const name of ["read#ImageInfo", "copy#ImageWithoutMetadata", "get#DerivedPicture", "remove#DerivedPictures"])
             make("moqui.security.ArtifactGroupMember", {
                 artifactGroupId: P + "SERVICES",
                 artifactName: M + name,
@@ -75,7 +76,7 @@ spec({
     },
     cleanupSpec() {
         ec.artifactExecution.disableAuthz()
-        for (const name of ["gate.png", "notes.txt", "copy.png"]) file(name).delete()
+        for (const name of ["gate.png", "notes.txt", "copy.png", "moved.png"]) file(name).delete()
         for (const [entityName, conditions] of [
             ["moqui.resource.ResourceDrive", {driveId}],
             ["moqui.security.ArtifactAuthz", {artifactAuthzId: P + "SERVICES"}],
@@ -136,5 +137,44 @@ feature("a copy says nothing of the photo, and there is none of what cannot be c
         copy.contentType == "image/png" && copy.width == 1 && copy.height == 2 && copy.bytes > 0
         read.orientation == 6 && read.width == 1
         !read.takenDay && !read.takenSource && read.latitude == null && read.positionSource == null
+    }
+})
+
+feature("a derived picture is given to who may view the file, and is kept by its content", {
+    when() {
+        const photo = {driveId, path: "gate.png"}
+        const ahead = invoke("make#DerivedPictures", {location: root + "/gate.png", sizeList: [960, 320]})
+        const owner = as(ownerId, () => invoke("get#DerivedPicture", photo))
+        const text = as(ownerId, () => invoke("get#DerivedPicture", {driveId, path: "notes.txt", size: 960}))
+        const refused = {
+            other: as(otherId, () => invoke("get#DerivedPicture", photo)),
+            missing: as(ownerId, () => invoke("get#DerivedPicture", {driveId, path: "none.png"})),
+            location: as(ownerId, () => invoke("get#DerivedPicture", {location: root + "/gate.png"})),
+            size: as(ownerId, () => invoke("get#DerivedPicture", {...photo, size: 5000})),
+            remove: as(ownerId, () => invoke("remove#DerivedPictures", photo))
+        }
+        // a tag of another file is passed over, whoever gives it
+        const contentTag = ec.resource.getContentAddress(root + "/gate.png").tag
+        const tagged = invoke("get#DerivedPicture", {location: root + "/notes.txt", contentTag})
+        file("gate.png").move(root + "/moved.png")
+        const moved = invoke("get#DerivedPicture", {location: root + "/moved.png", contentTag, size: 2048})
+        file("moved.png").delete()
+        const removed = invoke("remove#DerivedPictures", {location: root + "/moved.png", contentTag})
+        return {ahead, owner, text, refused, tagged, moved, removed, left: ec.resource.getLocationReference(owner.pictureLocation).exists}
+    },
+    then({ahead, owner, text, refused, tagged, moved, removed, left}) {
+        ahead.error == "" && ahead.made == true && ahead.sourceWidth == 1 && ahead.sourceHeight == 2
+        owner.error == "" && !owner.reasonCode && owner.made == false
+        owner.contentType == "image/jpeg" && owner.width == 1 && owner.height == 2
+        owner.placeholder == ahead.placeholder && /^1x2-[0-9a-f]{6}$/.test(owner.placeholder)
+        // no picture of it: a reason and no error, so a page of many goes on
+        text.reasonCode == "unsupported" && text.error == "" && !text.pictureLocation
+        refused.other.reasonCode == "notFound" && !refused.other.pictureLocation && refused.other.error.includes("File not found")
+        refused.missing.reasonCode == "notFound"
+        refused.location.reasonCode == "notAllowed" && refused.remove.reasonCode == "notAllowed"
+        refused.size.reasonCode == "badRequest"
+        tagged.reasonCode == "unsupported"
+        moved.made == false && moved.pictureLocation == owner.pictureLocation
+        removed.removedCount == 2 && !left
     }
 })

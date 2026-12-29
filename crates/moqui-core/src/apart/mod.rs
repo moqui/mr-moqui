@@ -83,6 +83,8 @@ fn work_of(name: &str) -> Option<Work> {
         #[cfg(feature = "image")]
         crate::service::APART_PICTURE => Some(crate::service::picture_apart),
         #[cfg(feature = "image")]
+        crate::service::APART_PICTURE_SIZES => Some(crate::service::picture_sizes_apart),
+        #[cfg(feature = "image")]
         crate::script::host::APART_STICKER => Some(crate::script::host::sticker_apart),
         #[cfg(feature = "xlsx")]
         crate::service::spreadsheet::APART => Some(crate::service::spreadsheet::work_apart),

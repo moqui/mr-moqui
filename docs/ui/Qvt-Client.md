@@ -898,6 +898,39 @@ Esc). `closing` is true while a layer closes, so a link it follows is a step bac
 `pop({popups: false, base: false})`; the shell's Back and Android's back gesture ask `pop()`. Layers are not in the browser's
 history, so the browser's Back does not close them.
 
+## Uploads
+
+`moqui.uploads` (`js/WebrootUploads.js`, for a signed-in user) sends files in parts ([Uploads in parts](../data/Uploads.md)),
+and `m-upload-tracker`, in the root beside the float layer, shows them on every page: a card at the bottom right, full width
+on a phone, where it starts folded.
+
+```js
+const { isWhole, items } = await moqui.uploads.add({ url, params, files, target, onFile })
+```
+
+- `url` is the screen's start transition, `params` what it is sent beside the file's own `uploadId`, `uploadGroupId`, `fileName`,
+  `relativePath`, `totalSize`, `contentType` and `modifiedDate`. `files` are `File` objects, or `{file, relativePath, params}`
+  for those of a folder, with params of one file's own. `onFile(item)` is called for each that is there, with `item.result` (`driveId`, `path`, `name`, `outcome`
+  and `more`, what the target's own service answered). The promise resolves once none is under way: done, failed or
+  cancelled. A page that has gone since still has its callbacks called.
+- **What is sent when.** Three files at once, each with one request at a time. A part is 1 MB at first, twice that while they go
+  fast, up to the server's `partBytes`, and half after a failure. A lost connection or a busy server is tried again by itself,
+  later each time and at once when the browser is online again; a refusal waits for Try again.
+- **Going on.** The id of an upload is made of the user, the target (`target`, or `params` without `conflictPolicy` and
+  `versionNote`), and the file's path, size and time, so the same file chosen again goes on where the server is. After a
+  reload the card lists what was interrupted, as the server has it, and Choose the files again matches files by name, size and
+  time. This browser keeps only that there is something, and how many files were not begun, no names.
+- **Saved together.** The files of one `add` are a group ([Files sent together](../data/Uploads.md#files-sent-together)): on a drive kept
+  in git each is `held` until the others are there, and Save them (`saveHeld()`) does not wait for one that is paused. What is
+  whole after a reload is held too, on any drive, until the person says to save it, as it may be old by then.
+- **Closing the card** gives up what failed, on the server too.
+- `watch(fn)` calls `fn(item)` for each file that is there, whoever added it, and answers the function that ends it: for a
+  page that lists a folder, since a file that goes on after a reload has no `onFile` any more.
+- `pause(id)`, `resume(id)` and `cancel(id)`, or with no id all; `isBusy()`, while which closing the tab asks first;
+  `state.items`, reactive: `name`, `size`, `received`, `state`, `message`, `result`. A sign-out stops all of it, and what
+  arrived waits on the server for the same user.
+- Each line's buttons say its file's name; the start, the end and each failure are announced (`role="status"`).
+
 ## Floats
 
 Windows over the shell that are not dialogs: not modal, several at once, moved and resized by mouse, touch, pen and keys

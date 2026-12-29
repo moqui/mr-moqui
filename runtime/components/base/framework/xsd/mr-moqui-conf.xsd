@@ -1708,6 +1708,20 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="upload-parts">
+                    <xs:annotation><xs:documentation>Files that arrive in parts and go on after an interruption, as a page's uploads
+                        do (docs/data/Uploads.md). Read at each upload. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="53687091200"><xs:annotation><xs:documentation>The largest file, in bytes (50 GB). A drive's quota and the malware scan's max-bytes hold it lower.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="part-bytes" type="non-neg-int-expandable" default="8388608"><xs:annotation><xs:documentation>The most bytes of one part, which is one request: the desktop and mobile apps send at most 25 MB in one.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="min-part-bytes" type="non-neg-int-expandable" default="262144"><xs:annotation><xs:documentation>The fewest bytes of a part that is not the last.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-open" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>The unfinished uploads a user may have.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-open-bytes" type="non-neg-int-expandable" default="107374182400"><xs:annotation><xs:documentation>The sizes of a user's unfinished uploads together, in bytes (100 GB).</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="expire-hours" type="non-neg-int-expandable" default="72"><xs:annotation><xs:documentation>The hours an upload is kept after its last part; then clean#Uploads removes it with its parts.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="group-files" type="non-neg-int-expandable" default="5000"><xs:annotation><xs:documentation>The most files sent together that are one commit on a drive kept in git; more are several.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="group-wait-minutes" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The minutes after the last part of files sent together until clean#Uploads commits those that are whole, without one that is paused or was interrupted.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="parsers">
                     <xs:annotation><xs:documentation>Where a file that someone else wrote is read (docs/security/Attack-Surface-Files.md).
                         Read at each file. No Java counterpart.</xs:documentation></xs:annotation>
@@ -2868,7 +2882,22 @@ along with this software (see the LICENSE.md file). If not, see
             GPL-3.0 program that links FFmpeg) through org.moqui.media.MediaServices. Read on each job. Without the media
             build feature (Lite), without a helper, or with enabled false, the services answer notAvailable.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/></xs:sequence>
+            <xs:sequence>
+                <xs:element minOccurs="0" maxOccurs="1" name="derived-pictures">
+                    <xs:annotation><xs:documentation>The store of the pictures that a page of photos, videos or covers shows
+                        (MediaServices.get#DerivedPicture; docs/interfaces/Media-Helper.md, Derived pictures). Read at each picture;
+                        needs no helper.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="location" type="xs:string" default="runtime://tmp/derived-picture"><xs:annotation><xs:documentation>A
+                            folder of this server's disk, or one that several servers mount. It can be deleted at any time and
+                            needs no backup.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-mb" type="non-neg-int-expandable" default="5120"><xs:annotation><xs:documentation>The
+                            most it takes, at least 256; past it the pictures not used for longest are removed. Empty or 0 is the
+                            default.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/>
+            </xs:sequence>
             <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
                 the helpers start; on with no helper found, a readiness check under Needs attention says so.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="helper-command" type="xs:string" default="moqui-gpl-helper"><xs:annotation><xs:documentation>The

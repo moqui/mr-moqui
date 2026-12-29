@@ -349,6 +349,8 @@ pub static CATALOG: &[Unit] = &[
             single("malware-scan", Class::Live),
             // what is asked of each file as it arrives (resource::arrival)
             single("uploads", Class::Live),
+            // the limits of files that arrive in parts (resource::upload)
+            single("upload-parts", Class::Live),
             // whether a stranger's file is read by a process of its own (moqui_core::apart)
             single("parsers", Class::Live),
             // the folders that disk:// locations are in (resource::disk), read again after a reload
@@ -470,7 +472,11 @@ pub static CATALOG: &[Unit] = &[
     single("ml", Class::Restart("the built-in engine is started at boot")),
     // media processing (plans/archive/Media.md §2.3): read at each job, the helpers started again when what they run with
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
-    single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
+    single("media", Class::Live).children(&[
+        keyed("preset", &["name"], Class::Live),
+        // the store of derived pictures (service::derived)
+        single("derived-pictures", Class::Live),
+    ]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
         // csv-formula-guard: read for each CSV that is given
         .attrs(&[
