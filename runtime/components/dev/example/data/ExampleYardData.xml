@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The app of the example mod, for administrators as the gallery is, and its specialist, an agent of Assist. Who is offered the agent is who may enter the
+    village of mr-three: where that is not installed nobody has the permission, and it is in no list of agents (isListed N). -->
+<entity-facade-xml type="seed">
+    <artifactGroups artifactGroupId="EXAMPLE_YARD" description="App of the example mod (via root screen)">
+        <artifacts artifactName="component://example/screen/ExampleYard.xml" artifactTypeEnumId="AT_XML_SCREEN" inheritAuthz="Y"/>
+        <authz artifactAuthzId="EXAMPLE_YARD_ADMIN" userGroupId="ADMIN" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
+    </artifactGroups>
+
+    <!-- screenPaths keep it to the pages of its app; what somebody may see there is for their own grants -->
+    <moqui.agent.AgentDefinition agentId="example-folding-rule" agentName="Folding Rule" featureId="assist" surfaces="drawer,tui" isListed="N"
+            usePermissionId="THREE_WORLD_ENTER" screenPaths="/apps/exampleYard"
+            instructionsLocation="component://example/mod/example-yard/cast/folding-rule/AGENT.md"
+            description="Says which examples are open, from its place in the Example yard. Changes nothing."/>
+    <!-- it reads the pages as the person who asks, asks them, and reads the rest of a long answer. Without a rule it could use every tool, so the rules are
+        in the file of the agent -->
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="EXAMPLE_FOLDING_RULE_10" agentId="example-folding-rule" sequenceNum="10" toolPattern="screen" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="EXAMPLE_FOLDING_RULE_20" agentId="example-folding-rule" sequenceNum="20" toolPattern="ask" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="EXAMPLE_FOLDING_RULE_30" agentId="example-folding-rule" sequenceNum="30" toolPattern="data:artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="EXAMPLE_FOLDING_RULE_1000" agentId="example-folding-rule" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
+</entity-facade-xml>

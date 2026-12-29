@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The examples, all of them or with isOpen=Y those that are neither complete nor cancelled: the rows that example.YardServices.get#OpenWork counts. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Work" default-menu-index="1" menu-image="sym_o_carpenter" menu-image-type="icon">
+    <parameter name="isOpen"/>
+    <transition name="Piece"><default-response url="../Piece"/></transition>
+    <widgets>
+        <container style="row items-center q-gutter-sm q-mb-sm">
+            <section name="OpenOnly" condition="isOpen == 'Y'"><widgets>
+                <label text="Open examples" type="h6" style="q-my-none"/><link url="." text="Show all" link-type="anchor"/>
+            </widgets><fail-widgets>
+                <label text="All examples" type="h6" style="q-my-none"/><link url="." text="Show only what is open" link-type="anchor" parameter-map="{isOpen: 'Y'}"/>
+            </fail-widgets></section>
+        </container>
+        <form-list name="WorkList" list="workList" skip-form="true">
+            <entity-find entity-name="moqui.example.Example" list="workList">
+                <search-form-inputs default-order-by="exampleDate,exampleId"/>
+                <econdition field-name="statusId" operator="not-in" value="EXST_COMPLETE,EXST_CANCELLED" ignore="isOpen != 'Y'"/>
+            </entity-find>
+            <field name="exampleId"><default-field><hidden/></default-field></field>
+            <field name="exampleName"><header-field title="Name" show-order-by="true"/><default-field>
+                <link url="Piece" text="${exampleName}" link-type="anchor" parameter-map="{exampleId: exampleId}"/></default-field></field>
+            <field name="statusId"><header-field title="Status" show-order-by="true"/><default-field><display-entity entity-name="moqui.basic.StatusItem"/></default-field></field>
+            <field name="exampleDate"><header-field title="Starts" show-order-by="true"/><default-field><display format="EEE MMM d, HH:mm"/></default-field></field>
+        </form-list>
+    </widgets>
+</screen>

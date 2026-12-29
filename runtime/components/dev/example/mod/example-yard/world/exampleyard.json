@@ -1,0 +1,67 @@
+{
+    "space": "exampleyard",
+    "kind": "interior",
+    "version": 1,
+    "of": "exampleYard",
+    "title": "Example yard",
+    "trade": "shed",
+    "size": [16, 12],
+    "zones": [
+        {"id": "back", "title": "Yard floor", "access": "back", "area": [0, 0, 16, 12], "floor": {"carpet": [9, 6.46, 5.4, 4.2]}}
+    ],
+    "clear": [
+        {"zone": "back", "area": [3.2, 3.2, 3.4, 8.2]},
+        {"zone": "back", "area": [3.2, 9.1, 10.6, 2.3]}
+    ],
+    "partitions": [],
+    "portals": [
+        {"id": "street", "from": "back", "to": "exterior", "at": [9, 12]}
+    ],
+    "anchors": [
+        {"id": "entry", "at": [9, 10.8], "face": "north"}
+    ],
+    "stations": [
+        {"id": "bench", "zone": "back", "title": "Saw bench", "shape": "table", "build": "bench", "at": [0.65, 6.8], "size": [1.2, 3.4], "face": "east", "screens": ["Work"], "on": ["vice"]},
+        {"id": "rack", "zone": "back", "title": "Offcut shelf", "shape": "shelf", "build": "shelf", "at": [8, 0.625], "size": [2.4, 1.15], "face": "south", "screens": ["Work"], "on": ["cloth"]},
+        {"id": "home", "kind": "home", "zone": "back", "title": "Yard table", "shape": "table", "build": "table", "at": [9, 6.36], "size": [2.4, 1.2], "face": "south", "screens": ["Work"], "on": ["square"]},
+        {"id": "index", "kind": "index", "zone": "back", "title": "Index cabinet", "shape": "cabinet", "build": "index", "at": [15.35, 9.4], "size": [1, 2.6], "face": "west", "screens": []}
+    ],
+    "furniture": [
+        {"zone": "back", "shape": "seat", "build": "chair", "at": [9, 5.31], "size": [0.7, 0.7], "face": "south"},
+        {"zone": "back", "shape": "crate", "build": "barrels", "at": [1, 0.6], "size": [1.7, 0.9], "face": "south"},
+        {"zone": "back", "shape": "crate", "build": "sacks", "at": [14.75, 0.65], "size": [2.2, 1], "face": "south"}
+    ],
+    "dressing": [
+        {"zone": "back", "wall": "west", "piece": "window", "at": [1.736, 1.55], "size": [1.05, 0.9]},
+        {"zone": "back", "wall": "west", "piece": "lamp", "at": [3.271, 2.05]},
+        {"zone": "back", "wall": "west", "piece": "ladder", "at": [5.207, 1.75]},
+        {"zone": "back", "wall": "west", "piece": "tools", "at": [7.793, 1.45]},
+        {"zone": "back", "wall": "west", "piece": "lamp", "at": [9.529, 2.05]},
+        {"zone": "back", "wall": "west", "piece": "coil", "at": [10.714, 1.75]},
+        {"zone": "back", "wall": "north", "piece": "ladder", "at": [2.125, 1.75]},
+        {"zone": "back", "wall": "north", "piece": "lamp", "at": [3.85, 2.05]},
+        {"zone": "back", "wall": "north", "piece": "tools", "at": [5.375, 1.45]},
+        {"zone": "back", "wall": "north", "piece": "coil", "at": [11.525, 1.75]},
+        {"zone": "back", "wall": "north", "piece": "lamp", "at": [12.65, 2.05]},
+        {"zone": "back", "wall": "north", "piece": "window", "at": [14.125, 1.55], "size": [1.05, 0.9]},
+        {"zone": "back", "wall": "north", "piece": "emblem", "emblem": "hammer", "at": [9.95, 2.05], "size": 0.9},
+        {"zone": "back", "wall": "east", "piece": "tools", "at": [1.936, 1.45]},
+        {"zone": "back", "wall": "east", "piece": "lamp", "at": [3.671, 2.05]},
+        {"zone": "back", "wall": "east", "piece": "coil", "at": [4.857, 1.75]},
+        {"zone": "back", "wall": "east", "piece": "window", "at": [6.493, 1.55], "size": [1.05, 0.9]},
+        {"zone": "back", "wall": "east", "piece": "lamp", "at": [8.029, 2.05]},
+        {"zone": "back", "wall": "east", "piece": "ladder", "at": [9.964, 1.75]}
+    ],
+    "lights": [
+        {"zone": "back", "at": [3, 3.2, 7.44], "reach": 6.5},
+        {"zone": "back", "at": [9, 3.4, 3.3], "reach": 7},
+        {"zone": "back", "at": [13, 3.2, 7.2], "reach": 6.5, "strength": 0.8}
+    ],
+    "decorations": [
+        {"id": "open", "station": "bench", "kind": "stack", "look": "example-yard.planks", "reading": "open", "at": [0, 0.865, 0.24]}
+    ],
+    "characters": [
+        {"id": "folding-rule", "title": "Folding Rule", "build": "example-yard.rule", "station": "home", "zone": "back", "at": [9.4, 0.825, 6.06], "turn": 0}
+    ],
+    "counters": []
+}

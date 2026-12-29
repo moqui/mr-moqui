@@ -33,7 +33,7 @@ To report an issue that should stay private until it is fixed, write to [moqui-b
 | [Attack-Surface-Apps-PASS.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md) | Public applications | mr-pass: how its pages reach the authority, public accounts, sites and members |
 | [Attack-Surface-Apps-PASS-Commerce.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md) | PASS commerce and portals | Shop, Billing, Supplier, Support, PASS Sales and PASS Marketing, and the Mantle services behind them |
 | [Attack-Surface-Apps-PASS-Forum-Smithy.md](../../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md) | PASS Forum and Smithy | The Forum and public git hosting, and the Mantle services behind them |
-| [Attack-Surface-Apps-THREE.md](../../runtime/components/addon/mr-three/docs/security/Attack-Surface-Apps-THREE.md) | 3D | mr-three: who may enter the village, what its houses and rooms tell a user, who sees and hears whom there, and meetings in 3D |
+| [Attack-Surface-Apps-THREE.md](../../runtime/components/addon/mr-three/docs/security/Attack-Surface-Apps-THREE.md) | 3D | mr-three: who may enter the village, what its houses and rooms tell a user, who sees and hears whom there, mods of other components, and meetings in 3D |
 
 ## How to read this
 
