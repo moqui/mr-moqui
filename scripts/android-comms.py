@@ -1843,7 +1843,7 @@ def chrome_through_first_run():
 @step("invite")
 def invite():
     """a3.peer makes an invite link to A3 Invite (no approval) and one with approval; the phone's Chrome opens the first
-    signed out: the join page, Sign in to join, and "Open in the MR Moqui app" opening /join/<token> in the app's
+    signed out: the join page, Sign in to join, and "Open in the app" opening /join/<token> in the app's
     account, where Join makes a3.droid a member; with a second account (a3.other) on the same server signed in, the link
     opens in the current account; Ask to join with a note on the second link in the app."""
     context()
@@ -1857,12 +1857,12 @@ def invite():
     adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, "com.android.chrome")
     time.sleep(5)
     chrome_through_first_run()
-    page = wait_node("the join page in Chrome", r"Open in the MR Moqui app|Sign in to join", 30)
+    page = wait_node("the join page in Chrome", r"Open in the app|Sign in to join", 30)
     nodes = screen_nodes()
-    seen["chrome"] = {"focus": w.focus_window(), "sign_in": bool(node_with(nodes, r"Sign in to join")), "app_button": bool(node_with(nodes, r"Open in the MR Moqui app")),
+    seen["chrome"] = {"focus": w.focus_window(), "sign_in": bool(node_with(nodes, r"Sign in to join")), "app_button": bool(node_with(nodes, r"Open in the app")),
                       "room_named": bool(node_with(nodes, r"A3 Invite"))}
     keep("invite-chrome", json.dumps(seen["chrome"]))
-    tap(wait_node("the app button", r"Open in the MR Moqui app", 10))
+    tap(wait_node("the app button", r"Open in the app", 10))
     time.sleep(5)
     nodes = screen_nodes()
     chooser = node_with(nodes, r"^(Open|Always|Just once|MR-Moqui|MR Moqui)$")
@@ -1888,7 +1888,7 @@ def invite():
     url2 = f"http://localhost:{opts.relay}/join/{asked['token']}" if isinstance(asked, dict) and asked.get("token") else url
     adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url2, "com.android.chrome")
     time.sleep(5)
-    tap(wait_node("the app button", r"Open in the MR Moqui app", 30))
+    tap(wait_node("the app button", r"Open in the app", 30))
     time.sleep(5)
     phone.connect()
     seen["app_two"] = {"url": phone.evaluate("location.href"), "text": phone.evaluate("document.body.innerText.slice(0, 400)"), "state": w.shell_state(),

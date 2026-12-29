@@ -13,7 +13,7 @@
  */
 
 //! A chat room's invite link opened in the app (plans/archive/Comms-Messaging.md §18.3 phase 17): the join page
-//! (`basic-comms/screen/ChatJoin.qvue`, `/join/<token>`) offers "Open in the MR Moqui app" on Android, the link
+//! (`basic-comms/screen/ChatJoin.qvue`, `/join/<token>`) offers "Open in the app" on Android, the link
 //! `org.moqui.mobile:/join?host=<host>&token=<token>` (a `BROWSABLE` intent filter, `RunEvent::Opened`).
 //!
 //! A web page makes the link, so it is not signed as a room link is, and it only opens a page: the app opens

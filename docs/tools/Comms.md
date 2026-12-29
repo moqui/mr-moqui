@@ -450,7 +450,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     after; there are no guests: you need an account on the server. Signed in, Join puts you in the room ("joined by an
     invite link"), or Ask to join with a note sends a request. Someone a member took out of the room comes back only by a
     request. In an encrypted room you read what is sent after you join, on a device set up for encrypted chat. On Android
-    the page offers Open in the MR Moqui app, which opens the same page in the app's account on that server.
+    the page offers Open in the app, which opens the same page in the app's account on that server.
   - *Join requests.* A moderator hears of a new request by the notification bell, and the room shows "2 people ask to
     join · Review" above the composer; the dialog lists each person with their note and where they came from, with Approve,
     Deny and Approve all. The person is told either way. A request waits 30 days; after a deny the person may ask again

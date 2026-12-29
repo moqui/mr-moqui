@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <q-btn unelevated no-caps color="primary" class="full-width m-chat-join-go" :label="room.approval ? t('Ask to join') : t('Join')" :loading="busy" @click="join"></q-btn>
             </template>
             <div v-if="error" class="text-negative text-caption q-mt-sm text-center" role="alert">{{error}}</div>
-            <q-btn v-if="android" flat no-caps color="primary" class="full-width q-mt-sm m-chat-join-app" icon="sym_o_open_in_new" :label="t('Open in the MR Moqui app')" :href="appLink"></q-btn>
+            <q-btn v-if="android" flat no-caps color="primary" class="full-width q-mt-sm m-chat-join-app" icon="sym_o_open_in_new" :label="t('Open in the app')" :href="appLink"></q-btn>
         </div>
     </q-card>
 </div></template>
