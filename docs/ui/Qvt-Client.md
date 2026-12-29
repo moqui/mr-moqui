@@ -684,7 +684,9 @@ it is opened for another value. A null count is one that failed or that there is
 **Who may be reached** (`chat-target`, `call-target`). A page of a suite asks the providers of that suite: a colleague is reached in the business's apps
 and a relative in the household's. Without a page (an XMPP client, an invite link, a job), and on a page of no suite, a person is refused only when every suite
 with a provider refuses them; `refusedUserIdList` of `call#Providers` is that answer. A provider that fails, or whose app is not available, refuses
-everybody in its suite. A suite with no provider of the hook does not answer for the others: their providers are asked.
+everybody in its suite. A suite with no provider of the hook does not answer for the others: their providers are asked. A provider may also
+name in `allowedUserIdList` whom a [guarded account](../ai/Guarded-Accounts.md#people) reaches though they share no chat room; what its own suite, or a
+provider of no suite, refuses is not in the answer of `call#Providers`.
 
 **How a request says its suite.** By its path, where that is under an app root that names one. For the rest (`/shellSearch`, REST, Maps) the client sends
 the suite of the page in the header `X-Moqui-Suite` (`moqui.request`, `moqui.tabHeaders()`; the terminal and the native clients too). The header is the

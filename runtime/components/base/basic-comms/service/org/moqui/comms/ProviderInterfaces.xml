@@ -263,12 +263,16 @@ along with this software (see the LICENSE.md file). If not, see
             for an app that keeps them to the user's own (IronStone: the user's organizations). A user named in any
             provider's refusedUserIdList is refused, with the same answer as a user that does not exist; with no provider
             every enabled user may be reached; a provider that fails refuses them all. How the providers of two suites of apps
-            count: org.moqui.ui.ShellServices.call#Providers.</description>
+            count: org.moqui.ui.ShellServices.call#Providers. A guarded account (GUARDED_ACCOUNT, such as a child's) and somebody
+            it shares no chat room with are refused each other by the framework, but for those a provider names in
+            allowedUserIdList: the relatives of a household, say. Naming a user who is no such case changes nothing.</description>
         <in-parameters>
             <parameter name="userIdList" type="List" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="refusedUserIdList" type="List"/>
+            <parameter name="allowedUserIdList" type="List"><description>Of userIdList, those whom the app says the current user may
+                reach though one of the two is a guarded account and they share no chat room</description></parameter>
         </out-parameters>
     </service>
     <service verb="chat" noun="Target" type="interface">
@@ -277,13 +281,14 @@ along with this software (see the LICENSE.md file). If not, see
             (org.moqui.chat.ChatServices create#Room, add#Member) or mention in a public room they are not in, for an app that
             keeps them to the user's own (IronStone: the user's organizations). A user named in any provider's
             refusedUserIdList is refused, with the same answer as a user that does not exist; with no provider every enabled
-            user may be reached; a provider that fails refuses them all. Its parameters are call#Target's, so one service
-            may answer both hooks.</description>
+            user may be reached; a provider that fails refuses them all. Its parameters are call#Target's, a guarded account's
+            allowedUserIdList with them, so one service may answer both hooks.</description>
         <in-parameters>
             <parameter name="userIdList" type="List" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="refusedUserIdList" type="List"/>
+            <parameter name="allowedUserIdList" type="List"/>
         </out-parameters>
     </service>
     <service verb="fill" noun="Source" type="interface">
