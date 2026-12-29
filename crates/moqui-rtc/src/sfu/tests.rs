@@ -84,8 +84,10 @@ fn simulcast_layer_follows_the_bandwidth_estimate() {
         .iter()
         .any(|e| matches!(e, SfuEvent::Layer { key, layer: Some(Layer::Low), .. } if &*key.leg == "B")));
 
+    // str0m 0.26 climbs back after about 13 s here, one of its slower cases: over 28 speeds and lengths it took 6 s on
+    // average and 15 s at most (0.25: 9 s and 31 s)
     net.client_mut("B").down.bps = None;
-    net.run(secs(10));
+    net.run(secs(16));
     assert!(layer(&net) > Some(LAYER_BYTES[0]), "freed again: a higher layer");
 }
 

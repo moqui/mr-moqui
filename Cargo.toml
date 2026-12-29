@@ -551,7 +551,7 @@ ipp = { version = "8", default-features = false }
 
 # WebRTC for calls (moqui-rtc, plans/archive/Comms-Framework.md §6.2, D-W1): sans-IO ICE-lite, DTLS-SRTP, simulcast, TWCC.
 # default-features off leaves out its examples (rouille); aws-lc-rs is the crypto rustls already links.
-str0m = { version = "0.25.0", default-features = false, features = ["aws-lc-rs"] }
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 # The embedded TURN server (moqui-rtc turn/, plans/archive/Comms-Framework.md §6.5, D-W4): sans-IO, std only (no openssl); the
 # host owns its listeners and relay sockets and wraps TLS with its own rustls. The client half is for the tests and the
 # edge wizard's check. Upstream's branch for stun-proto 3 (ystreet/turn-proto#122), whose nonces are computed and not
