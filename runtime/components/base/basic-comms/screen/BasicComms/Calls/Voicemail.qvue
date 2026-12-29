@@ -97,7 +97,7 @@ module.exports = {
             return this.request(name, params, 'POST').then((json) => { if (!json.errors) this.load(); return json; }, () => null);
         },
         audioUrl(inline) {
-            return this.url('audio') + '?voicemailId=' + encodeURIComponent(this.voicemailId()) + (inline ? '&inline=true' : '');
+            return moqui.withPageParameters(this.url('audio') + '?voicemailId=' + encodeURIComponent(this.voicemailId()) + (inline ? '&inline=true' : ''));
         },
         played() {
             if (this.markedOnPlay || !this.voicemail || this.voicemail.heard || this.voicemail.folder === 'trash') return;

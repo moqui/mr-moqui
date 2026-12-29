@@ -105,7 +105,7 @@ module.exports = {
             return path?.endsWith('/Boards/Board') ? path : (moqui.call?.appRoot?.() || '/apps/BasicComms').replace(/^\/qapps\//,'/apps/') + '/Boards/Board';
         },
         fileBase() { return this.url('image') + '?wikiPageId=' + encodeURIComponent(this.pageId) + '&filename='; },
-        preview() { return this.board.previewName ? this.fileBase + encodeURIComponent(this.board.previewName) : ''; },
+        preview() { return this.board.previewName ? moqui.withPageParameters(this.fileBase + encodeURIComponent(this.board.previewName)) : ''; },
         // false when the saved text is not JSON: the page shows its preview and offers the file
         parsedScene() {
             if (!this.board.scene) return null;

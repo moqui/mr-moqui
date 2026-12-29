@@ -7112,7 +7112,7 @@ const messageTemplate = `
             <chat-edit v-if="room.isEditing(item)" :room="room" :item="item"></chat-edit>
             <chat-rich v-else-if="item.event.rich" :item="item" :room="room"></chat-rich>
             <div v-else-if="item.bodyHtml && !item.poll && !item.event.calEvent && !item.event.sticker && !item.event.location" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                    v-html="item.bodyHtml" @click="room.bodyClick($event)"></div>
+                    v-html="item.bodyHtml" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
             <!-- an answer to a button (content.postback: tapped here, or an RCS reply) -->
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
@@ -7125,7 +7125,7 @@ const messageTemplate = `
                 <div class="q-pl-sm" style="min-width:0">
                     <div class="text-caption m-muted"><q-icon name="sym_o_forward" size="14px" class="q-mr-xs"></q-icon>{{room.forwardedText(item.forwardOf)}}</div>
                     <div v-if="item.forwardOf.body" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                            v-html="item.forwardOf.body" @click="room.bodyClick($event)"></div>
+                            v-html="item.forwardOf.body" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
                 </div>
             </div>
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
@@ -7515,7 +7515,7 @@ const chatCalCard = {
             this.busy = true;
             this.room.answerCalEvent(this.item, params).then((json) => {
                 this.busy = false;
-                if (json && json.eventUrl) this.eventUrl = json.eventUrl;
+                if (json && json.eventUrl) this.eventUrl = moqui.withPageParameters(json.eventUrl);
             }, () => { this.busy = false; });
         }
     },
@@ -9295,7 +9295,7 @@ const roomTemplate = `
             <span class="col">{{t('RCS only')}}: {{rcsOnlyLabel}}</span>
             <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openRcsOnly"></q-btn></div>
         <template v-if="isOwner">
-            <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
+            <m-drop-down v-if="visibilityOptions.length > 1" v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
         <!-- XMPP federation (plans/archive/JMP-Chat.md J2d): users of other servers may join, while this server federates -->
         <template v-if="isOwner && me && me.xmppFederation && !sealed && !isDirect && room && room.roomTypeEnumId !== 'CrtExternal'">
@@ -9772,7 +9772,7 @@ const chatRoom = {
         // Android's FLAG_SECURE while this room is shown (phase 21): the setting, or the member's own switch here
         screenWanted() { return this.state === 'ready' && moqui.chat.screen.wanted((this.prefs || {}).screenSecurity || 'off', this.room, this.member); },
         screenAvailable() { return moqui.chat.screen.available(); },
-        stickerManageUrl() { return String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'; },
+        stickerManageUrl() { return moqui.withPageParameters(String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'); },
         timerNote() { return this.timerSeconds ? fill(t('This room\'s messages disappear after {time}: the event\'s card goes too'), { time: this.timerLabel }) : ''; },
         timerShort() { return moqui.chat.expiry.short(this.timerSeconds, t); },
         timerBlocked() {
@@ -10089,8 +10089,10 @@ const chatRoom = {
         waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // the address of what the browser fetches by itself: it says what the page is of, as no header does (moqui.withPageParameters)
+        fetchedUrl(name, query) { return moqui.withPageParameters(this.url(name) + '?' + query); },
         // a video's poster (make#AttachmentMedia, Media §2.5)
-        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
+        posterUrl(file) { return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'); },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -11674,7 +11676,7 @@ const chatRoom = {
         },
         fileUrl(file, inline) {
             if (file && file.sealed) return file.blobUrl || '';
-            return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : '');
+            return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : ''));
         },
         // an encrypted room's file is fetched as ciphertext and decrypted here
         sealedUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId); },
@@ -11794,7 +11796,7 @@ const chatRoom = {
 
         // ---- the side pane ----
         boardPreview(id) {
-            return moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg';
+            return moqui.withPageParameters(moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg');
         },
         openBoard(id) { this.$root.setUrl(moqui.call.appRoot() + '/Boards/Board?wikiPageId=' + encodeURIComponent(id)); },
         async loadBoards() {
@@ -12049,7 +12051,7 @@ const chatRoom = {
             return !item.mine && this.canPost && !this.roomBridges.some((bridge) => bridge.outbound !== false) && !(this.room && this.room.roomTypeEnumId === 'CrtExternal');
         },
         tapSuggestion(item, one, index, cardIndex) {
-            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) window.open(one.url, '_blank', 'noopener,noreferrer'); return; }
+            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) moqui.askOutside(one.url, () => window.open(one.url, '_blank', 'noopener,noreferrer')); return; }
             if (one.type === 'dial') { if (/^\+[1-9]\d{3,14}$/.test(one.phone || '')) window.open('tel:' + one.phone, '_self'); return; }
             if (!this.canTap(item, one)) return;
             this.post('replySuggestion', { chatRoomId: this.roomId, eventSeq: item.eventSeq, index, cardIndex: cardIndex == null ? '' : cardIndex,
@@ -12185,7 +12187,7 @@ const chatRoom = {
                 }, () => {});
             });
         },
-        calIcsUrl(item) { return this.url('calEventIcs') + '?chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq); },
+        calIcsUrl(item) { return this.fetchedUrl('calEventIcs', 'chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq)); },
         downloadCalEvent(item) {
             const link = document.createElement('a');
             link.href = this.calIcsUrl(item);
@@ -12244,7 +12246,7 @@ const chatRoom = {
             this.post('keepCode', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then(() => this.applyFields(item.eventSeq, { expireDate: null }), () => {});
         },
         // ---- stickers and locations (Comms-Messaging §18.3 phase 20) ----
-        stickerUrl(chatStickerId, thumb) { return this.url('stickerImage') + '?chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : ''); },
+        stickerUrl(chatStickerId, thumb) { return this.fetchedUrl('stickerImage', 'chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : '')); },
         loadStickers() {
             if (this.stickerPacksLoaded) return;
             this.get('stickerPacks', {}).then((json) => {
@@ -12394,8 +12396,10 @@ const chatRoom = {
         openPlace(place) {
             const desktop = window.moquiDesktop;
             const phone = !!(desktop && typeof desktop.dialAccount === 'function' && typeof desktop.openExternal === 'function');
-            if (phone) { Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(() => window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener')); return; }
-            window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener');
+            const map = moqui.chat.place.osmUrl(place);
+            const openMap = () => moqui.askOutside(map, () => window.open(map, '_blank', 'noopener'));
+            if (phone) Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(openMap);
+            else openMap();
         },
         copyPlace(place) {
             const text = place.latitude != null ? moqui.chat.place.coordinatesText(Object.assign({}, place, { accuracy: null })) : place.address || '';
@@ -15246,7 +15250,7 @@ module.exports = {
                       width: "560"
                     }, {
                       default: _withCtx(() => [
-                        (!_ctx.mount.hide.publicRooms)
+                        (_ctx.loaded && !_ctx.mount.hide.publicRooms)
                           ? (_openBlock(), _createBlock(_component_q_btn_toggle, {
                               key: 0,
                               modelValue: _ctx.newRoom.type,
@@ -19295,15 +19299,19 @@ module.exports = {
                             ]))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner)
-                          ? (_openBlock(), _createBlock(_component_m_drop_down, {
-                              key: 1,
-                              modelValue: _ctx.settings.visibility,
-                              "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
-                              name: 'settingsVisibility' + _ctx.uid,
-                              options: _ctx.visibilityOptions,
-                              label: _ctx.t('Who may join'),
-                              class: "q-mt-xs"
-                            }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                              (_ctx.visibilityOptions.length > 1)
+                                ? (_openBlock(), _createBlock(_component_m_drop_down, {
+                                    key: 0,
+                                    modelValue: _ctx.settings.visibility,
+                                    "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
+                                    name: 'settingsVisibility' + _ctx.uid,
+                                    options: _ctx.visibilityOptions,
+                                    label: _ctx.t('Who may join'),
+                                    class: "q-mt-xs"
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
+                                : _createCommentVNode("", true)
+                            ], 64))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner && _ctx.me && _ctx.me.xmppFederation && !_ctx.sealed && !_ctx.isDirect && _ctx.room && _ctx.room.roomTypeEnumId !== 'CrtExternal')
                           ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
@@ -22637,8 +22645,9 @@ module.exports = {
                                         class: "m-rich-text-content text-body2",
                                         style: {"padding":"0","cursor":"auto","max-height":"none","overflow":"visible","overflow-wrap":"anywhere"},
                                         innerHTML: _ctx.item.bodyHtml,
+                                        "data-links-off": _ctx.room.filtered === 'spam' || undefined,
                                         onClick: $event => (_ctx.room.bodyClick($event))
-                                      }, null, 8, ["innerHTML", "onClick"]))
+                                      }, null, 8, ["innerHTML", "data-links-off", "onClick"]))
                                     : _createCommentVNode("", true),
                               (_ctx.item.event.postback)
                                 ? (_openBlock(), _createElementBlock("div", {
@@ -22710,8 +22719,9 @@ module.exports = {
                                             class: "m-rich-text-content text-body2",
                                             style: {"padding":"0","cursor":"auto","max-height":"none","overflow":"visible","overflow-wrap":"anywhere"},
                                             innerHTML: _ctx.item.forwardOf.body,
+                                            "data-links-off": _ctx.room.filtered === 'spam' || undefined,
                                             onClick: $event => (_ctx.room.bodyClick($event))
-                                          }, null, 8, ["innerHTML", "onClick"]))
+                                          }, null, 8, ["innerHTML", "data-links-off", "onClick"]))
                                         : _createCommentVNode("", true)
                                     ])
                                   ]))
@@ -26720,7 +26730,7 @@ module.exports = {
         },
         cidMap(message) {
             const map = {};
-            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = this.url(message.cidMap[cid]) + '&inline=true'; });
+            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = moqui.withPageParameters(this.url(message.cidMap[cid]) + '&inline=true'); });
             return map;
         },
         canReplyTo(message) {
@@ -26774,7 +26784,7 @@ module.exports = {
             }, () => { this.saveTo.saving = false; });
         },
         openAttachment(message, file) {
-            const href = (inline) => this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' });
+            const href = (inline) => moqui.withPageParameters(this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' }));
             const name = String(file.name || '').toLowerCase();
             if (/\.(png|jpe?g|gif|webp|pdf)$/.test(name) || /^image\/|pdf/.test(String(file.contentType || ''))) { window.open(href(true), '_blank', 'noopener'); return; }
             const link = document.createElement('a');
@@ -26842,7 +26852,7 @@ module.exports = {
         },
         unsubscribe(message) {
             const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
-                if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
+                if (json.method === 'url' && json.url) moqui.askOutside(json.url, () => window.open(json.url, '_blank', 'noopener'));
                 if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
             }, () => {});
             // a list that asks for a message has one question, with that message in it
@@ -34348,7 +34358,7 @@ module.exports = {
                                             dense: "",
                                             "no-caps": "",
                                             color: "primary",
-                                            href: _ctx.appLink() + 'Settings/MailAccounts',
+                                            href: _ctx.moqui.withPageParameters(_ctx.appLink() + 'Settings/MailAccounts'),
                                             target: "_blank",
                                             rel: "noopener",
                                             label: _ctx.t('Mail accounts (new tab)')

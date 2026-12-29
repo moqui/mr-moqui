@@ -282,7 +282,7 @@ module.exports = {
                 this.saveOpen = true;
             }, () => null);
         },
-        exportUrl(x) { return this.url('exportFile') + '?callRecordingExportId=' + encodeURIComponent(x.callRecordingExportId); },
+        exportUrl(x) { return moqui.withPageParameters(this.url('exportFile') + '?callRecordingExportId=' + encodeURIComponent(x.callRecordingExportId)); },
         failed() { this.playbackProblem = true; },
         remove(r) {
             this.$q.dialog({ title: t('Delete the recording?'), message: t('Its files and its transcript are deleted for everyone who may play it. Exports and transcripts already saved to someone\'s Files or Knowledge stay theirs.'),
@@ -293,14 +293,14 @@ module.exports = {
                 });
         },
         fileUrl(segment, inline) {
-            return this.url('recordingFile') + '?callRecordingSegmentId=' + encodeURIComponent(segment.callRecordingSegmentId) + (inline ? '&inline=true' : '');
+            return moqui.withPageParameters(this.url('recordingFile') + '?callRecordingSegmentId=' + encodeURIComponent(segment.callRecordingSegmentId) + (inline ? '&inline=true' : ''));
         },
         // the segment as this browser plays it: the file, or its web-audio or web-video variant made by the server
         mediaUrl(track, segment) {
             const video = track.kind === 'video';
             if (this.plays && this.plays[video ? 'video' : 'audio']) return this.fileUrl(segment, true);
-            return this.url('recordingVariant') + '?callRecordingSegmentId=' + encodeURIComponent(segment.callRecordingSegmentId) +
-                '&preset=' + (video ? 'web-video' : 'web-audio');
+            return moqui.withPageParameters(this.url('recordingVariant') + '?callRecordingSegmentId=' + encodeURIComponent(segment.callRecordingSegmentId) +
+                '&preset=' + (video ? 'web-video' : 'web-audio'));
         },
         setElement(key, el) {
             if (el) this.elements[key] = el;

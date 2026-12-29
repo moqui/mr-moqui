@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="text-caption">{{t('Keep this message open while you set up an account. Return here and refresh sending identities to continue.')}}</div>
                     <div v-if="identityError" role="alert" class="text-negative text-caption">{{identityError}}</div>
                     <template v-slot:action>
-                        <q-btn flat dense no-caps color="primary" :href="appLink() + 'Settings/MailAccounts'" target="_blank" rel="noopener"
+                        <q-btn flat dense no-caps color="primary" :href="moqui.withPageParameters(appLink() + 'Settings/MailAccounts')" target="_blank" rel="noopener"
                                 :label="t('Mail accounts (new tab)')"></q-btn>
                         <q-btn flat dense no-caps color="primary" :label="t('Refresh sending identities')" :loading="refreshingIdentities" @click="refreshIdentities"></q-btn>
                     </template>
