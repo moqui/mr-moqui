@@ -131,6 +131,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::client_remove_account,
             moqui_client_tauri::client_open_remote,
             moqui_client_tauri::client_take_open,
+            moqui_client_tauri::client_require_sign_in,
+            moqui_client_tauri::client_sign_in_closed,
             crate::client::windows::open_in_shell,
             moqui_client_tauri::client_sso_providers,
             moqui_client_tauri::client_sso_start,

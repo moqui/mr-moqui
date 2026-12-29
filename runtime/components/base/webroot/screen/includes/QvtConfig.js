@@ -18,7 +18,7 @@
 //
 // options: staticOnly (the runtime build of Vue, server-static templates only), localeTag, quasarLang, rumSettings,
 // clientLevel (the session's client telemetry level from get#BrowserSettings, docs/tools/Monitoring.md Client events),
-// privatePaths (where the page reports nothing, from the same).
+// privatePaths (where the page reports nothing), optedOut and reportsOffered (from the same service).
 function build(ec, sri, options) {
     const staticOnly = !!options.staticOnly
     const localeTag = options.localeTag
@@ -78,7 +78,8 @@ function build(ec, sri, options) {
     const density = (ec.user.userId && !lockedKeys.includes('SHELL_DENSITY') && ec.user.getPreference('SHELL_DENSITY')) === 'compact' ? 'compact' : 'comfortable'
     return {
         pageTraceId: ec.context.sharedMap.telemetryPageTraceId || '', rum: rumSettings,
-        clientTelemetry: { level: clientLevel, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600,
+        // optedOut: the user chose off themselves, on which an app has its earlier records deleted
+        clientTelemetry: { level: clientLevel, optedOut: !!options.optedOut, attemptTimeoutSeconds: Number(ec.factory.getConfValue('telemetry/client@attempt-timeout-seconds')) || 600,
             privatePaths: Array.from(options.privatePaths || [], String) },
         appHost: ec.web.getHostName(true), appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
         userId: ec.user.userId, username: ec.user.username, userFullName: (ec.user.userAccount && ec.user.userAccount.userFullName) || '',
@@ -95,6 +96,8 @@ function build(ec, sri, options) {
         // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint), but for an account from
         // outside, to which no client of the terminal is open
         terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint') && !ec.user.isOutsideAccount()) ? '/qapps/Terminal' : '',
+        // the account menu's page of what one's pages report, while the server offers a choice (apps/ReportsOfUse.xml)
+        reportsUrl: options.reportsOffered ? '/qapps/ReportsOfUse' : '',
         navPlugins: sri.getThemeValues('STRT_HEADER_NAVBAR_COMP'), accountPlugins: sri.getThemeValues('STRT_HEADER_ACCOUNT_COMP'),
         // Assist (js/WebrootAssist.js): the agents are built and on, and the user may use them (AgentUse); else the drawer makes no request
         assist: !!(ec.user.userId && ec.llm && ec.llm.isEnabled() && ec.user.hasPermission('AgentUse')),
@@ -117,6 +120,7 @@ function build(ec, sri, options) {
             reloadPage: ec.l10n.localize('Reload Page'),
             leaveTitle: ec.l10n.localize('Leave this site?'), leaveNote: ec.l10n.localize('This link goes to {host}, another site with its own rules for your data.'),
             leaveOpen: ec.l10n.localize('Leave'), leaveStay: ec.l10n.localize('Stay'), terminal: ec.l10n.localize('Terminal UI'),
+            reportsOfUse: ec.l10n.localize('Reports of errors and use'),
             // the suite shell: launcher, search and palette, quick create, the tray and its counts, the keys (docs/ui/Qvt-Client.md)
             menu: ec.l10n.localize('Menu'), applications: ec.l10n.localize('Applications'), allApplications: ec.l10n.localize('All applications'), search: ec.l10n.localize('Search'),
             quickCreate: ec.l10n.localize('Create'), paletteCreate: ec.l10n.localize('Create: {label}'), quickCreateFirst: ec.l10n.localize('Create in this app'), today: ec.l10n.localize('Today'),

@@ -41,7 +41,7 @@ fn int(key: &str, value: i64) -> serde_json::Value {
     json!({"key":key,"value":{"intValue":value}})
 }
 
-fn admit_at(level: Level, strict: bool, documents: &mut Vec<Document>) -> Admission {
+fn admit_at(level: Level, origin: Origin, documents: &mut Vec<Document>) -> Admission {
     let rates = Rates::default();
     admit_documents(
         &registry(),
@@ -49,7 +49,7 @@ fn admit_at(level: Level, strict: bool, documents: &mut Vec<Document>) -> Admiss
         documents,
         &Sender {
             level,
-            strict,
+            origin,
             key: "k",
         },
         &rates,
@@ -93,11 +93,11 @@ fn an_undeclared_event_is_refused() {
         ("moqui.form.submit", json!([])),
         ("other.thing", json!([])),
     ]);
-    let admission = admit_at(Level::Interaction, false, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Key, &mut documents);
     assert_eq!(admission.refused.get("undeclared"), Some(&1), "in a declared namespace");
     assert_eq!(documents.len(), 2, "another namespace passes for an ingest key");
     let mut documents = logs(&[("other.thing", json!([]))]);
-    let admission = admit_at(Level::Interaction, true, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Browser, &mut documents);
     assert_eq!(
         admission.refused.get("undeclared"),
         Some(&1),
@@ -106,13 +106,60 @@ fn an_undeclared_event_is_refused() {
     assert!(documents.is_empty());
 }
 
+/// A key for client events only sends what the registry declares: no other event, log record, span or metric.
+#[test]
+fn a_key_for_client_events_sends_declared_events_and_attempts_alone() {
+    let mut documents = logs(&[
+        ("app.crash", json!([])),
+        ("other.thing", json!([])),
+        ("", json!([])),
+        (DELETION_REQUEST, json!([string(DELETION_ID, TOKEN)])),
+    ]);
+    let admission = admit_at(Level::Interaction, Origin::ClientKey, &mut documents);
+    assert_eq!(admission.refused.get("undeclared"), Some(&2));
+    assert_eq!(admission.deletions, [TOKEN], "and its deletion requests");
+    assert_eq!(documents.len(), 2);
+
+    let mut span = attempt("ok", &[]);
+    span.insert("name".into(), Value::string("GET /orders"));
+    for (index, records) in [
+        (crate::search::telemetry::SPANS, vec![attempt("ok", &[]), span]),
+        (crate::search::telemetry::METRICS, vec![Document::default(); 2]),
+    ] {
+        for (origin, refused) in [(Origin::Key, 0), (Origin::ClientKey, 1)] {
+            let mut documents = records.clone();
+            let sender = Sender {
+                level: Level::Interaction,
+                origin,
+                key: "k",
+            };
+            let admission = admit_documents(
+                &registry(),
+                index,
+                &mut documents,
+                &sender,
+                &Rates::default(),
+                &|_| false,
+                0,
+            );
+            let refused = if index == crate::search::telemetry::METRICS {
+                refused * 2
+            } else {
+                refused
+            };
+            assert_eq!(admission.refused_total(), refused, "{index} {origin:?}");
+            assert_eq!(documents.len() as u64, 2 - refused, "{index} {origin:?}");
+        }
+    }
+}
+
 #[test]
 fn an_attribute_not_declared_for_its_event_is_dropped() {
     let mut documents = logs(&[(
         "moqui.form.submit",
         json!([string("moqui.form.name", "OrderForm"), string("customer.note", "hello")]),
     )]);
-    let admission = admit_at(Level::Interaction, false, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Key, &mut documents);
     assert_eq!(admission.attributes_dropped, 1);
     let kept = attributes(&documents[0]);
     assert!(kept.contains_key("moqui.form.name"));
@@ -125,7 +172,7 @@ fn an_enum_value_not_in_its_list_is_dropped() {
         ("moqui.form.submit", json!([string("moqui.form.outcome", "ok")])),
         ("moqui.form.submit", json!([string("moqui.form.outcome", "maybe")])),
     ]);
-    let admission = admit_at(Level::Interaction, false, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Key, &mut documents);
     assert_eq!(admission.attributes_dropped, 1);
     assert!(attributes(&documents[0]).contains_key("moqui.form.outcome"));
     assert!(!attributes(&documents[1]).contains_key("moqui.form.outcome"));
@@ -170,7 +217,7 @@ fn each_value_pattern_and_an_overlong_value_are_rejected() {
             int("moqui.input.count", 3)
         ]),
     )]);
-    let admission = admit_at(Level::Interaction, false, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Key, &mut documents);
     assert_eq!(admission.attributes_dropped, 1);
     assert!(!attributes(&documents[0]).contains_key("moqui.form.name"));
     assert!(attributes(&documents[0]).contains_key("moqui.input.count"));
@@ -183,20 +230,20 @@ fn an_event_above_the_level_is_refused_and_off_stores_nothing() {
         ("app.crash", json!([string("exception.type", "Panic")])),
     ];
     let mut documents = logs(&records);
-    let admission = admit_at(Level::Crash, false, &mut documents);
+    let admission = admit_at(Level::Crash, Origin::Key, &mut documents);
     assert_eq!(admission.refused.get("level"), Some(&1));
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0].get("event_name"), Some(&Value::string("app.crash")));
 
     let mut documents = logs(&records);
-    let admission = admit_at(Level::Off, true, &mut documents);
+    let admission = admit_at(Level::Off, Origin::Browser, &mut documents);
     assert_eq!(admission.refused.get("level"), Some(&2));
     assert!(documents.is_empty(), "off keeps no client event");
     let mut spans = vec![attempt("ok", &[])];
     let rates = Rates::default();
     let sender = Sender {
         level: Level::Off,
-        strict: true,
+        origin: Origin::Browser,
         key: "k",
     };
     admit_documents(
@@ -215,7 +262,7 @@ fn an_event_above_the_level_is_refused_and_off_stores_nothing() {
 fn an_event_has_no_body_and_an_attempt_no_span_events() {
     let mut documents = logs(&[("app.crash", json!([string("exception.type", "Panic")]))]);
     documents[0].insert("body".into(), Value::string("a note"));
-    let admission = admit_at(Level::Crash, false, &mut documents);
+    let admission = admit_at(Level::Crash, Origin::Key, &mut documents);
     assert_eq!(documents[0].get("body"), Some(&Value::Null));
     assert_eq!(admission.attributes_dropped, 1);
     let mut span = attempt("ok", &[string("moqui.screen.path", "/qapps/orders")]);
@@ -224,7 +271,7 @@ fn an_event_has_no_body_and_an_attempt_no_span_events() {
     let mut spans = vec![span];
     let sender = Sender {
         level: Level::Interaction,
-        strict: true,
+        origin: Origin::Browser,
         key: "k",
     };
     admit_documents(
@@ -267,7 +314,7 @@ fn a_task_and_a_control_are_coded_names() {
         json!([string("moqui.form.name", "a note of mine")]),
     )]);
     assert_eq!(
-        admit_at(Level::Interaction, false, &mut documents).attributes_dropped,
+        admit_at(Level::Interaction, Origin::Key, &mut documents).attributes_dropped,
         1
     );
 }
@@ -283,12 +330,12 @@ fn a_browser_session_has_a_few_deletion_requests_a_minute() {
         })
         .collect();
     let mut documents = logs(&requests);
-    let admission = admit_at(Level::Off, true, &mut documents);
+    let admission = admit_at(Level::Off, Origin::Browser, &mut documents);
     assert_eq!((admission.deletions.len(), documents.len()), (4, 4));
     assert_eq!(admission.refused.get("rate"), Some(&2));
     let mut documents = logs(&requests);
     assert_eq!(
-        admit_at(Level::Off, false, &mut documents).deletions.len(),
+        admit_at(Level::Off, Origin::Key, &mut documents).deletions.len(),
         6,
         "an ingest key is shared by an app's clients"
     );
@@ -301,7 +348,7 @@ fn an_event_over_its_rate_is_refused() {
         ("moqui.undo", json!([])),
         ("moqui.undo", json!([])),
     ]);
-    let admission = admit_at(Level::Interaction, false, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Key, &mut documents);
     assert_eq!(admission.refused.get("rate"), Some(&1));
     assert_eq!(documents.len(), 2);
 }
@@ -378,7 +425,7 @@ fn an_attempt_span_keeps_only_its_declared_attributes_with_keyword_indexes() {
     let rates = Rates::default();
     let sender = Sender {
         level: Level::Interaction,
-        strict: false,
+        origin: Origin::Key,
         key: "k",
     };
     let admission = admit_documents(
@@ -398,7 +445,7 @@ fn an_attempt_span_keeps_only_its_declared_attributes_with_keyword_indexes() {
     let mut failed = vec![attempt("failed", &[])];
     let sender = Sender {
         level: Level::Error,
-        strict: false,
+        origin: Origin::Key,
         key: "k",
     };
     admit_documents(
@@ -429,7 +476,7 @@ fn an_attempt_span_keeps_only_its_declared_attributes_with_keyword_indexes() {
 #[test]
 fn an_event_of_a_private_page_is_refused() {
     let click = |path: &str| ("browser.user_action.click", json!([string("moqui.screen.path", path)]));
-    for strict in [true, false] {
+    for origin in [Origin::Browser, Origin::Key, Origin::ClientKey] {
         let mut documents = logs(&[
             click("/qapps/village/Town"),
             click("/apps/villages"),
@@ -439,8 +486,8 @@ fn an_event_of_a_private_page_is_refused() {
                 json!([string("moqui.form.name", "/apps/village/Town")]),
             ),
         ]);
-        let admission = admit_at(Level::Interaction, strict, &mut documents);
-        assert_eq!(admission.refused.get("private"), Some(&2), "strict {strict}");
+        let admission = admit_at(Level::Interaction, origin, &mut documents);
+        assert_eq!(admission.refused.get("private"), Some(&2), "{origin:?}");
         let kept: Vec<_> = documents
             .iter()
             .map(|document| attributes(document).get("moqui.screen.path").cloned())
@@ -467,7 +514,7 @@ fn a_browsers_attempt_and_abandoned_form_need_their_page() {
         abandoned(json!([form.clone(), page("/qapps/village/Map")])),
         abandoned(json!([form.clone(), page("/qapps/orders")])),
     ]);
-    let admission = admit_at(Level::Interaction, true, &mut documents);
+    let admission = admit_at(Level::Interaction, Origin::Browser, &mut documents);
     assert_eq!(admission.refused.get("private"), Some(&2));
     assert_eq!(admission.attributes_dropped, 0, "the page is no attribute lost");
     assert_eq!(documents.len(), 1);
@@ -475,11 +522,11 @@ fn a_browsers_attempt_and_abandoned_form_need_their_page() {
     assert!(!attributes(&documents[0]).contains_key("moqui.screen.path"));
     assert_eq!(documents[0].get("moqui.screen.path"), None);
     assert_eq!(
-        admit_at(Level::Interaction, false, &mut logs(&[abandoned(json!([form]))])).refused_total(),
+        admit_at(Level::Interaction, Origin::Key, &mut logs(&[abandoned(json!([form]))])).refused_total(),
         0
     );
 
-    for (strict, refused, kept) in [(true, 2, 1), (false, 1, 2)] {
+    for (origin, refused, kept) in [(Origin::Browser, 2, 1), (Origin::Key, 1, 2), (Origin::ClientKey, 1, 2)] {
         let mut spans = vec![
             attempt("ok", &[]),
             attempt("failed", &[page("/apps/village")]),
@@ -487,7 +534,7 @@ fn a_browsers_attempt_and_abandoned_form_need_their_page() {
         ];
         let sender = Sender {
             level: Level::Interaction,
-            strict,
+            origin,
             key: "k",
         };
         let admission = admit_documents(
@@ -499,7 +546,7 @@ fn a_browsers_attempt_and_abandoned_form_need_their_page() {
             &|_| false,
             0,
         );
-        assert_eq!(admission.refused.get("private"), Some(&refused), "strict {strict}");
+        assert_eq!(admission.refused.get("private"), Some(&refused), "{origin:?}");
         assert_eq!(admission.attributes_dropped, 0);
         assert_eq!(spans.len(), kept);
         assert!(spans
@@ -511,6 +558,22 @@ fn a_browsers_attempt_and_abandoned_form_need_their_page() {
 /// A store of documents that answers the queries [`delete_token`] makes: field eq and range, and bool all and none.
 #[derive(Default)]
 struct Held(Mutex<Vec<(String, Document)>>);
+
+/// A store that fails to delete from one index.
+struct FailsOn(&'static str, Held);
+
+impl Store for FailsOn {
+    fn delete(&self, index: &str, filter: &Query) -> Result<u64, Error> {
+        if index == self.0 {
+            return Err(Error::new("the statement timed out"));
+        }
+        self.1.delete(index, filter)
+    }
+
+    fn deletion_requests(&self, since: i64) -> Result<Vec<Document>, Error> {
+        self.1.deletion_requests(since)
+    }
+}
 
 fn matches(query: &Query, document: &Document) -> bool {
     match query {
@@ -603,7 +666,7 @@ fn a_deletion_request_deletes_its_records_and_refuses_later_batches_with_its_tok
     let rates = Rates::default();
     let sender = Sender {
         level: Level::Interaction,
-        strict: true,
+        origin: Origin::Browser,
         key: "k",
     };
     let admission = admit_documents(
@@ -657,6 +720,128 @@ fn a_deletion_request_deletes_its_records_and_refuses_later_batches_with_its_tok
     );
 }
 
+/// A request that was not wholly carried out is refused, so its sender asks again; the indexes that work are deleted from.
+#[test]
+fn a_deletion_request_that_failed_is_refused() {
+    use crate::search::telemetry::{LOGS, SPANS};
+    let now = 30 * DAY;
+    let token = [string(DELETION_ID, TOKEN)];
+    let sent = || {
+        let held = Held::default();
+        let mut crash = logs(&[("app.crash", json!(token))]).remove(0);
+        crash.insert("timestamp".into(), Value::I64(now - DAY));
+        lock(&held.0).push((LOGS.into(), crash));
+        held
+    };
+    // answers the requests kept, those refused as failed and the records left
+    let ask = |store: Option<&dyn Store>| {
+        let mut batch = logs(&[(DELETION_REQUEST, json!(token))]);
+        let mut admission = Admission {
+            deletions: vec![TOKEN.to_string()],
+            ..Admission::default()
+        };
+        carry_out(store, &mut batch, &mut admission, now);
+        (batch.len(), admission.refused.get("failed").copied())
+    };
+    let store = sent();
+    assert_eq!((ask(Some(&store)), lock(&store.0).len()), ((1, None), 0));
+    for index in [LOGS, SPANS] {
+        let store = FailsOn(index, sent());
+        assert_eq!(ask(Some(&store)), (0, Some(1)), "{index}");
+        assert_eq!(lock(&store.1 .0).len(), usize::from(index == LOGS), "{index}");
+    }
+    assert_eq!(ask(None), (0, Some(1)), "nothing to delete from");
+}
+
+/// A sender may give its token once, on its resource, and then every record is of it, browser tracing included.
+#[test]
+fn a_token_of_the_resource_is_that_of_each_record() {
+    let request = json!({"resourceLogs":[{"resource":{"attributes":[string(DELETION_ID, TOKEN)]},"scopeLogs":[{"logRecords":[
+        {"timeUnixNano":"1000000000","body":{"stringValue":"a page's error"}},
+        {"timeUnixNano":"1000000000","eventName":"app.crash"}
+    ]}]}]});
+    let decode = || {
+        Decoder::default()
+            .decode_value(Signal::Logs, &request, "browser", "browser")
+            .documents
+    };
+    let mut documents = decode();
+    assert_eq!(
+        admit_at(Level::Interaction, Origin::Browser, &mut documents).refused_total(),
+        0
+    );
+    for document in &documents {
+        assert_eq!(document.get(DELETION_ID), Some(&Value::string(TOKEN)), "indexed");
+    }
+    let mut documents = decode();
+    let sender = Sender {
+        level: Level::Interaction,
+        origin: Origin::Browser,
+        key: "k",
+    };
+    let admission = admit_documents(
+        &registry(),
+        crate::search::telemetry::LOGS,
+        &mut documents,
+        &sender,
+        &Rates::default(),
+        &|token| token == TOKEN,
+        0,
+    );
+    assert_eq!(admission.refused.get("deleted"), Some(&2));
+}
+
+/// A person's deletion takes what their pages sent and the server's events of their work, from every browser, and
+/// nobody else's records nor the server's own.
+#[test]
+fn a_persons_deletion_takes_what_their_pages_sent() {
+    use crate::search::telemetry::{LOGS, REPLAYS, SPANS};
+    let held = Held::default();
+    let add = |index: &str, name: &str, fields: &[(&str, &str)]| {
+        let mut document = Document::from_iter([("is".to_string(), Value::string(name))]);
+        for (key, value) in fields {
+            document.insert((*key).to_string(), Value::string(*value));
+        }
+        lock(&held.0).push((index.to_string(), document));
+    };
+    let (ada, bob) = (("user.id", "ada"), ("user.id", "bob"));
+    let page = ("source.id", "browser");
+    add(
+        LOGS,
+        "a page's event",
+        &[ada, page, (DELETION_ID, "token-of-one-browser")],
+    );
+    add(
+        LOGS,
+        "another browser's",
+        &[ada, page, (DELETION_ID, "token-of-another-one")],
+    );
+    add(LOGS, "the server's event", &[ada, ("scope_name", SERVER_SCOPE)]);
+    add(SPANS, "a page load", &[ada, page]);
+    add(REPLAYS, "a replay", &[ada]);
+    add(LOGS, "the server's log", &[ada]);
+    add(LOGS, "the request", &[ada, page, ("event_name", DELETION_REQUEST)]);
+    add(SPANS, "a request's span", &[ada]);
+    add(LOGS, "Bob's event", &[bob, page]);
+    add(REPLAYS, "Bob's replay", &[bob]);
+    assert_eq!(delete_person(&held, "ada").unwrap(), 5);
+    let left: Vec<_> = lock(&held.0)
+        .iter()
+        .map(|(_, document)| text_of(document, "is").to_string())
+        .collect();
+    assert_eq!(
+        left,
+        [
+            "the server's log",
+            "the request",
+            "a request's span",
+            "Bob's event",
+            "Bob's replay"
+        ]
+    );
+    assert!(delete_person(&held, "").is_err(), "nobody is not everybody");
+}
+
 #[test]
 fn the_hourly_rollup_counts_client_events_and_attempts() {
     let mut events = logs(&[
@@ -666,6 +851,7 @@ fn the_hourly_rollup_counts_client_events_and_attempts() {
     ]);
     for event in &mut events {
         event.insert("service.name".into(), Value::string("shop"));
+        event.insert("user.id".into(), Value::string("ada"));
     }
     let spans = vec![attempt("ok", &[]), attempt("ok", &[]), attempt("failed", &[])];
     let rollups = crate::telemetry::maintenance::client_rollups(&events, &spans, 3_600_000, 3_600_000);
@@ -680,6 +866,8 @@ fn the_hourly_rollup_counts_client_events_and_attempts() {
     let crashes = find("moqui.client.events", "event_name", "app.crash");
     assert_eq!(crashes.get("count"), Some(&Value::I64(2)));
     assert_eq!(crashes.get("granularity"), Some(&Value::string("hour")));
+    let people = |document: &Document| attributes(document).get("moqui.people").cloned();
+    assert_eq!(people(crashes), Some(Value::I64(1)), "two crashes of one person");
     assert_eq!(
         find("moqui.attempt.count", "moqui.attempt.outcome", "ok").get("count"),
         Some(&Value::I64(2))
@@ -689,6 +877,15 @@ fn the_hourly_rollup_counts_client_events_and_attempts() {
         Some(&Value::I64(1))
     );
     let cost = find("moqui.attempt.cost_ms", "moqui.attempt.outcome", "ok");
+    assert_eq!(people(cost), Some(Value::I64(0)), "no user is nobody");
+    // a day has the most people of any of its hours
+    let mut next = crashes.clone();
+    next.insert("bucket_start".into(), Value::I64(7_200_000));
+    if let Some(Value::Map(attributes)) = next.get_mut("attributes") {
+        attributes.insert("moqui.people".into(), Value::I64(4));
+    }
+    let day = crate::telemetry::maintenance::rollup_documents(vec![crashes.clone(), next], "day", 86_400_000).unwrap();
+    assert_eq!((day.len(), people(&day[0])), (1, Some(Value::I64(4))));
     assert_eq!(cost.get("aggregation"), Some(&Value::string("histogram")));
     assert_eq!(cost.get("sum"), Some(&Value::F64(1000.0)));
     let inputs = find("moqui.attempt.inputs", "moqui.attempt.outcome", "ok");

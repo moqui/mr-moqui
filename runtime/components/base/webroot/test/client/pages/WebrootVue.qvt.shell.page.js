@@ -775,6 +775,18 @@ test("the shell is that of the suite of the app in the page, and an app of none 
         assert.equal(vm.countOf("today"), 2);
         vm.onShellNotification({ topic: "shellCounts", message: { today: 6 } });
         assert.equal(vm.countOf("today"), 2);
+        // a count that a push cannot tell stays, and the page asks for its own; another suite's asks for nothing
+        const { loadShellCounts } = vm;
+        let asked = 0;
+        vm.loadShellCounts = () => { asked++; };
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { byPage: ["today"], chat: 4 }, other: { byPage: ["today"] } } } });
+        assert.deepEqual([vm.countOf("today"), vm.countOf("chat"), asked], [2, 4, 1]);
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { today: 2 }, other: { byPage: ["today"] } } } });
+        assert.equal(asked, 1);
+        // one that failed is taken as it is, and is not asked for again
+        vm.onShellNotification({ topic: "shellCounts", message: { today: 6, suites: { home: { today: 2, chat: null } } } });
+        assert.deepEqual([vm.countOf("today"), vm.countOf("chat"), asked], [2, 0, 1]);
+        vm.loadShellCounts = loadShellCounts;
         vm.recentRecords = [{ app: "Work", title: "Order" }, { app: "House", title: "Chore" }, { app: "Maps", title: "Place" }];
         vm.navHistoryList = [];
         assert.deepEqual(vm.paletteRecent.map((row) => row.title), ["Chore", "Place"]);
@@ -881,6 +893,10 @@ test("the root's shell: the current app and its title, the + menu, the account m
     vm.screenContexts.push({ key: "c1", value: { recordEntity: "moqui.basic.Enumeration", recordId: "STT_INTERNAL", title: "Internal" } });
     assert.deepEqual(vm.quickCreateItems.map((item) => item.label), ["Gallery note", "Task", "Activity"]);
     assert.deepEqual(vm.accountMenuItems.map((item) => item.label), ["Preferences again"]);
+    // and the page of what one's own pages report, while the server offers a choice
+    vm.reportsUrl = "/qapps/ReportsOfUse";
+    assert.deepEqual(vm.accountMenuItems.map((item) => item.label), ["Preferences again", "Reports of errors and use"]);
+    vm.reportsUrl = "";
     assert.deepEqual(vm.paletteSources.map((source) => source.group), ["Records", "People", "GalleryEnumerations"]);
     // the palette's actions, then the + menu's kinds as Create (Big-Reviews1 6.3, A1-2), each opening its quick-create dialog
     assert.deepEqual(vm.paletteActions.map((action) => action.title), ["Open the widget gallery", "New event", "Create: Gallery note",

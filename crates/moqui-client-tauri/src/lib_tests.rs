@@ -25,7 +25,7 @@ use tauri::{Url, Webview};
 
 use super::*;
 
-/// A host whose one page, `main`, shows the current account, and which can make no request unless `network` says so (a
+/// A host whose page `main` shows the current account and `theirs` always [`THEIRS`], and which can make no request unless `network` says so (a
 /// test with a server of its own on a local port). What it was asked to show is kept.
 pub(crate) struct TestHost {
     client: Mutex<Option<Arc<Client>>>,
@@ -50,6 +50,11 @@ pub(crate) struct TestHost {
     pub(crate) vault_panics: Mutex<bool>,
     pub(crate) vault_busy: Mutex<bool>,
     pub(crate) vault_asked: Mutex<Vec<(vault::MemoryAsk, String)>>,
+    /// Whether `main` shows the shell, or a server page; whether the person is at something else when a page asks for a
+    /// sign-in; and the pages the host was told to go back to.
+    pub(crate) shell_page: Mutex<bool>,
+    pub(crate) busy: Mutex<bool>,
+    pub(crate) back_to: Mutex<Vec<(String, String)>>,
 }
 
 impl ClientHost for TestHost {
@@ -58,11 +63,15 @@ impl ClientHost for TestHost {
         let current = moqui_lib::sync::lock(client.accounts())
             .current()
             .map(|account| account.id.clone());
-        (page == "main").then_some(current).flatten()
+        match page {
+            "main" => current,
+            "theirs" => Some(THEIRS.to_string()),
+            _ => None,
+        }
     }
 
     fn is_shell(&self, page: &str) -> bool {
-        page == "main"
+        page == "main" && *moqui_lib::sync::lock(&self.shell_page)
     }
 
     fn notify_pages(&self, _account: &str, _event: &Value) {}
@@ -83,6 +92,14 @@ impl ShellHost for TestHost {
 
     fn open_remote(&self, path: &str) -> Result<(), String> {
         Err(format!("no pages here: {path}"))
+    }
+
+    fn may_show_sign_in(&self, _page: &str) -> bool {
+        !*moqui_lib::sync::lock(&self.busy)
+    }
+
+    fn back_to_page(&self, page: &str, path: &str) {
+        moqui_lib::sync::lock(&self.back_to).push((page.to_string(), path.to_string()));
     }
 
     fn open_external(&self, _url: &Url) {}
@@ -134,6 +151,9 @@ impl ShellHost for TestHost {
         yes.into()
     }
 }
+
+/// The account the page `theirs` was opened for, in a fixture never the current one unless a test makes it so.
+pub(crate) const THEIRS: &str = "moqui.example-theirs";
 
 pub(crate) struct Fixture {
     pub(crate) state: ClientState,
@@ -190,6 +210,9 @@ pub(crate) fn fixture_with(name: &str, signed_in: bool, conf: fn() -> ClientConf
         vault_panics: Mutex::new(false),
         vault_busy: Mutex::new(false),
         vault_asked: Mutex::new(Vec::new()),
+        shell_page: Mutex::new(true),
+        busy: Mutex::new(false),
+        back_to: Mutex::new(Vec::new()),
     });
     let files = Assets::new(dir.join("shell"), dir.join("webroot"));
     let state = ClientState::new(client, host.clone(), host.clone(), Box::new(files));

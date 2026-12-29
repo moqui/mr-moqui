@@ -855,6 +855,11 @@ fn linking_sends_the_code_from_the_radio_and_keeps_the_command_key() {
     assert!(app.client.keys().get(&command_key_entry(ACCOUNT)).is_some());
     assert_eq!(status(&app.client, ACCOUNT)["linked"], true);
 
+    // a new device key: the command key made with the one before goes, the radio stays linked
+    key_replaced(&app.client, ACCOUNT);
+    assert!(app.client.keys().get(&command_key_entry(ACCOUNT)).is_none());
+    assert_eq!(status(&app.client, ACCOUNT)["linked"], true);
+
     // with no strong sign-in it links all the same, with no command key
     *ip.command_key.lock().unwrap() = Some(json!({ "reasonCode": "reauthRequired" }));
     let again = link::link_by(&app.client, ACCOUNT, &ip).unwrap();

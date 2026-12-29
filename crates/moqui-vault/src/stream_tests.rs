@@ -567,173 +567,48 @@ fn known_answer_test_vectors() {
     assert_eq!(&decrypt_bytes(&key, aad, &ct_multi).unwrap()[..], &pt_multi[..]);
 }
 
-#[cfg(any(test, feature = "json"))]
 #[test]
-fn ops_session_stream_round_trip_direct_and_vault_item_key() {
-    use serde_json::{json, Value};
+fn an_encryptor_seals_nothing_after_its_finish_or_an_error() {
+    let mut rng = TestRng::new("stream-ended");
+    let key = test_key(&mut rng);
+    let mut encryptor = || ChunkedEncryptor::new(&key, b"", MIN_CHUNK_SIZE, Some(10), &mut rng).unwrap();
+    let mut out = Vec::new();
 
-    fn call(session: &mut crate::ops::Session, rng: &mut TestRng, req: Value) -> Result<Value, String> {
-        let answer: Value = serde_json::from_str(&session.call(&req.to_string(), rng)).unwrap();
-        if answer["ok"] == json!(true) {
-            Ok(answer["result"].clone())
-        } else {
-            Err(answer["error"].as_str().unwrap().to_string())
-        }
-    }
+    let mut finished = encryptor();
+    finished.update(&[7; 10], &mut out).unwrap();
+    finished.finish(&mut out).unwrap();
+    assert_eq!(out.len(), 10 + TAG_LEN);
+    assert!(finished.update(&[], &mut out).is_err());
+    assert!(finished.finish(&mut out).is_err());
 
-    let mut rng = TestRng::new("ops-stream");
-    let mut session = crate::ops::Session::default();
-    let raw_key = hex(Key32::random(&mut rng).as_bytes());
-    let pt = pattern_bytes(MIN_CHUNK_SIZE as usize + 42);
-    let pt_hex = hex(&pt);
-    let aad_hex = hex(b"blob-meta-1");
+    let mut too_long = encryptor();
+    assert!(too_long.update(&[7; 11], &mut out).is_err());
+    assert!(too_long.update(&[7; 10], &mut out).is_err());
 
-    // Whole-blob encrypt / decrypt via ops::Session with explicit key.
-    let enc = call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "stream_encrypt",
-            "key": raw_key,
-            "plaintext": pt_hex,
-            "aad": aad_hex,
-            "chunk_size": MIN_CHUNK_SIZE,
-        }),
-    )
-    .unwrap();
-    let dec = call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "stream_decrypt",
-            "key": raw_key,
-            "ciphertext": enc["ciphertext"],
-            "aad": aad_hex,
-        }),
-    )
-    .unwrap();
-    assert_eq!(dec["plaintext"], pt_hex);
+    let mut too_short = encryptor();
+    too_short.update(&[7; 9], &mut out).unwrap();
+    assert!(too_short.finish(&mut out).is_err());
+    assert!(too_short.update(&[7], &mut out).is_err());
+    assert!(too_short.finish(&mut out).is_err());
+    assert_eq!(
+        out.len(),
+        10 + TAG_LEN,
+        "nothing was sealed but the stream that finished"
+    );
+}
 
-    // Parse header and compute random-access range.
-    let parsed = call(
-        &mut session,
-        &mut rng,
-        json!({ "op": "stream_header_parse", "header": enc["header"] }),
-    )
-    .unwrap();
-    assert_eq!(parsed["chunk_size"], json!(MIN_CHUNK_SIZE));
-    assert_eq!(parsed["chunk_count"], json!(2));
-
-    let range = call(
-        &mut session,
-        &mut rng,
-        json!({ "op": "stream_range", "header": enc["header"], "offset": 4096, "len": 42 }),
-    )
-    .unwrap();
-    assert_eq!(range["first_chunk"], json!(1));
-    assert_eq!(range["last_chunk"], json!(1));
-
-    // Decrypt chunk 1 directly using stream_decrypt_chunk.
-    let ct_bytes = unhex(enc["ciphertext"].as_str().unwrap()).unwrap();
-    let start = range["byte_offset_start"].as_u64().unwrap() as usize;
-    let end = range["byte_offset_end"].as_u64().unwrap() as usize;
-    let chunk1 = call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "stream_decrypt_chunk",
-            "key": raw_key,
-            "header": enc["header"],
-            "aad": aad_hex,
-            "chunk_index": 1,
-            "ciphertext": hex(&ct_bytes[start..end]),
-            "is_final": true,
-        }),
-    )
-    .unwrap();
-    assert_eq!(chunk1["plaintext"], hex(&pt[4096..]));
-
-    // Chunk-by-chunk encryption using an open vault item key (key stays inside Session).
-    call(
-        &mut session,
-        &mut rng,
-        json!({ "op": "vault_key_new", "vault_id": "v-stream", "key_version": 1 }),
-    )
-    .unwrap();
-    let sealed_item = call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "item_seal",
-            "vault_id": "v-stream",
-            "item_id": "obj-1",
-            "key_version": 1,
-            "revision": 1,
-            "body": r#"{"name":"binary"}"#,
-        }),
-    )
-    .unwrap();
-    let wrapped_item_key = sealed_item["wrapped_item_key"].clone();
-
-    let hdr = call(
-        &mut session,
-        &mut rng,
-        json!({ "op": "stream_header_new", "chunk_size": MIN_CHUNK_SIZE, "total_plaintext_len": 100 }),
-    )
-    .unwrap();
-    let sample = pattern_bytes(100);
-    let enc_chunk = call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "stream_encrypt_chunk",
-            "vault_id": "v-stream",
-            "item_id": "obj-1",
-            "key_version": 1,
-            "wrapped_item_key": wrapped_item_key,
-            "header": hdr["header"],
-            "aad": aad_hex,
-            "chunk_index": 0,
-            "plaintext": hex(&sample),
-            "is_final": true,
-        }),
-    )
-    .unwrap();
-    let dec_chunk = call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "stream_decrypt_chunk",
-            "vault_id": "v-stream",
-            "item_id": "obj-1",
-            "key_version": 1,
-            "wrapped_item_key": wrapped_item_key,
-            "header": hdr["header"],
-            "aad": aad_hex,
-            "chunk_index": 0,
-            "ciphertext": enc_chunk["ciphertext"],
-            "is_final": true,
-        }),
-    )
-    .unwrap();
-    assert_eq!(dec_chunk["plaintext"], hex(&sample));
-
-    // Wrong AAD fails via ops.
-    assert!(call(
-        &mut session,
-        &mut rng,
-        json!({
-            "op": "stream_decrypt_chunk",
-            "vault_id": "v-stream",
-            "item_id": "obj-1",
-            "key_version": 1,
-            "wrapped_item_key": wrapped_item_key,
-            "header": hdr["header"],
-            "aad": hex(b"wrong-aad"),
-            "chunk_index": 0,
-            "ciphertext": enc_chunk["ciphertext"],
-            "is_final": true,
-        }),
-    )
-    .is_err());
+#[test]
+fn a_decryptor_opens_nothing_after_an_error() {
+    let mut rng = TestRng::new("stream-decryptor-ended");
+    let key = test_key(&mut rng);
+    let sealed = encrypt_bytes(&key, b"", MIN_CHUNK_SIZE, &pattern_bytes(9000), &mut rng).unwrap();
+    let (header, body) = sealed.split_at(HEADER_LEN);
+    let mut changed = body.to_vec();
+    changed[0] ^= 1;
+    let mut decryptor = ChunkedDecryptor::new(header, &key, b"").unwrap();
+    let mut out = Vec::new();
+    assert!(decryptor.update(&changed, &mut out).is_err());
+    assert!(decryptor.update(body, &mut out).is_err());
+    assert!(decryptor.finish(&mut out).is_err());
+    assert!(out.is_empty());
 }

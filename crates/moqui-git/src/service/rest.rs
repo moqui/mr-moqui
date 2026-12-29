@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
-use super::hosting::{may, none, Out, Parameters};
+use super::hosting::{may, may_unrecorded, none, Out, Parameters};
 use super::{add_caught, add_error, out, text};
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
@@ -436,7 +436,7 @@ fn repository_info(id: &str) -> Option<Value> {
         ("archived", Value::Bool(!field("archivedDate").is_empty())),
         (
             "forkOf",
-            if fork_of.is_empty() || !may(&fork_of, "view") {
+            if fork_of.is_empty() || !may_unrecorded(&fork_of, "view") {
                 Value::Null
             } else {
                 map([
@@ -449,9 +449,9 @@ fn repository_info(id: &str) -> Option<Value> {
             "access",
             map([
                 ("canView", Value::Bool(true)),
-                ("canCreate", Value::Bool(may(id, "create"))),
-                ("canUpdate", Value::Bool(may(id, "update"))),
-                ("canDelete", Value::Bool(may(id, "delete"))),
+                ("canCreate", Value::Bool(may_unrecorded(id, "create"))),
+                ("canUpdate", Value::Bool(may_unrecorded(id, "update"))),
+                ("canDelete", Value::Bool(may_unrecorded(id, "delete"))),
             ]),
         ),
         (
@@ -896,7 +896,11 @@ fn first_visible(facade: &EntityFacade, most: usize) -> Result<Vec<String>, moqu
             .filter_map(|row| row.get("repositoryId").map(to_plain_string))
             .collect()
     };
-    Ok(ids.into_iter().filter(|id| may(id, "view")).take(most).collect())
+    Ok(ids
+        .into_iter()
+        .filter(|id| may_unrecorded(id, "view"))
+        .take(most)
+        .collect())
 }
 
 /// `find#MergeRequests`: those of a repository, or of every repository the caller may view, by `filter`: `mine` (the

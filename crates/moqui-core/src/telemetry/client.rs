@@ -6,8 +6,9 @@
 //! person's data ([`super::rejected_value`]), is dropped; attempt spans (`moqui.attempt`) keep only their declared
 //! attributes and no span event. A form, a field, a control and a task are coded names ([`coded_name`]). A
 //! `moqui.telemetry.deletion_request` event deletes the records that carry its token and refuses later records that
-//! carry it for seven days. A record that names a private path ([`super::private_path`]) is refused, and so is a browser's
-//! attempt or abandoned form that does not say on which page it was, as nobody can tell then. The refusals are counted for
+//! carry it for seven days; [`delete_person`] deletes what the pages of one user sent. A record that names a private path
+//! ([`super::private_path`]) is refused, and so is a browser's attempt or abandoned form that does not say on which page it
+//! was, as nobody can tell then. The refusals are counted for
 //! `/metrics` ([`metrics_text`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -56,6 +57,9 @@ const CODED: &[&str] = &[
 ];
 /// The deletion tokens held at once.
 const MAX_TOKENS: usize = 100_000;
+/// The records one statement of a deletion deletes, and how long a deletion takes for one index.
+const DELETE_BATCH: usize = 5_000;
+const DELETE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What a client collects, lowest first: each level adds to the one below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -308,24 +312,52 @@ pub fn lowered(ceiling: Level, preference: Option<&str>, user_may_lower: bool) -
         .map_or(ceiling, |preferred| preferred.min(ceiling))
 }
 
+/// Whether a user's preference lowers their level (`telemetry/client@user-may-lower`).
+pub fn user_may_lower(factory: &ExecutionContextFactory) -> bool {
+    factory.conf_flag(CONF, "user-may-lower", true)
+}
+
 /// The signed-in user's level ([`lowered`] by their `telemetry.client.level` preference); `off` when the preference
-/// cannot be read.
+/// cannot be read. The preference is read from the entity cache ([`crate::user::get_preference_cached`]), as this is asked
+/// on every batch, search and export.
 pub fn user_level(factory: &ExecutionContextFactory) -> Level {
     let ceiling = ceiling(factory);
     if ceiling == Level::Off {
         return Level::Off;
     }
-    match crate::user::get_preference(PREFERENCE) {
-        Ok(preference) => lowered(
-            ceiling,
-            preference.as_deref(),
-            factory.conf_flag(CONF, "user-may-lower", true),
-        ),
+    match crate::user::get_preference_cached(PREFERENCE) {
+        Ok(preference) => lowered(ceiling, preference.as_deref(), user_may_lower(factory)),
         Err(error) => {
             tracing::warn!("the telemetry client level preference could not be read: {error}");
             Level::Off
         }
     }
+}
+
+/// Whether the signed-in user's preference is `off`, whatever the ceiling is: then nothing of their pages is taken,
+/// browser tracing included. True when the preference cannot be read, and never with `user-may-lower` off.
+pub fn turned_off(factory: &ExecutionContextFactory) -> bool {
+    user_may_lower(factory)
+        && match crate::user::get_preference_cached(PREFERENCE) {
+            Ok(preference) => preference.as_deref().and_then(Level::parse) == Some(Level::Off),
+            Err(error) => {
+                tracing::warn!("the telemetry client level preference could not be read: {error}");
+                true
+            }
+        }
+}
+
+/// Whether the signed-in user turned collection off themselves: their own preference is `off`, not a group's. An app then
+/// asks for the records of its deletion token to be deleted; a level that an administrator lowered asks for nothing.
+pub fn chose_off(factory: &ExecutionContextFactory) -> bool {
+    user_may_lower(factory)
+        && match crate::user::get_own_preference(PREFERENCE) {
+            Ok(preference) => preference.as_deref().and_then(Level::parse) == Some(Level::Off),
+            Err(error) => {
+                tracing::warn!("the telemetry client level preference could not be read: {error}");
+                false
+            }
+        }
 }
 
 /// The scope of the client events the server writes for a user's work ([`emit`]).
@@ -394,13 +426,23 @@ pub fn results_bucket(total: u64) -> &'static str {
     }
 }
 
+/// What a sender is, and so how much of what it sends the registry holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// A signed-in page: every log record with an event name must be a declared event.
+    Browser,
+    /// An ingest key: only the events in the namespace of a declared one must be declared.
+    Key,
+    /// An ingest key marked for client events only: it sends declared events and attempts, and no other log record,
+    /// span or metric.
+    ClientKey,
+}
+
 /// Who sent a batch and what it may send.
 pub struct Sender<'a> {
     /// The sender's level: the ceiling for an ingest key, the user's for a browser.
     pub level: Level,
-    /// A browser: every log record with an event name must be a declared event. An ingest key: only those in the
-    /// namespace of a declared event.
-    pub strict: bool,
+    pub origin: Origin,
     /// The sender's key for the per-minute limits (the ingest key, or the user and visit).
     pub key: &'a str,
 }
@@ -408,7 +450,8 @@ pub struct Sender<'a> {
 /// What [`admit_documents`] refused and dropped.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Admission {
-    /// Records refused, by reason: `undeclared`, `level`, `rate`, `deleted`, `private`.
+    /// Records refused, by reason: `undeclared`, `level`, `rate`, `deleted`, `private`, and `failed` for a deletion request
+    /// that was not carried out ([`carry_out`]).
     pub refused: BTreeMap<&'static str, u64>,
     /// Attributes (and event bodies) dropped from the records kept.
     pub attributes_dropped: u64,
@@ -483,7 +526,7 @@ impl DeletionTokens {
 }
 
 /// A deletion token's shape: 16 to 64 letters, digits and dashes.
-fn valid_token(token: &str) -> bool {
+pub(super) fn valid_token(token: &str) -> bool {
     (16..=64).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
@@ -498,10 +541,13 @@ fn attribute_text<'a>(document: &'a Document, key: &str) -> &'a str {
     }
 }
 
-/// The token a record carries, when it has one of the right shape.
+/// The token a record carries, when it has one of the right shape: its own attribute, else its sender's resource
+/// attribute, which the decoder copies to the record's root.
 fn token_of(document: &Document) -> Option<String> {
-    let token = attribute_text(document, DELETION_ID);
-    valid_token(token).then(|| token.to_string())
+    [attribute_text(document, DELETION_ID), text_of(document, DELETION_ID)]
+        .into_iter()
+        .find(|token| valid_token(token))
+        .map(str::to_string)
 }
 
 /// Whether a kept attribute's value passes: a scalar, a text that [`super::rejected_value`] does not refuse, a number
@@ -578,6 +624,7 @@ pub fn admit_documents(
     now: i64,
 ) -> Admission {
     let mut admission = Admission::default();
+    let denied_token = |document: &Document| token_of(document).as_deref().is_some_and(denied);
     match index {
         crate::search::telemetry::LOGS => {
             // the batch's deletion requests first: those taken refuse its other records with the same token too
@@ -614,13 +661,24 @@ pub fn admit_documents(
         crate::search::telemetry::SPANS => {
             let mut kept = Vec::with_capacity(documents.len());
             for mut document in documents.drain(..) {
-                if text_of(&document, "name") != ATTEMPT
-                    || admit_attempt(registry, &mut document, sender, denied, &mut admission)
-                {
+                let admitted = if denied_token(&document) {
+                    admission.refuse("deleted")
+                } else if text_of(&document, "name") == ATTEMPT {
+                    admit_attempt(registry, &mut document, sender, &mut admission)
+                } else {
+                    sender.origin != Origin::ClientKey || admission.refuse("undeclared")
+                };
+                if admitted {
                     kept.push(document);
                 }
             }
             *documents = kept;
+        }
+        // no metric is a client event
+        _ if sender.origin == Origin::ClientKey => {
+            for _ in documents.drain(..) {
+                admission.refuse("undeclared");
+            }
         }
         _ => {}
     }
@@ -648,22 +706,28 @@ fn admit_log(
     admission: &mut Admission,
 ) -> bool {
     let name = text_of(document, "event_name").to_string();
+    let token = token_of(document);
+    let deleted = token
+        .as_deref()
+        .is_some_and(|id| denied(id) || requested.iter().any(|asked| asked == id));
+    if deleted && name != DELETION_REQUEST {
+        return admission.refuse("deleted");
+    }
     if name.is_empty() {
-        return true;
+        return sender.origin != Origin::ClientKey || admission.refuse("undeclared");
     }
     let Some(event) = registry.event(&name) else {
-        if sender.strict || registry.in_namespace(&name) {
+        if sender.origin != Origin::Key || registry.in_namespace(&name) {
             return admission.refuse("undeclared");
         }
         return true;
     };
-    let token = token_of(document);
     if name == DELETION_REQUEST {
         // a deletion request is taken at any level: a client sends it as it turns collection off
         if token.is_none() {
             return admission.refuse("undeclared");
         }
-        let max = if sender.strict {
+        let max = if sender.origin == Origin::Browser {
             SESSION_DELETIONS
         } else {
             KEY_DELETIONS
@@ -681,13 +745,8 @@ fn admit_log(
         document.insert("body".into(), Value::Null);
         return true;
     }
-    if token
-        .as_deref()
-        .is_some_and(|id| denied(id) || requested.iter().any(|asked| asked == id))
-    {
-        return admission.refuse("deleted");
-    }
-    let names_no_page = sender.strict && name == ABANDON && attribute_text(document, SCREEN_PATH).is_empty();
+    let names_no_page =
+        sender.origin == Origin::Browser && name == ABANDON && attribute_text(document, SCREEN_PATH).is_empty();
     if names_no_page || names_private(registry, document) {
         return admission.refuse("private");
     }
@@ -728,17 +787,8 @@ fn admit_log(
     true
 }
 
-fn admit_attempt(
-    registry: &Registry,
-    document: &mut Document,
-    sender: &Sender<'_>,
-    denied: &dyn Fn(&str) -> bool,
-    admission: &mut Admission,
-) -> bool {
-    if token_of(document).as_deref().is_some_and(denied) {
-        return admission.refuse("deleted");
-    }
-    let names_no_page = sender.strict && attribute_text(document, SCREEN_PATH).is_empty();
+fn admit_attempt(registry: &Registry, document: &mut Document, sender: &Sender<'_>, admission: &mut Admission) -> bool {
+    let names_no_page = sender.origin == Origin::Browser && attribute_text(document, SCREEN_PATH).is_empty();
     if names_no_page || names_private(registry, document) {
         return admission.refuse("private");
     }
@@ -793,11 +843,17 @@ pub struct Counters {
     rate: AtomicU64,
     deleted: AtomicU64,
     private: AtomicU64,
+    failed: AtomicU64,
     attributes_dropped: AtomicU64,
     deletions: AtomicU64,
 }
 
 impl Counters {
+    /// `count` records refused as `undeclared` that no batch carried: what a key for client events sent to another path.
+    fn refuse_undeclared(&self, count: u64) {
+        self.undeclared.fetch_add(count, Ordering::Relaxed);
+    }
+
     fn add(&self, admission: &Admission) {
         for (reason, count) in &admission.refused {
             let counter = match *reason {
@@ -805,6 +861,7 @@ impl Counters {
                 "level" => &self.level,
                 "rate" => &self.rate,
                 "private" => &self.private,
+                "failed" => &self.failed,
                 _ => &self.deleted,
             };
             counter.fetch_add(*count, Ordering::Relaxed);
@@ -815,13 +872,14 @@ impl Counters {
             .fetch_add(admission.deletions.len() as u64, Ordering::Relaxed);
     }
 
-    fn refused(&self) -> [(&'static str, u64); 5] {
+    fn refused(&self) -> [(&'static str, u64); 6] {
         [
             ("undeclared", self.undeclared.load(Ordering::Relaxed)),
             ("level", self.level.load(Ordering::Relaxed)),
             ("rate", self.rate.load(Ordering::Relaxed)),
             ("deleted", self.deleted.load(Ordering::Relaxed)),
             ("private", self.private.load(Ordering::Relaxed)),
+            ("failed", self.failed.load(Ordering::Relaxed)),
         ]
     }
 }
@@ -834,6 +892,11 @@ pub fn note_private(factory: &ExecutionContextFactory, count: u64) {
             .private
             .fetch_add(count, Ordering::Relaxed);
     }
+}
+
+/// Count an annotation or a report that an ingest key for client events only sent, as `undeclared`.
+pub fn note_undeclared(factory: &ExecutionContextFactory) {
+    factory.extension(|_| Counters::default()).refuse_undeclared(1);
 }
 
 /// The client refusal counts as `/metrics` lines: `client_events_refused{reason="..."}`, `client_attributes_dropped`
@@ -880,8 +943,21 @@ struct Search(Arc<crate::search::SearchFacade>);
 
 impl Store for Search {
     fn delete(&self, index: &str, filter: &Query) -> Result<u64, Error> {
-        self.0
-            .delete_matching(&crate::search::Target::Index(index.to_string()), filter)
+        let started = std::time::Instant::now();
+        // what was written last is found too, where the store shows a write only after a while
+        self.0.refresh(index)?;
+        let deleted = self.0.delete_matching_in_batches(
+            &crate::search::Target::Index(index.to_string()),
+            filter,
+            DELETE_BATCH,
+            DELETE_BUDGET,
+        )?;
+        if started.elapsed() >= DELETE_BUDGET {
+            return Err(Error::new(format!(
+                "{deleted} records were deleted in the time a deletion has, and others may be left"
+            )));
+        }
+        Ok(deleted)
     }
 
     fn deletion_requests(&self, since: i64) -> Result<Vec<Document>, Error> {
@@ -903,8 +979,12 @@ impl Store for Search {
     }
 }
 
-/// Delete what the `asked` tokens were sent with in the retention window, in one statement an index: their log records but
-/// the deletion requests themselves, and their spans. Each index is tried; answers the records deleted.
+/// Delete what the `asked` tokens were sent with in the retention window: their log records but the deletion requests
+/// themselves, and their spans. Each index is tried; answers the records deleted.
+///
+/// # Errors
+///
+/// Returns the last failure of an index.
 pub fn delete_tokens(store: &dyn Store, asked: &[String], now: i64) -> Result<u64, Error> {
     let since = now.saturating_sub(TOKEN_DAYS.saturating_mul(DAY));
     let mut deleted = 0;
@@ -930,9 +1010,78 @@ pub fn delete_tokens(store: &dyn Store, asked: &[String], now: i64) -> Result<u6
             }
         }
     }
-    match failed {
-        Some(error) if deleted == 0 => Err(error),
-        _ => Ok(deleted),
+    failed.map_or(Ok(deleted), Err)
+}
+
+/// Delete what the pages of `user_id` sent, with the events the server wrote of their work, in whatever browser that was:
+/// the log records and spans under [`super::browser::SOURCE`], the server's client events ([`SERVER_SCOPE`]) and the
+/// session replays. The server's own logs and spans of their requests stay, and so does what an app sent with an ingest
+/// key, which carries no user (its deletion token deletes it). Each index is tried, in batches; answers the records
+/// deleted.
+///
+/// # Errors
+///
+/// Returns the last failure of an index.
+pub fn delete_person(store: &dyn Store, user_id: &str) -> Result<u64, Error> {
+    if user_id.is_empty() {
+        return Err(Error::new("a deletion of client telemetry names a user"));
+    }
+    let from_page = || Query::eq("source.id", Value::string(super::browser::SOURCE));
+    let mut deleted = 0;
+    let mut failed = None;
+    for (index, filter) in [
+        (
+            crate::search::telemetry::LOGS,
+            Some(Query::all(vec![
+                Query::any(vec![from_page(), Query::eq("scope_name", Value::string(SERVER_SCOPE))]),
+                // a request of a token's stays, so that a server started again still refuses the token
+                Query::exclude(Query::eq("event_name", Value::string(DELETION_REQUEST))),
+            ])),
+        ),
+        (crate::search::telemetry::SPANS, Some(from_page())),
+        (crate::search::telemetry::REPLAYS, None),
+    ] {
+        let mut all = vec![Query::eq("user.id", Value::string(user_id))];
+        all.extend(filter);
+        match store.delete(index, &Query::all(all)) {
+            Ok(count) => deleted += count,
+            Err(error) => {
+                tracing::error!(index, "deletion of a user's client telemetry failed: {error}");
+                failed = Some(error);
+            }
+        }
+    }
+    failed.map_or(Ok(deleted), Err)
+}
+
+/// [`delete_person`] in the installed search, after the records already taken are written; nothing with no search.
+///
+/// # Errors
+///
+/// Returns an error when the records waiting could not be written first, or an index was not deleted from.
+pub fn delete_person_now(factory: &ExecutionContextFactory, user_id: &str) -> Result<u64, Error> {
+    let Some(store) = crate::search::installed(factory).map(Search) else {
+        return Ok(0);
+    };
+    let written = super::for_factory(factory).flush_complete();
+    let _suppressed = super::suppress();
+    let deleted = delete_person(&store, user_id)?;
+    if !written {
+        return Err(Error::new("the records waiting to be written were not all written"));
+    }
+    Ok(deleted)
+}
+
+/// Delete what the tokens of `admission` were sent with. When not all of it could be deleted, the requests are taken out of
+/// `documents` and refused (reason `failed`), so the answer to the batch has the sender ask again: a phone's records can be
+/// deleted by nothing but their token.
+fn carry_out(store: Option<&dyn Store>, documents: &mut Vec<Document>, admission: &mut Admission, now: i64) {
+    let done = store
+        .ok_or_else(|| Error::new("no search is installed"))
+        .and_then(|store| delete_tokens(store, &admission.deletions, now));
+    if let Err(error) = done {
+        tracing::error!("client telemetry deletion request not carried out: {error}");
+        documents.retain(|document| text_of(document, "event_name") != DELETION_REQUEST || admission.refuse("failed"));
     }
 }
 
@@ -969,7 +1118,9 @@ pub fn admit(
     documents: &mut Vec<Document>,
     sender: &Sender<'_>,
 ) -> u64 {
-    if !matches!(index, crate::search::telemetry::LOGS | crate::search::telemetry::SPANS) || documents.is_empty() {
+    let held = matches!(index, crate::search::telemetry::LOGS | crate::search::telemetry::SPANS)
+        || sender.origin == Origin::ClientKey;
+    if !held || documents.is_empty() {
         return 0;
     }
     let registry = registry(factory);
@@ -980,7 +1131,7 @@ pub fn admit(
         load_tokens(&tokens, store, now);
     }
     let rates = factory.extension(|_| Rates::default());
-    let admission = admit_documents(
+    let mut admission = admit_documents(
         &registry,
         index,
         documents,
@@ -993,15 +1144,9 @@ pub fn admit(
         tokens.deny(token, now.saturating_add(TOKEN_DAYS * DAY));
     }
     if !admission.deletions.is_empty() {
-        match &store {
-            Some(store) => {
-                let _suppressed = super::suppress();
-                if let Err(error) = delete_tokens(store, &admission.deletions, now) {
-                    tracing::error!("client telemetry deletion request not carried out: {error}");
-                }
-            }
-            None => tracing::warn!("client telemetry deletion request with no search installed: nothing to delete"),
-        }
+        let _suppressed = super::suppress();
+        let store = store.as_ref().map(|store| store as &dyn Store);
+        carry_out(store, documents, &mut admission, now);
     }
     factory.extension(|_| Counters::default()).add(&admission);
     admission.refused_total()

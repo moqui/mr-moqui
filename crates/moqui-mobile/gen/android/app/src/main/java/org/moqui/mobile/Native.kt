@@ -65,8 +65,9 @@ object Native {
     @JvmStatic external fun accountOf(dataDir: String, instance: String): String?
     @JvmStatic external fun accountIds(dataDir: String): String?
     /**
-     * The shell's telemetry level and server as JSON (`{"level", "server"}`): the current account's server and the
-     * level its kept client config gives (get#BrowserSettings); level `off` with no account (Measure.kt).
+     * The shell's telemetry level and server as JSON (`{"level", "server", "account", "optedOut"}`): the current account's
+     * id and server, the level its kept client config gives (get#BrowserSettings) and whether its user chose `off`; level
+     * `off` with no account (Measure.kt).
      */
     @JvmStatic external fun telemetrySettings(dataDir: String): String?
     @JvmStatic external fun pushKnown(dataDir: String, pushId: String): Boolean

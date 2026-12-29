@@ -1320,8 +1320,9 @@ impl Poster for LocationPoster<'_> {
 }
 
 /// `Native.telemetrySettings(dataDir)`: what the shell's own telemetry (Measure.kt) collects at and where it sends,
-/// as `{"level", "server"}` ([`telemetry_settings_of`]): the current account's server and the level its kept client
-/// config gives (`clientTelemetry.level`, the session's level from get#BrowserSettings). `off` with no account.
+/// as `{"level", "server", "account", "optedOut"}` ([`telemetry_settings_of`]): the current account's id and server, the
+/// level its kept client config gives (`clientTelemetry.level`, the session's level from get#BrowserSettings) and whether
+/// its user chose `off` themselves. `off` with no account.
 pub(crate) fn telemetry_settings(dir: &Path) -> String {
     let current = core_in(dir).ok().and_then(|core| {
         let (account, _) = core.current()?;
@@ -1329,25 +1330,30 @@ pub(crate) fn telemetry_settings(dir: &Path) -> String {
             .with_store(&account.id, |store| store.answer("/qapps/clientConfig", ""))
             .flatten()
             .map(|answer| answer.body);
-        Some((config, account.server))
+        Some((config, account))
     });
     match current {
-        Some((config, server)) => telemetry_settings_of(config.as_deref(), &server),
-        None => telemetry_settings_of(None, ""),
+        Some((config, account)) => telemetry_settings_of(config.as_deref(), &account.server, &account.id),
+        None => telemetry_settings_of(None, "", ""),
     }
 }
 
 /// [`telemetry_settings`] of a kept client config's bytes and the server's address. A level that is not one of `off`,
 /// `crash`, `error` and `interaction` is `off`, and so is a missing one: the shell never collects more than the server
-/// said.
-pub(crate) fn telemetry_settings_of(config: Option<&[u8]>, server: &str) -> String {
-    let level = config
+/// said. `optedOut` only as the server gives it, so a config that cannot be read deletes nothing.
+pub(crate) fn telemetry_settings_of(config: Option<&[u8]>, server: &str, account: &str) -> String {
+    let config = config
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-        .and_then(|config| config["clientTelemetry"]["level"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let client = &config["clientTelemetry"];
+    let level = client["level"]
+        .as_str()
+        .map(str::to_string)
         .filter(|level| matches!(level.as_str(), "off" | "crash" | "error" | "interaction"))
         .unwrap_or_else(|| "off".to_string());
     let server = if level == "off" { "" } else { server };
-    serde_json::json!({ "level": level, "server": server }).to_string()
+    let opted_out = client["optedOut"] == true;
+    serde_json::json!({ "level": level, "server": server, "account": account, "optedOut": opted_out }).to_string()
 }
 
 /// Whether an account here has a key: the native code asks for the notification permission only then.

@@ -42,7 +42,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), speech on the device (plans/archive/Machine-Learning.md §2.10), and
 /// the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 58] = [
+const SHELL_PERMISSIONS: [&str; 60] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -52,6 +52,8 @@ const SHELL_PERMISSIONS: [&str; 58] = [
     "allow-client-remove-account",
     "allow-client-open-remote",
     "allow-client-take-open",
+    "allow-client-require-sign-in",
+    "allow-client-sign-in-closed",
     "allow-client-sso-providers",
     "allow-client-sso-start",
     "allow-client-sso-cancel",
@@ -104,9 +106,10 @@ const SHELL_PERMISSIONS: [&str; 58] = [
 ];
 
 /// An app window's: the sockets of its page, the screen share picker of a call in it (capture.rs), the outbox and drafts of its account (which reach nothing its requests do
-/// not), the vault module the app runs for its account (V5), and the notification plugin's check its
+/// not), the vault module the app runs for its account (V5), the ask for its account's sign-in, and the notification plugin's check its
 /// `window.Notification` makes.
-const APP_PERMISSIONS: [&str; 25] = [
+const APP_PERMISSIONS: [&str; 26] = [
+    "allow-client-require-sign-in",
     "allow-socket-open",
     "allow-socket-send",
     "allow-socket-close",
@@ -184,6 +187,27 @@ impl ShellHost for DesktopShell {
         open_remote(&self.app, path)
     }
 
+    /// While the page's own window is in front, so that a page left open behind others brings the main window over
+    /// nothing; and with no call in the shell, which the sign-in would end. The window is asked for as a window: the
+    /// main one, which has the web tabs' webviews beside the shell's, is no "webview window" (`crate::show_main`).
+    fn may_show_sign_in(&self, page: &str) -> bool {
+        let in_front = self
+            .app
+            .get_window(page)
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false);
+        in_front && crate::tools::call::live_json_of(&self.app).is_null()
+    }
+
+    fn back_to_page(&self, page: &str, _path: &str) {
+        self.show_shell(&moqui_client_tauri::shell_url(None, None));
+        if let Some(window) = self.app.get_webview_window(page) {
+            if let Err(err) = window.set_focus() {
+                tracing::debug!("The window that asked for a sign-in is not in front: {err}");
+            }
+        }
+    }
+
     fn open_external(&self, url: &Url) {
         crate::open_externally(url);
     }
@@ -217,8 +241,8 @@ impl ShellHost for DesktopShell {
             let app = self.app.clone();
             tauri::async_runtime::spawn_blocking(move || crate::printing::host::forget_removed(&app, &kept));
         }
-        if let Some(window) = self.app.get_webview_window(super::SHELL_WINDOW) {
-            if let Err(err) = window.clear_all_browsing_data() {
+        if let Some(webview) = self.app.get_webview(super::SHELL_WINDOW) {
+            if let Err(err) = webview.clear_all_browsing_data() {
                 tracing::error!("The shell's HTTP cache was not cleared: {err}");
             }
         }
@@ -252,8 +276,8 @@ pub(crate) fn notify_pages(app: &AppHandle, account: &str, event: &Value) {
     }
     let script = format!("window.__moquiOutboxEvent && window.__moquiOutboxEvent({event})");
     for label in labels {
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.eval(script.clone());
+        if let Some(webview) = app.get_webview(&label) {
+            let _ = webview.eval(script.clone());
         }
     }
 }

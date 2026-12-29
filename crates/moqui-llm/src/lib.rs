@@ -286,6 +286,7 @@ impl LlmFacade {
     ///
     /// As [`Self::complete`], for the checks.
     pub fn prepare_complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<PreparedComplete, Error> {
+        let ask = &*self.of_alias(facade, ask)?;
         let (mut target, user_id) = self.admitted(
             facade,
             &Want {
@@ -347,6 +348,36 @@ impl LlmFacade {
             request,
             user_id,
         })
+    }
+
+    /// `ask` with the model or the feature its alias names ([`gateway::aliases`]) in the alias's place. The gateway need not
+    /// be on: the alias is only a name here, and the call is as one that names the model or the feature.
+    ///
+    /// # Errors
+    ///
+    /// No such alias, or one given beside a model or a feature.
+    pub(crate) fn of_alias<'a>(
+        &self,
+        facade: &EntityFacade,
+        ask: &'a CompleteRequest,
+    ) -> Result<std::borrow::Cow<'a, CompleteRequest>, Error> {
+        let Some(name) = &ask.alias else {
+            return Ok(std::borrow::Cow::Borrowed(ask));
+        };
+        if ask.model.is_some() || ask.feature.is_some() {
+            return Err(Error::new("give an alias, or a model or feature, not both"));
+        }
+        let alias = gateway::aliases(&self.conf.gateway, facade)
+            .into_iter()
+            .find(|alias| alias.name == *name)
+            .ok_or_else(|| Error::new(format!("alias {name} is not bound to a model or a feature")))?;
+        Ok(std::borrow::Cow::Owned(CompleteRequest {
+            alias: None,
+            // of an alias that names both, the model, as the gateway has it
+            feature: alias.feature.filter(|_| alias.model.is_none()),
+            model: alias.model,
+            ..ask.clone()
+        }))
     }
 
     /// The model of a completion for `want`, and the current user it is for, when they may make one now.
@@ -522,6 +553,8 @@ pub struct PreparedComplete {
 /// What `ec.llm.complete` asks for; its source is `api` by default.
 #[derive(Clone, Debug)]
 pub struct CompleteRequest {
+    /// A name of the gateway's ([`gateway::aliases`]), in place of `model` and `feature`.
+    pub alias: Option<String>,
     pub model: Option<String>,
     pub feature: Option<String>,
     pub tier: Option<Tier>,
@@ -557,6 +590,7 @@ pub const COMPLETE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 impl Default for CompleteRequest {
     fn default() -> Self {
         Self {
+            alias: None,
             model: None,
             feature: None,
             tier: None,

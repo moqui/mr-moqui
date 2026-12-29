@@ -38,6 +38,8 @@ const COMMANDS: &[&str] = &[
     "client_remove_account",
     "client_open_remote",
     "client_take_open",
+    "client_require_sign_in",
+    "client_sign_in_closed",
     "client_sso_providers",
     "client_sso_start",
     "client_sso_cancel",

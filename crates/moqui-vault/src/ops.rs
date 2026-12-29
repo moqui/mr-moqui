@@ -15,9 +15,9 @@
 //! The browser module's JSON calls (plans/archive/Vault-Instances.md §3.6): one request `{"op": ..., ...}` in, one
 //! `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}` out. Bytes cross as hex.
 //!
-//! A [`Session`] holds the opened personal key, the unwrapped vault keys and a combined recovery key, so they stay in
-//! the module's memory; the worker that hosts it sees public keys, wraps and the one item it asked for. The module
-//! decides what it trusts by itself, never by the page's say-so:
+//! A [`Session`] holds the opened personal key, the unwrapped vault keys, a combined recovery key and the streams under
+//! way, so they stay in the module's memory; the worker that hosts it sees public keys, wraps and the one item it asked
+//! for. The module decides what it trusts by itself, never by the page's say-so:
 //!
 //! - a trust anchor or a key to wrap to is only a key named by a `VaultKeyCheck` row that this session's own personal
 //!   key signed ([`KeyCheck`]), or the session's own key, or a recovery key whose maker's key is so named;
@@ -58,6 +58,8 @@ mod passkey_ops;
 pub mod shapes;
 #[path = "ops_stream.rs"]
 mod stream_ops;
+
+pub use stream_ops::NO_STREAM;
 
 use shapes::{
     array_of, bytes_of, delivery_json, delivery_of, deposit_json, entries_of, holder_share_from, holder_share_json,
@@ -157,6 +159,8 @@ pub struct Session {
     ephemerals: BTreeMap<String, hpke::SecretKey>,
     /// The deliveries opened in this session: a repeat is refused, never filed twice.
     filed: Filed,
+    /// The streams being sealed or opened, each held here from its start to its end.
+    streams: stream_ops::Streams,
 }
 
 fn opened_json(id: &str, key: &PersonalKey) -> Value {
@@ -299,8 +303,14 @@ impl Session {
             ..
         }) = self.pending.take()
         {
-            self.vault_keys.remove(&slot);
+            self.forget_vault_key(&slot);
         }
+    }
+
+    /// Drops a vault key version, and the streams under the item keys it opened; whether the session held it.
+    fn forget_vault_key(&mut self, slot: &(String, u64)) -> bool {
+        self.streams.forget(slot);
+        self.vault_keys.remove(slot).is_some()
     }
 
     fn dispatch(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
@@ -316,6 +326,7 @@ impl Session {
                 self.me = None;
                 self.drop_pending();
                 self.vault_keys.clear();
+                self.streams.clear();
                 self.recovery_sessions.clear();
                 self.ephemerals.clear();
                 Ok(json!({ "locked": true }))
@@ -452,7 +463,7 @@ impl Session {
             "vault_key_forget" => {
                 // a page undoes a vault_rotate whose server call failed: the version's key is dropped, which zeroes it
                 let slot = (str_of(args, "vault_id")?.to_string(), u64_of(args, "key_version")?);
-                Ok(json!({ "forgotten": self.vault_keys.remove(&slot).is_some() }))
+                Ok(json!({ "forgotten": self.forget_vault_key(&slot) }))
             }
             "item_summary" => self.item_summary(args),
             "item_otp" => self.item_otp(args),
@@ -568,13 +579,18 @@ impl Session {
             "delivery_send" => self.delivery_send(args, rng),
             "delivery_open" => self.delivery_open(args),
             "instance_share_open" => self.instance_share_open(args),
-            "stream_header_new" => stream_ops::stream_header_new(args, rng),
             "stream_header_parse" => stream_ops::stream_header_parse(args),
             "stream_range" => stream_ops::stream_range(args),
             "stream_encrypt" => self.stream_encrypt(args, rng),
             "stream_decrypt" => self.stream_decrypt(args),
-            "stream_encrypt_chunk" => self.stream_encrypt_chunk(args),
-            "stream_decrypt_chunk" => self.stream_decrypt_chunk(args),
+            "stream_encrypt_start" => self.stream_encrypt_start(args, rng),
+            "stream_encrypt_update" => self.stream_encrypt_update(args),
+            "stream_encrypt_finish" => self.stream_encrypt_finish(args),
+            "stream_decrypt_start" => self.stream_decrypt_start(args, rng),
+            "stream_decrypt_update" => self.stream_decrypt_update(args),
+            "stream_decrypt_finish" => self.stream_decrypt_finish(args),
+            "stream_decrypt_range" => self.stream_decrypt_range(args),
+            "stream_drop" => self.stream_drop(args),
             _ => Err(Error::Format("unknown op")),
         }
     }

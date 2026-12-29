@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
         </element>
         <element id="eyr0i" kind="table" label="Ingest keys">
             <shows>the programs that may send telemetry</shows>
-            <interaction>a key made, or one revoked</interaction>
+            <interaction>a key made, for all telemetry or for an app's client events only, or one revoked</interaction>
             <response>a new key is shown once; a revoked one no longer works</response>
             <link type="designs" ref="story/WatchServers#adxc7" pin="c7062835"/>
             <link type="designs" ref="story/WatchServers#a51be" pin="21aef8cb"/>

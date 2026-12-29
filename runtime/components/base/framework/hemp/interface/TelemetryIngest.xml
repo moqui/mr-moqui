@@ -25,5 +25,6 @@ along with this software (see the LICENSE.md file). If not, see
     <transport>HTTPS with an ingest key, or the session of a signed-in page.</transport>
     <field id="f49ej" label="Ingest key">
         <link type="maps" artifact="field:moqui.monitor.IngestKey.ingestKeyId"/>
+        <link type="maps" artifact="field:moqui.monitor.IngestKey.clientOnly"/>
     </field>
 </system-interface>

@@ -455,3 +455,24 @@ fn an_account_in_no_group_or_with_the_external_permission_is_one_from_outside() 
     assert_eq!(asked(), Value::Bool(true));
     session::reset_session();
 }
+
+/// The cached reads follow the user's own changes at once, and the own preference is never a group's.
+#[test]
+fn a_cached_preference_follows_a_write_and_the_own_one_is_not_the_groups() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    seed(&facade);
+    group_preference(&facade, ALL_USERS, "seen.level", "error", 1);
+    crate::user::internal_login_user("ada").unwrap();
+    let read = || {
+        (
+            get_preference_cached("seen.level").unwrap(),
+            get_own_preference("seen.level").unwrap(),
+        )
+    };
+    assert_eq!(read(), (Some("error".into()), None));
+    set_preference("seen.level", Some("off")).unwrap();
+    assert_eq!(read(), (Some("off".into()), Some("off".into())));
+    set_preference("seen.level", Some("crash")).unwrap();
+    assert_eq!(read(), (Some("crash".into()), Some("crash".into())));
+}

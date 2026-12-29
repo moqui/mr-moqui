@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
 const bridgePath = path.join(repoRoot, 'crates/moqui-mobile/src/bridge.js');
+const desktopBridgePath = path.join(repoRoot, 'crates/moqui-desktop/src/bridge.js');
 const signInPath = path.join(repoRoot, 'crates/moqui-desktop/shell/screens/SignIn.qvue');
 const shellCssPath = path.join(repoRoot, 'crates/moqui-desktop/shell/shell.css');
-const shellJsPath = path.join(repoRoot, 'crates/moqui-desktop/shell/js/shell.js');
 
 function makeStorage(initial = {}) {
     const map = new Map(Object.entries(initial));
@@ -26,8 +26,8 @@ function makeStorage(initial = {}) {
     };
 }
 
-function loadBridge({ origin = 'http://moqui-app.localhost', pathname = '/apps/work', search = '', hash = '', ipcHandler, localInitial = {}, sessionInitial = {}, shellApi = null } = {}) {
-    const code = fs.readFileSync(bridgePath, 'utf8');
+function loadBridge({ origin = 'http://moqui-app.localhost', pathname = '/apps/work', search = '', hash = '', ipcHandler, localInitial = {}, sessionInitial = {}, bridge = bridgePath } = {}) {
+    const code = fs.readFileSync(bridge, 'utf8');
     const calls = [];
     const events = [];
     const localStorage = makeStorage(localInitial);
@@ -77,7 +77,6 @@ function loadBridge({ origin = 'http://moqui-app.localhost', pathname = '/apps/w
         addEventListener() {},
         dispatchEvent(ev) { events.push(ev); return true; },
         CustomEvent: FakeCustomEvent,
-        moquiShell: shellApi,
         document: {
             readyState: 'complete',
             hidden: false,
@@ -101,6 +100,7 @@ function loadBridge({ origin = 'http://moqui-app.localhost', pathname = '/apps/w
         Headers,
         Request,
         Response,
+        navigator: { userAgent: 'Linux' },
         FileReader: class {},
         HTMLElement: class { click() {} },
         HTMLAnchorElement: class { click() {} },
@@ -118,126 +118,53 @@ function loadBridge({ origin = 'http://moqui-app.localhost', pathname = '/apps/w
     return { window: windowObj, moquiDesktop: windowObj.moquiDesktop, calls, events, localStorage, sessionStorage };
 }
 
-test('requireSignIn handles 401 recovery on appPage and preserves local drafts', async () => {
-    const draftStore = new Map([['draft:entry-1', '{"text":"unsent local draft"}']]);
-    const env = loadBridge({
-        origin: 'http://moqui-app.localhost',
-        pathname: '/apps/notes',
-        search: '?tab=editor',
-        hash: '#draft-1',
-        localInitial: { 'acct-1:localDraft': 'keep-me-intact' },
-        sessionInitial: { 'acct-1:unsent': 'still-here' },
-        ipcHandler: async (cmd, args) => {
-            if (cmd === 'draft_get') return draftStore.get(args.key) ?? null;
-            if (cmd === 'client_require_sign_in') return { status: 'signin_opened', ...args };
-            return null;
-        }
-    });
+const APP = 'http://moqui-app.localhost';
+const SHELL = 'http://moqui-shell.localhost';
+const plain = (value) => JSON.parse(JSON.stringify(value));
 
-    // Simulate HTTP 401 recovery calling requireSignIn with reason and returnPath.
-    const result = await env.moquiDesktop.requireSignIn({
-        reason: 'session_expired',
-        returnPath: '/apps/notes?tab=editor#draft-1'
-    });
-
-    assert.equal(result.status, 'signin_opened');
-    assert.equal(env.calls.length, 1);
-    assert.equal(env.calls[0].cmd, 'client_require_sign_in');
-    assert.deepEqual(JSON.parse(JSON.stringify(env.calls[0].args)), {
-        reason: 'session_expired',
-        returnPath: '/apps/notes?tab=editor#draft-1'
-    });
-
-    // Pending metadata recorded for SignIn.qvue without wiping local drafts.
-    const pending = JSON.parse(env.sessionStorage.getItem('moqui.shell.pendingSignIn'));
-    assert.deepEqual(pending, { reason: 'session_expired', returnPath: '/apps/notes?tab=editor#draft-1' });
-    assert.equal(env.localStorage.getItem('acct-1:localDraft'), 'keep-me-intact');
-    assert.equal(env.sessionStorage.getItem('acct-1:unsent'), 'still-here');
-    assert.equal(await env.moquiDesktop.drafts.get('draft:entry-1'), '{"text":"unsent local draft"}');
-});
-
-test('requireSignIn falls back to client_show_shell on older hosts', async () => {
-    const env = loadBridge({
-        origin: 'http://moqui-app.localhost',
-        pathname: '/apps/inbox',
-        ipcHandler: async (cmd) => {
-            if (cmd === 'client_require_sign_in') throw new Error('Command client_require_sign_in not found');
-            if (cmd === 'client_show_shell') return null;
-            return null;
-        }
-    });
-
-    const result = await env.moquiDesktop.requireSignIn({ reason: 'unauthorized' });
-    assert.equal(result.status, 'shell');
-    assert.equal(result.returnPath, '/apps/inbox');
-    assert.deepEqual(env.calls.map((c) => c.cmd), ['client_require_sign_in', 'client_show_shell']);
-});
-
-test('requireSignIn rejects external, protocol-relative, javascript, data, and malformed returnPath values', async () => {
-    const env = loadBridge({ origin: 'http://moqui-app.localhost', pathname: '/apps/home' });
-    const malicious = [
-        'https://evil.example/phish',
-        'http://other.localhost/steal',
-        '//evil.example/steal',
-        'javascript:alert(1)',
-        'JAVASCRIPT:void(0)',
-        'data:text/html,<script>alert(1)</script>',
-        'vbscript:msgbox(1)',
-        'file:///etc/passwd',
-        '/\\evil.example',
-        '\\\\evil.example',
-        '/apps/ok\r\nInjected: 1',
-        'evil.example/no-leading-slash',
-        12345
-    ];
-
-    for (const bad of malicious) {
-        await assert.rejects(
-            () => env.moquiDesktop.requireSignIn({ reason: 'session_expired', returnPath: bad }),
-            /Invalid returnPath/,
-            `Expected rejection for returnPath=${JSON.stringify(bad)}`
-        );
+test('requireSignIn asks the app with a reason and the page to come back to, and keeps nothing in the page', async () => {
+    for (const bridge of [bridgePath, desktopBridgePath]) {
+        const env = loadBridge({ bridge, origin: APP, pathname: '/qapps/notes', search: '?tab=editor', hash: '#draft-1',
+            localInitial: { 'acct-1:localDraft': 'keep-me-intact' }, sessionInitial: { 'acct-1:unsent': 'still-here' },
+            ipcHandler: async () => ({ status: 'signin' }) });
+        assert.deepEqual(plain(await env.moquiDesktop.requireSignIn({ reason: 'session_expired', server: 'https://other.example' })), { status: 'signin' });
+        assert.deepEqual(plain(env.calls), [{ cmd: 'client_require_sign_in',
+            args: { reason: 'session_expired', returnPath: '/qapps/notes?tab=editor#draft-1' } }]);
+        assert.deepEqual(env.localStorage._dump(), { 'acct-1:localDraft': 'keep-me-intact' });
+        assert.deepEqual(env.sessionStorage._dump(), { 'acct-1:unsent': 'still-here' });
     }
-    // No IPC calls must happen for rejected returnPath values.
+});
+
+test('requireSignIn tells the page why the app refused', async () => {
+    const env = loadBridge({ origin: APP, ipcHandler: async () => { throw 'This page has no account to sign in to'; } });
+    await assert.rejects(() => env.moquiDesktop.requireSignIn(), /no account to sign in to/);
+});
+
+test('requireSignIn takes a path, query, hash or URL of its own origin alone', async () => {
+    const env = loadBridge({ origin: APP, pathname: '/qapps/work', ipcHandler: async () => ({ status: 'signin' }) });
+    for (const bad of ['https://evil.example/phish', 'http://other.localhost/steal', '//evil.example/steal', '/.//evil.example/steal',
+        'javascript:alert(1)', 'JAVASCRIPT:void(0)', 'data:text/html,<script>alert(1)</script>', 'file:///etc/passwd', '/\\evil.example',
+        '\\\\evil.example', '/apps/ok\r\nInjected: 1', 'evil.example/no-leading-slash', 12345]) {
+        await assert.rejects(() => env.moquiDesktop.requireSignIn({ returnPath: bad }), /Invalid returnPath/, `returnPath=${JSON.stringify(bad)}`);
+    }
     assert.equal(env.calls.length, 0);
-});
-
-test('requireSignIn accepts valid relative, hash, query, and same-origin URLs', async () => {
-    const env = loadBridge({
-        origin: 'http://moqui-app.localhost',
-        ipcHandler: async (cmd, args) => ({ cmd, args })
-    });
-
-    const cases = [
-        ['#people', '#people'],
-        ['?view=list', '?view=list'],
-        ['/apps/work/detail?id=7#top', '/apps/work/detail?id=7#top'],
-        ['http://moqui-app.localhost/apps/work#section', '/apps/work#section']
-    ];
-
-    for (const [input, expected] of cases) {
-        const res = await env.moquiDesktop.requireSignIn({ reason: 'account_required', returnPath: input });
-        assert.equal(res.args.returnPath, expected);
+    for (const [given, path] of [['#people', '/qapps/work#people'], ['?view=list', '/qapps/work?view=list'],
+        ['/qapps/work/detail?id=7#top', '/qapps/work/detail?id=7#top'], [APP + '/qapps/work#section', '/qapps/work#section']]) {
+        await env.moquiDesktop.requireSignIn({ returnPath: given });
+        assert.equal(env.calls.at(-1).args.returnPath, path);
     }
 });
 
-test('requireSignIn on shell origin notifies moquiShell and dispatches custom event', async () => {
-    const received = [];
-    const env = loadBridge({
-        origin: 'http://moqui-shell.localhost',
-        shellApi: {
-            requireSignIn(detail) {
-                received.push(detail);
-                return { status: 'signin', ...detail };
-            }
-        }
-    });
-
-    const out = await env.moquiDesktop.requireSignIn({ reason: 'session_expired', returnPath: '#section' });
-    assert.equal(out.status, 'signin');
-    assert.deepEqual(JSON.parse(JSON.stringify(received)), [{ reason: 'session_expired', returnPath: '#section' }]);
-    assert.equal(env.events.length, 1);
-    assert.equal(env.events[0].type, 'moqui:require-sign-in');
+test("the shell's own ask carries its load's nonce, and only the shell closes a sign-in", async () => {
+    for (const bridge of [bridgePath, desktopBridgePath]) {
+        const env = loadBridge({ bridge, origin: SHELL, pathname: '/' });
+        await env.moquiDesktop.requireSignIn({ reason: 'unauthorized' });
+        await env.moquiDesktop.signInClosed();
+        assert.deepEqual(plain(env.calls), [
+            { cmd: 'client_require_sign_in', args: { reason: 'unauthorized', returnPath: null, nonce: 'test-nonce' } },
+            { cmd: 'client_sign_in_closed', args: { nonce: 'test-nonce' } }]);
+        assert.equal(loadBridge({ bridge, origin: APP }).moquiDesktop.signInClosed, undefined);
+    }
 });
 
 test('shell.css supports prefers-color-scheme: dark and 420px responsive card', () => {
@@ -249,83 +176,60 @@ test('shell.css supports prefers-color-scheme: dark and 420px responsive card', 
     assert.match(css, /env\(safe-area-inset-bottom\)/);
 });
 
-test('SignIn.qvue clears password into WeakMap, shows reason, exposes overflow report item, and validates returnPath', async () => {
+// Sign in (SignIn.qvue) as its component: its state, computed values and methods, with a host that notes what it is asked.
+function signInScreen(state, asked = false) {
     const src = fs.readFileSync(signInPath, 'utf8');
-    assert.match(src, /Report an issue/);
-    assert.match(src, /Remove from this computer/);
-    assert.match(src, /Accounts on this computer/);
-    assert.match(src, /m-shell-sign-in-reason/);
-    assert.match(src, /new WeakMap\(\)/);
+    const calls = [];
+    const note = (name, answer) => async (...args) => { calls.push([name, ...args]); return answer; };
+    const moqui = { t: (text) => text, shellPrivacy() {}, back: { base: null } };
+    const sandbox = { module: { exports: {} }, moqui, WeakMap, window: { moquiDesktop: { signIn: note('signIn', { status: 'signed-in' }),
+        openRemote: note('openRemote'), switchAccount: note('switchAccount'), signInClosed: note('signInClosed'), reportIssue: note('reportIssue') } } };
+    vm.runInNewContext(src.match(/<script>([\s\S]*?)<\/script>/)[1], sandbox, { filename: 'SignIn.qvue' });
+    const component = sandbox.module.exports;
+    const screen = { state, failed: '', asked, retryServer: '' };
+    Object.assign(screen, component.data.call(screen));
+    for (const [name, get] of Object.entries(component.computed)) Object.defineProperty(screen, name, { get: () => get.call(screen) });
+    for (const [name, method] of Object.entries(component.methods)) screen[name] = method.bind(screen);
+    component.mounted.call(screen);
+    return { screen, calls, back: moqui.back, unmount: () => component.beforeUnmount.call(screen) };
+}
+const ALICE = { id: 'a1', username: 'alice', server: 'https://erp.example.com:8443', signedIn: true };
+const BOB = { id: 'b1', username: 'bob', server: 'https://other.example.com', signedIn: true };
+const ASKED = { account: 'a1', server: 'erp.example.com:8443', reason: 'session_expired' };
 
-    const scriptMatch = src.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(scriptMatch, 'SignIn.qvue must have <script>');
+test('the password leaves the field as it is sent, and the host alone goes on after the sign-in', async () => {
+    const { screen, calls } = signInScreen({ accounts: [{ ...ALICE, signedIn: false }], current: 'a1', deviceMode: 'personal' });
+    assert.equal(screen.askedBy, null);
+    assert.equal(screen.canCancel, false);
+    screen.password = 'secret-pass-value';
+    screen.submit();
+    assert.equal(screen.password, '');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].password, 'secret-pass-value');
+    screen.reportIssue();
+    assert.equal(calls[1][0], 'reportIssue');
+});
 
-    const signInCalls = [];
-    const openRemoteCalls = [];
-    let reported = false;
-    const mod = { exports: {} };
-    const sandbox = {
-        module: mod,
-        moqui: { t: (s) => s, shellPrivacy() {} },
-        location: { hash: '' },
-        window: {
-            moquiDesktop: {
-                signIn: async (payload) => { signInCalls.push(payload); return { status: 'ok' }; },
-                openRemote: async (p) => { openRemoteCalls.push(p); },
-                reportIssue: async () => { reported = true; }
-            }
-        },
-        WeakMap
-    };
-    vm.runInNewContext(scriptMatch[1], sandbox, { filename: 'SignIn.qvue' });
-    const comp = mod.exports;
-
-    const vmInst = Object.assign(
-        {
-            state: { accounts: [{ id: 'a1', username: 'alice', server: 'https://erp.example.com', signedIn: false }], current: 'a1', deviceMode: 'personal' },
-            failed: '',
-            asked: false,
-            retryServer: '',
-            reason: 'session_expired',
-            returnPath: '/apps/work#draft'
-        },
-        comp.data.call({
-            state: { accounts: [{ id: 'a1', username: 'alice', server: 'https://erp.example.com', signedIn: false }], current: 'a1', deviceMode: 'personal' },
-            asked: false,
-            retryServer: ''
-        })
-    );
-    for (const [k, fn] of Object.entries(comp.computed)) {
-        Object.defineProperty(vmInst, k, { get() { return fn.call(vmInst); }, configurable: true });
-    }
-    for (const [k, fn] of Object.entries(comp.methods)) {
-        vmInst[k] = fn.bind(vmInst);
-    }
-
-    assert.equal(vmInst.reasonText, 'Your session expired. Sign in again to continue.');
-    assert.equal(vmInst.safeReturnPath, '/apps/work#draft');
-
-    // External returnPath is rejected by SignIn.qvue too.
-    vmInst.returnPath = 'https://evil.example/hijack';
-    assert.equal(vmInst.safeReturnPath, '');
-    vmInst.returnPath = 'javascript:alert(1)';
-    assert.equal(vmInst.safeReturnPath, '');
-    vmInst.returnPath = '/apps/work#draft';
-
-    vmInst.password = 'secret-pass-value';
-    vmInst.submit();
-    // Password is cleared from component state immediately on submit.
-    assert.equal(vmInst.password, '');
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(signInCalls.length, 1);
-    assert.equal(signInCalls[0].password, 'secret-pass-value');
-    assert.deepEqual(openRemoteCalls, ['/apps/work#draft']);
-
-    vmInst.reportIssue();
-    assert.equal(reported, true);
-
-    // shell.js exposes requireSignIn, and is dark as the system is until the user's own choice is known
-    const shellJs = fs.readFileSync(shellJsPath, 'utf8');
-    assert.match(shellJs, /dark: config && config\.darkMode[^\n]*"auto"/);
-    assert.match(shellJs, /moqui\.shell\.pendingSignIn/);
+test('a sign-in a page asked for names its server, has its account filled in, and closing it goes back to the page', async () => {
+    const { screen, calls, back, unmount } = signInScreen({ accounts: [BOB, ALICE], current: 'a1', deviceMode: 'personal', signedIn: true, signInAsked: ASKED });
+    assert.equal(screen.askedText, 'erp.example.com:8443 asks you to sign in.');
+    assert.equal(screen.reasonText, 'Your session expired. Sign in again to continue.');
+    assert.deepEqual([screen.server, screen.username], [ALICE.server, 'alice']);
+    // its own account in the list is the one to sign in to, another is switched to
+    screen.choose(ALICE);
+    assert.deepEqual(calls, []);
+    assert.equal(screen.canCancel, true);
+    assert.equal(back.base(), true, "Android's Back closes it");
+    assert.deepEqual(calls, [['signInClosed']]);
+    screen.choose(BOB);
+    assert.deepEqual(calls[1], ['switchAccount', 'b1']);
+    unmount();
+    assert.equal(back.base, null);
+    // Add an account goes back as before, and an account signed out has nothing to go back to
+    const added = signInScreen({ accounts: [ALICE], current: 'a1', signedIn: true }, true);
+    added.screen.cancel();
+    assert.deepEqual([added.screen.username, added.back.base, added.calls], ['', null, [['switchAccount', 'a1']]]);
+    const out = signInScreen({ accounts: [{ ...ALICE, signedIn: false }], current: 'a1', signedIn: false, signInAsked: ASKED });
+    assert.deepEqual([out.screen.canCancel, out.back.base()], [false, false]);
 });

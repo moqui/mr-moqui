@@ -5313,25 +5313,18 @@ const REASON_LABELS = {
     unauthorized: 'Sign in again to continue.',
     account_required: 'Sign in to use account features.'
 };
-const safeReturn = (raw) => {
-    if (typeof raw !== 'string') return '';
-    const trimmed = raw.trim();
-    if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed)) return '';
-    if (trimmed.startsWith('//')) return '';
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
-    if (!trimmed.startsWith('/') && !trimmed.startsWith('#') && !trimmed.startsWith('?')) return '';
-    return trimmed;
-};
 
 module.exports = {
     name: 'DesktopSignIn',
     // asked: Add an account, from the shell of a signed-in one (which Cancel goes back to)
     // retryServer: the server a sign-in that did not finish was to, to try again
-    // reason: coded or plain reason why sign-in was requested (shown in banner)
-    // returnPath: validated same-origin relative path/hash to navigate back to after sign-in
-    props: { state: Object, failed: String, asked: Boolean, retryServer: String, reason: String, returnPath: String },
+    // state.signInAsked: a page of an account asked for its sign-in, {account, server, reason}: the account's own fields are
+    // filled in, the server that asks is named, and the host goes back to the page after it, or when it is closed
+    props: { state: Object, failed: String, asked: Boolean, retryServer: String },
     data() {
-        const current = this.asked ? null
+        const wanted = this.state && this.state.signInAsked;
+        const current = wanted ? ((this.state && this.state.accounts) || []).find((account) => account.id === wanted.account)
+            : this.asked ? null
             : ((this.state && this.state.accounts) || []).find((account) => account.id === (this.state && this.state.current));
         return { server: this.retryServer || (current ? current.server : ''), username: current && !this.retryServer ? current.username : '', password: '', code: '',
             codeAsk: null, sent: false, busy: false, error: '', providers: [], waiting: false, accounts: (this.state && this.state.accounts) || [],
@@ -5346,7 +5339,9 @@ module.exports = {
         asksMode() { return !!(this.state && this.state.deviceMode === 'choose'); },
         modeReady() { return !this.asksMode || !!this.deviceMode; },
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
-        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
+        askedBy() { return (this.state && this.state.signInAsked) || null; },
+        askedText() { return fill(t('{server} asks you to sign in.'), { server: this.askedBy ? this.askedBy.server : '' }); },
+        canCancel() { return (this.asked || !!this.askedBy) && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
         // what takes a report here, in an app that has it; the menu is only there with one
         reporter() {
             const bridge = host();
@@ -5354,14 +5349,20 @@ module.exports = {
             if (typeof moqui.reportIssue === 'function') return () => moqui.reportIssue();
             return typeof window.moquiReportIssue === 'function' ? () => window.moquiReportIssue() : null;
         },
-        safeReturnPath() { return safeReturn(this.returnPath); },
-        reasonText() {
-            const code = String(this.reason || '').trim();
-            if (!code) return '';
-            return t(REASON_LABELS[code] || code);
-        }
+        reasonText() { return this.askedBy ? t(REASON_LABELS[this.askedBy.reason] || REASON_LABELS.unauthorized) : ''; }
     },
-    beforeUnmount() { held.delete(this); },
+    mounted() {
+        // Android's Back closes a sign-in that a page asked for, as Cancel does
+        if (this.askedBy && moqui.back) moqui.back.base = () => {
+            if (!this.canCancel || this.busy) return false;
+            this.cancel();
+            return true;
+        };
+    },
+    beforeUnmount() {
+        held.delete(this);
+        if (this.askedBy && moqui.back) moqui.back.base = null;
+    },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
@@ -5377,21 +5378,12 @@ module.exports = {
             host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
-                // signed in: the host shows the account's shell or returns to returnPath without clearing local drafts
+                // signed in: the host shows the account's shell, which opens the page that asked again
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
                 } else {
                     held.delete(this);
-                    const target = this.safeReturnPath;
-                    if (target) {
-                        const bridge = host();
-                        if (target.startsWith('#')) {
-                            location.hash = target;
-                        } else if (bridge && typeof bridge.openRemote === 'function') {
-                            Promise.resolve(bridge.openRemote(target)).catch(() => {});
-                        }
-                    }
                 }
             }, (err) => {
                 this.busy = false;
@@ -5419,7 +5411,7 @@ module.exports = {
         },
         cancelSso() { host().ssoCancel().then(() => { this.waiting = false; }, (err) => { this.error = message(err); }); },
         back() { held.delete(this); this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
-        cancel() { host().switchAccount(this.state.current).catch((err) => { this.error = message(err); }); },
+        cancel() { (this.askedBy ? host().signInClosed() : host().switchAccount(this.state.current)).catch((err) => { this.error = message(err); }); },
         sendCode(factor) {
             this.busy = true;
             this.sent = false;
@@ -5430,7 +5422,7 @@ module.exports = {
             }, (err) => { this.busy = false; this.error = message(err); });
         },
         choose(account) {
-            if (account.signedIn) { host().switchAccount(account.id); return; }
+            if (account.signedIn && !(this.askedBy && this.askedBy.account === account.id)) { host().switchAccount(account.id); return; }
             this.server = account.server;
             this.username = account.username;
             this.password = '';
@@ -5525,12 +5517,15 @@ module.exports = {
                                       }, 8, ["aria-label"]))
                                     : _createCommentVNode("", true)
                                 ]),
-                                (_ctx.reasonText)
+                                (_ctx.askedBy)
                                   ? (_openBlock(), _createElementBlock("div", {
                                       key: 0,
                                       role: "status",
                                       class: "m-shell-sign-in-reason"
-                                    }, _toDisplayString(_ctx.reasonText), 1))
+                                    }, [
+                                      _createElementVNode("div", { class: "text-weight-medium" }, _toDisplayString(_ctx.askedText), 1),
+                                      _createElementVNode("div", null, _toDisplayString(_ctx.reasonText), 1)
+                                    ]))
                                   : _createCommentVNode("", true),
                                 (_ctx.failed || _ctx.error)
                                   ? (_openBlock(), _createElementBlock("div", {

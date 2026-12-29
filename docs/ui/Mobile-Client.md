@@ -353,6 +353,37 @@ device. In memory they take less than their files, as their linear weights are h
 tables at bf16: on the emulator about 2.4 GB resident at a dictation's peak and 2.2 GB at a reading's, so both run on a
 6 GB phone ([Built-In-Models, On Android](../ai/Built-In-Models.md#on-android)).
 
+## A page that asks for a sign-in
+
+A server page whose session ended, or that has something for a signed-in user alone, calls
+`moquiDesktop.requireSignIn({ reason, returnPath })` (`client_require_sign_in`,
+`crates/moqui-client-tauri/src/sign_in_ask.rs`; the desktop's app windows have it too,
+[Desktop-Client](Desktop-Client.md#a-page-that-asks-for-a-sign-in)). The app shows the shell's sign-in in the page's
+place.
+
+- **Whose.** The account the page was opened for, at the server the app has for it: both are filled in, and the
+  sign-in says which server asks ("erp.example.com asks you to sign in."), by the address the person once entered. The
+  page gives no address, no name and no words: `reason` is `session_expired`, `account_required` or `unauthorized`
+  (also for any other), and the sign-in has the words. The page learns nothing of the sign-in or of other accounts.
+- **What it answers.** `{ status }`: `signin` (the sign-in shows, and the page goes), `waiting` (it shows already) or
+  `later` (nothing was shown). It rejects a `returnPath` that is not a path, query or hash on the page's own origin,
+  and a page whose account is not the current one.
+- **Afterwards.** Signed in as that account, the person is back at `returnPath`, by default the page as it was.
+  Another account's sign-in opens its own shell and forgets the path. Cancel, or Android's back, opens the page again
+  with nothing changed, and gives up a single sign-on still open in the browser; an account whose key the server no
+  longer takes is signed out, so there is no Cancel for it.
+- **The key before.** Signed in again while its key was still good, the account has the new key alone: the app has the
+  server end the old one (kept until the server answers, as at a sign-out without a network), and with it what was made
+  for that key. Push is registered again by itself. A live location share stops, the contacts sync is turned on again in
+  the phone check, and a mesh radio is linked again for its server commands.
+- **Not again and again.** One sign-in shows at a time, and for half a minute after it ended (signed in or closed) the
+  account's pages are answered `later`. A page then says so itself, with a button that asks once more. A call answered
+  or a notification opened while the sign-in shows, or still loads, ends the ask and opens in the shell, in its place;
+  an account that is signed out signs in first.
+- **What was typed.** The page is loaded again, so it keeps an unsent text itself. What it put in
+  `moquiDesktop.drafts` stays in any case. Its browser storage stays while the key was still good, and is cleared when
+  the server had ended the key, as at every sign-out.
+
 ## The release check
 
 At its start and when it comes back to the front, the app checks the release repository's latest `v*` tag once a day
@@ -1049,9 +1080,10 @@ disappearing messages at their time as the desktop's does ([Desktop-Client](Desk
 The shell's own telemetry is `Measure.kt` (docs/tools/Monitoring.md, Client events). It collects at the level the
 current account's server gives, never above it: `Native.telemetrySettings` reads `clientTelemetry.level` of the kept
 client config (`/qapps/clientConfig`, from get#BrowserSettings) after the first frame, off the main thread, and again
-each time the app comes to the front. Nothing starts with the level `off` or without an ingest key in the build. Another
-level, or an account of another server, stops the SDK and builds it again, at that moment and not before: until the app next
-comes to the front it goes on as it was.
+each time the app comes to the front; the SDK itself starts and stops on the main thread, as its ANR instrumentation needs.
+Nothing starts with the level `off` or without an ingest key in the build. Another level, or an account of another
+server, stops the SDK and builds it again, at that moment and not before: until the app next comes to the front it
+goes on as it was.
 
 - **What it sends.** opentelemetry-android 1.9.0 with its crash, ANR and slow rendering instrumentations only, no
   session id, no screen attributes and no device model. On native views: rage and dead taps. (`Measure` has members for
@@ -1061,13 +1093,17 @@ comes to the front it goes on as it was.
 - **Where.** OTLP/HTTP to the current account's server (`/v1/logs`, `/v1/traces`), or to
   `MOQUI_ANDROID_TELEMETRY_ENDPOINT` (an https receiver such as a local node), with the ingest key of the app's
   source in `MOQUI_ANDROID_TELEMETRY_KEY`. Both are read at build time; without the key nothing is sent. Whoever has the
-  APK can read the key: give it a source of its own, which may write telemetry and nothing else, and take what comes with
-  it as any client's word. The requests are the exporter's own (OkHttp), not the native client's: they carry no
+  APK can read the key: make it one for **Client events only** (Monitor › Sources), which sends nothing else, and take what
+  comes with it as any client's word. The requests are the exporter's own (OkHttp), not the native client's: they carry no
   device key, and a build's pin of the server's key does not cover them.
 - **Off.** When the app comes to the front and the level is `off`, the exporters stop sending, what the SDK still holds is dropped, and the SDK
   is shut down, which uninstalls its instrumentations.
-- **Tests.** `MeasureRulesTest` (JVM): the levels, when the SDK is built again, the rage and dead tap thresholds, the exclusions and an attempt's
-  counts. `native_tests.rs`: the level read from the kept client config.
+- **Deletion.** The records carry a random `moqui.deletion.id`, one for each account and server, kept in the app's own
+  preferences. When the account's user chose `off` themselves (`clientTelemetry.optedOut`; not when an administrator lowered
+  it), the app asks the server that got the records to delete those of the token, each time it comes to the front until the
+  server took it, and later records have a new token. Off and on again between two visits to the app deletes nothing of the app's.
+- **Tests.** `MeasureRulesTest` (JVM): the levels, when the SDK is built again, the rage and dead tap thresholds, the exclusions, an attempt's
+  counts and the deletion request. `native_tests.rs`: the level and the user's own `off` read from the kept client config.
 
 ## Web requests and media of a server page
 
@@ -1274,7 +1310,10 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   sealed key store, the schemes' redirect and `fetch` handling, the build's conf, the bridge's split by origin, live
   location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
   and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
-- `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
+- `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network, and a page's ask for a sign-in
+  (`sign_in_ask_tests.rs`: whose it is, one at a time, the pause, the way back).
+- `node --test crates/moqui-mobile/test/bridge-signin.test.mjs`: both apps' `requireSignIn` and the sign-in it shows
+  (`./moq verify-js` runs it too).
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone,moqui-mobile/speech`: the phone
   APK's host (`sim.rs`, `screening.rs`) and the plugin crates, and speech on the device (`speech_tests.rs`: the model
   scripts staged from the app's files once and again when they change, a fake script's dictation from them only while

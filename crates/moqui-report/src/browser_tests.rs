@@ -125,17 +125,51 @@ fn a_new_user_is_not_refused_for_the_others_number_and_a_replay_is_listed_once()
 
 #[test]
 fn with_rum_off_a_page_sends_its_client_events_alone_and_only_at_a_level_that_has_them() {
-    assert!(takes(true, true, Level::Off) && takes(true, false, Level::Off));
-    assert!(takes(false, false, Level::Error) && takes(false, false, Level::Interaction));
-    assert!(!takes(false, false, Level::Crash) && !takes(false, false, Level::Off));
-    assert!(!takes(false, true, Level::Interaction), "a replay is RUM's");
-    let named = |name: &str| Document::from_iter([("name".to_string(), Value::string(name))]);
-    let mut spans = vec![named("documentLoad"), named(ATTEMPT), named("GET")];
-    assert_eq!(attempts_only(moqui_core::search::telemetry::SPANS, &mut spans), 2);
-    assert_eq!(spans, vec![named(ATTEMPT)]);
-    let mut logs = vec![named("TypeError")];
-    assert_eq!(attempts_only(moqui_core::search::telemetry::LOGS, &mut logs), 0);
-    assert_eq!(logs.len(), 1);
+    let (interaction, off) = (Level::Interaction, Level::Off);
+    assert_eq!(taken(true, false, off, off), Taken::All);
+    assert_eq!(taken(false, false, Level::Error, interaction), Taken::Events);
+    assert_eq!(taken(false, false, off, off), Taken::Nothing);
+    // who turned it off, or down to crashes, which a page has none of, sends the request to delete and no more
+    assert_eq!(taken(true, true, off, interaction), Taken::Deletions, "RUM too");
+    assert_eq!(taken(false, false, Level::Crash, interaction), Taken::Deletions);
+
+    let named = |key: &str, name: &str| Document::from_iter([(key.to_string(), Value::string(name))]);
+    let kept = |taken: Taken, index: &str, key: &str, names: &[&str]| {
+        let mut documents: Vec<_> = names.iter().map(|name| named(key, name)).collect();
+        let refused = keep_taken(taken, index, &mut documents);
+        assert_eq!(refused as usize + documents.len(), names.len());
+        documents
+    };
+    use moqui_core::search::telemetry::{LOGS, SPANS};
+    let spans = ["documentLoad", ATTEMPT, "GET"];
+    assert_eq!(kept(Taken::Events, SPANS, "name", &spans), [named("name", ATTEMPT)]);
+    assert_eq!(kept(Taken::All, SPANS, "name", &spans).len(), 3);
+    assert_eq!(kept(Taken::Deletions, SPANS, "name", &spans).len(), 0);
+    let logs = ["moqui.search", DELETION_REQUEST];
+    assert_eq!(kept(Taken::Events, LOGS, "event_name", &logs).len(), 2);
+    assert_eq!(
+        kept(Taken::Deletions, LOGS, "event_name", &logs),
+        [named("event_name", DELETION_REQUEST)]
+    );
+}
+
+/// A user is offered the ceiling and what is below it, and nothing where they may not lower it.
+#[test]
+fn the_levels_offered_are_those_up_to_the_ceiling() {
+    let offered = |ceiling: Level, may_lower: bool, rum: bool| -> Vec<Level> {
+        choices(ceiling, may_lower, rum)
+            .into_iter()
+            .map(|(level, _)| level)
+            .collect()
+    };
+    assert_eq!(
+        offered(Level::Error, true, false),
+        [Level::Error, Level::Crash, Level::Off]
+    );
+    assert_eq!(offered(Level::Interaction, true, true).len(), 4);
+    assert!(offered(Level::Off, true, false).is_empty() && offered(Level::Interaction, false, true).is_empty());
+    // a server that traces browsers with the client level off: the tracing, or nothing
+    assert_eq!(offered(Level::Off, true, true), [TRACING_ALONE, Level::Off]);
 }
 
 /// A replay chunk recorded on a private page is refused, by its own address or by one its events say the page had; one of

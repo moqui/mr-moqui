@@ -130,7 +130,7 @@ fn client_regressions_open_resolve_and_reopen_client_incidents() {
             ),
             (
                 "components/addon/client-regression-fixture/MoquiConf.xml",
-                r#"<moqui-conf><telemetry><regressions client-window-hours="2" resolve-minutes="600"/></telemetry></moqui-conf>"#,
+                r#"<moqui-conf><telemetry><client level="interaction"/><regressions client-window-hours="2" resolve-minutes="600"/></telemetry></moqui-conf>"#,
             ),
         ],
     );
@@ -237,6 +237,17 @@ fn client_regressions_open_resolve_and_reopen_client_incidents() {
     search.index_entries("otel_spans", spans).unwrap();
     search.index_entries("otel_logs", logs).unwrap();
 
+    // with the client level off nothing is compared, not even what was sent before
+    factory
+        .set_conf_value("telemetry/client@level", Some("off"), false)
+        .unwrap();
+    let off = detect();
+    assert_eq!(
+        (off["regressions"].as_i64(), off["compared"].as_i64()),
+        (Some(0), Some(0)),
+        "{off}"
+    );
+    factory.set_conf_value("telemetry/client@level", None, false).unwrap();
     let pass = detect();
     assert_eq!(pass["regressions"], 3, "{pass}");
     assert_eq!(pass["incidents"], 3, "{pass}");

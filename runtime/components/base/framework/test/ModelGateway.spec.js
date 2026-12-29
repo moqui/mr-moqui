@@ -1,309 +1,232 @@
-// Real-boundary and service-contract spec for org.moqui.llm.ModelGatewayServices (ModelGateway.js).
-// When MOQUI_LLM_GATEWAY_BASE_URL is set, calls go directly over loopback HTTP to the local /llm/v1 server.
-// When unset (standalone ./moq test framework --spec ModelGateway), HttpFixtures provides the HTTP transport.
-spec({
-    database: false,
-    setupSpec() {
-        ec.resource.script("component://framework/service/org/moqui/llm/ModelGateway.js").execute("clearCache", {})
-    },
-    cleanupSpec() {
-        ec.resource.script("component://framework/service/org/moqui/llm/ModelGateway.js").execute("clearCache", {})
-        try {
-            const http = ec.factory.getTool("HttpFixtures")
-            if (http) http.reset()
-        } catch (e) { /* ignore */ }
-    }
-})
-
+// org.moqui.llm.ModelGatewayServices (ModelGateway.js): one answer of a model by alias for a server script, made with ec.llm for
+// the user who calls. The model is the fake of the built-in engine, which answers a schema with a sample of it; that a guarded
+// account gets none is in GuardedAccount.spec.js, and ec.llm's own rules are in crates/moqui-llm.
+// Run: ./moq test framework --spec ModelGateway
+const P = "GATEWAY_SPEC_"
+const CAROL = P + "CAROL"
+const BOB = P + "BOB"
+const MODEL = "gateway-spec-model"
+const ALIAS = "gateway-spec"
+const THINKER = "gateway-spec-thinker"
+const FEATURE = "gateway-spec-feature"
 const SVC = "org.moqui.llm.ModelGatewayServices."
-function envOrProp(name) {
-    try {
-        if (typeof System !== "undefined" && System && typeof System.getProperty === "function") {
-            const v = System.getProperty(name)
-            if (v != null && String(v).trim() !== "") return String(v).trim()
-        }
-    } catch (e) { /* ignore */ }
-    return ""
+const SCORE = {
+    type: "object",
+    required: ["score", "label"],
+    properties: {
+        score: {type: "number", minimum: 0, maximum: 10},
+        label: {type: "string", enum: ["fit", "noise"]}
+    },
+    additionalProperties: false
 }
 
-const LIVE_URL = envOrProp("MOQUI_LLM_GATEWAY_BASE_URL")
-const LIVE_UNREACHABLE_URL = envOrProp("MOQUI_LLM_GATEWAY_UNREACHABLE_URL") || "http://127.0.0.1:1/llm/v1"
-const LIVE_KEY = envOrProp("MOQUI_LLM_GATEWAY_API_KEY") || "test-gateway-key"
-
-function invoke(op, params) {
-    const out = ec.service.sync().name(SVC + op).parameters(params || {}).disableAuthz().call() || {}
+function sys(run) {
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        return run()
+    } finally {
+        if (!wasDisabled) ec.artifactExecution.enableAuthz()
+    }
+}
+const make = (entityName, fields) => sys(() => ec.entity.makeValue(entityName).setAll(fields).create())
+const remove = (entityName, field, ids) => sys(() => ec.entity.find(entityName).condition(field, "in", ids).deleteAll())
+const callOf = out => sys(() => ec.entity.find("moqui.llm.LlmCall").condition({callId: out.callIds[0]}).one())
+const callsOf = userId => sys(() => ec.entity.find("moqui.llm.LlmCall").condition({userId, modelId: MODEL}).count())
+const username = userId => userId.toLowerCase().replace(/_/g, ".")
+function invoke(op, params, userId = CAROL) {
+    ec.user.internalLoginUser(username(userId))
+    const out =
+        ec.service
+            .sync()
+            .name(SVC + op)
+            .parameters(params || {})
+            .disableAuthz()
+            .call() || {}
     const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
     ec.message.clearErrors()
     return Object.assign({}, out, {error})
 }
+const user = content => [{role: "user", content}]
+const ask = (params, userId) =>
+    invoke("call#Model", Object.assign({alias: ALIAS, messages: user("Score item 1")}, params), userId)
 
-function liveStats() {
-    if (!LIVE_URL) return null
-    const statsUrl = LIVE_URL.replace(/\/llm\/v1\/?$/, "") + "/__stats"
-    const resp = ec.service.rest().method("GET").uri(statsUrl).allowInternal().timeout(5).call()
-    return JSON.parse(String(resp.text() || "{}"))
+const says = (out, ...words) => words.every(word => out.error.includes(word))
+
+function clean() {
+    remove("moqui.llm.LlmQuota", "quotaId", [P + "QUOTA"])
+    remove("moqui.llm.LlmModelAlias", "alias", [ALIAS, THINKER, FEATURE])
+    remove("moqui.llm.LlmFeatureBinding", "featureId", [FEATURE])
+    remove("moqui.llm.LlmModel", "modelId", [MODEL, THINKER])
+    remove("moqui.llm.LlmCall", "userId", [CAROL, BOB])
 }
 
-const FIXTURE_BASE = "https://gateway.spec.example/llm/v1"
-const FIXTURE_UNREACHABLE = "https://unreachable.spec.example/llm/v1"
-let fixturesReady = false
-function ensureFixtures() {
-    if (LIVE_URL || fixturesReady) return
-    const http = ec.factory.getTool("HttpFixtures")
-    http.enable()
-    http.add({
-        method: "GET",
-        url: FIXTURE_BASE + "/models",
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-            object: "list",
-            data: [
-                {id: "fast-classifier", object: "model"},
-                {id: "structured-scorer", object: "model"},
-                {id: "bad-schema-model", object: "model"}
+spec({
+    requires: ["llm"],
+    setupSpec() {
+        for (const userId of [CAROL, BOB])
+            if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition({userId}).one()))
+                make("moqui.security.UserAccount", {
+                    userId,
+                    username: username(userId),
+                    userFullName: "Gateway spec",
+                    disabled: "N"
+                })
+        clean()
+        make("moqui.llm.LlmModel", {modelId: MODEL, llmEndpointId: "local", providerModel: "fake:chat"})
+        make("moqui.llm.LlmModelAlias", {alias: ALIAS, modelId: MODEL})
+    },
+    cleanupSpec() {
+        invoke("clear#ModelGatewayCache", {})
+        clean()
+        ec.user.internalLoginUser("john.doe")
+    }
+})
+
+feature("call#Model answers for the user who calls, whose call is in the log, with the gateway itself off", {
+    when() {
+        const system = {role: "system", content: "Be short"}
+        const parts = {
+            role: "user",
+            content: [
+                {type: "text", text: "Hello"},
+                {type: "text", text: "there"}
             ]
-        })
-    })
-    http.add({
-        method: "GET",
-        url: FIXTURE_UNREACHABLE + "/models",
-        status: 503,
-        contentType: "application/json",
-        body: JSON.stringify({error: {message: "gateway unavailable", code: "service_unavailable"}})
-    })
-    http.add({
-        method: "POST",
-        url: FIXTURE_BASE + "/chat/completions",
-        bodyContains: "\"model\":\"structured-scorer\"",
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-            id: "chatcmpl-spec-1",
-            object: "chat.completion",
-            model: "structured-scorer",
-            choices: [{index: 0, message: {role: "assistant", content: JSON.stringify({score: 9, label: "fit", reasons: ["clear match"]})}, finish_reason: "stop"}],
-            usage: {prompt_tokens: 42, completion_tokens: 18, total_tokens: 60}
-        })
-    })
-    http.add({
-        method: "POST",
-        url: FIXTURE_BASE + "/chat/completions",
-        bodyContains: "\"model\":\"bad-schema-model\"",
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-            id: "chatcmpl-spec-bad",
-            object: "chat.completion",
-            model: "bad-schema-model",
-            choices: [{index: 0, message: {role: "assistant", content: JSON.stringify({score: "not-a-number"})}, finish_reason: "stop"}],
-            usage: {prompt_tokens: 20, completion_tokens: 8, total_tokens: 28}
-        })
-    })
-    http.add({
-        method: "POST",
-        url: FIXTURE_BASE + "/chat/completions",
-        bodyContains: "\"model\":\"missing-alias\"",
-        status: 404,
-        contentType: "application/json",
-        body: JSON.stringify({error: {message: "Unknown model alias missing-alias", type: "invalid_request_error", code: "model_not_found"}})
-    })
-    fixturesReady = true
-}
-
-const BASE = () => { ensureFixtures(); return LIVE_URL || FIXTURE_BASE }
-const UNREACHABLE = () => { ensureFixtures(); return LIVE_URL ? LIVE_UNREACHABLE_URL : FIXTURE_UNREACHABLE }
-
-feature("check#ModelReadiness lists configured aliases and reports ready true when all required aliases exist", {
-    when() {
-        return invoke("check#ModelReadiness", {
-            requiredAliases: ["fast-classifier", "structured-scorer"],
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
-        })
+        }
+        const out = ask({messages: [system, parts], maxTokens: 500})
+        const cut = ask({maxTokens: 1})
+        return {out, row: callOf(out), cut}
     },
-    then(out) {
+    then({out, row, cut}) {
+        ec.factory.getConfValue("llm-facade/gateway@enabled") !== "true"
         out.error === ""
-        out.ready === true
-        Array.from(out.availableAliases).includes("fast-classifier")
-        Array.from(out.availableAliases).includes("structured-scorer")
-        Array.from(out.missingAliases).length === 0
-        Array.from(out.warnings).length === 0
+        out.model === MODEL
+        // the system's words are no turn of the user's
+        out.content === "Fake local reply to: Hello\nthere"
+        out.parsed == null
+        out.finish === "stop"
+        out.usage.inputTokens > 0 && out.usage.outputTokens > 0
+        row.userId === CAROL
+        cut.finish === "length"
     }
 })
 
-feature("check#ModelReadiness returns ready false and loud MODEL_ALIAS_UNBOUND warning when an alias is missing", {
+feature("call#Model takes a reasoning level, else has the feature's, and low for a model", {
     when() {
-        return invoke("check#ModelReadiness", {
-            requiredAliases: ["fast-classifier", "unbound-alias"],
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
+        // a model that reasons at low, as its settings say
+        make("moqui.llm.LlmModel", {
+            modelId: THINKER,
+            llmEndpointId: "local",
+            providerModel: "fake:chat",
+            apiConfigJson: JSON.stringify({think: true}),
+            reasoningJson: JSON.stringify({low: {enable_thinking: true}})
         })
+        make("moqui.llm.LlmFeatureBinding", {featureId: FEATURE, modelId: THINKER, reasoningLevel: "none"})
+        make("moqui.llm.LlmModelAlias", {alias: THINKER, modelId: THINKER})
+        make("moqui.llm.LlmModelAlias", {alias: FEATURE, featureId: FEATURE})
+        const reasoned = params => {
+            const out = ask(params)
+            return out.error || callOf(out).reasoningTokens > 0
+        }
+        return {
+            model: reasoned({alias: THINKER}),
+            modelNone: reasoned({alias: THINKER, reasoning: "none"}),
+            feature: reasoned({alias: FEATURE}),
+            featureLow: reasoned({alias: FEATURE, reasoning: "low"}),
+            unknown: ask({reasoning: "a lot"})
+        }
     },
-    then(out) {
-        out.error === ""
-        out.ready === false
-        Array.from(out.missingAliases).join(",") === "unbound-alias"
-        Array.from(out.warnings).length === 1
-        out.warnings[0].code === "MODEL_ALIAS_UNBOUND"
-        out.warnings[0].state === "warning"
-        out.warnings[0].alias === "unbound-alias"
-        out.warnings[0].fixRoute === "llmGateway"
-        /unbound-alias/.test(String(out.warnings[0].message))
+    then({model, modelNone, feature, featureLow, unknown}) {
+        model === true
+        modelNone === false
+        feature === false
+        featureLow === true
+        says(unknown, "MODEL_INVALID_REQUEST", "reasoning", "medium")
     }
 })
 
-feature("check#ModelReadiness returns ready false and loud MODEL_UNAVAILABLE warning when gateway is unreachable", {
-    when() {
-        return invoke("check#ModelReadiness", {
-            requiredAliases: ["fast-classifier"],
-            gatewayBaseUrl: UNREACHABLE(),
-            apiKey: LIVE_KEY,
-            timeoutMs: 2000
-        })
-    },
-    then(out) {
-        out.error === ""
-        out.ready === false
-        Array.from(out.missingAliases).join(",") === "fast-classifier"
-        Array.from(out.warnings).length >= 1
-        out.warnings[0].code === "MODEL_UNAVAILABLE"
-        out.warnings[0].fixRoute === "llmGateway"
-        String(out.warnings[0].message).length > 10
-    }
-})
-
-feature("call#Model validates responseSchema and enforces one-run-per-key idempotency with 1 HTTP call for 2 invocations", {
+feature("call#Model checks the answer against the schema, and keeps it for the key, the user and the request", {
     when() {
         invoke("clear#ModelGatewayCache", {})
-        const schema = {
-            type: "object",
-            required: ["score", "label"],
-            properties: {
-                score: {type: "number", minimum: 0, maximum: 10},
-                label: {type: "string", enum: ["fit", "noise"]},
-                reasons: {type: "array", items: {type: "string"}}
-            },
-            additionalProperties: false
-        }
-        const before = liveStats()
-        const first = invoke("call#Model", {
-            alias: "structured-scorer",
-            messages: [{role: "user", content: "Score item 1"}],
-            responseSchema: schema,
-            idempotencyKey: "spec-idem-key-1",
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
-        })
-        const afterFirst = liveStats()
-        const second = invoke("call#Model", {
-            alias: "structured-scorer",
-            messages: [{role: "user", content: "Score item 1"}],
-            responseSchema: schema,
-            idempotencyKey: "spec-idem-key-1",
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
-        })
-        const afterSecond = liveStats()
-        // the key again, for something else
-        const other = invoke("call#Model", {
-            alias: "structured-scorer",
-            messages: [{role: "user", content: "Score item 2"}],
-            idempotencyKey: "spec-idem-key-1",
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
-        })
-        return {first, second, other, before, afterFirst, afterSecond}
+        const keyed = {responseSchema: SCORE, idempotencyKey: "spec-key"}
+        const before = callsOf(CAROL)
+        const first = ask(keyed)
+        const second = ask(keyed)
+        const made = callsOf(CAROL) - before
+        const other = ask(Object.assign({}, keyed, {messages: user("Score item 2")}))
+        const bobs = ask(keyed, BOB)
+        invoke("clear#ModelGatewayCache", {alias: ALIAS, idempotencyKey: "spec-key"})
+        return {first, second, made, other, bobs, cleared: ask(keyed)}
     },
-    then({first, second, other, before, afterFirst, afterSecond}) {
-        /MODEL_INVALID_REQUEST/.test(other.error) && !other.content
+    then({first, second, made, other, bobs, cleared}) {
         first.error === "" && second.error === ""
         first.cached === false && second.cached === true
-        first.parsed.score === 9 && first.parsed.label === "fit"
-        second.parsed.score === 9 && second.parsed.label === "fit"
-        first.usage.total_tokens === 60
-        !LIVE_URL || ((afterFirst.chatCalls - before.chatCalls) === 1 && (afterSecond.chatCalls - before.chatCalls) === 1)
+        first.parsed.score === 1 && first.parsed.label === "fit"
+        second.parsed.score === 1 && second.callIds[0] === first.callIds[0]
+        made === 1
+        says(other, "MODEL_INVALID_REQUEST", "idempotencyKey")
+        !other.content
+        // another user's key is another
+        bobs.cached === false && bobs.error === ""
+        cleared.cached === false
     }
 })
 
-feature("call#Model asks the conf's gateway when the call names none, and says so when there is none", {
+feature("call#Model says with a code why there is no answer", {
     when() {
-        const ask = () => invoke("call#Model", {alias: "structured-scorer", messages: [{role: "user", content: "Score item 3"}], apiKey: LIVE_KEY})
-        const none = ask()
-        return {none, configured: withConf("llm-facade/gateway@client-url", BASE(), ask)}
-    },
-    then({none, configured}) {
-        /MODEL_INVALID_REQUEST.*client-url/.test(none.error)
-        configured.error === "" && configured.parsed.score === 9
-    }
-})
-
-feature("call#Model is refused with a transaction open", {
-    when() {
-        let out = null
+        const failing = {
+            unbound: ask({alias: "gateway-spec-nobody"}),
+            // the fake's sample has no label, and is asked for again once
+            mismatch: ask({responseSchema: {type: "object", required: ["label"], properties: {score: {type: "number"}}}}),
+            bound: ask({
+                responseSchema: {type: "object", properties: {list: {type: "array", items: {type: "number", minimum: 5}}}}
+            }),
+            picture: ask({
+                messages: [{role: "user", content: [{type: "image_url", image_url: {url: "data:image/png;base64,AA=="}}]}]
+            }),
+            tool: ask({messages: [{role: "tool", content: "3"}]}),
+            none: ask({
+                messages: [
+                    {role: "system", content: "Be short"},
+                    {role: "assistant", content: "Hello"}
+                ]
+            })
+        }
+        make("moqui.llm.LlmQuota", {quotaId: P + "QUOTA", userId: BOB, maxTokens: 1})
+        failing.quota = ask({}, BOB)
         // its own transaction, which the refusal marks to be rolled back
         const began = ec.transaction.begin(30)
         try {
-            out = invoke("call#Model", {alias: "structured-scorer", messages: [{role: "user", content: "Score item 4"}], gatewayBaseUrl: BASE(), apiKey: LIVE_KEY})
+            failing.transaction = ask({})
         } finally {
             ec.transaction.rollback(began, "end of the check", null)
         }
-        return out
+        return failing
     },
-    then(out) {
-        /MODEL_INVALID_REQUEST.*transaction/.test(out.error)
+    then({unbound, mismatch, bound, picture, tool, none, quota, transaction}) {
+        says(unbound, "MODEL_ALIAS_UNBOUND", "gateway-spec-nobody")
+        says(mismatch, "MODEL_SCHEMA_MISMATCH", "label")
+        says(bound, "MODEL_SCHEMA_MISMATCH", "list[0]", "minimum")
+        says(picture, "MODEL_INVALID_REQUEST", "text")
+        says(tool, "MODEL_INVALID_REQUEST", "role")
+        says(none, "MODEL_INVALID_REQUEST", "user")
+        says(quota, "MODEL_UNAVAILABLE", "refused")
+        says(transaction, "MODEL_INVALID_REQUEST", "transaction")
     }
 })
 
-feature("call#Model fails loudly with MODEL_SCHEMA_MISMATCH on malformed schema responses", {
+feature("check#ModelReadiness names each alias that has no model, and sends nothing", {
     when() {
-        const schema = {
-            type: "object",
-            required: ["score", "label"],
-            properties: {
-                score: {type: "number"},
-                label: {type: "string"}
-            },
-            additionalProperties: false
-        }
-        return invoke("call#Model", {
-            alias: "bad-schema-model",
-            messages: [{role: "user", content: "Trigger schema mismatch"}],
-            responseSchema: schema,
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
-        })
+        const before = callsOf(CAROL)
+        const ready = invoke("check#ModelReadiness", {requiredAliases: [ALIAS]})
+        const missing = invoke("check#ModelReadiness", {requiredAliases: [ALIAS, "gateway-spec-nobody"]})
+        return {ready, missing, made: callsOf(CAROL) - before}
     },
-    then(out) {
-        /MODEL_SCHEMA_MISMATCH/.test(String(out.error))
-    }
-})
-
-feature("call#Model fails loudly with MODEL_ALIAS_UNBOUND on 404 model_not_found", {
-    when() {
-        return invoke("call#Model", {
-            alias: "missing-alias",
-            messages: [{role: "user", content: "Ping missing alias"}],
-            gatewayBaseUrl: BASE(),
-            apiKey: LIVE_KEY
-        })
-    },
-    then(out) {
-        /MODEL_ALIAS_UNBOUND/.test(String(out.error))
-    }
-})
-
-feature("call#Model fails loudly with MODEL_UNAVAILABLE when gateway is unreachable", {
-    when() {
-        return invoke("call#Model", {
-            alias: "structured-scorer",
-            messages: [{role: "user", content: "Ping unreachable gateway"}],
-            gatewayBaseUrl: UNREACHABLE(),
-            apiKey: LIVE_KEY,
-            timeoutMs: 2000
-        })
-    },
-    then(out) {
-        /MODEL_UNAVAILABLE/.test(String(out.error))
+    then({ready, missing, made}) {
+        ready.ready === true && Array.from(ready.warnings).length === 0
+        missing.ready === false
+        Array.from(missing.availableAliases).join() === ALIAS
+        Array.from(missing.missingAliases).join() === "gateway-spec-nobody"
+        missing.warnings[0].code === "MODEL_ALIAS_UNBOUND" && missing.warnings[0].alias === "gateway-spec-nobody"
+        made === 0
     }
 })

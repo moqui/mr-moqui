@@ -1,7 +1,7 @@
 //! The cases business dataset on a real seeded PostgreSQL server (docs/tools/Monitoring.md, Cases): its steward's
 //! index#BusinessDataset reads the statusId audit rows of the configured case entity alone, each with its activity,
-//! wait, flow check, loop and the actor's group (never the user), and a query of it shows the groups of 5 or more
-//! changes and suppresses the smaller ones.
+//! wait, flow check, loop and the actor's group (never the user), and a query of it shows the groups of the changes of 5
+//! or more people and suppresses the smaller ones.
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum"))]
 use crate::common;
 use moqui_core::search::{Query, SearchRequest, Target};
@@ -10,6 +10,19 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
 const MINUTE: i64 = 60_000;
+
+/// Six people, one for each case.
+fn people() -> String {
+    let rows: String = (1..=6)
+        .map(|at| {
+            format!(
+                r#"<moqui.security.UserAccount userId="CASE_USER_{at}" username="case.user.{at}" disabled="N"/>
+                <moqui.security.UserGroupMember userId="CASE_USER_{at}" userGroupId="ADMIN" fromDate="0"/>"#
+            )
+        })
+        .collect();
+    format!(r#"<entity-facade-xml type="seed">{rows}</entity-facade-xml>"#)
+}
 
 fn call(service: &str, parameters: Json) -> Json {
     let Value::Map(map) = moqui_lib::json::from_json(&parameters) else {
@@ -29,7 +42,7 @@ fn the_cases_dataset_indexes_status_changes_with_wait_loop_flow_and_role() {
     }
     let gate = common::start_with_files(
         "report-cases",
-        None,
+        Some(&people()),
         &[],
         &[
             (
@@ -94,7 +107,12 @@ fn the_cases_dataset_indexes_status_changes_with_wait_loop_flow_and_role() {
                 "changedDate",
                 Value::Timestamp(jiff::Timestamp::from_millisecond(*at).unwrap()),
             );
-            row.set("changedByUserId", Value::string("EX_JOHN_DOE"));
+            // each case is its own person's, and all six are opened again by one
+            let user = match (*from, case.strip_prefix('c')) {
+                ("MrgResolved", _) | (_, None) => "EX_JOHN_DOE".to_string(),
+                (_, Some(number)) => format!("CASE_USER_{number}"),
+            };
+            row.set("changedByUserId", Value::string(user));
             row.create(&entity).unwrap();
         }
     }
@@ -120,9 +138,13 @@ fn the_cases_dataset_indexes_status_changes_with_wait_loop_flow_and_role() {
     // never the user: not as a field, not as a value
     for doc in &docs {
         assert!(
-            doc.values().all(|value| to_plain_string(value) != "EX_JOHN_DOE"),
+            doc.values().all(|value| {
+                let value = to_plain_string(value);
+                value != "EX_JOHN_DOE" && !value.starts_with("CASE_USER")
+            }),
             "{doc:?}"
         );
+        assert_eq!(text(doc, "actorKey").len(), 32, "a digest of who it was: {doc:?}");
         assert_eq!(text(doc, "actorRole"), "ADMIN", "{doc:?}");
     }
     let find = |case: &str, activity: &str| {
@@ -150,7 +172,7 @@ fn the_cases_dataset_indexes_status_changes_with_wait_loop_flow_and_role() {
         ("false".into(), "true".into(), (5 * MINUTE).to_string())
     );
 
-    // a query by activity: each common change counts 6; the first case's own two are groups of one, suppressed
+    // a query by activity: the changes of six people are told; those of one person are not, though they are six too
     let result = moqui_report::execute_query(
         &context,
         &json!({"datasetId": "cases", "from": "now-1d", "thru": "now+1h",
@@ -174,16 +196,23 @@ fn the_cases_dataset_indexes_status_changes_with_wait_loop_flow_and_role() {
         .collect();
     assert_eq!(counts["→MrgOpen"], 6, "{result}");
     assert_eq!(counts["MrgOpen→MrgResolved"], 6, "{result}");
+    assert_eq!(counts["MrgResolved→MrgOpen"], Json::Null, "{result}");
     assert_eq!(counts["MrgDismissed→MrgResolved"], Json::Null, "{result}");
     assert!(
         result["notices"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|notice| notice["code"] == "small_groups_suppressed" && notice["groups"] == 2),
+            .any(|notice| notice["code"] == "small_groups_suppressed" && notice["groups"] == 3),
         "{result}"
     );
-    // and its changes are not listed
+    // no group for each person, whose key would say who; and its changes are not listed
+    assert!(moqui_report::execute_query(
+        &context,
+        &json!({"datasetId": "cases", "from": "now-1d", "thru": "now+1h",
+            "aggregations": [{"id": "who", "type": "terms", "role": "split-rows", "params": {"field": "actorKey"}}]})
+    )
+    .is_err());
     assert!(moqui_report::execute_query(
         &context,
         &json!({"datasetId": "cases", "mode": "documents", "from": "now-1d", "thru": "now+1h"})

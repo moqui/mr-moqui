@@ -3,7 +3,7 @@
 feature("the Grid displays typed timestamps and preserves their raw values", {
     expect() {
         const page = browser.newPage({user: "john.doe"})
-        page.allowProblems(/response: 404 Not Found .*\/apps\/Commons\/Settings\/Account\/userPhoto\?userId=EX_JOHN_DOE$/)
+        page.allowProblems(/response: 404 Not Found .*\/apps\/userPhoto\?userId=EX_JOHN_DOE$/)
         page.goto("/qapps/tools/Data/Grid?entityName=moqui.example.Example").status == 200
         page.waitFor(() => window.Tabulator && Tabulator.findTable(".m-data-grid")[0]?.getRows().some(row => row.getData().exampleId === "EX_100"))
         const result = page.evaluate(() => {
@@ -33,7 +33,7 @@ feature("the Grid displays typed timestamps and preserves their raw values", {
 feature("the Grid counts one row as a row, and Back to Find keeps its filter", {
     expect() {
         const page = browser.newPage({user: "john.doe"})
-        page.allowProblems(/response: 404 Not Found .*\/apps\/Commons\/Settings\/Account\/userPhoto\?userId=EX_JOHN_DOE$/)
+        page.allowProblems(/response: 404 Not Found .*\/apps\/userPhoto\?userId=EX_JOHN_DOE$/)
         page.goto("/qapps/tools/Data/Grid?entityName=moqui.example.Example").status == 200
         page.waitFor(() => window.Tabulator && Tabulator.findTable(".m-data-grid")[0]?.getRows().length > 1)
         // Tabulator filters on the input's key events, which fill does not send

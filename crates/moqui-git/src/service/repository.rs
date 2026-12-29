@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use gix::ObjectId;
 use moqui_lib::object::Value;
 
-use super::hosting::{allowed, list_param, may, none, Out, Parameters};
+use super::hosting::{allowed, list_param, may_unrecorded, none, Out, Parameters};
 use super::{add_caught, add_error, add_message, count, flag, out, path_segments, provider_and_id, text, viewable};
 use moqui_core::entity::EntityFacade;
 use moqui_core::rust_service;
@@ -62,7 +62,7 @@ fn get_repository_usage(parameters: &Parameters, _facade: &EntityFacade) -> Out 
         add_error(format!("at most {MAX_USAGE_IDS} repositories in one call"));
         return none();
     }
-    ids.retain(|id| may(id, "view"));
+    ids.retain(|id| may_unrecorded(id, "view"));
     match provider.usage(&ids) {
         Ok(usages) => {
             let stored: u64 = usages.iter().map(|usage| usage.stored_bytes).sum();

@@ -208,6 +208,20 @@ pub(crate) fn text_of(value: &Value) -> String {
     to_plain_string(value)
 }
 
+/// How many refused uses of `repository` by `user` are recorded.
+pub(crate) fn refusals(fixture: &Fixture, repository: &str, user: &str) -> i64 {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    fixture
+        .entity
+        .find("moqui.security.ArtifactAuthzFailure")
+        .unwrap()
+        .eq("artifactName", s(repository))
+        .eq("userId", s(user))
+        .count()
+        .unwrap()
+}
+
 fn row(fixture: &Fixture, entity: &str, field: &str, id: &str) -> EntityValue {
     let _entered = fixture.context.enter();
     let _authz = fixture.context.disable_authz();
@@ -1434,25 +1448,13 @@ fn a_protected_path_merges_only_with_an_approval_of_the_head_by_the_rules_group_
         );
     }
     // what a reader is told by their rights is no refusal of theirs; a change they may not make is one
-    let refusals = || {
-        let _entered = fixture.context.enter();
-        let _authz = fixture.context.disable_authz();
-        fixture
-            .entity
-            .find("moqui.security.ArtifactAuthzFailure")
-            .unwrap()
-            .eq("artifactName", s("paths"))
-            .eq("userId", s(READER))
-            .count()
-            .unwrap()
-    };
     ok(
         &fixture,
         READER,
         "org.moqui.git.GitServices.get#GitRepositoryAccess",
         &[("repositoryId", s("paths"))],
     );
-    assert_eq!(refusals(), 0);
+    assert_eq!(refusals(&fixture, "paths", READER), 0);
     let (_, errors) = call(
         &fixture,
         READER,
@@ -1460,7 +1462,7 @@ fn a_protected_path_merges_only_with_an_approval_of_the_head_by_the_rules_group_
         &[("repositoryId", s("paths")), ("refName", s("locked"))],
     );
     assert!(errors.contains("you may not delete"), "{errors}");
-    assert_eq!(refusals(), 1);
+    assert_eq!(refusals(&fixture, "paths", READER), 1);
     // an approval of the head by one outside the group: refused
     ok(
         &fixture,
