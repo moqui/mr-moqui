@@ -144,6 +144,11 @@ fn may(repository_id: &str, action: &str) -> bool {
     authz_disabled() || crate::server::permitted(repository_id, action)
 }
 
+/// [`may`], where the answer only decides what is told and refuses nothing: no refusal is recorded.
+fn may_unrecorded(repository_id: &str, action: &str) -> bool {
+    authz_disabled() || crate::server::permitted_unrecorded(repository_id, action)
+}
+
 /// The error of a repository the caller may not act on: not found when it may not view it either.
 fn refuse(repository_id: &str, what: &str) {
     if may(repository_id, "view") {
@@ -544,7 +549,7 @@ fn get_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let run_id = field(&run, "pipelineRunId").unwrap_or_default();
     let repository = field(&run, "repositoryId").unwrap_or_default();
-    let can_update = may(&repository, "update");
+    let can_update = may_unrecorded(&repository, "update");
     let _rows = crate::rows_guard();
     let rows = facade
         .find(JOB_RUN)?

@@ -539,7 +539,7 @@ as without REST, and the writes ask the application that keeps the repository fi
 | `jobs/{jobRunId}` | GET | `get#JobRun`: the steps, the failed tests with their files and lines, the artifacts |
 | `jobs/{jobRunId}/log` | GET | `get#JobLog`: `afterChunkSeq` while it runs, `offset` once ended, as a page tails it |
 | `jobs/{jobRunId}/retry` | POST | `GitRestServices.retry#JobRun`, of a job of this repository's runs |
-| `environments` | GET | `find#CiEnvironments`: the repository's environments; the target and clone URLs a maintainer's only |
+| `environments` | GET | `find#CiEnvironments`: the repository's environments; the target and clone URLs and the approver group a maintainer's only, `approverGroupSet` everybody's |
 | `deployments` | GET, POST | `find#GitDeployments`; `GitRestServices.request#Deployment` (`deployment.request`) |
 | `deployments/{deploymentId}` | GET | `GitRestServices.get#Deployment`, of a deployment of this repository (one of another is not found) |
 | `deployments/{deploymentId}/decide` | POST | `GitRestServices.decide#Deployment` (`deployment.decide`): `decision`, `reason`, `leaseApproval` |
@@ -586,10 +586,29 @@ and `attest.rs`; the target's side is Component-Deploy's ([the gate](../tools/Co
 | `vaultId` | The operational vault holding the secret the target issued (its `component-deploy` `attestation-secret`, at least 32 characters): the item bound to `GitCiEnvironment:<environmentId>:targetToken`, an API key whose `secret` field holds it, which a vault member makes in their client (System › Vaults). It is named by a current member of that vault (any role) or a `VAULT_ADMIN`; a vault the caller is not in is refused as one that does not exist. No row holds the token, no service takes it (`token` is refused) and it is never sent: it signs, read under the deployment's lease or the environment's machine access ([deploy secrets as vault items](#deploy-secrets-as-vault-items)). `hasToken` says whether the vault holds the item. |
 | `machineAccess` | Y: the deploy step signs under the vault's machine access for the environment `git-ci-<environmentId>` (given in System › Vaults), with no lease to approve, for unattended deploys such as a demo's after each green merge; turned on by a `VAULT_ADMIN` only, and off again when `targetUrl` or `vaultId` changes. |
 | `requiredPipeline` | The pipeline that must pass for the commit. It must have the `deploy` event (`on="deploy"`, beside others if it likes). |
-| `approvalRequired`, `approverGroupId` | Whether an approver approves once the pipeline passed, and who: the members of the group who view the repository, else a maintainer (the delete right). Never the requester. The group is for deployments: a run with a job in the environment is approved by a maintainer (`approve#PipelineRun`). |
+| `approvalRequired`, `approverGroupId` | Whether an approver approves once the pipeline passed, and who: the members of the group who view the repository, else a maintainer (the delete right). Never the requester. The group is for deployments: a run with a job in the environment is approved by a maintainer (`approve#PipelineRun`). Which group it is, is told to who maintains the repository only (below). |
 | `allowedRefs` | The branches that deploy besides protected ones (as for the environment's secrets). A deployment of a branch no branch rule protects waits for an approver whatever `approvalRequired` says: whoever pushes to it chose the commit and the pipeline file that tests it. |
 | `cloneUrl` | The URL the target fetches from (https or ssh, with no user or password in it); the repository's public clone URL when empty. To a maintainer only, as `targetUrl`. The target's `allow` entry names this URL. |
 | `dataTypes` | The data types the target loads of the component's data files, comma separated, signed in each attestation; empty for the target's defaults (those of Deploy and Update). |
+
+Which group approves is told to who maintains the repository (the delete right) and to a call with authorization
+disabled, as the groups of a [branch rule](Git-Hosting.md#branch-rules) are: `approverGroupId` in `find#CiEnvironments`.
+Anyone else who may view the repository gets it empty and is told by `approverGroupSet` that a group is set, so a page
+says "a member of the group the environment names". The refusal of a decision names no group, whoever is refused, nor
+the approver group of a managed instances' environment. `store#CiEnvironment` leaves the group as it is when a call does
+not name it, or passes it empty; another group takes its place. A group a call names must exist; the stored one is not
+looked up again, so an environment whose group was deleted can still be changed; its deployments have no approver until
+another group is named.
+
+An application that offers the decision asks `find#GitDeploymentDeciders` (`deploymentId`, `userIds`; authorization
+disabled only) which of those accounts decide a deployment: the rule `decide#GitDeployment` holds its caller to and the
+opening of a lease its approver, each account asked as itself, whatever state the deployment is in. Smithy does, as it
+passes the decision on with authorization disabled.
+
+The application that keeps the repository has a say in it: an approver, a maintainer or a member of the group, decides
+only when [`rest-write-check-service`](Git-Hosting.md#rest) allows `deployment.approver` for that account (Smithy: a
+confirmed address, and no suspension on its site). It is asked of who decides, of who approved the lease and of who is
+told that the deployment waits, so the three are the same accounts.
 
 **The steps.** `request#GitDeployment` (the update right; a repository the caller does not view is not found) takes a
 branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head, or
@@ -662,7 +681,8 @@ or approval, deploying), then `success` (deployed), `failure` (failed) or `error
 page as its target. Whoever views the repository reads a status, so an ended one says only how it ended (`Deployed`,
 `Deploy failed`, `Deploy refused`, `Deploy cancelled`); why is in `errorText`. Keep users from posting it as for
 `ci/`: `git-server` `reserved-status-contexts="ci/,deploy/"`.
-The requester is told each end, and the approver group when one is awaited or decided, on the notification topic
+The requester is told each end, and those of the approver group who decide the deployment (they view the repository, did
+not ask for it, and the application that keeps it takes their decision) when one is awaited or decided, on the notification topic
 `GitDeployment` (sub-topic the repository; `{deploymentId, repositoryId, environment, commitId, statusId}`).
 
 On moqui.org: a demo instance's environment for the protected main with no approval, which a rule or a person asks
@@ -771,10 +791,11 @@ run's do once approved, and their token is the only thing that fetches the hidde
 | `retry#JobRun` | update | A new attempt of an ended job in its run, in the pool the old one ran in; the old one is `superseded`, the jobs skipped for it wait again. Not of a refused or never approved run, nor one the run check would now refuse, hold or trust less, nor of a protected run whose ref no longer has the commit (use `run#Pipeline`) |
 | `approve#PipelineRun` | update, or authorization disabled; delete for a run with a job in an `approvalRequired` environment, never by who triggered it | A run that does not wait is an error |
 | `find#CiSecrets`, `store#CiSecret`, `delete#CiSecret` | delete (a maintainer) for a repository's; authorization disabled for an owner's | Values are written and never read; a move to another scope or environment needs a new value |
-| `find#CiEnvironments` | view (a repository's) | Without the target's token (`hasToken`) |
+| `find#CiEnvironments` | view (a repository's) | Without the target's token (`hasToken`); `targetUrl`, `cloneUrl` and `approverGroupId` to a maintainer only, `approverGroupSet` to everybody |
 | `store#CiEnvironment`, `delete#CiEnvironment` | as secrets | `allowedRefs`, `approvalRequired`, and for deployments `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approverGroupId`; delete is refused while a secret is scoped to it |
 | `request#GitDeployment` | update | `repositoryId`, `environment` (or `environmentId`), `refName`, `commitId` → `deploymentId`, `statusId`, `pipelineRunId`, `message` |
 | `decide#GitDeployment` | an approver (the approver group, else delete), never the requester; or authorization disabled | `deploymentId`, `decision` (approve, refuse), `reason` → `statusId` |
+| `find#GitDeploymentDeciders` | authorization disabled only | Which of `userIds` decide a deployment, by the same rule, for an application that offers the decision |
 | `cancel#GitDeployment` | update, or the requester | `deploymentId` → `statusId` |
 | `find#GitDeployments`, `get#GitDeployment` | view | `repositoryId`, `environment`, `statusId`, `commitId`, paged → `deploymentList`, `deploymentCount`; `deploymentId` → `deployment`, `canDecide`, `canCancel` |
 | `find#RunnerPools`, `store#RunnerPool`, `delete#RunnerPool`, `create#RunnerPoolToken`, `revoke#Runner` | `GIT_CI_ADMIN`, or authorization disabled | A token's `validDays` and `revokeRunners` |

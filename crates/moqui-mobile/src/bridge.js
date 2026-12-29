@@ -47,40 +47,23 @@
         return ipc.invoke(cmd, args).catch((err) => { throw new Error(String((err && err.message) || err)); });
     };
     const text = (value) => (value === undefined || value === null ? null : String(value));
-    const PENDING_SIGN_IN_KEY = "moqui.shell.pendingSignIn";
-    // Validate returnPath before triggering sign-in: allow only same-origin relative paths or hashes.
-    // Rejects external URLs, protocol-relative URLs, javascript:/data: schemes, backslashes, and control chars.
-    const normalizeReturnPath = (raw) => {
-        if (raw === undefined || raw === null || raw === "") return "";
-        if (typeof raw !== "string") return null;
-        const trimmed = raw.trim();
-        if (!trimmed) return "";
-        if (/[\u0000-\u001f\u007f\\]/.test(trimmed)) return null;
-        if (trimmed.startsWith("//")) return null;
-        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-            let parsed;
-            try { parsed = new URL(trimmed); } catch (err) { return null; }
-            if (parsed.origin !== window.location.origin) return null;
-            return (parsed.pathname || "/") + parsed.search + parsed.hash;
+    // The sign-in for this page's account at its server (moqui_client_tauri::sign_in_ask): the app shows its own sign-in,
+    // which names the server, and comes back to returnPath (by default this page; a path, query or hash of this origin)
+    // once the person signed in or closed it. reason: session_expired, account_required or unauthorized (any other).
+    // Answers {status}: signin (it shows, and on a phone this page goes), waiting (it shows already) or later (nothing
+    // was shown: one ended less than half a minute ago); rejects a returnPath elsewhere.
+    const signInAsk = (send) => (options) => {
+        const given = options && typeof options === "object" ? options : {};
+        const path = given.returnPath === undefined || given.returnPath === null ? "" : given.returnPath;
+        let url = null;
+        if (typeof path === "string" && !/[\u0000-\u001f\u007f\\]/.test(path) && (path === "" || /^([/?#]|https?:)/i.test(path))) {
+            try { url = new URL(path || location.href, location.href); } catch (err) { url = null; }
         }
-        if (!trimmed.startsWith("/") && !trimmed.startsWith("#") && !trimmed.startsWith("?")) return null;
-        try {
-            const resolved = new URL(trimmed, window.location.origin);
-            if (resolved.origin !== window.location.origin) return null;
-        } catch (err) {
-            return null;
-        }
-        return trimmed;
-    };
-    const normalizeReason = (raw) => {
-        if (raw === undefined || raw === null) return "";
-        return String(raw).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200);
-    };
-    const savePendingSignIn = (detail) => {
-        // Persist only the sign-in return metadata; never clear local unsent drafts or app storage.
-        try {
-            if (window.sessionStorage) window.sessionStorage.setItem(PENDING_SIGN_IN_KEY, JSON.stringify(detail));
-        } catch (err) { /* storage off */ }
+        if (!url || url.origin !== location.origin || url.pathname.startsWith("//"))
+            return Promise.reject(new Error("Invalid returnPath: must be a path on this server"));
+        // the shell has no path of a server's to come back to unless it names one
+        const returnPath = shell && !path.startsWith("/") ? null : url.pathname + url.search + url.hash;
+        return send("client_require_sign_in", { reason: String(given.reason || ""), returnPath });
     };
     // The shell's commands carry the nonce of the shell's current load, which the host hands this document once it has
     // loaded (host.rs nonce_script); they wait for it. A document that came in the shell's place never gets it.
@@ -375,27 +358,6 @@
         window.__moquiCryptoInShell = true;
         if (Array.isArray(page.clearScopes) && page.clearScopes.length) clearScopes(page.clearScopes);
         const backToShell = () => ask("client_show_shell");
-        // Unified auth recovery (HTTP 401/403 or account-only feature): preserves local drafts and opens shared SignIn.
-        const requireSignIn = (options) => {
-            const given = options && typeof options === "object" ? options : {};
-            const hasReturn = given.returnPath !== undefined && given.returnPath !== null && given.returnPath !== "";
-            const returnPath = hasReturn
-                ? normalizeReturnPath(given.returnPath)
-                : normalizeReturnPath((window.location.pathname || "/") + (window.location.search || "") + (window.location.hash || ""));
-            if (returnPath === null) {
-                return Promise.reject(new Error("Invalid returnPath: must be a same-origin relative path or hash"));
-            }
-            const reason = normalizeReason(given.reason);
-            const detail = { reason, returnPath };
-            savePendingSignIn(detail);
-            return ask("client_require_sign_in", detail).catch((err) => {
-                const msg = String((err && err.message) || err || "");
-                if (/not found|unknown command|unrecognized/i.test(msg)) {
-                    return backToShell().then(() => ({ status: "shell", reason, returnPath }));
-                }
-                throw err;
-            });
-        };
         // the vault module the app runs natively for the page's account (moqui_client_tauri::vault, plans/archive/Vault-Instances.md
         // V5), which VaultClient.js calls in place of its wasm worker; memory is device memory (state, remember, restore,
         // forget). A page's script can call the app's IPC itself with any argument, so the page sends nothing that stands
@@ -562,7 +524,7 @@
                     body: req.body == null ? null : String(req.body) });
             },
             backToShell,
-            requireSignIn });
+            requireSignIn: signInAsk(ask) });
         // the way back to the shell: a small button over the server's page, but in a build with a start screen (its home)
         const addButton = () => {
             if (page.home === false) return;
@@ -625,29 +587,9 @@
         // the account menu's Updates (moqui_client_tauri::release): status, check, on or off
         release: (action) => shellAsk("client_release", { action: String(action || "status") }),
         addAccount: () => shellAsk("client_add_account"),
-        requireSignIn: (options) => {
-            const given = options && typeof options === "object" ? options : {};
-            const returnPath = normalizeReturnPath(given.returnPath);
-            if (returnPath === null) {
-                return Promise.reject(new Error("Invalid returnPath: must be a same-origin relative path or hash"));
-            }
-            const reason = normalizeReason(given.reason);
-            const detail = { reason, returnPath };
-            savePendingSignIn(detail);
-            if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
-                try { window.dispatchEvent(new CustomEvent("moqui:require-sign-in", { detail })); } catch (err) { /* ignore */ }
-            }
-            if (window.moquiShell && typeof window.moquiShell.requireSignIn === "function") {
-                return Promise.resolve(window.moquiShell.requireSignIn(detail));
-            }
-            return shellAsk("client_require_sign_in", detail).catch((err) => {
-                const msg = String((err && err.message) || err || "");
-                if (/not found|unknown command|unrecognized/i.test(msg)) {
-                    return shellAsk("client_add_account").then(() => ({ status: "shell", reason, returnPath }));
-                }
-                throw err;
-            });
-        },
+        requireSignIn: signInAsk(shellAsk),
+        // the person closed the sign-in a page asked for (state's signInAsked): the page again
+        signInClosed: () => shellAsk("client_sign_in_closed"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),
         takeOpen: () => shellAsk("client_take_open"),

@@ -171,9 +171,11 @@ pub struct Dataset {
     pub filter: Query,
     pub service: Option<String>,
     pub telemetry: bool,
-    /// The fewest records a group of an aggregation shows (the definition's `minGroupCount`): a smaller one is
+    /// The fewest people a group of an aggregation shows (the definition's `minGroupCount`): a smaller one is
     /// returned suppressed, and the records themselves are not listed. 0 when the definition sets none.
     pub min_group_count: u64,
+    /// The field that says who a record is of (the definition's `minGroupField`), whose distinct values are the people.
+    pub min_group_field: String,
 }
 
 fn authorize_dataset(id: &str) -> Result<(), Error> {
@@ -231,6 +233,7 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
             service: None,
             telemetry: true,
             min_group_count: 0,
+            min_group_field: USER.into(),
         });
     }
     let definition = dataset_definition(ec, id)?;
@@ -256,6 +259,7 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
             service: Some(service.into()),
             telemetry: false,
             min_group_count: 0,
+            min_group_field: USER.into(),
         });
     }
     let target = alias::target(id, body);
@@ -375,33 +379,63 @@ fn resolve_dataset(ec: &ExecutionContext, id: &str, resolve_rows: bool) -> Resul
         min_group_count: min_group_count(body, &|| {
             moqui_core::telemetry::client::registry(ec.factory()).small_group
         })?,
+        min_group_field: text(body, "minGroupField", USER).to_owned(),
     })
 }
 
 /// The `minGroupCount` of a dataset of client records: the conf's `telemetry/client@small-group`.
 const SMALL_GROUP: &str = "telemetry/client@small-group";
 
-/// A definition's `minGroupCount`: a whole number of records, 0 when it sets none, or [`SMALL_GROUP`] for the setting's.
+/// The field that says who a telemetry record is of, and the fields that name one person's visit or browser.
+const USER: &str = "user.id";
+const ONE_PERSONS: &[&str] = &[USER, "moqui.visit.id", "moqui.visitor.id", "moqui.deletion.id", "session.id"];
+/// The count of people added to each group of a dataset with `minGroupCount` ([`count_people`]).
+const PEOPLE: &str = "__people";
+
+/// A definition's `minGroupCount`: a whole number of people, 0 when it sets none, or [`SMALL_GROUP`] for the setting's.
 fn min_group_count(body: &Json, small_group: &dyn Fn() -> u64) -> Result<u64, Error> {
     match body.get("minGroupCount") {
         None | Some(Json::Null) => Ok(0),
         Some(Json::String(name)) if name == SMALL_GROUP => Ok(small_group()),
         Some(value) => value
             .as_u64()
-            .ok_or_else(|| fail(format!("minGroupCount is a whole number of records, or {SMALL_GROUP}"))),
+            .ok_or_else(|| fail(format!("minGroupCount is a whole number of people, or {SMALL_GROUP}"))),
     }
 }
 
-/// Suppress each group of an aggregation result with fewer than `min` records (PR-8, small groups): its count and
-/// every value under it are replaced by `"suppressed": true`, its key kept. A group is a bucket of a terms, date,
-/// histogram, range or filters aggregation, or a filter aggregation's one. Answers the groups suppressed.
-pub fn suppress_small_groups(result: &mut moqui_lib::object::ValueMap, min: u64) -> u64 {
-    fn count(map: &moqui_lib::object::ValueMap) -> Option<u64> {
-        map.get("doc_count")
-            .map(moqui_lib::object::to_plain_string)
-            .and_then(|count| count.parse::<f64>().ok())
-            .map(|count| count.max(0.0) as u64)
+/// Have each group of `aggs` count its people too: the distinct values of `field` in it, under [`PEOPLE`]. A record with
+/// no value there is of nobody.
+fn count_people(aggs: &mut IndexMap<String, search::Agg>, field: &str) {
+    for agg in aggs.values_mut() {
+        if let Some(children) = agg.sub_aggs_mut() {
+            count_people(children, field);
+            children.insert(PEOPLE.into(), search::Agg::CountDistinct { field: field.into() });
+        }
     }
+}
+
+/// Take the number of people out of a group ([`count_people`]); 0 where none was counted.
+fn take_people(group: &mut moqui_lib::object::ValueMap) -> u64 {
+    group
+        .shift_remove(PEOPLE)
+        .map(|count| moqui_lib::object::to_plain_string(&count))
+        .and_then(|count| count.parse::<f64>().ok())
+        .map_or(0, |count| count.max(0.0) as u64)
+}
+
+/// Whether a dataset of groups is asked for a group a person, a visit or a browser: each group's key would say who.
+fn groups_by_person(aggs: &IndexMap<String, search::Agg>, field: &str) -> bool {
+    aggs.values().any(|agg| {
+        matches!(agg, search::Agg::Terms(terms) if terms.field == field || ONE_PERSONS.contains(&terms.field.as_str()))
+            || agg.sub_aggs().is_some_and(|children| groups_by_person(children, field))
+    })
+}
+
+/// Suppress each group of an aggregation result that is of fewer than `min` people (PR-8, small groups;
+/// [`count_people`]): its count and every value under it are replaced by `"suppressed": true`, its key kept. A group is
+/// a bucket of a terms, date, histogram, range or filters aggregation, or a filter aggregation's one. Answers the groups
+/// suppressed.
+pub fn suppress_small_groups(result: &mut moqui_lib::object::ValueMap, min: u64) -> u64 {
     fn suppress(map: &mut moqui_lib::object::ValueMap) {
         map.retain(|name, _| matches!(name.as_str(), "key" | "key_as_string" | "from" | "to"));
         map.insert("doc_count".into(), Value::Null);
@@ -418,21 +452,21 @@ pub fn suppress_small_groups(result: &mut moqui_lib::object::ValueMap, min: u64)
                     let Value::Map(bucket) = bucket else {
                         continue;
                     };
-                    match count(bucket) {
-                        Some(records) if records < min => {
-                            suppress(bucket);
-                            suppressed += 1;
-                        }
-                        _ => suppressed += walk(bucket, min),
+                    if take_people(bucket) < min {
+                        suppress(bucket);
+                        suppressed += 1;
+                    } else {
+                        suppressed += walk(bucket, min);
                     }
                 }
             } else {
-                match count(child) {
-                    Some(records) if records < min => {
-                        suppress(child);
-                        suppressed += 1;
-                    }
-                    _ => suppressed += walk(child, min),
+                // a filter's group has a count; a metric's own map is none
+                let is_group = child.contains_key("doc_count");
+                if is_group && take_people(child) < min {
+                    suppress(child);
+                    suppressed += 1;
+                } else {
+                    suppressed += walk(child, min);
                 }
             }
         }
@@ -446,7 +480,7 @@ pub fn suppress_small_groups(result: &mut moqui_lib::object::ValueMap, min: u64)
 fn check_groups_only(dataset: &Dataset) -> Result<(), Error> {
     if dataset.min_group_count > 0 {
         return Err(fail(format!(
-            "dataset {} shows groups of at least {} records only, not its records",
+            "dataset {} shows groups of at least {} people only, not its records",
             dataset.id, dataset.min_group_count
         )));
     }
@@ -1082,6 +1116,19 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
             aggs: IndexMap::new(),
         },
     );
+    let min_people = dataset.min_group_count;
+    let mut counted_aggs = None;
+    if min_people > 0 {
+        if groups_by_person(&aggs, &dataset.min_group_field) {
+            return Err(fail(format!(
+                "dataset {} shows groups of at least {min_people} people, not a group for each person, visit or browser",
+                dataset.id
+            )));
+        }
+        let mut counted = aggs.clone();
+        count_people(&mut counted, &dataset.min_group_field);
+        counted_aggs = Some(counted);
+    }
     let facade = search::current()?;
     metadata(ec, || {
         for id in facade.target_documents(&dataset.target)? {
@@ -1089,7 +1136,7 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
         }
         Ok(())
     })?;
-    let mut result = match facade.aggregate(&dataset.target, &filter, &aggs) {
+    let mut result = match facade.aggregate(&dataset.target, &filter, counted_aggs.as_ref().unwrap_or(&aggs)) {
         Ok(result) => result,
         Err(error) if search::limits::is_too_many_groups(&error) => {
             return Ok(
@@ -1098,24 +1145,26 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
         }
         Err(error) => return Err(error),
     };
-    let population = match result.shift_remove("__report_population") {
-        Some(Value::Map(map)) => map
-            .get("doc_count")
-            .map(moqui_lib::object::to_plain_string)
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0),
-        _ => 0,
+    let (population, people) = match result.shift_remove("__report_population") {
+        Some(Value::Map(mut map)) => (
+            map.get("doc_count")
+                .map(moqui_lib::object::to_plain_string)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0),
+            take_people(&mut map),
+        ),
+        _ => (0, 0),
     };
     // small groups (minGroupCount): the whole result is one group, and each bucket another
-    if dataset.min_group_count > 0 {
-        if population < dataset.min_group_count {
+    if min_people > 0 {
+        if people < min_people {
             return Ok(
-                json!({"frames":[],"notices":[{"level":"info","code":"small_groups_suppressed","groups":1,"minGroupCount":dataset.min_group_count,"message":format!("Fewer than {} records match: suppressed",dataset.min_group_count)}],"sourceCount":Json::Null,"range":range}),
+                json!({"frames":[],"notices":[{"level":"info","code":"small_groups_suppressed","groups":1,"minGroupCount":min_people,"message":format!("Records of fewer than {min_people} people match: suppressed")}],"sourceCount":Json::Null,"range":range}),
             );
         }
-        let groups = suppress_small_groups(&mut result, dataset.min_group_count);
+        let groups = suppress_small_groups(&mut result, min_people);
         if groups > 0 {
-            notices.push(json!({"level":"info","code":"small_groups_suppressed","groups":groups,"minGroupCount":dataset.min_group_count,"message":format!("{groups} groups of fewer than {} records are suppressed",dataset.min_group_count)}));
+            notices.push(json!({"level":"info","code":"small_groups_suppressed","groups":groups,"minGroupCount":min_people,"message":format!("{groups} groups of fewer than {min_people} people are suppressed")}));
         }
     }
     let mut partials = Vec::new();
@@ -1148,17 +1197,17 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
                 )
             })
             .collect();
-        let counted = facade.aggregate(
-            &dataset.target,
-            &filter,
-            &IndexMap::from([(
-                "excluded".into(),
-                search::Agg::NamedFilters {
-                    filters,
-                    aggs: IndexMap::new(),
-                },
-            )]),
-        )?;
+        let mut excluded = IndexMap::from([(
+            "excluded".to_string(),
+            search::Agg::NamedFilters {
+                filters,
+                aggs: IndexMap::new(),
+            },
+        )]);
+        if min_people > 0 {
+            count_people(&mut excluded, &dataset.min_group_field);
+        }
+        let counted = facade.aggregate(&dataset.target, &filter, &excluded)?;
         let counts = match counted.get("excluded") {
             Some(Value::Map(map)) => match map.get("buckets") {
                 Some(Value::List(buckets)) => buckets
@@ -1169,10 +1218,13 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
                                 map.get("key")
                                     .map(moqui_lib::object::to_plain_string)
                                     .unwrap_or_default(),
-                                map.get("doc_count")
-                                    .map(moqui_lib::object::to_plain_string)
-                                    .and_then(|count| count.parse::<u64>().ok())
-                                    .unwrap_or(0),
+                                (
+                                    map.get("doc_count")
+                                        .map(moqui_lib::object::to_plain_string)
+                                        .and_then(|count| count.parse::<u64>().ok())
+                                        .unwrap_or(0),
+                                    take_people(&mut map.clone()),
+                                ),
                             ))
                         } else {
                             None
@@ -1184,7 +1236,7 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
             _ => BTreeMap::new(),
         };
         for (index, partial) in partials.iter().enumerate() {
-            let count = counts.get(&index.to_string()).copied().unwrap_or(0);
+            let (count, people) = counts.get(&index.to_string()).copied().unwrap_or((0, 0));
             if count == 0 {
                 continue;
             }
@@ -1194,7 +1246,7 @@ fn execute_query_inner(ec: &ExecutionContext, options: &Json, budget: &mut usize
             // A dropped partial bucket is a warning, not missing data: every completed bucket is
             // whole, so alerts and scheduled reports still use the result.
             // a small group's number is not told here either
-            let observations = (count >= dataset.min_group_count).then_some(count);
+            let observations = (people >= min_people).then_some(count);
             notices.push(json!({"level":if partial.spec.drop{"warning"}else{"info"},"code":if partial.spec.drop{"partial_buckets_excluded"}else{"partial_buckets_retained"},"aggregation":partial.spec.id,"observations":observations,"ranges":partial.spec.ranges.iter().map(|(from,thru)|json!({"from":from.to_string(),"thru":thru.to_string()})).collect::<Vec<_>>(),"message":if partial.spec.drop{"Observations in partial time buckets were excluded within this bucket's filters"}else{"The first or last time bucket covers only part of its interval"}}));
         }
     }

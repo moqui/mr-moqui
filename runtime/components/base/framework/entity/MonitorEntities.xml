@@ -8,6 +8,8 @@
         <field name="expireDate" type="date-time"/>
         <field name="lastSeen" type="date-time"/>
         <field name="revoked" type="text-indicator"/>
+        <field name="clientOnly" type="text-indicator"><description>Y: for a key built into an app, which whoever has the app can read. The server
+            takes the client events that telemetry/client declares and attempts with it, and nothing else; empty or N: all telemetry.</description></field>
         <relationship type="one" related="moqui.security.UserAccount"/>
     </entity>
     <!-- hemp: framework:data-statement/Incident#d1pyw -->

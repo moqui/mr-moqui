@@ -1246,6 +1246,11 @@ impl SearchBackend for OpenSearchBackend {
         Ok(outcomes)
     }
 
+    fn refresh(&self, mapping: &DocumentMapping) -> Result<(), Error> {
+        self.checked("POST", &format!("{}/_refresh", self.index_name(mapping)), None)?;
+        Ok(())
+    }
+
     fn delete_document(&self, mapping: &DocumentMapping, id: &str) -> Result<bool, Error> {
         let path = format!("{}/_doc/{}?refresh=wait_for", self.index_name(mapping), url_part(id));
         let (status, json) = self.send("DELETE", &path, None)?;

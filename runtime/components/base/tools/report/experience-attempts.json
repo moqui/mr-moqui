@@ -4,7 +4,7 @@
   "title": "Client attempts",
   "body": {
     "folder": "Monitor",
-    "description": "Each client attempt at a task (a moqui.attempt span): its task, outcome, reason, version and time. Groups of fewer attempts than telemetry/client@small-group are suppressed and the attempts are not listed.",
+    "description": "Each client attempt at a task (a moqui.attempt span): its task, outcome, reason, version and time. Groups of the attempts of fewer people than telemetry/client@small-group are suppressed and the attempts are not listed; what no signed-in user sent counts as nobody's.",
     "indexName": "otel_spans",
     "timeField": "start",
     "rowFilter": {

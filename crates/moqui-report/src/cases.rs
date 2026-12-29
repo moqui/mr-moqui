@@ -11,6 +11,7 @@
 //! | `allowed` | a `moqui.basic.StatusFlowTransition` from the old status to the new one (a first status is allowed) |
 //! | `loop` | the case was in the new status before |
 //! | `actorRole` | the primary user group of who made the change: never the user |
+//! | `actorKey` | a keyed digest of who made the change, which only counts the people of a group ([`actor_key`]) |
 //!
 //! Who reads it is the business dataset's: admitted (`moqui.report.BusinessDataset`), under its registered scope policy.
 
@@ -47,6 +48,7 @@ pub struct Event {
     pub allowed: bool,
     pub looped: bool,
     pub actor_role: String,
+    pub user: String,
 }
 
 /// The events of one case's changes, oldest first: each with its wait since the change before, whether the status
@@ -77,6 +79,7 @@ pub fn case_events(
             } else {
                 role(&change.user)
             },
+            user: change.user.clone(),
         });
         seen.insert(change.to.clone());
         previous = Some(change.at);
@@ -98,6 +101,19 @@ pub fn case_entities(conf: &str) -> Option<BTreeSet<String>> {
             .filter(|name| !name.is_empty())
             .collect(),
     )
+}
+
+/// The purpose keys and the label of the key [`actor_key`] digests with.
+const ACTOR_KEYS: &str = moqui_core::seal::keyring::SERVER_GRANT;
+const ACTOR_LABEL: &str = "moqui case actor v1";
+
+/// What the index has of who made a change: the HMAC-SHA256 of the user id, the same for each change of a person and not to
+/// be told back to the user without the server's key. After that key is rotated, index the dataset again.
+fn actor_key(key: &[u8], user: &str) -> Result<String, Error> {
+    use hmac::{KeyInit as _, Mac as _};
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).map_err(fail)?;
+    mac.update(user.as_bytes());
+    Ok(moqui_lib::codec::hex_encode(&mac.finalize().into_bytes()[..16]))
 }
 
 fn text(row: &moqui_core::entity::EntityValue, name: &str) -> String {
@@ -209,6 +225,10 @@ pub fn receive_case_events(
             events.insert(event.id.clone(), event);
         }
     }
+    // with no key nobody is counted, so every group of the dataset is a small one: better than a digest anybody can make
+    let keys = moqui_core::user::purpose_keys(ACTOR_KEYS, ACTOR_LABEL)
+        .map_err(|error| tracing::error!(%error, "no key for the actors of the cases: their groups count nobody"))
+        .ok();
     let stamp = |at: Option<i64>| at.map_or(Json::Null, Json::from);
     let completed: Vec<Json> = documents
         .into_iter()
@@ -221,6 +241,11 @@ pub fn receive_case_events(
                 document.insert("allowed".into(), json!(event.allowed));
                 document.insert("loop".into(), json!(event.looped));
                 document.insert("actorRole".into(), json!(event.actor_role));
+                let actor = keys
+                    .as_ref()
+                    .filter(|_| !event.user.is_empty())
+                    .and_then(|keys| actor_key(keys.signing_key(), &event.user).ok());
+                document.insert("actorKey".into(), actor.map_or(Json::Null, Json::from));
             }
             Json::Object(document)
         })

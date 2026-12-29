@@ -75,9 +75,12 @@ fn an_app_window_has_the_outbox_but_none_of_the_shells_commands() {
         assert!(APP_PERMISSIONS.contains(&permission), "{permission}");
         assert!(SHELL_PERMISSIONS.contains(&permission), "{permission}");
     }
-    assert!(APP_PERMISSIONS
-        .iter()
-        .all(|permission| !permission.starts_with("allow-client-")));
+    // but the ask for its account's sign-in, which the shell shows and the person answers
+    let of_the_shell: Vec<&str> = APP_PERMISSIONS
+        .into_iter()
+        .filter(|permission| permission.starts_with("allow-client-"))
+        .collect();
+    assert_eq!(of_the_shell, ["allow-client-require-sign-in"]);
     // what a shared sign-out would delete is the shell's to ask
     assert!(!APP_PERMISSIONS.contains(&"allow-outbox-unsent"));
 }
@@ -336,11 +339,37 @@ fn the_shells_commands_carry_the_nonce_of_its_current_load() {
     let bridge = include_str!("../bridge.js");
     let unchecked: Vec<&str> = bridge
         .match_indices("\"client_")
-        .filter(|(at, _)| !bridge[..*at].ends_with("shellAsk("))
+        // the ask for a sign-in is the app windows' too, and is made for each by the way it sends (below)
+        .filter(|(at, _)| {
+            !bridge[..*at].ends_with("shellAsk(") && !bridge[*at..].starts_with("\"client_require_sign_in\"")
+        })
         .map(|(at, _)| &bridge[at..at + bridge[at..].find(',').unwrap_or(20).min(40)])
         .collect();
     assert!(unchecked.is_empty(), "shell commands sent with no nonce: {unchecked:?}");
     assert!(bridge.matches("shellAsk(\"client_").count() >= 12);
+    let (windows, shell) = bridge
+        .rsplit_once("window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands")
+        .unwrap();
+    assert!(shell.contains("requireSignIn: signInAsk(shellAsk)"));
+    assert!(windows.contains("requireSignIn: signInAsk(ask)") && !windows.contains("signInClosed"));
+}
+
+/// The main window has the web tabs' webviews beside the shell's, and Tauri's `get_webview_window` finds no window with
+/// more than one: what the client does for the shell's page finds its webview, or its window, by itself.
+#[test]
+fn the_shells_page_is_found_with_web_tabs_beside_it() {
+    let (windows, client) = (include_str!("windows.rs"), include_str!("mod.rs"));
+    for (source, start, finds) in [
+        (windows, "fn may_show_sign_in(", ".get_window(page)"),
+        (windows, "fn clear_http_cache(", ".get_webview(super::SHELL_WINDOW)"),
+        (windows, "pub(crate) fn notify_pages(", ".get_webview(&label)"),
+        (client, "fn socket_event(", ".get_webview(page)"),
+    ] {
+        let body = &source[source.find(start).expect(start)..];
+        let end = if start.starts_with("pub") { "\n}\n" } else { "\n    }\n" };
+        let body = &body[..body.find(end).expect(start)];
+        assert!(body.contains(finds) && !body.contains("get_webview_window("), "{start}");
+    }
 }
 
 /// The runtime marks a window's own document under the name the client's scheme reads, and takes off a copy a page

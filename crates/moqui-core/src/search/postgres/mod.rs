@@ -1638,7 +1638,8 @@ impl SearchBackend for PostgresBackend {
     }
 
     /// Use the whole primary key. Two partitions may have matching rows with the same document id,
-    /// and deleting both for a single selected id would exceed the batch limit.
+    /// and deleting both for a single selected id would exceed the batch limit. The transaction is its own, in one of the
+    /// caller's too: what a batch deleted stays deleted when a later one, or the caller, fails.
     fn delete_matching_limit(&self, mapping: &DocumentMapping, filter: &Query, limit: usize) -> Result<u64, Error> {
         let compiler = Compiler::with_text(mapping, &self.text);
         let table = self.table(mapping);
@@ -1652,7 +1653,7 @@ impl SearchBackend for PostgresBackend {
         sql.append(compiler.where_sql(filter)?);
         sql.push(&format!(" LIMIT {}) AND ", limit.max(1)));
         sql.append(compiler.where_sql(filter)?);
-        self.tx.run(TransactionAttribute::UseOrBegin, None, || {
+        self.tx.run(TransactionAttribute::ForceNew, None, || {
             self.tx.with_connection(|conn| conn.execute(&sql.text, &sql.params))
         })
     }

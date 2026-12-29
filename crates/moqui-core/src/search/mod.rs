@@ -446,6 +446,11 @@ pub trait SearchBackend: Send + Sync {
         let _ = read_at;
         self.index_documents(mapping, documents)
     }
+    /// Have a search find what was written before this call. A backend whose searches find each write once it is answered
+    /// has nothing to do.
+    fn refresh(&self, _mapping: &DocumentMapping) -> Result<(), Error> {
+        Ok(())
+    }
     fn delete_document(&self, mapping: &DocumentMapping, id: &str) -> Result<bool, Error>;
     fn delete_matching(&self, mapping: &DocumentMapping, filter: &Query) -> Result<u64, Error>;
     /// Delete at most about `limit` documents that match `filter`, in a transaction of their own, answering how many:
@@ -1055,6 +1060,20 @@ impl SearchFacade {
             return Ok(false);
         }
         self.backend.delete_document(&mapping, id)
+    }
+
+    /// Have a search or a delete by query of `index` find what was written before this call, telemetry's deferred writes
+    /// ([`Self::index_entries_deferred_refresh`]) included.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store refuses.
+    pub fn refresh(&self, index: &str) -> Result<(), Error> {
+        let mapping = self.mapping(index)?;
+        if self.backend.index_exists(&mapping)? {
+            self.backend.refresh(&mapping)?;
+        }
+        Ok(())
     }
 
     /// Remove every document of the target that matches `filter`. Returns how many.

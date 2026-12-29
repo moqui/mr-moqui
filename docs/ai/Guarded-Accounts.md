@@ -18,7 +18,7 @@ The code is one file, `crates/moqui-core/src/user/models.rs`. Everything that wo
   `AgentAudit`, `AgentWatchAll`, `LlmGatewayUse`, `A2aServerUse`, `McpServerUse`), so there is no Assist, no MCP or A2A
   server and no gateway for them;
 - no run starts for them on any surface, and one under way ends at its next step;
-- no text service, `ec.llm` call or `call#Model` of the [gateway's service](Gateway.md#from-a-services-script), embedding of a text of theirs, image, video, speech to text or reading aloud is made
+- no text service, `ec.llm` call (nor [`call#Model`](Gateway.md#from-a-services-script), which is one, or an answer it kept), embedding of a text of theirs, image, video, speech to text or reading aloud is made
   for them;
 - they decide no agent's request in a chat room, and `!assist` in chat does nothing for them.
 
@@ -63,6 +63,8 @@ An account locked for a while after failed sign-ins is still open. A server that
 - A person can still give a model what they know or have: their own words about someone, a text they copy, a sound file they
   picked from their files.
 - What it wrote in a room it has left since is read there like any other message.
+- Reports of errors and use ([Client events](../tools/Monitoring.md#client-events), off by default) measure a guarded account as
+  anyone's, and it turns them off for itself as anyone does.
 - Speech to text by the person's own device, in its keyboard or browser, is the device's.
 - A business job that runs as an account of its own (a trigger, an email classification) works on the records it is for.
 - An account that becomes guarded while it is in a call: captions that are on go on until the next person joins, though no

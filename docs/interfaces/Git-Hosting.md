@@ -1368,7 +1368,9 @@ and answers `allowed`, `message`, `application` and `restUrl` (its own REST for 
 `N`) refuses the write with `GitKeptByApplication: <message> (use <restUrl>)`; a service that fails refuses too. It is
 also asked with `operation` `read` by `get#Repository` and `resolve#RepositoryUrl`, whose `keptBy` then names the
 application and its REST, so a client goes there for that repository (the Dev AIDE does,
-[Dev-AIDE](../tools/Dev-AIDE.md#group-servers)). An application answers allowed for the writes it lets through this REST
+[Dev-AIDE](../tools/Dev-AIDE.md#group-servers)), and with `deployment.approver`, which is no write, whether it takes a
+deployment's decision from the account `userId`, an approver by the framework's rule
+([Pipelines](Pipelines.md#deployments)). An application answers allowed for the writes it lets through this REST
 (it may run its own checks first), and false for the rest. Reads are not asked: the repository's authorization service
 already decides who reads.
 

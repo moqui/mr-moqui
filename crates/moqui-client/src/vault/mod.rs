@@ -116,7 +116,11 @@ impl CallMode {
     };
 }
 /// The module's refusals of a call that needs a key the page's session does not hold (`moqui_vault::ops`).
-const LOCKED_REFUSALS: [&str; 2] = ["refused: the personal key is locked", "refused: the vault is locked"];
+const LOCKED_REFUSALS: [&str; 3] = [
+    "the personal key is locked",
+    "the vault is locked",
+    moqui_vault::ops::NO_STREAM,
+];
 /// What such a refusal adds when the app locked the page's session on its own (the phone or computer locked, the app
 /// left the screen, the idle sweep, sign-out, a memory that ended): the page hears that its vault was locked
 /// (`VaultClient.js`), and the vault screens forget what they show.
@@ -392,7 +396,9 @@ impl Vaults {
         let mut parsed: Value = serde_json::from_str(&answer).map_err(|err| err.to_string())?;
         if parsed["ok"] != Value::Bool(true) {
             let error = parsed["error"].as_str().unwrap_or("the vault module failed");
-            if LOCKED_REFUSALS.contains(&error)
+            if LOCKED_REFUSALS
+                .iter()
+                .any(|locked| error == format!("refused: {locked}"))
                 && moqui_lib::sync::lock(&self.locked_by_app).contains(&slot(account, page))
             {
                 return Err(format!("{error} {LOCKED_BY_APP}"));

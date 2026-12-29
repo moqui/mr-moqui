@@ -212,12 +212,16 @@ fn the_telemetry_level_is_the_servers_and_off_otherwise() {
         serde_json::from_str(&telemetry_settings_of(
             config.map(str::as_bytes),
             "https://erp.example.com",
+            "account-1",
         ))
         .unwrap()
     };
     let on = settings(Some(r#"{"clientTelemetry":{"level":"interaction"}}"#));
     assert_eq!(on["level"], "interaction");
     assert_eq!(on["server"], "https://erp.example.com");
+    assert_eq!((&on["account"], &on["optedOut"]), (&"account-1".into(), &false.into()));
+    let chosen = settings(Some(r#"{"clientTelemetry":{"level":"off","optedOut":true}}"#));
+    assert_eq!((&chosen["level"], &chosen["optedOut"]), (&"off".into(), &true.into()));
     for config in [
         None,
         Some("{}"),
@@ -227,5 +231,6 @@ fn the_telemetry_level_is_the_servers_and_off_otherwise() {
         let off = settings(config);
         assert_eq!(off["level"], "off", "{config:?}");
         assert_eq!(off["server"], "", "{config:?}");
+        assert_eq!(off["optedOut"], false, "{config:?}: deletes nothing");
     }
 }

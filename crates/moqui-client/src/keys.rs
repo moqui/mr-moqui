@@ -107,6 +107,8 @@ pub struct Keys {
     /// `os` for the OS key store, `file` for the fallback, which the shell tells the user of.
     pub kind: &'static str,
     known: Mutex<HashMap<String, Option<String>>>,
+    /// Held while the list of keys waiting to be revoked is read, changed and kept again.
+    pending: Mutex<()>,
 }
 
 impl Keys {
@@ -116,6 +118,7 @@ impl Keys {
             store,
             kind,
             known: Mutex::new(HashMap::new()),
+            pending: Mutex::new(()),
         }
     }
 
@@ -273,14 +276,26 @@ impl Keys {
     ///
     /// Returns an error when the store does not take it.
     pub fn add_pending_revoke(&self, server: &str, key: &str, at: i64) -> Result<(), Error> {
+        self.change_pending_revokes(|pending| {
+            pending.retain(|entry| entry.key != key);
+            pending.push(PendingRevoke {
+                server: server.to_string(),
+                key: key.to_string(),
+                at,
+                tried: at,
+            });
+        })
+    }
+
+    /// `change` the list of waiting keys as it is now, in one step: a key another thread adds meanwhile is not lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the store does not take them.
+    pub fn change_pending_revokes(&self, change: impl FnOnce(&mut Vec<PendingRevoke>)) -> Result<(), Error> {
+        let _one = moqui_lib::sync::lock(&self.pending);
         let mut pending = self.pending_revokes();
-        pending.retain(|entry| entry.key != key);
-        pending.push(PendingRevoke {
-            server: server.to_string(),
-            key: key.to_string(),
-            at,
-            tried: at,
-        });
+        change(&mut pending);
         self.set_pending_revokes(pending)
     }
 }

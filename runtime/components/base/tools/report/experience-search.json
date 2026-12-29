@@ -4,7 +4,7 @@
   "title": "Searches",
   "body": {
     "folder": "Monitor",
-    "description": "Each search of a user's work (moqui.search) by scope and result bucket (0, 1, 2-10, 11-100, >100), never the query. Groups of fewer searches than telemetry/client@small-group are suppressed and the searches are not listed.",
+    "description": "Each search of a user's work (moqui.search) by scope and result bucket (0, 1, 2-10, 11-100, >100), never the query. Groups of the searches of fewer people than telemetry/client@small-group are suppressed and the searches are not listed; what no signed-in user sent counts as nobody's.",
     "indexName": "otel_logs",
     "timeField": "timestamp",
     "rowFilter": {

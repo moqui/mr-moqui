@@ -6,7 +6,7 @@ spec({ timeout: 120 })
 
 function gridPage() {
     const page = browser.newPage({ user: "john.doe" })
-    page.allowProblems(/response: 404 Not Found .*\/apps\/Commons\/Settings\/Account\/userPhoto\?userId=EX_JOHN_DOE$/)
+    page.allowProblems(/response: 404 Not Found .*\/apps\/userPhoto\?userId=EX_JOHN_DOE$/)
     return page
 }
 

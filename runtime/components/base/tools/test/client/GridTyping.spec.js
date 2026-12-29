@@ -7,7 +7,7 @@ spec({ timeout: 60 })
 feature("a key typed on a cell edits it, in Records and on Calc's own sheet", {
     expect() {
         const page = browser.newPage({ user: "john.doe" })
-        page.allowProblems(/response: 404 Not Found .*\/apps\/Commons\/Settings\/Account\/userPhoto\?userId=EX_JOHN_DOE$/)
+        page.allowProblems(/response: 404 Not Found .*\/apps\/userPhoto\?userId=EX_JOHN_DOE$/)
         page.goto("/qapps/tools/Data/Grid?entityName=moqui.basic.Enumeration&enumTypeId=ComparisonOperator").status == 200
         page.waitFor(() => !!(window.Tabulator && document.querySelectorAll(".m-data-grid .tabulator-row").length >= 3))
         // Records: a click selects the description, a key opens its editor with that key in it

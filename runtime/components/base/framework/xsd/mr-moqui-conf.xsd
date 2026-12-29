@@ -458,7 +458,9 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:enumeration value="crash"/><xs:enumeration value="error"/>
                     <xs:enumeration value="interaction"/></xs:restriction></xs:simpleType></xs:attribute>
             <xs:attribute name="user-may-lower" type="boolean" default="true"><xs:annotation><xs:documentation>Whether
-                a user's preference telemetry.client.level lowers their level. Default true.</xs:documentation>
+                a user's preference telemetry.client.level lowers their level, and off also ends browser tracing
+                (telemetry/browser) for them. False leaves the setting (Reports of errors and
+                use, in the account menu) out. Default true.</xs:documentation>
             </xs:annotation></xs:attribute>
             <xs:attribute name="session-id" type="boolean" default="false"><xs:annotation><xs:documentation>Whether a
                 client sends a random session.id, rotated after 30 minutes idle or 4 hours and never kept across
@@ -469,8 +471,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:documentation>Seconds after which a client ends an open attempt with outcome timeout. Default
                 600.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="small-group" type="xs:positiveInteger" default="5"><xs:annotation><xs:documentation>
-                The fewest records a group of the shipped client datasets (experience-*) shows; a smaller one is
-                suppressed. It counts records, not people: several may be one person's. Default 5.
+                The fewest people a group of the shipped client datasets (experience-*) shows, by the user.id of its records;
+                a smaller one is suppressed. A record with no user counts as nobody. Default 5.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-string" type="xs:positiveInteger" default="64"><xs:annotation><xs:documentation>
                 The longest text attribute value, in characters, a client record keeps. Default 64.
@@ -2579,10 +2581,6 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="require-client" type="boolean-expandable" default="true"/>
                 <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>
                     Seconds a call may take in all (was timeout).</xs:documentation></xs:annotation></xs:attribute>
-                <xs:attribute name="client-url" type="xs:string"><xs:annotation><xs:documentation>
-                    The gateway that a service's script asks with org.moqui.llm.ModelGatewayServices, to its /llm/v1, this
-                    server's own or another (https://models.example.com/llm/v1). It may be an internal address. Empty, the
-                    default: a call names its gatewayBaseUrl.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="assist" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The Assist drawer's composer extras and memory (docs/ai/Assist.md): the

@@ -1498,10 +1498,15 @@ const CHECK_SERVICE: &str = r#"<services>
 /// Write the application's run check ([`CHECK_SERVICE`]) where a fixture with
 /// `run-check-service="test.CiCheck.check#Run"` finds it.
 fn install_check(fixture: &Fixture) {
+    install_application(fixture, "CiCheck", CHECK_SERVICE);
+}
+
+/// Write an application's `services` as the file `test.<name>`, where the conf's hooks find them.
+fn install_application(fixture: &Fixture, name: &str, services: &str) {
     let _entered = fixture.context.enter();
     std::fs::create_dir_all(fixture.dir.join("service/test")).unwrap();
-    let stub = fixture.dir.join("service/test/CiCheck.xml");
-    std::fs::write(&stub, CHECK_SERVICE).unwrap();
+    let stub = fixture.dir.join(format!("service/test/{name}.xml"));
+    std::fs::write(&stub, services).unwrap();
     let framework = moqui_core::context::framework_dir();
     let failures = moqui_core::service::lint(&[
         framework.join("service/org/moqui/git/GitServices.xml"),

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What the user's pages and the mobile app tell this server of errors and use (docs/tools/Monitoring.md, Client events): the
+    setting for everyone the server measures, whatever apps they have. The account menu opens it while the server offers a
+    choice (get#BrowserSettings offered). A preferences page of an app includes the transition and the section, whose
+    reportChoice it gets in its own actions as this one does, so the words are here alone. The transition is a view action, as
+    every user may see this screen: the service takes no user and sets the level of who is signed in themselves alone. It is
+    called in the actions, as a service-call of the transition's own would have the form ask for a grant of the service. -->
+<!-- hemp: framework:process/CollectTelemetry -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="true" default-menu-title="Reports of errors and use" default-menu-include="false">
+    <transition name="saveReports" method="post" authz-action="view">
+        <actions>
+            <service-call name="org.moqui.monitor.MonitorServices.set#ClientTelemetryLevel" in-map="{level:level}" disable-authz="true"/>
+            <if condition="!ec.message.hasError()"><script>ec.message.addMessage(ec.l10n.localize(level === 'off' ?
+                'Saved. Nothing more is sent, and what was sent before is deleted.' : 'Your choice is saved'), 'success')</script></if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+
+    <actions><service-call name="org.moqui.monitor.MonitorServices.get#ClientTelemetryChoice" out-map="reportChoice"/></actions>
+
+    <widgets>
+        <container-row><row-col lg="6" md="8">
+            <section name="ReportsOfUse" condition="reportChoice.levelList.length &gt; 0">
+                <widgets><container-box><box-header title="Reports of errors and use"/><box-body>
+                    <form-single name="ClientTelemetry" transition="saveReports" map="reportChoice">
+                        <field name="level"><default-field title="What your pages and the mobile app tell this server"><radio>
+                            <list-options list="reportChoice.levelList" key="${level}" text="${description}"/></radio></default-field></field>
+                        <field name="saveButton"><default-field title="Save"><submit/></default-field></field>
+                    </form-single>
+                    <section name="ReportsTracing" condition="reportChoice.tracing"><widgets>
+                        <label type="p" text="Unless you choose nothing, page loads, requests, moves between pages and errors of your pages are recorded as well." style="text-caption m-muted q-mb-none q-mt-sm"/>
+                        <label type="p" condition="reportChoice.replay" text="So are some of your visits, as a film of the page without what you type." style="text-caption m-muted q-mb-none"/>
+                    </widgets></section>
+                </box-body></container-box></widgets>
+            </section>
+            <label type="p" condition="reportChoice.levelList.length == 0" text="There is nothing to choose on this server."/>
+        </row-col></container-row>
+    </widgets>
+</screen>

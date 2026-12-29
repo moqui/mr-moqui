@@ -313,7 +313,18 @@ impl Exporter for TeeExporter {
     fn export(&self, index: &str, documents: Vec<Document>) -> Result<usize, Error> {
         match index {
             "otel_spans" => self.offer("otel_spans", &documents),
-            "otel_logs" => self.offer("otel_logs", &documents),
+            "otel_logs" => {
+                // the server's client events of a user's work stay where the user can have them deleted, as what a page sent
+                let own = |document: &Document| super::text(document, "scope_name") == super::client::SERVER_SCOPE;
+                if documents.iter().any(own) {
+                    let others: Vec<_> = documents.iter().filter(|document| !own(document)).cloned().collect();
+                    if !others.is_empty() {
+                        self.offer("otel_logs", &others);
+                    }
+                } else {
+                    self.offer("otel_logs", &documents);
+                }
+            }
             "otel_metrics" => self.offer("otel_metrics", &documents),
             _ => {}
         }
@@ -1234,9 +1245,14 @@ mod tests {
         );
         assert!(exporter.wait_remote(Duration::from_secs(5)));
         assert_eq!(remote_calls.load(Ordering::Relaxed), 0);
-        assert_eq!(exporter.export("otel_logs", vec![document; 4]).unwrap(), 4);
+        // nor does the server's client event of a user's work, which the user can have deleted here
+        let event = Document::from_iter([("scope_name".into(), Value::string(super::super::client::SERVER_SCOPE))]);
+        let mut documents = vec![document; 4];
+        documents.push(event.clone());
+        assert_eq!(exporter.export("otel_logs", documents).unwrap(), 5);
+        assert_eq!(exporter.export("otel_logs", vec![event]).unwrap(), 1);
         assert!(exporter.wait_remote(Duration::from_secs(5)));
-        assert_eq!(local_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(local_calls.load(Ordering::Relaxed), 3);
         assert_eq!(remote_calls.load(Ordering::Relaxed), 1);
         let counters = telemetry.counters();
         assert_eq!(counters.remote_exported, 2);

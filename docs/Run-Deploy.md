@@ -2607,6 +2607,39 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   `protectedPathGroupSet`. A refusal says that a rule names a group, not which. `store#GitBranchRule` leaves the push group of a
   rule as it is when a call does not name `pushUserGroupId`; to take it out, pass it empty
   ([Branch rules](interfaces/Git-Hosting.md#branch-rules)).
+- The user group that approves the deployments of an environment (`approverGroupId` of `find#CiEnvironments`, by service and
+  REST) is answered to who maintains the repository (the delete right). A client of anyone else reads that a group is set:
+  `approverGroupSet`. The refusal of a decision says that an environment names a group, not which
+  ([Deployments](interfaces/Pipelines.md#deployments)).
+- Client telemetry (`telemetry/client`, off by default) and browser tracing (`telemetry/browser`) have a setting of one's own,
+  Reports of errors and use in the account menu, whose `off` ends both for the person and deletes what was sent before. Load
+  `runtime/components/base/webroot/data/WebrootSecurityData.xml`, which lets every user open its page. The server's client events
+  (`moqui.search`, `moqui.form.validation`, `moqui.export`) no longer go to `telemetry@otlp-endpoint`; what a collector got before
+  stays with whoever runs it, whatever a user chooses. `telemetry.client.level` is now set by the person alone, or
+  for a user group. The client datasets and `cases` leave out groups of fewer than 5 *people*, not records, so a dashboard may
+  show less, and what an app sends without a user fills no group: the Client experience dashboard has no panel of crashes any more,
+  which are in Monitor › Errors. With `telemetry/cases` on, load
+  `runtime/components/base/framework/data/ReportSetupData.xml` and index the `cases` dataset again: until then every group of it is left
+  out. Make a new ingest key, marked for client events only, for a key that is built into an app
+  ([Client events](tools/Monitoring.md#client-events)).
+- `org.moqui.llm.ModelGatewayServices.call#Model` and `check#ModelReadiness` ask no gateway any more: `ec.llm` answers, for the user the
+  script runs as, whose quota and log it counts in. Take `apiKey`, `gatewayBaseUrl` and `temperature` out of the calls, and
+  `client-url` out of `llm-facade/gateway` in the conf. The alias has to be bound in this server; one of another server's gateway
+  takes an endpoint and a model for it. A call reasons at the level `reasoning` gives, else at the level of the feature's binding,
+  or at `low` for an alias of a model: give `none` where the call needs no reasoning. A temperature is the model's own setting.
+  `parsed` comes only with a `responseSchema`, and `usage` has `inputTokens`, `cachedInputTokens`, `outputTokens` and `cost`
+  ([From a service's script](ai/Gateway.md#from-a-services-script)). `/llm/v1` is as before.
+- The vault module's calls for a large file are other ones: `stream_encrypt_start`, `_update` and `_finish`, and the same for
+  `stream_decrypt`, in place of `stream_header_new`, `stream_encrypt_chunk` and `stream_decrypt_chunk`; `stream_decrypt_range` reads
+  a part. The format is the same ([Chunked streaming cipher](security/Vaults.md#chunked-streaming-cipher)).
+- In the mobile and desktop apps `moquiDesktop.requireSignIn` answers `{ status }` alone: `signin`, `waiting` or
+  `later`, where it was `shell` with the reason and the path. Its `reason` is one of three and no text of the page's.
+  `moquiShell.requireSignIn`, the event `moqui:require-sign-in` and the browser storage key
+  `moqui.shell.pendingSignIn` are gone ([A page that asks for a
+  sign-in](ui/Mobile-Client.md#a-page-that-asks-for-a-sign-in)).
+- An Android app that compiles in `android-libs/moqui-report` gives its issue service's public key itself, in its
+  manifest or its `IssueReport.Config`: the library has none any more, and without one it sends no reports and says so
+  ([The reporter's key](../android-libs/README.md#the-reporters-key)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

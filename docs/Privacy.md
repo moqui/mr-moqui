@@ -139,13 +139,16 @@ built it gave it a key for that ([Reports of crashes and use](#reports-of-crashe
 An Android app built with a key for it can report its crashes, the times it stopped answering and its slow frames, and at the
 highest level the repeated or unanswered taps on its own (native) buttons, each named by the button's identifier in the app. A
 build with no such key reports nothing. Your server's operator sets the level (off, crashes, errors, or use too), and you can
-lower yours or turn it off where they let you; the app takes a change up when it next comes to the front. A report has the
-app's version, Android's major version, the time and the technical trace of the fault. It has no name or account, nothing you
+lower yours or turn it off under Reports of errors and use in the account menu where they let you; the app takes a change up when it next comes to the front.
+If you turned it off, it then also asks for the reports of the last 7 days to be deleted. A report has the
+app's version, Android's major version, the time, the technical trace of the fault and a random number that only serves to
+delete it. It has no name or account, nothing you
 typed, no text of a screen and not the phone's model. It goes to your server, or to a receiver whoever built the app chose,
 which keep it for a time their operator sets. The app keeps no copy of what was not sent once reporting is off.
 
 The pages your server shows in the app are your server's own: whether they report their errors and how they are used to it is your
-server's setting, as in any browser.
+server's setting, as in any browser. The same choice holds for them, and off deletes there what they
+sent before under your account. Groups of like errors and totals, which do not say who, stay.
 
 ## The desktop app
 

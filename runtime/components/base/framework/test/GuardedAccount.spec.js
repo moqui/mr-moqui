@@ -2,7 +2,7 @@
 // into a room it is in and one that was there is silent (find#AgentHiddenRooms); a call it joins loses its captions,
 // transcript and voice agent and gets none while it is in it; and what it said, in a voice note (also one somebody forwards), a
 // voicemail or a recorded call (also one merged into another), is not turned into text, whoever asks and by the waiting job
-// either. The same people without the permission have all of it. Its own use of a model but by the gateway's service,
+// either. The same people without the permission have all of it. Its own use of a model but by call#Model,
 // embeddings and the agents' answer in the room are in crates/moqui-llm members_tests.rs, and the grant's reading in
 // crates/moqui-core user/models_tests.rs. The media node is a row, so no audio goes anywhere.
 // Run: ./moq test framework --spec GuardedAccount
@@ -279,21 +279,45 @@ feature("no agent comes into a room with a guarded account, and one that was the
     }
 })
 
-feature("the model gateway's service makes no call for a guarded account, and does for the others", {
+feature("call#Model makes no call for a guarded account and gives it no kept answer, and does for the others", {
+    requires: ["llm"],
     when() {
-        guard(true)
-        const ask = userId => as(userId, "org.moqui.llm.ModelGatewayServices.call#Model", {
-            alias: "guarded-spec", messages: [{role: "user", content: "Hello"}],
-            // nothing listens there: a call that is made says so
-            gatewayBaseUrl: "http://127.0.0.1:1/llm/v1", timeoutMs: 1000
-        }).errors
-        return {sam: ask(SAM), bob: ask(BOB)}
+        const unbind = () => {
+            remove("moqui.llm.LlmModelAlias", "alias", ["guarded-spec"])
+            remove("moqui.llm.LlmModel", "modelId", ["guarded-spec-chat"])
+        }
+        const ask = userId =>
+            as(userId, "org.moqui.llm.ModelGatewayServices.call#Model", {
+                alias: "guarded-spec",
+                messages: [{role: "user", content: "Hello"}],
+                idempotencyKey: "guarded-spec"
+            })
+        const calls = () => rows("moqui.llm.LlmCall", {userId: SAM}).length
+        guard(false)
+        unbind()
+        make("moqui.llm.LlmModel", {modelId: "guarded-spec-chat", llmEndpointId: "local", providerModel: "fake:chat"})
+        make("moqui.llm.LlmModelAlias", {alias: "guarded-spec", modelId: "guarded-spec-chat"})
+        try {
+            const before = ask(SAM)
+            const made = calls()
+            guard(true)
+            return {before, sam: ask(SAM), madeSince: calls() - made, bob: ask(BOB)}
+        } finally {
+            as(SAM, "org.moqui.llm.ModelGatewayServices.clear#ModelGatewayCache", {})
+            unbind()
+        }
     },
-    then({sam, bob}) {
-        sam.includes("MODEL_REFUSED")
-        bob.includes("MODEL_UNAVAILABLE")
+    then({before, sam, madeSince, bob}) {
+        before.errors == ""
+        sam.errors.includes("MODEL_REFUSED")
+        !sam.content
+        madeSince == 0
+        bob.errors == ""
+        bob.content.includes("Hello")
     },
-    cleanup() { guard(false) }
+    cleanup() {
+        guard(false)
+    }
 })
 
 feature("a call a guarded account joins loses its captions, transcript and voice agent, and has none while they are in it", {

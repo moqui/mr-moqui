@@ -239,6 +239,10 @@ const COST_BOUNDS: &[f64] = &[
 /// The tasks of one period's rollup with a series of their own, the most frequent; the attempts at others are `other`.
 const MAX_TASKS: usize = 500;
 const INPUT_BOUNDS: &[f64] = &[0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
+/// The attribute of a client rollup with the people (distinct `user.id`) its records are of, which cannot be counted once
+/// the records are gone. A record with no user counts as nobody. A day has the most of any of its hours, the least that
+/// it can be.
+pub const PEOPLE: &str = "moqui.people";
 
 /// Roll the completed hours since the last client rollup (at most the last 24) up from `otel_logs` events and
 /// `otel_spans` attempts. Each hour's documents have fixed ids, so an hour done again replaces itself.
@@ -346,13 +350,13 @@ fn scan(facade: &SearchFacade, index: &str, filter: Query, time: &str) -> Result
     Ok(out)
 }
 
-/// One client rollup series: its dimensions and the values of its records.
-type Series = (Vec<(&'static str, String)>, Vec<f64>);
+/// One client rollup series: its dimensions, the values of its records and the users they are of.
+type Series = (Vec<(&'static str, String)>, Vec<f64>, HashSet<String>);
 
 /// The client rollup documents of one period from its client events and attempt spans: `moqui.client.events` (a
 /// count by service, version and event name), and by service, version, task, outcome and reason
 /// `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of the attempts' times) and `moqui.attempt.inputs` (of
-/// their input counts).
+/// their input counts), each with how many people its records are of ([`PEOPLE`]).
 pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width: i64) -> Vec<Document> {
     let attribute = |document: &Document, key: &str| -> Option<Value> {
         document.get(key).cloned().or_else(|| match document.get("attributes") {
@@ -367,17 +371,19 @@ pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width:
     };
     // series key -> (dimensions, values)
     let mut series: BTreeMap<(String, String), Series> = BTreeMap::new();
-    let mut add = |name: &'static str, dimensions: Vec<(&'static str, String)>, value: f64| {
+    let mut add = |name: &'static str, dimensions: Vec<(&'static str, String)>, value: f64, user: String| {
         let key = dimensions
             .iter()
             .map(|(key, value)| format!("{key}={value}"))
             .collect::<Vec<_>>()
             .join("\n");
-        series
+        let item = series
             .entry((name.to_string(), key))
-            .or_insert_with(|| (dimensions, Vec::new()))
-            .1
-            .push(value);
+            .or_insert_with(|| (dimensions, Vec::new(), HashSet::new()));
+        item.1.push(value);
+        if !user.is_empty() {
+            item.2.insert(user);
+        }
     };
     for log in logs {
         let event = text(log, "event_name");
@@ -392,6 +398,7 @@ pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width:
                 ("event_name", event),
             ],
             1.0,
+            text(log, "user.id"),
         );
     }
     let mut tasks: BTreeMap<String, usize> = BTreeMap::new();
@@ -412,19 +419,25 @@ pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width:
             ("moqui.attempt.outcome", text(span, "moqui.attempt.outcome")),
             ("moqui.attempt.reason", text(span, "moqui.attempt.reason")),
         ];
-        add(ATTEMPT_COUNT, dimensions.clone(), 1.0);
+        let user = text(span, "user.id");
+        add(ATTEMPT_COUNT, dimensions.clone(), 1.0, user.clone());
         let nanos = super::number(span, "duration_nano");
-        add(ATTEMPT_COST, dimensions.clone(), (nanos / 1_000_000.0).max(0.0));
+        add(
+            ATTEMPT_COST,
+            dimensions.clone(),
+            (nanos / 1_000_000.0).max(0.0),
+            user.clone(),
+        );
         let inputs = attribute(span, "moqui.input.count")
             .and_then(|value| moqui_lib::object::to_plain_string(&value).parse::<f64>().ok())
             .filter(|count| count.is_finite() && *count >= 0.0);
         if let Some(inputs) = inputs {
-            add(ATTEMPT_INPUTS, dimensions, inputs);
+            add(ATTEMPT_INPUTS, dimensions, inputs, user);
         }
     }
     series
         .into_iter()
-        .map(|((name, key), (dimensions, values))| {
+        .map(|((name, key), (dimensions, values, users))| {
             use sha2::Digest as _;
             let fingerprint = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(format!("{name}\n{key}").as_bytes()));
             let mut document = Document::default();
@@ -485,6 +498,7 @@ pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width:
                     attributes.insert(key.into(), Value::String(value));
                 }
             }
+            attributes.insert(PEOPLE.into(), Value::I64(users.len() as i64));
             document.insert("attributes".into(), Value::Map(attributes));
             document
         })
@@ -657,6 +671,14 @@ fn bucket_time(document: &Document) -> Result<i64, Error> {
     metric_time(document, "bucket_start").ok_or_else(|| Error::new("metric bucket_start is missing or invalid"))
 }
 
+/// A value of a document's `attributes`.
+fn attribute<'a>(document: &'a Document, key: &str) -> Option<&'a Value> {
+    match document.get("attributes") {
+        Some(Value::Map(attributes)) => attributes.get(key),
+        _ => None,
+    }
+}
+
 fn merge(group: &mut Document, document: &Document) -> Result<(), Error> {
     if group.get("aggregation") != document.get("aggregation") {
         return Err(Error::new("cannot merge different metric aggregations"));
@@ -690,6 +712,14 @@ fn merge(group: &mut Document, document: &Document) -> Result<(), Error> {
             .ok()
             .filter(|number| *number >= 0)
     };
+    if let Some(people) = attribute(document, PEOPLE).and_then(integer) {
+        let most = attribute(group, PEOPLE)
+            .and_then(integer)
+            .map_or(people, |of| of.max(people));
+        if let Some(Value::Map(attributes)) = group.get_mut("attributes") {
+            attributes.insert(PEOPLE.into(), Value::I64(most));
+        }
+    }
     let count = group
         .get("count")
         .and_then(integer)

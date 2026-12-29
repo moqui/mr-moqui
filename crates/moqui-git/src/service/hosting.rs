@@ -140,7 +140,7 @@ pub(super) fn may(repository_id: &str, action: &str) -> bool {
 }
 
 /// [`may`], where the answer only decides what is told and refuses nothing: no refusal is recorded.
-fn may_unrecorded(repository_id: &str, action: &str) -> bool {
+pub(super) fn may_unrecorded(repository_id: &str, action: &str) -> bool {
     crate::server::permitted_unrecorded(repository_id, action)
 }
 
@@ -1225,10 +1225,11 @@ fn set_repository_path(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 // ---- branch rules ----
 
-/// Whether the caller is told which user groups the branch rules of repository `id` name: who maintains it (the delete
-/// right on it, which changes its rules), and a call with authorization disabled. Anyone else who views it is told that a
-/// group is set. Every answer that has a group asks this (docs/interfaces/Git-Hosting.md, "Branch rules").
-fn tells_groups(id: &str) -> bool {
+/// Whether the caller is told which user groups the branch rules and the environments of repository `id` name: who
+/// maintains it (the delete right on it, which changes both), and a call with authorization disabled. Anyone else who views
+/// it is told that a group is set. Every answer that has a group asks this (docs/interfaces/Git-Hosting.md, "Branch
+/// rules"; docs/interfaces/Pipelines.md, "Deployments").
+pub(crate) fn tells_groups(id: &str) -> bool {
     ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) || may_unrecorded(id, "delete")
 }
 

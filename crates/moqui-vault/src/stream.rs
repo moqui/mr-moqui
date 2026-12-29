@@ -29,10 +29,10 @@
 //!
 //! From `(key, base_nonce)`, HKDF-SHA256 derives an independent 256-bit stream AES-GCM key and a
 //! 96-bit base IV. Chunk `i` uses nonce `base_iv XOR (0u32 || i.to_be_bytes())`, so no two chunks
-//! of a stream have the same nonce. That holds while a header is for one pass over one plaintext:
-//! whatever is sealed again, changed or not, gets a new header. The functions of this crate that
-//! seal a whole stream make its header themselves; a caller of [`encrypt_chunk_at`] has to keep to
-//! it. A chunk authenticates the length-prefixed associated data
+//! of a stream have the same nonce. That holds while a header is for one pass over one plaintext, so
+//! no function outside this crate takes a header to seal with: a [`ChunkedEncryptor`] makes its own,
+//! goes over the plaintext once from its start, and is ended by its finish or its first error.
+//! Whatever is sealed again, changed or not, takes a new one. A chunk authenticates the length-prefixed associated data
 //! `("moqui-vault/stream/v1/chunk", header_bytes, external_aad, chunk_index, is_final)`.
 //!
 //! Every non-final chunk has exact plaintext length `chunk_size` (ciphertext `chunk_size + 16`).
@@ -48,7 +48,7 @@ use aes_gcm::aead::{Aead as _, KeyInit as _, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::aead::{self, NONCE_LEN};
 use crate::keys::Key32;
@@ -128,8 +128,8 @@ pub struct StreamHeader {
 }
 
 impl StreamHeader {
-    /// Creates a new stream header with a fresh random `base_nonce`.
-    pub fn new(chunk_size: u32, total_plaintext_len: Option<u64>, rng: &mut dyn Rng) -> Result<Self, Error> {
+    /// Creates a new stream header with a fresh random `base_nonce`, for one encryptor.
+    pub(crate) fn new(chunk_size: u32, total_plaintext_len: Option<u64>, rng: &mut dyn Rng) -> Result<Self, Error> {
         let mut base_nonce = [0u8; BASE_NONCE_LEN];
         rng.fill(&mut base_nonce);
         Self::with_base_nonce(chunk_size, base_nonce, total_plaintext_len)
@@ -467,42 +467,8 @@ fn open_chunk_raw(
         .map_err(|_| Error::Open)
 }
 
-/// Encrypts a single chunk at `chunk_index` for `header`, which [`StreamHeader::new`] made for this one
-/// pass over this one plaintext: each index is sealed once under a header. To resume an upload, send the
-/// chunks already sealed; for a change of the content, begin again with a new header.
-pub fn encrypt_chunk_at(
-    header: &StreamHeader,
-    key: &Key32,
-    external_aad: &[u8],
-    chunk_index: u64,
-    plaintext_chunk: &[u8],
-    is_final: bool,
-) -> Result<Vec<u8>, Error> {
-    let header_bytes = header.to_bytes()?;
-    let cs = header.chunk_size as usize;
-    if plaintext_chunk.len() > cs {
-        return Err(Error::Format("plaintext chunk exceeds header chunk_size"));
-    }
-    if !is_final && plaintext_chunk.len() != cs {
-        return Err(Error::Format("non-final plaintext chunk must equal chunk_size"));
-    }
-    if is_final && chunk_index > 0 && plaintext_chunk.is_empty() {
-        return Err(Error::Format("empty final chunk is only valid at chunk 0"));
-    }
-    let (stream_key, base_iv) = derive_stream_material(key, &header.base_nonce);
-    let cipher = Aes256Gcm::new(stream_key.as_bytes().into());
-    seal_chunk_raw(
-        &cipher,
-        &base_iv,
-        &header_bytes,
-        external_aad,
-        chunk_index,
-        plaintext_chunk,
-        is_final,
-    )
-}
-
-/// Decrypts and authenticates a single ciphertext chunk at `chunk_index` for `header`.
+/// Decrypts and authenticates a single ciphertext chunk at `chunk_index` for `header`, for a read at any place. Whether
+/// the stream is whole is not known from a chunk: [`ChunkedDecryptor`] reads one from its start to its end.
 pub fn decrypt_chunk_at(
     header: &StreamHeader,
     key: &Key32,
@@ -627,7 +593,8 @@ pub fn decrypt_plaintext_range(
     Ok(out)
 }
 
-/// Incremental bounded-memory chunked stream encryptor.
+/// Incremental bounded-memory chunked stream encryptor: one pass over one plaintext, under a header of its own. An error
+/// ends it, and so does [`Self::finish`]: it seals nothing after, and what is left of the plaintext in it is cleared.
 pub struct ChunkedEncryptor {
     header: StreamHeader,
     header_bytes: [u8; HEADER_LEN],
@@ -637,7 +604,7 @@ pub struct ChunkedEncryptor {
     chunk_index: u64,
     bytes_written: u64,
     buf: Zeroizing<Vec<u8>>,
-    finished: bool,
+    ended: bool,
 }
 
 impl ChunkedEncryptor {
@@ -670,7 +637,7 @@ impl ChunkedEncryptor {
             chunk_index: 0,
             bytes_written: 0,
             buf: Zeroizing::new(Vec::with_capacity(header.chunk_size as usize)),
-            finished: false,
+            ended: false,
         })
     }
 
@@ -685,10 +652,36 @@ impl ChunkedEncryptor {
     }
 
     /// Accepts plaintext bytes, appending any complete non-final ciphertext chunks to `out`.
-    pub fn update(&mut self, mut plaintext: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
-        if self.finished {
-            return Err(Error::Format("stream encryptor already finished"));
+    pub fn update(&mut self, plaintext: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        self.step(|encryptor| encryptor.seal_full(plaintext, out))
+    }
+
+    /// Finalizes the stream, emitting the authenticated final chunk into `out`.
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        let done = self.step(|encryptor| encryptor.seal_last(out));
+        self.end();
+        done
+    }
+
+    /// One step of a pass that has not ended; an error ends it.
+    fn step(&mut self, step: impl FnOnce(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
+        if self.ended {
+            return Err(Error::Format("stream encryptor already ended"));
         }
+        let done = step(self);
+        if done.is_err() {
+            self.end();
+        }
+        done
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
+        self.buf.zeroize();
+    }
+
+    /// Seals each chunk that more plaintext follows, and keeps the rest.
+    fn seal_full(&mut self, mut plaintext: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         let new_total = self
             .bytes_written
             .checked_add(plaintext.len() as u64)
@@ -725,11 +718,8 @@ impl ChunkedEncryptor {
         Ok(())
     }
 
-    /// Finalizes the stream, emitting the authenticated final chunk into `out`.
-    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<(), Error> {
-        if self.finished {
-            return Err(Error::Format("stream encryptor already finished"));
-        }
+    /// Seals what is kept as the final chunk.
+    fn seal_last(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
         if let Some(expected) = self.header.total_plaintext_len {
             if self.bytes_written != expected {
                 return Err(Error::Format("plaintext shorter than header total_plaintext_len"));
@@ -745,13 +735,13 @@ impl ChunkedEncryptor {
             true,
         )?;
         out.extend_from_slice(&ct);
-        self.buf.clear();
-        self.finished = true;
         Ok(())
     }
 }
 
-/// Incremental bounded-memory chunked stream decryptor.
+/// Incremental bounded-memory chunked stream decryptor: the chunks in their order, from the first. What
+/// [`Self::update`] gives is authentic, and is the beginning of the stream; that it is all of it, only
+/// [`Self::finish`] says. An error ends it, as [`Self::finish`] does.
 pub struct ChunkedDecryptor {
     header: StreamHeader,
     header_bytes: [u8; HEADER_LEN],
@@ -761,7 +751,7 @@ pub struct ChunkedDecryptor {
     chunk_index: u64,
     bytes_decrypted: u64,
     buf: Vec<u8>,
-    finished: bool,
+    ended: bool,
 }
 
 impl ChunkedDecryptor {
@@ -789,7 +779,7 @@ impl ChunkedDecryptor {
             chunk_index: 0,
             bytes_decrypted: 0,
             buf: Vec::with_capacity(stride),
-            finished: false,
+            ended: false,
         })
     }
 
@@ -800,10 +790,29 @@ impl ChunkedDecryptor {
 
     /// Accepts ciphertext body bytes (after the 40-byte header), appending authenticated non-final
     /// plaintext chunks to `out`.
-    pub fn update(&mut self, mut ciphertext: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
-        if self.finished {
-            return Err(Error::Format("stream decryptor already finished"));
+    pub fn update(&mut self, ciphertext: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        self.step(|decryptor| decryptor.open_full(ciphertext, out))
+    }
+
+    /// Finalizes the stream, authenticating the final chunk and verifying total plaintext length.
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        let done = self.step(|decryptor| decryptor.open_last(out));
+        self.ended = true;
+        done
+    }
+
+    /// One step of a pass that has not ended; an error ends it.
+    fn step(&mut self, step: impl FnOnce(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
+        if self.ended {
+            return Err(Error::Format("stream decryptor already ended"));
         }
+        let done = step(self);
+        self.ended = done.is_err();
+        done
+    }
+
+    /// Opens each chunk that more ciphertext follows, and keeps the rest.
+    fn open_full(&mut self, mut ciphertext: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         let stride = self.header.chunk_size as usize + TAG_LEN;
         while !ciphertext.is_empty() {
             if self.buf.len() == stride {
@@ -839,11 +848,8 @@ impl ChunkedDecryptor {
         Ok(())
     }
 
-    /// Finalizes the stream, authenticating the final chunk and verifying total plaintext length.
-    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<(), Error> {
-        if self.finished {
-            return Err(Error::Format("stream decryptor already finished"));
-        }
+    /// Opens what is kept as the final chunk.
+    fn open_last(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
         if self.buf.len() < TAG_LEN {
             return Err(Error::Format("truncated stream: missing final chunk"));
         }
@@ -869,8 +875,6 @@ impl ChunkedDecryptor {
             }
         }
         out.extend_from_slice(&pt);
-        self.buf.clear();
-        self.finished = true;
         Ok(())
     }
 }

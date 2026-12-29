@@ -24,7 +24,7 @@ function browse() {
 feature("Browse is the MapsBrowse component with its map, opened on an extent across the antimeridian at the first load, and its check refuses what is not one", {
     expect() {
         const page = browser.newPage({user: "john.doe"})
-        page.allowProblems(/response: 404 Not Found .*\/apps\/Commons\/Settings\/Account\/userPhoto\?userId=EX_JOHN_DOE$/)
+        page.allowProblems(/response: 404 Not Found .*\/apps\/userPhoto\?userId=EX_JOHN_DOE$/)
         page.goto("/qapps/maps/Browse?extent=" + encodeURIComponent(RUSSIA)).status == 200
         // once the page settles: the MapsBrowse component (Browse.qvue's name) with its configuration, its view and its map
         // element (the view as JSON: a reactive object does not come out of the page)

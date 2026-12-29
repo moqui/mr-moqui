@@ -59,13 +59,54 @@ public final class IssueReportTest {
         check(IssueReport.verified(base, proofB64, "", pubB64) == null, "empty route must be rejected");
         check(IssueReport.verified("http://example.test/org/", proofB64, "example/app-one", pubB64) == null, "non-https rejected");
 
-        // 4. Four distinct delivery outcomes over local loopback HTTP server.
+        check(IssueReport.verified(base, proofB64, "example/app-one", "") == null, "no key: nothing is verified");
+
+        // 4. With no key of the app's own, or one that is none, nothing is sent; the developer and the person are told.
+        java.util.List<String> logged = new java.util.ArrayList<>();
+        IssueReport.log = logged::add;
+        int[] asked = {0};
+        HttpServer silent = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        silent.createContext("/", ex -> { asked[0]++; ex.sendResponseHeaders(200, -1); ex.close(); });
+        silent.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + silent.getAddress().getPort() + "/report";
+            for (String key : new String[]{null, " ", "bm90IGEga2V5"}) {
+                IssueReport.configure(new IssueReport.Config("example/app-one", "sync.custom.retry", null, key));
+                logged.clear();
+                check(IssueReport.deliver(endpoint, "{}", "id") == IssueReport.DeliveryOutcome.UNREACHABLE, "not sent without a key");
+                check(logged.size() == 1 && logged.get(0).contains(IssueReport.META_PUBLIC_KEY), "the developer is told: " + logged);
+                check("This app is not set up to send reports.".equals(IssueReport.unavailable(IssueReport.currentConfig())), "the person is told");
+            }
+            check(asked[0] == 0, "no request without a key");
+            IssueReport.configure(new IssueReport.Config("example/app-one", "sync.custom.retry", null, pubB64));
+            logged.clear();
+            IssueReport.deliver(endpoint, "{}", "id");
+            check(asked[0] == 1 && logged.isEmpty(), "sent with the app's key");
+            check(IssueReport.NO_ROUTE_TEXT.equals(IssueReport.unavailable(IssueReport.currentConfig())), "a key and no service found");
+
+            // a route and action set later leave the key and the directory action, as the manifest gave them; null takes all back
+            IssueReport.configure(new IssueReport.Config("example/app-one", "sync.custom.retry", "example.DIRECTORY", pubB64));
+            IssueReport.configure(new IssueReport.Config("example/app-two", "sync.other.retry"));
+            IssueReport.Config later = IssueReport.currentConfig();
+            check("example/app-two".equals(later.reportRoute) && "sync.other.retry".equals(later.defaultAction), "the later route and action");
+            check(pubB64.equals(later.publicKey) && "example.DIRECTORY".equals(later.directoryAction), "the key and the directory action stay");
+            IssueReport.configure(null);
+            later = IssueReport.currentConfig();
+            check(later.publicKey.isEmpty() && IssueReport.DEFAULT_DIRECTORY_ACTION.equals(later.directoryAction), "none after null");
+            IssueReport.configure(new IssueReport.Config("example/app-one", "sync.custom.retry", null, pubB64));
+        } finally {
+            silent.stop(0);
+        }
+
+        // 5. Four distinct delivery outcomes over local loopback HTTP server.
         String opId = UUID.randomUUID().toString();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int port = server.getAddress().getPort();
+        // made here: org.json's exception is a checked one in Android and in its old jars
+        byte[] receipt = new JSONObject().put("accepted", true).put("operationId", opId).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] otherReceipt = new JSONObject().put("accepted", true).put("operationId", "wrong-id").toString().getBytes(StandardCharsets.UTF_8);
         server.createContext("/accepted", ex -> {
-            byte[] body = new JSONObject().put("accepted", true).put("operationId", opId)
-                .toString().getBytes(StandardCharsets.UTF_8);
+            byte[] body = receipt;
             ex.sendResponseHeaders(200, body.length);
             try (OutputStream out = ex.getResponseBody()) { out.write(body); }
         });
@@ -75,8 +116,7 @@ public final class IssueReportTest {
             try (OutputStream out = ex.getResponseBody()) { out.write(body); }
         });
         server.createContext("/invalid-receipt", ex -> {
-            byte[] body = new JSONObject().put("accepted", true).put("operationId", "wrong-id")
-                .toString().getBytes(StandardCharsets.UTF_8);
+            byte[] body = otherReceipt;
             ex.sendResponseHeaders(200, body.length);
             try (OutputStream out = ex.getResponseBody()) { out.write(body); }
         });
@@ -104,6 +144,6 @@ public final class IssueReportTest {
             == IssueReport.DeliveryOutcome.UNREACHABLE, "UNREACHABLE outcome");
         check(IssueReport.DeliveryOutcome.values().length == 4, "exactly 4 delivery outcomes");
 
-        System.out.println("PASS IssueReportTest (diagnostics default off, parameterized config, ECDSA, 4 delivery outcomes)");
+        System.out.println("PASS IssueReportTest (diagnostics default off, parameterized config, no key no report, ECDSA, 4 delivery outcomes)");
     }
 }

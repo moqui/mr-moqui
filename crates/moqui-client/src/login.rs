@@ -80,34 +80,41 @@ pub fn revoke_pending(keys: &crate::keys::Keys, now: i64, revoke: &dyn Fn(&str, 
     if pending.is_empty() {
         return 0;
     }
-    let mut changed = false;
     let mut revoked = 0;
-    let mut kept = Vec::new();
-    for mut entry in pending {
+    let mut gone = Vec::new();
+    let mut tried = Vec::new();
+    for entry in pending {
         if now - entry.at > crate::keys::PENDING_MILLIS {
-            changed = true;
+            gone.push(entry.key);
             continue;
         }
         // the first try at once, then at most every five minutes
         if entry.tried != entry.at && now - entry.tried < REVOKE_RETRY_MILLIS {
-            kept.push(entry);
             continue;
         }
-        changed = true;
         match revoke(&entry.server, &entry.key) {
-            Ok(()) => revoked += 1,
+            Ok(()) => {
+                revoked += 1;
+                gone.push(entry.key);
+            }
             Err(err) => {
                 tracing::info!(
                     "A signed-out device key of {} is still to revoke there: {err}",
                     entry.server
                 );
-                entry.tried = now;
-                kept.push(entry);
+                tried.push(entry.key);
             }
         }
     }
-    if changed {
-        if let Err(err) = keys.set_pending_revokes(kept) {
+    if !gone.is_empty() || !tried.is_empty() {
+        // the list as it is now: a key that came while the servers were asked stays in it
+        let kept = keys.change_pending_revokes(|pending| {
+            pending.retain(|entry| !gone.contains(&entry.key));
+            for entry in pending.iter_mut().filter(|entry| tried.contains(&entry.key)) {
+                entry.tried = now;
+            }
+        });
+        if let Err(err) = kept {
             tracing::warn!("The keys waiting to be revoked were not kept: {err}");
         }
     }

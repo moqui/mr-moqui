@@ -14,6 +14,9 @@ use super::ingest::Signal;
 use super::private_path::PrivatePaths;
 use crate::entity::document::Document;
 
+/// The `source.id` of what pages send.
+pub const SOURCE: &str = "browser";
+
 /// Who sent the batch, from the session, never from the page.
 pub struct BrowserIdentity<'a> {
     pub service_name: &'a str,
@@ -23,14 +26,15 @@ pub struct BrowserIdentity<'a> {
     pub visit_id: &'a str,
 }
 
-/// The resource attributes a page may set: the browser, the SDK and the page's own session; every other is the
-/// server's.
+/// The resource attributes a page may set: the browser, the SDK, the page's own session and the token its records are
+/// deleted by; every other is the server's.
 fn page_resource_attribute(key: &str) -> bool {
     key.starts_with("browser.")
         || key.starts_with("telemetry.sdk.")
         || key.starts_with("os.")
         || key == "user_agent.original"
         || key == "session.id"
+        || key == super::client::DELETION_ID
 }
 
 /// Record attributes a page may not set: those the server sets, or that pose as another user or source.
@@ -86,9 +90,13 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
                 items
                     .iter()
                     .filter(|item| {
-                        item.get("key")
-                            .and_then(Json::as_str)
-                            .is_some_and(page_resource_attribute)
+                        let key = item.get("key").and_then(Json::as_str).unwrap_or_default();
+                        page_resource_attribute(key)
+                            && (key != super::client::DELETION_ID
+                                || item
+                                    .pointer("/value/stringValue")
+                                    .and_then(Json::as_str)
+                                    .is_some_and(super::client::valid_token))
                     })
                     .cloned()
                     .collect()
@@ -98,7 +106,7 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
         if !identity.service_version.is_empty() {
             attributes.push(string_attribute("service.version", identity.service_version));
         }
-        attributes.push(string_attribute("moqui.source", "browser"));
+        attributes.push(string_attribute("moqui.source", SOURCE));
         if !identity.user_id.is_empty() {
             attributes.push(string_attribute("user.id", identity.user_id));
         }
