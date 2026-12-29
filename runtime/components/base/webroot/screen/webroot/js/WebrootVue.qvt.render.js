@@ -14048,7 +14048,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "d4945f5f", make: function (Vue) {
+        "m-qapps-root": { hash: "7b5e8a28", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -14087,6 +14087,7 @@
               const _component_m_shell_tray = _resolveComponent("m-shell-tray")
               const _component_m_call_dock = _resolveComponent("m-call-dock")
               const _component_q_page_container = _resolveComponent("q-page-container")
+              const _component_m_media_bar = _resolveComponent("m-media-bar")
               const _component_q_layout = _resolveComponent("q-layout")
               const _component_m_float_layer = _resolveComponent("m-float-layer")
               const _component_m_upload_tracker = _resolveComponent("m-upload-tracker")
@@ -15262,7 +15263,10 @@
                           : _createCommentVNode("", true)
                       ]),
                       _: 1
-                    })
+                    }),
+                    (_ctx.mediaOn)
+                      ? (_openBlock(), _createBlock(_component_m_media_bar, { key: 2 }))
+                      : _createCommentVNode("", true)
                   ]),
                   _: 1
                 }),

@@ -7559,6 +7559,38 @@
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
     })));
 
+    // The player (docs/ui/Qvt-Client.md, The player): js/WebrootMediaPlayer.js is loaded when something is first played, or for the queue
+    // that this account had here before a reload. Until then its state has only `on`. A sign-out takes what is kept of any account.
+    const media = moqui.media = { account: "", listeners: new Set(), state: root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive({ on: false }) : { on: false } };
+    const MEDIA_KEPT = "moqui.media.";
+    media.ready = () => moqui.loadScript("/js/WebrootMediaPlayer.js", null, () => !!media.components).then(() => media.styled());
+    ["play", "add"].forEach((name) => { media[name] = (...args) => media.ready().then(() => media[name](...args)); });
+    // fn({type, item, position, ...}) for the progress of what plays, from now on; answers the function that ends it
+    media.watch = (fn) => { media.listeners.add(fn); return () => media.listeners.delete(fn); };
+    const dropMedia = (but) => {
+        try {
+            Object.keys(root.localStorage).filter((key) => key.startsWith(moqui.scopedKey(MEDIA_KEPT)) && !(but && [but, but + ".place"].includes(key))).forEach((key) => root.localStorage.removeItem(key));
+        } catch (err) { /* no storage */ }
+    };
+    // by the shell, once it knows its user: a queue of another account here is removed
+    media.bindAccount = (userId) => {
+        media.account = userId || "";
+        if (!userId) return;
+        const key = moqui.scopedKey(MEDIA_KEPT + userId);
+        dropMedia(key);
+        try { if (!root.localStorage.getItem(key)) return; } catch (err) { return; }
+        media.ready().then(() => media.restore()).catch((err) => console.warn("The queue of the player did not come back", err));
+    };
+    moqui.beforeLogoutHooks.add(() => {
+        dropMedia();
+        if (!root.BroadcastChannel || !media.account) return;
+        const channel = new root.BroadcastChannel(moqui.scopedKey("moqui.media"));
+        channel.postMessage({ account: media.account, isOut: true });
+        channel.close();
+    });
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
+        media.ready().then(() => media.components[name]))));
+
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
     // server seeds and renders it, so the editor never sets content of its own. The presence line shows the others (by user)
     // and the sync state. Emits status ({state: loading, connecting, synced, saving, offline, readonly or failed, peers:
@@ -15605,6 +15637,8 @@
         // calls: the ring bar, the LiveCall window and the call's audio on every screen (WebrootCall.js)
         "        <m-call-dock v-if=\"callsOn\"></m-call-dock>\n" +
         "    </q-page-container>\n" +
+        // what plays, as the layout's footer, which the page and the drawers end above (WebrootMediaPlayer.js)
+        "    <m-media-bar v-if=\"mediaOn\"></m-media-bar>\n" +
         "\n" +
         "</q-layout>\n" +
         // the floating windows (WebrootFloats.js, plans/archive/Terminal-Fancy.md §10.1): outside #m-canvas and over
@@ -17218,6 +17252,7 @@
             // floats (WebrootFloats.js): the layer, on any page that loads the store
             floatsOn() { return !!moqui.floats; },
             uploadsOn() { return !!(moqui.uploads && this.userId); },
+            mediaOn() { return !!(this.userId && moqui.media.state.on); },
             // also with the watch off, to ask about what was typed (moqui.watch.keep)
             watchOn() { return !!(moqui.watch && (moqui.watch.state.on || moqui.watch.state.conflictShow)); },
             terminalOn() { return !!(moqui.terminal && this.userId); },
@@ -17364,6 +17399,8 @@
             if (moqui.assist) moqui.assist.start(this);
             // calls: the pushes of the user's calls and the calls going on after a reload (WebrootCall.js)
             if (moqui.call) moqui.call.start(this);
+            // the player: what this account had in its queue before the page was loaded
+            moqui.media.bindAccount(this.userId);
             // the browser terminal: floating terminals back where they were, the quick terminal's key (WebrootTerminal.js)
             if (moqui.terminal && this.userId) moqui.terminal.startShell(this);
             // the suite shell: its data once, its keys, and the counts every 5 minutes while the socket is down

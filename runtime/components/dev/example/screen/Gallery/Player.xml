@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The player of the shell (moqui.media, docs/ui/Qvt-Client.md, The player) with sounds made on the page (Player.qvue) and a film of
+    twelve seconds (PlayerFilm.webm): an album without a gap, a book with chapters, the film in the page and in the bar, a queue that is
+    kept over a reload, and files that are gone or still being made. Not in the menu: /qapps/gallery/Player. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Player" default-menu-include="false" render-modes="qvue,tui">
+    <!-- the source of the entries that name one: where the file is, asked just before it is played -->
+    <transition name="source" read-only="true">
+        <parameter name="id"/>
+        <actions><script><![CDATA[
+            const id = String(ec.web?.requestParameters?.id || '')
+            if (/^kept-[1-5]$/.test(id)) ec.web.sendJsonResponse({url: '/apps/gallery/Player/film?part=' + id, length: 12, line: 'Bob Jones'})
+            else ec.web.sendJsonError(404, 'Not available')
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="film" method="get" read-only="true">
+        <actions><script>ec.web.sendResourceResponse('component://example/screen/Gallery/PlayerFilm.webm', true)</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- as a file whose copy is made for its first play: 503 until the time in ready -->
+    <transition name="later" method="get" read-only="true">
+        <parameter name="ready"/>
+        <actions><script><![CDATA[
+            if (Date.now() < Number(ec.web?.requestParameters?.ready || 0)) {
+                ec.web.response.setHeader('Retry-After', '1')
+                ec.web.sendJsonError(503, 'Busy, ask again')
+            } else ec.web.sendResourceResponse('component://example/screen/Gallery/PlayerFilm.webm', true)
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <widgets>
+        <render-mode>
+            <text type="qvue" location="component://example/screen/Gallery/Player.qvue" template="false"/>
+            <text type="tui"><![CDATA[[{"t": "text", "id": "GalleryPlayerIntro", "text": "Sound and films are played in the browser: open this screen under /qapps."}]]]></text>
+        </render-mode>
+    </widgets>
+</screen>

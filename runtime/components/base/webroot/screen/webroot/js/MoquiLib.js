@@ -190,11 +190,21 @@
     // The page as its own scroller: room reserved for windows beside it (floats.layout), or framed over what a
     // component draws behind the shell (body.m-page-framed).
     moqui.scrollingPage = ".m-layout-open .m-layout-page, .m-page-framed .m-layout-page";
+    // The height of the shell's foot (the player's bar), which is --m-foot in the styles; what measures the page is told as by a resize.
+    moqui.footHeight = 0;
+    moqui.setFootHeight = (height) => {
+        const rounded = Math.ceil(height);
+        if (rounded === moqui.footHeight) return;
+        moqui.footHeight = rounded;
+        root.document.body.style.setProperty("--m-foot", rounded + "px");
+        root.dispatchEvent(new root.Event("resize"));
+    };
     const contentParent = (el) => el.closest && el.closest(".m-float-screen, .m-float-body, .q-page");
     moqui.contentHeight = (el, minimum = 0, bottom = root.innerHeight) => {
         const parent = contentParent(el);
         const local = parent && parent.matches(".m-float-screen, .m-float-body, " + moqui.scrollingPage);
         const top = el.getBoundingClientRect().top + (local ? parent.scrollTop : root.scrollY || 0);
+        bottom = Math.min(bottom, root.innerHeight - moqui.footHeight);
         if (local) bottom = Math.min(bottom, parent.getBoundingClientRect().bottom);
         return Math.max(local ? 0 : minimum, bottom - top);
     };

@@ -1001,6 +1001,56 @@ the one before, so it goes on past what the grid has loaded. Escape, Back and Cl
 - `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
   the grid's `refresh`. The slots are `title`, `actions` and `details`, each with `item`.
 
+## The player
+
+`moqui.media` is one queue of music, books and videos for the page's life, which goes on while the person moves between pages and apps of
+the shell, and `m-media-bar` its bar, the foot of the layout: the page and the drawers end above it. `WebrootVue.qvt.js` has the first lines of it;
+`js/WebrootMediaPlayer.js` with `css/WebrootMediaPlayer.css` is loaded when something is first played. `/qapps/gallery/Player` of the example component shows it.
+
+```js
+await moqui.media.play({ items, start: "t3", source: "/apps/ironstone/Media/Music/playSource", page: "/qapps/ironstone/Media/NowPlaying" })
+moqui.media.add(item, { next: true, source })          // after what plays, or without next at the end
+```
+
+- **An item** is `{id, kind, title, line, artwork, length, chapters: [{title, start}], start, source, page}`, of which only `id` is needed. `kind` is `music`
+  (the default), `book` or `video`; times are seconds; `start` is where it begins the first time. `source` and `page` may be given once for all items.
+- **`source` says where the file is**, and is asked just before the file is loaded, since an address changes with the file's revision. It is a function `({id, kind})`, or
+  the path of a transition (under `/apps`, not `/qapps`), which is sent `id` and `kind` by POST. The answer is the address, or `{url, title, line, artwork, length, chapters, start}`,
+  whose values take the place of the item's. An address is of this site, `blob:` or `data:`. An error of 401, 408, 425, 429 or 5xx, or none at all, is one to wait for; any other says that the item
+  is not there, with the server's own words from `{message}` that a function throws. **Only a queue whose sources are paths is kept over a reload.**
+- `play` also takes `start` (an id or a place), `position`, `shuffle`, `repeat` and `speed`; without `items` it goes on with what is there. `resume()`, `pause()`, `toggle()`,
+  `jump(index)`, `next()`, `previous()` (within three seconds of the start to the one before; by chapters in a book or a video that has them), `seek(seconds)`, `skip(by)`, `setSpeed(0.5 to 3)`, which music does
+  not follow, `setVolume(0 to 1, isMuted)`, `setRepeat("off" | "all" | "one")`, `shuffle(isOn)`, which gives the order of before back, and leaves a queue with a book or video alone, `move(from, to)`, `remove(index)`, `clear()`,
+  `setSleep({minutes} | {at: "chapter"} | {at: "track"} | null)` and `sleepMore(minutes)`. All but `play`, `add`, `ready()`, `watch` and `state` are there once `await moqui.media.ready()` answered.
+- **`moqui.media.state`** is reactive, for a page that marks what plays: `on` (there is a queue; until then nothing else may be there), `items`, `index`, `current` (its `id`, `kind`, `title`, `artwork` ...), `isPlaying`,
+  `status` (`loading`, `preparing`, `waiting`, `signin`, `failed`, `ended` or none), `message`, `position`, `length`, `chapters`, `chapter`, `repeat`, `isShuffled`, `speed`, `sleep`, `volume`, `isMuted`. `position` changes four times a second:
+  read it in a component of its own. `items` is replaced, not changed.
+- **One after another.** Twenty seconds before the end the next file is loaded in a second `<audio>`, which starts at the end of the first by a timer. Measured in Chrome, up to 7 ms are silent
+  or up to 15 ms sound together, with WAV, MP3, AAC and Opus alike. A page whose timers are held back, or a file whose length is not known, changes over at the `ended` event, some 10 to 50 ms.
+
+**Progress.** `const off = moqui.media.watch(event => ...)` hears `{type, item: {id, kind, title, line}, details, position, length, chapter, speed}`, `details` being what the source answered.
+`type` is `start` (it is heard, also again after a pause), `progress` (every 15 seconds), `pause` (also when another item takes its place), `seek`, `end`, and `leave` when the page is hidden or closed while it plays. The player stores none of it. A page that
+stores it registers once for the page's life, and says where an item begins by the `start` its source answers.
+
+**A video** is one element, `moqui.media.videoElement()`. `const giveBack = moqui.media.showVideo(box)` puts it into an element of the page, whose size it takes; `giveBack()` returns it to the bar, where it goes on as a small picture,
+and `giveBack({pause: true})` stops it too. Call it when the page goes. The element has no controls of its own there.
+
+**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, for such a page.
+
+**When it cannot play.** It waits for the connection and the sign-in, and tries again by itself, later each time, for ten minutes; then it stops and says so. A copy that is being made is said to be ([A file that does not play](#a-file-that-does-not-play)); music that is not
+ready after a minute is skipped. What is gone or cannot be played is skipped with its name after three seconds, three in a row at most; a part of a book or a video is never skipped by itself. The queue has the reason beside the item (`problem`).
+
+**Other sounds and tabs.** It claims the sound ([One sound at a time](#one-sound-at-a-time)), so it comes back after a voice message or a ring, and after a call Go on is in the bar. Another tab of the account that is asked to play takes over; both say so.
+
+**Over a reload** the queue comes back paused, for the same account in this browser, in the first tab that has none: `localStorage` has the ids, kinds, titles, lengths, sources and pages, the order, and the place, no address and no picture.
+A sign-out in any tab removes it and stops the player in all; another account that signs in here removes it too.
+
+**Keys and the system.** Artwork, title, position and the buttons go to the browser's Media Session (a lock screen, a headset, the media keys of a keyboard) or to the phone app's `moquiDesktop.media`. The key map has the actions `mediaPlay`, `mediaNext`, `mediaPrevious` and `mediaQueue`, with no keys of
+their own; the palette has them too. In the queue Alt with the up and down arrows moves an entry, and Delete takes it out.
+
+**The room of the bar.** `moqui.footHeight` and `--m-foot` have its height in pixels, 0 without it. `moqui.contentHeight` and the floats count it; a page that takes its height from `100vh` writes `calc(100vh - var(--m-foot, 0px) - ...)`, and what is
+fixed to the bottom of the window stands on `var(--m-foot, 0px)`.
+
 ## Floats
 
 Windows over the shell that are not dialogs: not modal, several at once, moved and resized by mouse, touch, pen and keys
@@ -2623,7 +2673,7 @@ sound.release()        // it ended; release(false): the person stopped it, and n
 | `call` | They are paused and stay so: a player shows how to go on (`by` is `"call"`). While the call goes on in any tab, whoever claims is paused at once; an element with `data-sound` then says why |
 
 `isHeld` of a claim is whether it is the one that sounds. Claim at each start, and release at the end only: a claim that was paused for good is over. Claimed by: calls and
-their ring (`WebrootCall.js`), Chat's messages and videos, voicemail, Files' preview and `m-media-viewer`. Not yet: a call recording's page, speech read aloud and
+their ring (`WebrootCall.js`), Chat's messages and videos, voicemail, Files' preview, `m-media-viewer` and [the player](#the-player). Not yet: a call recording's page, speech read aloud and
 [talking in a place](#talking-in-a-place). The tabs hear one another on a `BroadcastChannel` of the account; the desktop app's
 shell and its app windows are two origins, so each has a sound of its own. The phone app also pauses a page's media for a call by itself ([Mobile-Client](Mobile-Client.md)).
 

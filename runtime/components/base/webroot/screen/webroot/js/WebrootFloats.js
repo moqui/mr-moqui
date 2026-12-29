@@ -336,12 +336,13 @@
 
         // ---- the area and the geometry (pure: the specs check them) ----
 
-        // the viewport and the bottom of the shell's header (#top), which the windows keep below; a spec replaces it
+        // the viewport above the shell's foot (moqui.footHeight), and the bottom of its header (#top), which the windows keep below; a
+        // spec replaces it
         viewport() {
             const doc = root.document;
             const header = doc && doc.getElementById ? doc.getElementById("top") : null;
             const top = header && header.getBoundingClientRect ? Math.max(0, Math.round(header.getBoundingClientRect().bottom)) : 0;
-            return { w: root.innerWidth || 0, h: root.innerHeight || 0, top };
+            return { w: root.innerWidth || 0, h: (root.innerHeight || 0) - (moqui.footHeight || 0), top };
         },
         measure() {
             const view = floats.viewport();

@@ -1,0 +1,1121 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+
+/*
+ * The player of the /qapps shell (docs/ui/Qvt-Client.md, The player): one queue of music, books and videos for the page's life, which
+ * goes on while the person moves between pages and apps. WebrootVue.qvt.js has the few lines of moqui.media that every page has, and
+ * loads this file with ../css/WebrootMediaPlayer.css when something is first played, or when a queue was kept over a reload.
+ *
+ *   - moqui.media: play, add, pause, resume, next, previous, seek and the rest, its reactive state, and watch(fn) for progress;
+ *   - m-media-bar, the shell's footer: what plays, with its buttons, over the page's foot and never over the page;
+ *   - m-media-queue: the queue, in the bar's panel and on a page of its own.
+ *
+ * The elements that sound are the page's, not a component's: two <audio>, so that the next track is loaded before the one that plays
+ * is over, and one <video>, which a page takes in place (showVideo) and which the bar shows small otherwise. They are always in the
+ * document, where the Android app finds and pauses them.
+ *
+ * An entry says where its file is just before it is played, since an address changes with the file's revision: by a function of the
+ * page, or by the path of a transition. Only a queue of the second kind can be kept over a reload.
+ */
+(function (root) {
+    "use strict";
+
+    const moqui = root.moqui || (root.moqui = {});
+    const media = moqui.media = moqui.media || {};
+    const L = (text, values) => moqui.t(text, values);
+    const state = media.state = media.state || root.Vue.shallowReactive({ on: false });
+    const listeners = media.listeners = media.listeners || new Set();
+    media.watch = media.watch || ((fn) => { listeners.add(fn); return () => listeners.delete(fn); });
+    const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+    const number = (value) => (typeof value === "number" && isFinite(value) && value > 0 ? value : 0);
+
+    // seconds, but for those in ms; a spec makes them short
+    const TIMES = media.TIMES = {
+        // the next one is loaded when this much is left, and started so long before the end, as an element takes a moment to sound
+        ahead: 20, leadMs: 5,
+        // previous goes to the one before within so much of the start
+        previous: 3,
+        tell: 15,
+        // the sleep timer's fade, and how far speech goes back after it
+        fade: 10, sleepBack: 30,
+        // a try again after a lost connection, twice as long each time up to the most; how long it is tried at all
+        retryMs: 2000, retryMostMs: 30000, tryMs: 600000,
+        // nothing came for so long while it should sound
+        stallMs: 15000,
+        // music that is still being prepared is skipped after this
+        prepareMs: 60000,
+        // what cannot be played is said for so long before the next one begins
+        skipMs: 3000,
+        // the source of an address answers within this
+        askMs: 30000
+    };
+    // so many in a row that cannot be played end it
+    const FAILURES_MOST = 3;
+    // entries kept over a reload, from a little before the current one
+    const KEPT_MOST = 1000;
+    const SPEEDS = media.SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+    Object.assign(state, {
+        items: [], index: -1, current: null,
+        // isPlaying: it is to sound. status says what keeps it from that: "loading", "preparing", "waiting" (no connection), "signin",
+        // "failed", "ended" or none; message has it in words
+        isPlaying: false, status: "", message: "", pausedBy: "",
+        position: 0, length: 0, chapters: [], chapter: -1,
+        repeat: "off", isShuffled: false, volume: 1, isMuted: false, speed: 1, sleep: null,
+        isVideoTaken: false, isQueueShown: false
+    });
+
+    // ---- the elements ----
+
+    let els = null;
+    // the element of the current entry, and the key of the entry whose file it has
+    const now = { el: null, key: 0, at: null, details: null, isTold: false, toldAt: 0, fresh: 0 };
+    // the next one, loaded ahead: { key, el, details, at, isReady, tries }
+    let standby = null;
+    // another number with each thing that takes the place of what was under way
+    let turn = 0;
+    let asking = null, claim = null, tries = null, failures = 0, lastKey = 0;
+    const timers = {};
+    const later = (name, ms, run) => { root.clearTimeout(timers[name]); timers[name] = root.setTimeout(() => { timers[name] = 0; run(); }, ms); };
+    const never = (...names) => names.forEach((name) => { root.clearTimeout(timers[name]); timers[name] = 0; });
+
+    const elements = () => {
+        if (els) return els;
+        const holder = root.document.createElement("div");
+        holder.id = "m-media-elements";
+        holder.hidden = true;
+        root.document.body.appendChild(holder);
+        const make = (tag) => {
+            const el = root.document.createElement(tag);
+            el.preload = "auto";
+            const on = (type, run) => el.addEventListener(type, () => { if (el === now.el && now.key) run(el); });
+            on("loadedmetadata", onLoaded);
+            on("durationchange", () => setLength(now.el.duration));
+            on("timeupdate", onTime);
+            on("playing", onPlaying);
+            on("waiting", onWaiting);
+            on("ended", () => advance());
+            on("error", onError);
+            // the Android app, another tab's call or the picture in picture paused it, not this script, whose state is ahead of its events
+            on("pause", () => { if (el.paused && state.isPlaying && !el.ended && !state.status && !el.error) halt("outside"); });
+            on("play", () => { if (!el.paused && !state.isPlaying && !el.ended) go(); });
+            el.addEventListener("loadedmetadata", () => { if (standby && standby.el === el && standby.at) el.currentTime = standby.at; });
+            el.addEventListener("canplay", () => { if (standby && standby.el === el) standby.isReady = true; });
+            el.addEventListener("error", () => { if (standby && standby.el === el) onStandbyError(); });
+            holder.appendChild(el);
+            return el;
+        };
+        els = { holder, audio: [make("audio"), make("audio")], video: make("video") };
+        els.video.playsInline = true;
+        els.video.className = "m-media-film";
+        placeVideo();
+        return els;
+    };
+    const release = (el) => {
+        if (!el || !el.hasAttribute("src")) return;
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+    };
+
+    // The video's place: the page's box, else the bar's, else none. A move would pause it where the browser has no moveBefore.
+    const boxes = { page: null, bar: null };
+    const placeVideo = () => {
+        if (!els) return;
+        const isVideo = !!state.current && state.current.kind === "video";
+        const to = (isVideo && ((boxes.page && boxes.page.isConnected && boxes.page) || boxes.bar)) || els.holder, el = els.video;
+        state.isVideoTaken = to === boxes.page && !!to;
+        if (el.parentNode === to) return;
+        const wasPlaying = !el.paused;
+        el.controls = false;
+        if (to.moveBefore && to.isConnected && el.isConnected) to.moveBefore(el, null); else to.appendChild(el);
+        if (wasPlaying && el.paused) tryPlay(el);
+    };
+    media.setBarBox = (box) => { boxes.bar = box; placeVideo(); };
+
+    // ---- entries ----
+
+    const KINDS = ["music", "book", "video"];
+    const isOurs = (url) => typeof url === "string" && !!url && (/^(blob|data):/.test(url) || (/^(https?:|\/|\?|\.)/i.test(url) && !moqui.isOtherSite(url)));
+    const isPath = (text) => typeof text === "string" && /^\/(?!\/)/.test(text) && !moqui.isOtherSite(text);
+    const pictureOf = (url) => (isOurs(url) ? url : "");
+    const chaptersOf = (list) => (Array.isArray(list) ? list : []).filter((one) => one && one.start >= 0).map((one) => ({ title: String(one.title || ""), start: Number(one.start) }))
+        .sort((a, b) => a.start - b.start);
+    const isSpeech = (entry) => !!entry && entry.kind !== "music";
+    const entryOf = (given, options) => ({
+        key: ++lastKey, id: String(given.id), kind: KINDS.includes(given.kind) ? given.kind : "music", title: String(given.title || ""), line: String(given.line || ""),
+        artwork: pictureOf(given.artwork), length: number(given.length), chapters: chaptersOf(given.chapters), start: number(given.start),
+        source: given.source || options.source || null, page: isPath(given.page || options.page) ? given.page || options.page : "", problem: "", isBegun: false
+    });
+    const entriesOf = (list, options) => Array.from(list || []).filter((one) => one && one.id != null).map((one) => entryOf(one, options));
+    media.nameOf = (entry) => (entry && (entry.title || entry.line)) || L("No title");
+
+    // Where the file is, asked just before it is played: {url, length, artwork, chapters, start, title, line}
+    const ask = async (entry) => {
+        const stop = new root.AbortController(), timer = root.setTimeout(() => stop.abort(), TIMES.askMs);
+        try {
+            const given = typeof entry.source === "function" ? await entry.source({ id: entry.id, kind: entry.kind })
+                : isPath(entry.source) ? (await moqui.request(entry.source, { method: "POST", params: { id: entry.id, kind: entry.kind }, signal: stop.signal })).json : null;
+            const details = typeof given === "string" ? { url: given } : given || {};
+            if (!isOurs(details.url)) throw { status: 404, message: details.message };
+            return details;
+        } finally { root.clearTimeout(timer); }
+    };
+    // what its source said of it goes on the entry
+    const describe = (entry, details) => {
+        const known = Object.assign({}, entry);
+        ["title", "line"].forEach((name) => { if (details[name]) known[name] = String(details[name]); });
+        if (details.artwork) known.artwork = pictureOf(details.artwork);
+        if (number(details.length)) known.length = details.length;
+        if (details.chapters) known.chapters = chaptersOf(details.chapters);
+        replace(entry.key, known);
+        return known;
+    };
+    const replace = (key, entry) => {
+        const at = state.items.findIndex((one) => one.key === key);
+        if (at >= 0) state.items = state.items.map((one, i) => (i === at ? entry : one));
+        if (state.current && state.current.key === key) { state.current = entry; if (entry.chapters !== state.chapters) { state.chapters = entry.chapters; findChapter(); } }
+    };
+    const startOf = (entry, details) => (entry.isBegun ? 0 : entry.start || number(details && details.start));
+
+    // ---- playing one ----
+
+    const freshTries = () => ({ count: 0, since: 0, again: 0, isAsked: false, preparedSince: 0 });
+    // what was under way for the current entry is over
+    const settle = () => {
+        turn++;
+        if (asking) asking.abort();
+        asking = null;
+        never("retry", "swap", "stall", "prepare", "skip");
+    };
+    const show = (index, at) => {
+        const entry = state.items[index];
+        state.index = index;
+        state.current = entry;
+        state.position = at || 0;
+        state.length = entry.length;
+        state.chapters = entry.chapters;
+        findChapter();
+        findSleepEnd();
+        placeVideo();
+    };
+
+    // Play (or, paused, get ready) the entry at a place of the queue, from a position in it
+    const open = async (index, { at = null, isAgain = false } = {}) => {
+        let entry = state.items[index];
+        if (!entry) return;
+        settle();
+        const my = turn, ready = standby && standby.key === entry.key && !isAgain && standby.details && !standby.isLost && !standby.el.error ? standby : null;
+        if (!isAgain) {
+            leave();
+            tries = freshTries();
+        }
+        if (ready) standby = null; else dropStandby();
+        const last = now.el;
+        const from = at != null ? at : ready ? ready.at : null;
+        now.key = 0;
+        now.isTold = false;
+        now.fresh = 0;
+        show(index, from);
+        state.status = "loading";
+        if (!isAgain) state.message = "";
+        let details = ready && ready.details;
+        if (!ready) {
+            release(last);
+            try { details = await ask(entry); } catch (err) { if (my === turn) onRefused(err); return; }
+            if (my !== turn) return;
+        }
+        const start = from != null ? from : startOf(entry, details);
+        entry = describe(entry, details);
+        entry.isBegun = true;
+        entry.problem = "";
+        const all = elements(), el = ready ? ready.el : entry.kind === "video" ? all.video : all.audio[last === all.audio[1] ? 1 : 0];
+        if (last && last !== el) finish(last, !!ready);
+        now.el = el;
+        now.key = entry.key;
+        now.details = details;
+        now.at = ready && el.readyState > 0 ? null : start;
+        state.position = start;
+        if (!ready) el.src = details.url;
+        else if (el.readyState > 0) {
+            setLength(el.duration);
+            if (Math.abs(el.currentTime - start) > 0.05) el.currentTime = start;
+        }
+        tune(el);
+        toSystem();
+        keepPlace();
+        if (state.isPlaying) tryPlay(el);
+        else state.status = "";
+    };
+    // The one before ends by itself where the next one was ready, as the last moment of it is still to be heard
+    const finish = (el, isEnding) => {
+        if (!isEnding) { release(el); return; }
+        root.setTimeout(() => { if (el !== now.el && !(standby && standby.el === el)) release(el); }, 400);
+    };
+    const tune = (el) => {
+        const speed = isSpeech(state.current) ? state.speed : 1;
+        el.defaultPlaybackRate = el.playbackRate = speed;
+        el.volume = state.volume;
+        el.muted = state.isMuted;
+    };
+    const tryPlay = (el) => {
+        const playing = el.play();
+        if (playing) playing.catch((err) => {
+            if (el !== now.el || !state.isPlaying || !err || err.name !== "NotAllowedError") return;
+            // the browser asks for a press of the person's own first
+            halt("browser");
+            say(L("Press play to start"));
+        });
+    };
+
+    const onLoaded = (el) => {
+        setLength(el.duration);
+        if (now.at) el.currentTime = Math.min(now.at, Math.max(0, (el.duration || Infinity) - 1));
+        now.at = null;
+        toSystem();
+    };
+    const setLength = (seconds) => { if (number(seconds)) state.length = seconds; };
+    const onPlaying = () => {
+        never("stall");
+        state.status = "";
+        state.message = "";
+        if (!state.isPlaying) return;
+        if (!now.isTold) { now.isTold = true; now.toldAt = Date.now(); tell("start"); }
+        toSystem();
+    };
+    const onWaiting = () => {
+        if (!state.isPlaying) return;
+        if (!state.status) state.status = "loading";
+        if (!timers.stall) later("stall", TIMES.stallMs, () => holdOn("waiting"));
+    };
+    const onTime = (el) => {
+        const at = el.currentTime, by = at - state.position;
+        if (now.at) return;
+        state.position = at;
+        if (by > 0 && by < 2) {
+            // it plays: what went wrong before is over
+            now.fresh += by;
+            if (now.fresh > 3) { failures = 0; tries = freshTries(); }
+            if (timers.stall) { never("stall"); state.status = ""; }
+        }
+        findChapter();
+        if (!state.isPlaying) return;
+        if (now.isTold && Date.now() - now.toldAt >= TIMES.tell * 1000) { now.toldAt = Date.now(); tell("progress"); keepPlace(); }
+        if (doSleep(el)) return;
+        const left = (state.length - at) / el.playbackRate;
+        if (!state.length || (state.sleep && state.sleep.at === "track")) return;
+        // the element for it still has the last moment of the one before
+        if (left <= TIMES.ahead && now.fresh > 0.5) loadAhead();
+        if (left < 1.2 && standby && standby.isReady && !timers.swap) later("swap", Math.max(0, left * 1000 - TIMES.leadMs), () => { if (standby && state.isPlaying) advance(); });
+    };
+    const findChapter = () => {
+        const list = state.chapters, at = state.position + 0.05;
+        let found = -1;
+        for (let i = 0; i < list.length && list[i].start <= at; i++) found = i;
+        if (state.chapter === found) return;
+        state.chapter = found;
+        toSystem();
+    };
+
+    // ---- one after another ----
+
+    const nextIndex = (isByItself) => {
+        if (isByItself && state.repeat === "one") return state.index;
+        if (state.index + 1 < state.items.length) return state.index + 1;
+        return state.repeat === "all" ? 0 : -1;
+    };
+    // the current one is over
+    const advance = () => {
+        never("swap");
+        if (now.isTold) { now.isTold = false; tell("end", state.length || state.position); }
+        if (state.sleep && state.sleep.at !== "time") { asleep(); state.status = "ended"; return; }
+        const next = nextIndex(true);
+        if (next >= 0) { open(next); return; }
+        state.status = "ended";
+        stopHere();
+        toSystem();
+        keepPlace();
+    };
+    // Load the next one into the other element, so that it can begin at once. A copy that has to be made for it is asked for here too.
+    const loadAhead = async () => {
+        const next = state.items[nextIndex(true)], current = state.current;
+        if (standby || !next || next.kind === "video" || current.kind === "video" || next.problem) return;
+        const mine = standby = { key: next.key, el: elements().audio.find((el) => el !== now.el), details: null, at: 0, isReady: false, tries: 0 };
+        try { mine.details = await ask(next); } catch (err) { mine.isLost = true; return; }
+        if (standby !== mine) return;
+        mine.at = startOf(next, mine.details);
+        const speed = isSpeech(next) ? state.speed : 1;
+        mine.el.src = mine.details.url;
+        mine.el.defaultPlaybackRate = mine.el.playbackRate = speed;
+        mine.el.volume = state.volume;
+        mine.el.muted = state.isMuted;
+    };
+    const onStandbyError = async () => {
+        const mine = standby;
+        mine.isReady = false;
+        if (mine.tries++ > 2) { mine.isLost = true; return; }
+        mine.asking = new root.AbortController();
+        const { reason } = await moqui.whyNoMedia(mine.el, { signal: mine.asking.signal });
+        if (standby !== mine) return;
+        if (reason === "ready") mine.el.load(); else mine.isLost = true;
+    };
+    const dropStandby = () => {
+        const mine = standby;
+        standby = null;
+        never("swap");
+        if (mine && mine.asking) mine.asking.abort();
+        if (mine && mine.el !== now.el) release(mine.el);
+    };
+    // after a change of the queue: what was loaded ahead may not be the next one any more
+    const checkStandby = () => { const next = state.items[nextIndex(true)]; if (standby && (!next || next.key !== standby.key)) dropStandby(); };
+
+    // ---- what goes wrong ----
+
+    const isLater = (err) => !(err && err.status >= 400 && err.status < 500) || [401, 408, 425, 429].includes(err.status);
+    // the source did not say where the file is
+    const onRefused = (err) => {
+        if (!isLater(err)) { giveUp((err && (typeof err.message === "string" && !(err instanceof Error) && err.message)) || ""); return; }
+        if (err instanceof Error && err.name !== "AbortError" && err.name !== "TypeError") console.warn("moqui.media: the source of an address failed", err);
+        holdOn(err && err.status === 401 ? "signin" : err && err.status === 503 ? "preparing" : "waiting");
+    };
+    const onError = async (el) => {
+        const my = turn;
+        if (!state.isPlaying) { now.key = 0; state.status = ""; return; }
+        never("stall", "swap");
+        state.status = "loading";
+        asking = new root.AbortController();
+        const { reason, text } = await moqui.whyNoMedia(el, { signal: asking.signal, onPreparing: () => { if (my === turn) preparing(); } });
+        if (my !== turn || reason === "stopped") return;
+        never("prepare");
+        if (!state.isPlaying) { now.key = 0; state.status = ""; return; }
+        if (reason === "ready" && tries.again++ < 3) again();
+        else if (reason === "network" || reason === "busy") holdOn(reason === "busy" ? "preparing" : "waiting");
+        // another revision has another address, and who is signed out is told so by the source
+        else if (reason === "missing" && !tries.isAsked) { tries.isAsked = true; again(); }
+        else giveUp(reason === "missing" ? text : L("This browser does not play it"));
+    };
+    const again = () => { never("retry"); if (state.isPlaying) open(state.index, { at: state.position || null, isAgain: true }); };
+    const preparing = () => {
+        state.status = "preparing";
+        state.message = L("This is being prepared. It plays as soon as it is ready");
+        if (!tries.preparedSince) tries.preparedSince = Date.now();
+        if (!timers.prepare && state.current.kind === "music" && nextIndex(false) >= 0 && state.items.length > 1)
+            later("prepare", Math.max(0, tries.preparedSince + TIMES.prepareMs - Date.now()), () => { if (asking) asking.abort(); giveUp(L("It is not ready yet")); });
+    };
+    // Nobody can play now: it waits, and goes on by itself
+    const holdOn = (status) => {
+        if (!state.isPlaying) { now.key = 0; state.status = ""; return; }
+        settle();
+        if (!tries.since) tries.since = Date.now();
+        if (Date.now() - tries.since > TIMES.tryMs) {
+            now.key = 0;
+            stopHere();
+            state.status = "failed";
+            say(status === "signin" ? L("Sign in again, and press play to go on") : L("It could not go on for a while. Press play to try again"));
+            return;
+        }
+        state.status = status;
+        if (status === "preparing") preparing();
+        else state.message = status === "signin" ? L("Sign in again to go on") : L("No connection. It goes on by itself");
+        later("retry", Math.min(TIMES.retryMostMs, TIMES.retryMs * Math.pow(2, Math.min(tries.count++, 5))), again);
+    };
+    // This one cannot be played. Music goes on with the next one after a moment; a part of a book or a film is not left out unasked
+    const giveUp = (words) => {
+        settle();
+        const entry = state.current, name = media.nameOf(entry), why = words || L("It is not there any more");
+        now.key = 0;
+        release(now.el);
+        replace(entry.key, Object.assign({}, entry, { problem: why }));
+        failures++;
+        const next = nextIndex(false), isMusic = entry.kind === "music";
+        if (!isMusic || next < 0 || next === state.index || failures >= Math.min(FAILURES_MOST, state.items.length)) {
+            stopHere();
+            state.status = "failed";
+            say(isMusic && failures > 1 ? L("{count} in a row could not be played. The last: {name}. {why}", { count: failures, name, why }) : L("{name} could not be played. {why}", { name, why }));
+            return;
+        }
+        state.status = "failed";
+        say(L("{name} is skipped. {why}", { name, why }));
+        later("skip", TIMES.skipMs, () => { if (state.isPlaying) open(next).then(null, (err) => console.error(err)); });
+    };
+    const say = (words) => { state.message = words; };
+
+    // ---- to sound or not ----
+
+    // One sound at a time on this page and in the other tabs; false while a call goes on
+    const take = () => {
+        const old = claim;
+        claim = null;
+        if (old) old.release(false);
+        if (!moqui.sound) return true;
+        let by = "", mine = null;
+        mine = moqui.sound.claim({ kind: state.current.kind === "video" ? "video" : "music",
+            pause: (other) => { by = other; if (mine && mine === claim) onTaken(other); },
+            resume: () => { if (["voice", "ring"].includes(state.pausedBy)) go({ isClaimed: true }); } });
+        if (!mine.isHeld) { state.pausedBy = by; say(L("This does not play during a call")); return false; }
+        claim = mine;
+        return true;
+    };
+    const dropClaim = () => { const old = claim; claim = null; if (old) old.release(false); };
+    const onTaken = (by) => {
+        if (!state.isPlaying) return;
+        halt(by);
+        say(by === "ring" ? L("Paused while it rings") : by === "voice" ? L("Paused for the message") : by === "call" ? L("Paused for the call") : L("Paused, as something else plays"));
+    };
+    // It is not to sound any more
+    const stopHere = () => {
+        state.isPlaying = false;
+        never("retry", "swap", "stall", "skip", "nap");
+        if (now.el && !now.el.paused) now.el.pause();
+        if (now.el) now.el.volume = state.volume;
+    };
+    const halt = (by) => {
+        if (["preparing", "waiting", "signin", "failed"].includes(state.status)) { settle(); now.key = 0; }
+        stopHere();
+        state.status = "";
+        state.message = "";
+        state.pausedBy = by || "";
+        // what is brief gives the sound back to the claim
+        if (!["voice", "ring"].includes(by)) dropClaim();
+        leave();
+        toSystem();
+        keepPlace();
+    };
+    const go = ({ isClaimed = false } = {}) => {
+        const entry = state.current;
+        if (!entry) return false;
+        if (!isClaimed && !take()) return false;
+        if (state.sleep && state.sleep.at === "time" && state.sleep.until <= Date.now()) state.sleep = null;
+        const wasOver = state.status === "ended", status = state.status;
+        state.isPlaying = true;
+        state.pausedBy = "";
+        state.message = "";
+        isOwner = true;
+        tellTabs({ plays: true });
+        if (status === "failed") { failures = 0; tries = freshTries(); }
+        if (wasOver) open(entry.kind === "music" && state.index === state.items.length - 1 ? 0 : state.index, { at: 0 });
+        else if (now.key === entry.key && now.el.hasAttribute("src") && !now.el.error) { tune(now.el); tryPlay(now.el); }
+        else open(state.index, { at: state.position || null, isAgain: status === "failed" });
+        toSystem();
+        return true;
+    };
+
+    // ---- progress (moqui.media.watch) ----
+
+    const tell = (type, position) => {
+        const entry = state.current;
+        if (!entry) return;
+        const event = { type, item: { id: entry.id, kind: entry.kind, title: entry.title, line: entry.line }, details: now.details, position: position != null ? position : state.position, length: state.length, chapter: state.chapter, speed: isSpeech(entry) ? state.speed : 1 };
+        listeners.forEach((fn) => { try { fn(event); } catch (err) { console.error("What a page does with the player's progress failed", err); } });
+    };
+    // it sounded, and does not any more
+    const leave = () => { if (now.isTold) { now.isTold = false; tell("pause"); } };
+    const onHidden = () => { if (state.current && now.isTold) tell("leave"); keepPlace(); };
+
+    // ---- the sleep timer ----
+
+    // where the chapter ends that plays now, for a sleep timer that waits for it: a chapter of its own, as the next one has begun by the
+    // time that a late event says so
+    const findSleepEnd = () => {
+        const next = state.chapters[state.chapter + 1];
+        if (state.sleep && state.sleep.at === "chapter") state.sleep = { at: "chapter", end: next ? next.start : 0 };
+    };
+    // the seconds until it stops, or null
+    media.sleepLeft = () => {
+        const sleep = state.sleep, position = state.position;
+        if (!sleep) return null;
+        if (sleep.at === "time") return Math.max(0, (sleep.until - Date.now()) / 1000);
+        return Math.max(0, ((sleep.end || state.length) - position) / (isSpeech(state.current) ? state.speed : 1));
+    };
+    const doSleep = (el) => {
+        const sleep = state.sleep;
+        if (!sleep || sleep.at === "track") return false;
+        const left = media.sleepLeft();
+        if (sleep.at === "chapter") {
+            // the last chapter ends with its file
+            if (sleep.end && left < 0.5 && !timers.nap) later("nap", left * 1000, () => { if (state.isPlaying && state.sleep === sleep) asleep(sleep.end); });
+            return false;
+        }
+        if (left <= 0) { asleep(isSpeech(state.current) ? Math.max(0, el.currentTime - TIMES.sleepBack) : null); return true; }
+        el.volume = left < TIMES.fade ? state.volume * left / TIMES.fade : state.volume;
+        return false;
+    };
+    const asleep = (to) => {
+        state.sleep = null;
+        if (to != null && now.el) { now.el.currentTime = to; state.position = to; }
+        halt("person");
+        say(L("The sleep timer stopped it"));
+    };
+
+    // ---- the system's controls: a lock screen, a headset, the keys of a keyboard ----
+
+    const host = () => (root.moquiDesktop && root.moquiDesktop.media) || null;
+    const session = () => (host() ? null : root.navigator.mediaSession || null);
+    const ACTIONS = {
+        play: () => media.resume(), pause: () => media.pause(), stop: () => media.pause(),
+        nexttrack: () => media.next(), previoustrack: () => media.previous(),
+        seekbackward: (event) => media.skip(-((event && event.seekOffset) || media.skipSeconds())), seekforward: (event) => media.skip((event && event.seekOffset) || media.skipSeconds()),
+        seekto: (event) => { const at = event && (event.seekTime != null ? event.seekTime : event.position); if (at != null) media.seek(Number(at)); }
+    };
+    let isHosted = false, shown = null;
+    const toSystem = () => {
+        const entry = state.current, app = host(), controls = session();
+        const speed = isSpeech(entry) ? state.speed : 1;
+        const chapter = state.chapters[state.chapter];
+        if (app) {
+            if (!entry) { if (isHosted) { isHosted = false; app.stop(); } return; }
+            if (!isHosted && !state.isPlaying) return;
+            const info = { title: media.nameOf(entry), artist: [chapter && chapter.title, entry.line].filter(Boolean).join(" · "), artworkUrl: isPath(entry.artwork) ? entry.artwork : null, playing: state.isPlaying,
+                position: state.position, duration: state.length || null, rate: speed, hasNext: canNext(), hasPrevious: true };
+            const text = JSON.stringify(info);
+            if (isHosted && text === shown) return;
+            shown = text;
+            Promise.resolve(isHosted ? app.update(info) : app.start(info)).catch((err) => console.warn("The app's media controls failed", err));
+            isHosted = true;
+            return;
+        }
+        if (!controls) return;
+        if (!entry) {
+            controls.metadata = null;
+            controls.playbackState = "none";
+            shown = null;
+            Object.keys(ACTIONS).forEach((name) => { try { controls.setActionHandler(name, null); } catch (err) { /* not one of this browser's */ } });
+            return;
+        }
+        const text = JSON.stringify([entry.key, entry.title, entry.line, entry.artwork, chapter && chapter.title]);
+        if (text !== shown && root.MediaMetadata) {
+            if (!shown) Object.keys(ACTIONS).forEach((name) => { try { controls.setActionHandler(name, ACTIONS[name]); } catch (err) { /* not one of this browser's */ } });
+            shown = text;
+            controls.metadata = new root.MediaMetadata({ title: media.nameOf(entry), artist: entry.line, album: (chapter && chapter.title) || "", artwork: entry.artwork ? [{ src: new URL(entry.artwork, root.location.href).href }] : [] });
+        }
+        controls.playbackState = state.isPlaying ? "playing" : "paused";
+        if (controls.setPositionState && state.length) try { controls.setPositionState({ duration: state.length, playbackRate: speed, position: clamp(state.position, 0, state.length) }); } catch (err) { /* a length that is not known yet */ }
+    };
+    const canNext = () => (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) || nextIndex(false) >= 0;
+    media.canNext = canNext;
+
+    // ---- what a page calls ----
+
+    let order = null;
+    const changed = () => { checkStandby(); toSystem(); keepList(); };
+    // Another entry is the current one, not loaded yet
+    const turnTo = (index) => {
+        leave();
+        settle();
+        dropStandby();
+        release(now.el);
+        now.key = 0;
+        now.details = null;
+        state.status = "";
+        state.message = "";
+        show(index, null);
+    };
+    const drop = (keys) => {
+        const gone = new Set(keys), at = state.current ? state.current.key : 0;
+        state.items = state.items.filter((entry) => !gone.has(entry.key));
+        if (order) order = order.filter((key) => !gone.has(key));
+        const index = state.items.findIndex((entry) => entry.key === at);
+        if (index >= 0) { state.index = index; changed(); return; }
+        if (!state.items.length) { media.clear(); return; }
+        // the current one went: the one that took its place, if there is one
+        const next = Math.min(state.index, state.items.length - 1), wasPlaying = state.isPlaying && next === state.index;
+        if (!wasPlaying) { stopHere(); dropClaim(); }
+        turnTo(next);
+        if (wasPlaying) open(next);
+        changed();
+    };
+    const clearAll = () => {
+        settle();
+        stopHere();
+        dropClaim();
+        dropStandby();
+        now.key = 0;
+        if (els) els.audio.concat(els.video).forEach(release);
+        order = null;
+        failures = 0;
+        Object.assign(state, { items: [], index: -1, current: null, status: "", message: "", pausedBy: "", position: 0, length: 0, chapters: [], chapter: -1, isShuffled: false, sleep: null, on: false, isQueueShown: false });
+        placeVideo();
+        toSystem();
+    };
+
+    Object.assign(media, {
+        /** A new queue, played from start (an id or a place in items). With no items: what is there goes on. */
+        play(options = {}) {
+            if (!options.items) return go();
+            // within the press, which lets a browser of Apple play these elements from here on
+            const all = elements();
+            all.audio.concat(all.video).forEach((el) => { if (!el.hasAttribute("src")) el.load(); });
+            const items = entriesOf(options.items, options);
+            if (!items.length) return false;
+            leave();
+            order = null;
+            failures = 0;
+            tries = freshTries();
+            const index = typeof options.start === "number" ? clamp(options.start, 0, items.length - 1) : Math.max(0, items.findIndex((entry) => entry.id === String(options.start)));
+            if (options.speed) state.speed = clamp(Number(options.speed) || 1, 0.5, 3);
+            if (options.repeat) state.repeat = options.repeat;
+            Object.assign(state, { items, isShuffled: false, sleep: null, on: true, isPlaying: false });
+            turnTo(index);
+            state.position = number(options.position);
+            if (options.shuffle) media.shuffle(true);
+            const isPlaying = go();
+            keepList();
+            return isPlaying;
+        },
+        /** Add to the end, or with next after what plays. With an empty queue it is only shown, and play() starts it. */
+        add(given, options = {}) {
+            const items = entriesOf(Array.isArray(given) ? given : [given], options);
+            if (!items.length) return 0;
+            const isFirst = !state.items.length, after = options.next ? state.index + 1 : state.items.length;
+            if (order) {
+                const at = options.next && state.current ? order.indexOf(state.current.key) + 1 : order.length;
+                order.splice(at, 0, ...items.map((entry) => entry.key));
+            }
+            state.items = state.items.slice(0, after).concat(items, state.items.slice(after));
+            if (isFirst) { state.on = true; isOwner = true; tries = freshTries(); show(0, null); }
+            changed();
+            return items.length;
+        },
+        resume: () => go(),
+        pause() { if (state.isPlaying) halt("person"); else if (claim) { dropClaim(); state.pausedBy = ""; state.message = ""; } },
+        toggle() { if (state.isPlaying) media.pause(); else media.resume(); },
+        /** To an entry of the queue, by its place, and play it */
+        jump(index) {
+            if (!state.items[index]) return;
+            failures = 0;
+            if (state.isPlaying) { open(index); return; }
+            turnTo(index);
+            go();
+        },
+        next() {
+            if (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) { media.seek(state.chapters[state.chapter + 1].start); return; }
+            const next = nextIndex(false);
+            if (next >= 0) { failures = 0; if (next === state.index) media.seek(0); else open(next); }
+        },
+        previous() {
+            const chapter = isSpeech(state.current) ? state.chapters[state.chapter] : null, begin = chapter ? chapter.start : 0;
+            if (state.position - begin > TIMES.previous) { media.seek(begin); return; }
+            if (chapter && state.chapter > 0) { media.seek(state.chapters[state.chapter - 1].start); return; }
+            const before = state.index > 0 ? state.index - 1 : state.repeat === "all" ? state.items.length - 1 : state.index;
+            failures = 0;
+            if (before === state.index) media.seek(0); else open(before, { at: 0 });
+        },
+        seek(seconds) {
+            if (!state.current) return;
+            const at = clamp(Number(seconds) || 0, 0, state.length || Infinity), isLoaded = now.key === state.current.key && now.el;
+            if (state.status === "ended") state.status = "";
+            never("swap", "nap");
+            state.position = at;
+            if (isLoaded && now.el.readyState > 0) now.el.currentTime = at; else now.at = at;
+            findChapter();
+            findSleepEnd();
+            tell("seek");
+            toSystem();
+            keepPlace();
+        },
+        skip(by) { media.seek(state.position + by); },
+        /** how far back and forward go: 30 seconds of a book, 10 of the rest */
+        skipSeconds: () => (state.current && state.current.kind === "book" ? 30 : 10),
+        setSpeed(speed) { state.speed = clamp(Number(speed) || 1, 0.5, 3); if (now.el && state.current) tune(now.el); if (standby) dropStandby(); toSystem(); keepList(); },
+        setVolume(volume, isMuted = false) {
+            state.volume = clamp(Number(volume) || 0, 0, 1);
+            state.isMuted = !!isMuted;
+            if (els) els.audio.concat(els.video).forEach((el) => { el.volume = state.volume; el.muted = state.isMuted; });
+            try { root.localStorage.setItem(VOLUME_KEY, String(state.volume)); } catch (err) { /* no storage */ }
+        },
+        /** "off", "all" or "one" */
+        setRepeat(repeat) { state.repeat = ["all", "one"].includes(repeat) ? repeat : "off"; changed(); },
+        /** Mix what comes after the current one, or have the order of before again. A book or a film is never mixed. */
+        shuffle(isOn) {
+            if (!state.current || isOn === state.isShuffled) return;
+            if (isOn) {
+                if (state.items.some(isSpeech)) return;
+                order = state.items.map((entry) => entry.key);
+                const rest = state.items.filter((entry) => entry !== state.current);
+                for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(root.Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+                state.items = [state.current].concat(rest);
+            } else {
+                const places = new Map(order.map((key, at) => [key, at]));
+                state.items = state.items.slice().sort((a, b) => places.get(a.key) - places.get(b.key));
+                order = null;
+            }
+            state.isShuffled = isOn;
+            state.index = state.items.indexOf(state.current);
+            changed();
+        },
+        move(from, to) {
+            const items = state.items.slice(), [entry] = items.splice(from, 1);
+            if (!entry) return;
+            items.splice(clamp(to, 0, items.length), 0, entry);
+            state.items = items;
+            state.index = items.indexOf(state.current);
+            changed();
+        },
+        /** Take the entry at a place out */
+        remove(index) { if (state.items[index]) drop([state.items[index].key]); },
+        /** The player ends, and nothing of it is kept */
+        clear() { leave(); clearAll(); forget(); },
+        /** {minutes}, {at: "chapter"} or {at: "track"}, or null for none */
+        setSleep(given) {
+            state.sleep = !given ? null : given.minutes ? { at: "time", until: Date.now() + given.minutes * 60000 } : { at: given.at === "chapter" ? "chapter" : "track" };
+            findSleepEnd();
+            never("nap");
+            if (state.sleep && state.sleep.at === "track") dropStandby();
+            if (now.el) now.el.volume = state.volume;
+        },
+        /** Minutes more on a sleep timer that counts them */
+        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { state.sleep = { at: "time", until: Math.max(Date.now(), state.sleep.until) + minutes * 60000 }; if (now.el) now.el.volume = state.volume; } },
+        /** Show the video in an element of a page. Answers what gives it back to the bar, small, where it goes on; with {pause: true} it stops. */
+        showVideo(box) {
+            elements();
+            boxes.page = box;
+            placeVideo();
+            return ({ pause = false } = {}) => {
+                if (boxes.page !== box) return;
+                if (pause && state.current && state.current.kind === "video") media.pause();
+                boxes.page = null;
+                placeVideo();
+            };
+        },
+        /** The <video> itself, for full screen, picture in picture and its text tracks */
+        videoElement: () => elements().video,
+        timeText(seconds) {
+            const all = Math.max(0, Math.floor(Number(seconds) || 0)), two = (value) => String(value).padStart(2, "0");
+            return all >= 3600 ? Math.floor(all / 3600) + ":" + two(Math.floor(all / 60) % 60) + ":" + two(all % 60) : Math.floor(all / 60) + ":" + two(all % 60);
+        }
+    });
+
+    // ---- kept over a reload, for this account in this browser ----
+
+    const VOLUME_KEY = "moqui.mediaVolume";
+    const keyOf = (name) => moqui.scopedKey("moqui.media." + media.account + name);
+    // whether what is kept is this tab's to write: the one that played last
+    let isOwner = false, isSignedOut = false, keptFrom = 0;
+    const keep = (name, value) => {
+        try {
+            const key = keyOf(name);
+            if (value) root.localStorage.setItem(key, JSON.stringify(value)); else root.localStorage.removeItem(key);
+        } catch (err) { /* no storage, or full: nothing is kept */ }
+    };
+    const keepList = () => { if (!timers.keep) later("keep", 200, writeList); };
+    const writeList = () => {
+        if (!media.account || !isOwner || isSignedOut) return;
+        const from = Math.max(0, state.index - 50), items = state.items.slice(from, from + KEPT_MOST);
+        if (!items.length || !items.every((entry) => isPath(entry.source))) { forget(); return; }
+        const places = order && from === 0 && items.length === state.items.length ? new Map(order.map((key, at) => [key, at])) : null;
+        keptFrom = from;
+        keep("", { from, items: items.map(({ id, kind, title, length, source, page }) => ({ id, kind, title, length, source, page })), order: places ? items.map((entry) => places.get(entry.key)) : null,
+            repeat: state.repeat, speed: state.speed });
+        keepPlace();
+    };
+    const keepPlace = () => {
+        if (!media.account || !isOwner || isSignedOut || !state.current || !isPath(state.current.source)) return;
+        // near the end of the part of a long queue that is kept
+        if (state.index < keptFrom || state.index - keptFrom > KEPT_MOST - 100) keepList();
+        keep(".place", { id: state.current.id, index: state.index, position: Math.floor(state.position) });
+    };
+    const forget = () => { never("keep"); if (isOwner) { keep("", null); keep(".place", null); } };
+    const read = (name) => { try { return JSON.parse(root.localStorage.getItem(keyOf(name))); } catch (err) { return null; } };
+    /** Show, paused, what this account had here before the page was loaded, unless another tab has it */
+    media.restore = async () => {
+        const kept = read(""), place = read(".place") || {};
+        if (!kept || !Array.isArray(kept.items) || state.items.length || (await askTabs()) || state.items.length) return;
+        const items = entriesOf(kept.items, {}).filter((entry) => isPath(entry.source));
+        if (!items.length) return;
+        const index = clamp((Number(place.index) || 0) - (Number(kept.from) || 0), 0, items.length - 1), isIt = items[index].id === String(place.id);
+        if (Array.isArray(kept.order) && kept.order.length === items.length) order = items.map((entry, at) => [Number(kept.order[at]), entry.key]).sort((a, b) => a[0] - b[0]).map((one) => one[1]);
+        Object.assign(state, { items, isShuffled: !!order, repeat: ["all", "one"].includes(kept.repeat) ? kept.repeat : "off", speed: clamp(Number(kept.speed) || 1, 0.5, 3), on: true });
+        isOwner = true;
+        tries = freshTries();
+        show(index, isIt ? number(place.position) : 0);
+        keepList();
+        // its picture and line, and whether it is still theirs
+        const entry = state.current;
+        try {
+            const details = await ask(entry);
+            if (state.items.includes(entry)) describe(entry, details);
+        } catch (err) { if (!isLater(err) && state.items.includes(entry) && !state.isPlaying) drop([entry.key]); }
+    };
+
+    // ---- the account's other tabs ----
+
+    const channel = root.BroadcastChannel ? new root.BroadcastChannel(moqui.scopedKey("moqui.media")) : null;
+    let heard = null;
+    const tellTabs = (message) => { if (channel && media.account) channel.postMessage(Object.assign({ account: media.account }, message)); };
+    const askTabs = async () => {
+        if (!channel) return false;
+        let isThere = false;
+        heard = () => { isThere = true; };
+        tellTabs({ asks: true });
+        await new Promise((resolve) => root.setTimeout(resolve, 200));
+        heard = null;
+        return isThere;
+    };
+    if (channel) channel.onmessage = ({ data }) => {
+        if (!data || !media.account || data.account !== media.account) return;
+        if (data.asks) { if (state.items.length) tellTabs({ has: true }); }
+        else if (data.isOut) signOut();
+        else if (data.has) { if (heard) heard(); }
+        else if (data.paused) {
+            // a word for a moment, once this one is heard
+            const words = L("What played in your other tab is paused");
+            later("word", 300, () => { say(words); later("word", 5000, () => { if (state.message === words) say(""); }); });
+        }
+        else if (data.plays && state.items.length) {
+            // moqui.sound paused it here, before or after this message
+            const wasPlaying = state.isPlaying || ["music", "video"].includes(state.pausedBy);
+            if (state.isPlaying) halt("music");
+            isOwner = false;
+            if (wasPlaying) { state.pausedBy = "tab"; say(L("Your other tab plays now")); tellTabs({ paused: true }); }
+        }
+    };
+
+    if (root.addEventListener) {
+        root.document.addEventListener("visibilitychange", () => { if (root.document.hidden) onHidden(); else if (timers.retry) again(); });
+        root.addEventListener("pagehide", () => { onHidden(); if (timers.keep) writeList(); });
+        root.addEventListener("online", () => { if (timers.retry) again(); });
+        // the media keys of a keyboard where the browser gives them to nobody else
+        const KEYS = { MediaPlayPause: "toggle", MediaTrackNext: "next", MediaTrackPrevious: "previous", MediaStop: "pause" };
+        if (!root.navigator.mediaSession && !host()) root.addEventListener("keydown", (event) => { if (state.on && KEYS[event.key]) { event.preventDefault(); media[KEYS[event.key]](); } });
+    }
+    if (host() && host().on) host().on((event) => { if (!state.on) return; if (ACTIONS[event.action]) ACTIONS[event.action](event); else if (event.action === "audio-output-lost") media.pause(); });
+    try { const volume = root.localStorage.getItem(VOLUME_KEY); if (volume !== null) state.volume = clamp(Number(volume) || 0, 0, 1); } catch (err) { /* no storage */ }
+    // a sign-out, in this tab or another: moqui.media of every page removes what is kept
+    const signOut = () => { leave(); isSignedOut = true; never("keep"); clearAll(); };
+    moqui.beforeLogoutHooks = moqui.beforeLogoutHooks || new Set();
+    moqui.beforeLogoutHooks.add(signOut);
+
+    // The style sheet, before the bar measures itself
+    let styled = null;
+    media.styled = () => styled || (styled = new Promise((resolve) => {
+        moqui.loadStylesheet("/css/WebrootMediaPlayer.css");
+        const link = Array.from(root.document.querySelectorAll("link[href]")).find((one) => one.getAttribute("href").includes("/css/WebrootMediaPlayer.css"));
+        if (!link || link.sheet) { resolve(media); return; }
+        ["load", "error"].forEach((type) => link.addEventListener(type, () => resolve(media), { once: true }));
+        root.setTimeout(() => resolve(media), 3000);
+    }));
+
+    // ---- the components (render functions: the page may have no template compiler) ----
+
+    const h = (...args) => root.Vue.h(...args);
+    const part = (name) => root.Vue.resolveComponent(name);
+    const icon = (name, className) => h("i", { class: ["q-icon material-symbols-outlined", className], "aria-hidden": "true" }, name);
+    const button = (name, text, run, more) => h(part("q-btn"), Object.assign({ flat: true, round: true, icon: "sym_o_" + name, "aria-label": text, title: text, onClick: run }, more));
+    const closing = (node) => root.Vue.withDirectives(node, [[root.Vue.resolveDirective("close-popup")]]);
+    const choice = (key, text, isChosen, run) => closing(h(part("q-item"), { key, clickable: true, dense: true, role: "menuitemradio", "aria-checked": String(isChosen), active: isChosen, onClick: run },
+        { default: () => [h(part("q-item-section"), null, { default: () => text })] }));
+    const menu = (rows) => h(part("q-menu"), null, { default: () => h(part("q-list"), { role: "menu", style: { minWidth: "140px" } }, { default: rows }) });
+    const speedText = (speed) => new Intl.NumberFormat(String((moqui.config && moqui.config.locale) || root.document.documentElement.lang || "en").replace(/_/g, "-")).format(speed) + "×";
+    const minutesText = (count) => (count === 1 ? L("1 minute") : L("{count} minutes", { count }));
+
+    // where it is, and the way to another place. What reads the position is drawn four times a second, so it is a component alone
+    const Place = {
+        name: "mMediaPlace",
+        data: () => ({ s: state, dragged: null }),
+        methods: {
+            onKeydown(event) {
+                const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -30, PageUp: 30 }[event.key];
+                if (!by || event.altKey || event.ctrlKey || event.metaKey) return;
+                event.preventDefault();
+                media.skip(by);
+            }
+        },
+        render() {
+            const s = this.s, at = this.dragged != null ? this.dragged : s.position, all = Math.max(s.length, at), chapter = s.chapters[s.chapter];
+            const words = L("{at} of {length}", { at: media.timeText(at), length: s.length ? media.timeText(s.length) : "?" });
+            // sound runs from the left to the right in every language
+            return h("div", { class: "m-media-place", dir: "ltr" }, [
+                h("span", { "aria-hidden": "true" }, media.timeText(at)),
+                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !s.length, "aria-label": L("Position"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
+                    style: { "--m-media-share": (all ? at / all * 100 : 0) + "%" }, "data-media-seek": "", onKeydown: this.onKeydown,
+                    onInput: (event) => { this.dragged = Number(event.target.value); }, onChange: (event) => { this.dragged = null; media.seek(Number(event.target.value)); } }),
+                h("span", { "aria-hidden": "true" }, s.length ? media.timeText(s.length) : "–:––")
+            ]);
+        }
+    };
+    const Line = { name: "mMediaLine", render: () => h("div", { class: "m-media-progress", "aria-hidden": "true", dir: "ltr" }, [h("div", { style: { width: (state.length ? clamp(state.position / state.length, 0, 1) * 100 : 0) + "%" } })]) };
+    const Sleep = {
+        name: "mMediaSleep",
+        render() {
+            const sleep = state.sleep, left = sleep ? media.sleepLeft() : null, isLast = !!sleep && sleep.at === "time" && left <= 60;
+            const isAt = (at) => !!sleep && sleep.at === at, text = !sleep ? "" : sleep.at === "time" ? (left > 60 ? L("{count} min", { count: Math.ceil(left / 60) }) : media.timeText(Math.ceil(left))) : sleep.at === "chapter" ? L("Chapter") : L("Track");
+            return h("div", { class: "row no-wrap items-center" }, [
+                isLast ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, color: "primary", noWrap: true, label: L("5 more minutes"), "data-media-sleep-more": "", onClick: () => media.sleepMore(5) }) : null,
+                h(part("q-btn"), { flat: true, dense: true, noCaps: true, round: !sleep, icon: "sym_o_bedtime", label: text || undefined, color: sleep ? "primary" : undefined, "aria-label": L("Sleep timer") + (text ? ": " + text : ""), title: L("Sleep timer"), "aria-haspopup": "menu", "data-media-sleep": "" },
+                    { default: () => menu(() => [choice("off", L("Off"), !sleep, () => media.setSleep(null))].concat([5, 15, 30, 60].map((minutes) => choice(minutes, minutesText(minutes), false, () => media.setSleep({ minutes }))),
+                        state.chapters.length ? [choice("chapter", L("End of the chapter"), isAt("chapter"), () => media.setSleep({ at: "chapter" }))] : [], [choice("track", L("At the end of this one"), isAt("track"), () => media.setSleep({ at: "track" }))])) })
+            ]);
+        }
+    };
+    const drawPlay = (more) => {
+        const isBusy = state.isPlaying && ["loading", "preparing", "waiting"].includes(state.status);
+        return button(state.isPlaying ? "pause" : "play_arrow", state.isPlaying ? L("Pause") : ["call", "voice", "ring", "tab"].includes(state.pausedBy) ? L("Go on") : L("Play"), () => media.toggle(),
+            Object.assign({ class: ["m-media-play", isBusy ? "is-busy" : ""], flat: false, unelevated: true, color: "primary", "data-media-play": state.isPlaying ? "playing" : "paused", "aria-busy": isBusy ? "true" : undefined }, more));
+    };
+    const drawTransport = () => {
+        const isByChapters = isSpeech(state.current) && state.chapters.length, by = media.skipSeconds();
+        return h("div", { class: "m-media-transport", dir: "ltr" }, [
+            button("skip_previous", isByChapters ? L("Previous chapter") : L("Previous"), () => media.previous(), { "data-media-previous": "" }),
+            isSpeech(state.current) ? button(by === 30 ? "replay_30" : "replay_10", L("Back {count} seconds", { count: by }), () => media.skip(-by), { "data-media-back": "" }) : null,
+            drawPlay(),
+            isSpeech(state.current) ? button(by === 30 ? "forward_30" : "forward_10", L("Forward {count} seconds", { count: by }), () => media.skip(by), { "data-media-forward": "" }) : null,
+            button("skip_next", isByChapters ? L("Next chapter") : L("Next"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" })
+        ]);
+    };
+    const drawOrder = () => {
+        const s = state, repeats = { off: L("Repeat is off"), all: L("Repeats all"), one: L("Repeats this one") };
+        return [
+            s.items.some(isSpeech) ? null : button("shuffle", s.isShuffled ? L("Back to the order of before") : L("Mix the order"), () => media.shuffle(!s.isShuffled), { "aria-pressed": String(s.isShuffled), color: s.isShuffled ? "primary" : undefined, "data-media-shuffle": "" }),
+            button(s.repeat === "one" ? "repeat_one" : "repeat", repeats[s.repeat], () => media.setRepeat({ off: "all", all: "one", one: "off" }[s.repeat]), { color: s.repeat === "off" ? undefined : "primary", "data-media-repeat": s.repeat })
+        ];
+    };
+    const drawSpeed = () => (isSpeech(state.current) ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, dir: "ltr", label: speedText(state.speed), "aria-label": L("Speed") + ": " + speedText(state.speed), title: L("Speed"), "aria-haspopup": "menu", "data-media-speed": "" },
+        { default: () => menu(() => SPEEDS.map((speed) => choice(speed, speedText(speed), speed === state.speed, () => media.setSpeed(speed)))) }) : null);
+    const drawVolume = () => h("div", { class: "m-media-volume", dir: "ltr" }, [
+        button(state.isMuted || !state.volume ? "volume_off" : "volume_up", state.isMuted ? L("Sound on") : L("Sound off"), () => media.setVolume(state.volume || 1, !state.isMuted && state.volume > 0), { "data-media-mute": "" }),
+        h("input", { type: "range", min: 0, max: 100, step: 5, value: Math.round((state.isMuted ? 0 : state.volume) * 100), "aria-label": L("Volume"), style: { "--m-media-share": (state.isMuted ? 0 : state.volume) * 100 + "%" }, onInput: (event) => media.setVolume(event.target.value / 100) })
+    ]);
+    const artOf = (entry, size) => h("span", { class: "m-media-art", style: { width: size + "px", height: size + "px" }, "aria-hidden": "true" },
+        [entry.artwork ? h("img", { src: entry.artwork, alt: "", loading: "lazy", onError: (event) => { event.target.hidden = true; }, onLoad: (event) => { event.target.hidden = false; } }) : null, icon({ book: "menu_book", video: "movie" }[entry.kind] || "music_note")]);
+
+    // The queue: each entry with a button that plays it and a menu; Alt with the up and down arrows moves it, as its handle does
+    const Queue = {
+        name: "mMediaQueue",
+        data: () => ({ s: state, from: -1, over: -1, said: "" }),
+        methods: {
+            move(from, to) {
+                if (to < 0 || to >= this.s.items.length || from === to) return;
+                const key = this.s.items[from].key;
+                media.move(from, to);
+                this.said = L("{name} is now number {place} of {count}", { name: media.nameOf(this.s.items[to]), place: to + 1, count: this.s.items.length });
+                this.$nextTick(() => this.focus(key));
+            },
+            remove(index) {
+                const next = this.s.items[index + 1] || this.s.items[index - 1];
+                this.said = L("{name} is taken out", { name: media.nameOf(this.s.items[index]) });
+                media.remove(index);
+                if (next) this.$nextTick(() => this.focus(next.key));
+            },
+            focus(key) { const el = this.$el.querySelector && this.$el.querySelector("[data-media-key='" + key + "'] .m-media-row-name"); if (el) el.focus(); },
+            onKeydown(event, index) {
+                const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+                if (by && event.altKey) { event.preventDefault(); this.move(index, index + by); }
+                else if (event.key === "Delete") { event.preventDefault(); this.remove(index); }
+            },
+            onHandle(event, index) {
+                if (event.type === "pointerdown") { if (event.button) return; event.preventDefault(); event.target.setPointerCapture(event.pointerId); this.from = this.over = index; return; }
+                if (this.from < 0) return;
+                if (event.type === "pointermove") {
+                    const box = this.$el.getBoundingClientRect(), scroller = this.$refs.list.$el;
+                    if (event.clientY < box.top + 40) scroller.scrollTop -= 12; else if (event.clientY > box.bottom - 40) scroller.scrollTop += 12;
+                    const at = root.document.elementFromPoint(box.left + box.width / 2, event.clientY), row = at && at.closest && at.closest("[data-media-row]");
+                    if (row) this.over = Number(row.dataset.mediaRow);
+                    return;
+                }
+                const { from, over } = this;
+                this.from = this.over = -1;
+                if (event.type === "pointerup") this.move(from, over);
+            },
+            drawRow(entry, index) {
+                const s = this.s, isCurrent = index === s.index, name = media.nameOf(entry);
+                const act = (key, name, text, run) => closing(h(part("q-item"), { key, clickable: true, dense: true, onClick: run }, { default: () => [h(part("q-item-section"), { avatar: true }, { default: () => icon(name) }), h(part("q-item-section"), null, { default: () => text })] }));
+                return h("div", { key: entry.key, class: ["m-media-row", isCurrent ? "is-current" : "", this.from >= 0 && this.over === index ? (this.over > this.from ? "is-over-after" : "is-over") : ""], role: "listitem", "data-media-row": index, "data-media-key": entry.key }, [
+                    h("span", { class: "m-media-handle", "aria-hidden": "true", onPointerdown: (event) => this.onHandle(event, index), onPointermove: (event) => this.onHandle(event, index), onPointerup: (event) => this.onHandle(event, index), onPointercancel: (event) => this.onHandle(event, index) }, [icon("drag_indicator")]),
+                    h("button", { type: "button", class: "m-media-row-name", "aria-current": isCurrent ? "true" : undefined, "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown Delete", onClick: () => media.jump(index), onKeydown: (event) => this.onKeydown(event, index) }, [
+                        h("span", { class: "ellipsis" }, name), entry.problem ? h("span", { class: "ellipsis m-media-row-line text-negative" }, entry.problem) : entry.line ? h("span", { class: "ellipsis m-media-row-line" }, entry.line) : null]),
+                    isCurrent ? icon("equalizer", "text-primary") : entry.length ? h("span", { class: "m-media-row-line" }, media.timeText(entry.length)) : null,
+                    h(part("q-btn"), { flat: true, round: true, dense: true, icon: "sym_o_more_vert", "aria-label": L("What to do with {name}", { name }), "aria-haspopup": "menu" }, { default: () => h(part("q-menu"), null, { default: () => h(part("q-list"), null, { default: () => [
+                        !isCurrent && s.index !== index - 1 ? act("next", "playlist_play", L("Play next"), () => this.move(index, index > s.index ? s.index + 1 : s.index)) : null,
+                        index > 0 ? act("up", "arrow_upward", L("Move up"), () => this.move(index, index - 1)) : null,
+                        index < s.items.length - 1 ? act("down", "arrow_downward", L("Move down"), () => this.move(index, index + 1)) : null,
+                        act("out", "playlist_remove", L("Take out"), () => this.remove(index))] }) }) })
+                ]);
+            },
+            /** to the entry that plays */
+            showCurrent() { if (this.$refs.list && this.s.index > 3) this.$refs.list.scrollTo(this.s.index, "center-force"); }
+        },
+        mounted() { this.$nextTick(() => this.showCurrent()); },
+        render() {
+            return h("div", { class: "m-media-queue" }, [
+                h(part("q-virtual-scroll"), { ref: "list", items: this.s.items, virtualScrollItemSize: 52, class: "m-media-queue-list", role: "list", "aria-label": L("Queue") }, { default: ({ item, index }) => this.drawRow(item, index) }),
+                h("div", { class: "m-visually-hidden", role: "status", "aria-live": "polite" }, this.said)
+            ]);
+        }
+    };
+
+    const Bar = {
+        name: "mMediaBar",
+        data: () => ({ s: state }),
+        computed: {
+            isNarrow() { return this.$q.screen.width < 600; },
+            isWide() { return this.$q.screen.width >= 1000; }
+        },
+        mounted() {
+            this.offs = [];
+            this.place();
+            if (moqui.setFootHeight && root.ResizeObserver) {
+                const measure = () => moqui.setFootHeight(this.$el.getBoundingClientRect ? this.$el.getBoundingClientRect().height : 0);
+                const sized = new root.ResizeObserver(measure);
+                sized.observe(this.$el);
+                measure();
+                this.offs.push(() => { sized.disconnect(); moqui.setFootHeight(0); });
+            }
+            if (moqui.back && moqui.back.track) this.offs.push(moqui.back.track(this, () => state.isQueueShown, () => { state.isQueueShown = false; }));
+            const words = { mediaPlay: [L("Play or pause"), media.toggle], mediaNext: [L("Next"), media.next], mediaPrevious: [L("Previous"), media.previous], mediaQueue: [L("Show the queue"), () => { state.isQueueShown = true; }] };
+            // no keys of their own: a KEYMAP preference gives them some, as those of the floating windows
+            const own = (moqui.keymap && moqui.keymap.overrides && moqui.keymap.overrides.global) || {};
+            if (moqui.keymap) this.offs.push(moqui.keymap.registerScope("global", Object.keys(words).map((action) => ({ keys: own[action] || "", action, label: words[action][0], run: () => { words[action][1](); return true; } }))));
+            if (moqui.shellPalette && moqui.shellPalette.registerActions) this.offs.push(moqui.shellPalette.registerActions("media", () => Object.keys(words).map((action) => ({ title: words[action][0], subtitle: L("Player"), icon: "sym_o_play_circle", run: words[action][1] }))));
+        },
+        updated() { this.place(); },
+        beforeUnmount() { media.setBarBox(null); this.offs.forEach((off) => off()); },
+        methods: {
+            place() { media.setBarBox(this.$refs.video || null); },
+            openPage() {
+                const page = this.s.current && this.s.current.page, shell = moqui.webrootVue;
+                if (page && shell && shell.setUrl) { state.isQueueShown = false; shell.setUrl(page); } else state.isQueueShown = !state.isQueueShown;
+            },
+            queueButton() { return button("queue_music", L("Queue"), () => { state.isQueueShown = !state.isQueueShown; }, { "aria-haspopup": "dialog", "aria-expanded": String(this.s.isQueueShown), "data-media-queue": "" }); },
+            drawName(entry) {
+                const s = this.s, chapter = s.chapters[s.chapter], line = s.message || [chapter && chapter.title, entry.line].filter(Boolean).join(" · ");
+                return h("button", { type: "button", class: "m-media-name", title: media.nameOf(entry), "data-media-name": "", onClick: this.openPage }, [
+                    h("span", { class: "ellipsis m-media-title" }, media.nameOf(entry)),
+                    line ? h("span", { class: ["m-media-line", s.message ? "is-word" : "ellipsis", s.status === "failed" ? "text-negative" : ""], "data-media-message": s.message ? "" : undefined }, line) : null]);
+            },
+            drawPanel(entry) {
+                const s = this.s;
+                return h(part("q-card"), { class: "m-media-panel", "data-media-panel": "" }, { default: () => [
+                    h("div", { class: "m-media-panel-head row items-center no-wrap" }, [h("div", { class: "col text-subtitle1 ellipsis" }, L("Queue") + " · " + s.items.length),
+                        button("close", L("Close"), () => { state.isQueueShown = false; }, { "data-media-panel-close": "" })]),
+                    h("div", { class: "m-media-panel-now" }, [h("div", { class: "row items-center no-wrap" }, [artOf(entry, 56), this.drawName(entry)]), h(Place), drawTransport(),
+                        h("div", { class: "row items-center justify-center" }, [drawOrder(), drawSpeed(), h(Sleep), drawVolume()])]),
+                    h(Queue, { class: "col" }),
+                    h("div", { class: "row q-pa-sm" }, [h(part("q-btn"), { flat: true, noCaps: true, dense: true, class: "q-px-sm", icon: "sym_o_stop_circle", label: L("End the player"), "data-media-end": "", onClick: () => media.clear() })])
+                ] });
+            }
+        },
+        render() {
+            const s = this.s, entry = s.current;
+            if (!entry) return null;
+            const isVideo = entry.kind === "video";
+            const video = isVideo && !s.isVideoTaken;
+            const parts = [
+                // its element is put into the box by the store
+                isVideo ? h("div", { key: "video", ref: "video", class: "m-media-bar-video", hidden: !video, onClick: this.openPage }) : h("span", { key: "art", class: "m-media-art-place", onClick: this.openPage }, [artOf(entry, this.isNarrow ? 40 : 48)]),
+                this.drawName(entry)
+            ];
+            if (this.isNarrow) parts.push(isSpeech(entry) ? button("replay_" + media.skipSeconds(), L("Back {count} seconds", { count: media.skipSeconds() }), () => media.skip(-media.skipSeconds())) : null, drawPlay(),
+                isSpeech(entry) ? null : button("skip_next", L("Next"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" }), this.queueButton());
+            else parts.push(h("div", { class: "m-media-middle" }, [drawTransport(), h(Place)]),
+                h("div", { class: "m-media-more" }, [this.isWide ? drawOrder() : null, drawSpeed(), h(Sleep), this.isWide ? drawVolume() : null, this.queueButton(), button("close", L("End the player"), () => media.clear(), { "data-media-close": "" })]));
+            return h(part("q-footer"), { class: ["m-media-foot", this.isNarrow ? "m-media-foot--narrow" : ""], role: "region", "aria-label": L("Player"), "data-page-foot": "", "data-media-bar": "", "data-assist-self": "" }, { default: () => [
+                this.isNarrow ? h(Line) : null,
+                h("div", { class: "m-media-foot-row" }, parts),
+                h("div", { class: "m-visually-hidden", role: "status", "aria-live": "polite", "data-media-said": "" }, s.message),
+                h(part("q-dialog"), { modelValue: s.isQueueShown, "onUpdate:modelValue": (isShown) => { state.isQueueShown = isShown; }, position: this.isNarrow ? "bottom" : "right", fullHeight: !this.isNarrow, "aria-label": L("Player") }, { default: () => (state.current ? this.drawPanel(state.current) : null) })
+            ] });
+        }
+    };
+
+    media.components = { "m-media-bar": Bar, "m-media-queue": Queue };
+    if (typeof module !== "undefined" && module.exports) module.exports = media;
+})(globalThis);
