@@ -502,8 +502,7 @@ impl Drop for Gate {
     }
 }
 
-/// Count the question and store it as `asked`, in one short transaction that every server of the cluster waits for. Out: its
-/// id, or the state it is refused with. Every question stored counts, one that ends with no answer too.
+/// Count the question and store it as `asked` ([`count_and_store`]), one at a time in this process.
 ///
 /// # Errors
 ///
@@ -518,6 +517,19 @@ fn take(
     let Some(_gate) = Gate::enter() else {
         return Ok(Err(State::Busy));
     };
+    count_and_store(facade, limits, user_id, question, now)
+}
+
+/// The counting itself, in one short transaction that every server of the cluster waits for: the [`Gate`] is of this process
+/// alone, so on several servers the limits hold by the lock on the row. Out: the id of the question, or the state it is
+/// refused with. Every question stored counts, one that ends with no answer too.
+fn count_and_store(
+    facade: &EntityFacade,
+    limits: Limits,
+    user_id: &str,
+    question: &str,
+    now: i64,
+) -> Result<Result<String, State>, Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let transactions = facade.transactions_for(QUESTION)?;
     transactions.run(TransactionAttribute::ForceNew, None, || {

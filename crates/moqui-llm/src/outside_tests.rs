@@ -13,7 +13,8 @@
  */
 
 //! Answers for people from outside (`OutsideServices`), on the in-memory database and the scripted fake provider: who may
-//! ask, what is sent, what of a reply is shown, the limits, where the model may be, and what is kept.
+//! ask, what is sent, what of a reply is shown, the limits, where the model may be, and what is kept. That the limits hold
+//! over several servers is tried on PostgreSQL.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -611,7 +612,8 @@ fn the_limits_hold_and_a_count_that_cannot_be_made_refuses() {
     assert!(fake::requests(&out.endpoint).is_empty() && rows(&out.bed.facade, QUESTION).is_empty());
 }
 
-/// Questions of many at once never pass the site's limit, nor those of one the person's.
+/// Questions of many at once never pass the site's limit, nor those of one the person's. In one process the [`Gate`] alone
+/// sees to it, on a database without row locks too.
 #[test]
 fn questions_at_once_do_not_pass_a_limit() {
     let facade = moqui_core::testing::open();
@@ -639,6 +641,97 @@ fn questions_at_once_do_not_pass_a_limit() {
     assert_eq!(at_once(limits, |index| format!("om-{index}")), 3);
     facade.find(QUESTION).unwrap().delete_all().unwrap();
     assert_eq!(at_once(limits, |_| "om-one".to_string()), 1);
+}
+
+/// Two servers on one PostgreSQL, each with a driver, a pool and caches of its own, whose questions meet in the database
+/// alone: nothing here passes the [`Gate`], which only one process shares. Each round begins with no lock row, as the first
+/// question ever does. With the lock taken out of [`count_and_store`] a round lets more pass.
+#[cfg(unix)]
+#[test]
+fn questions_of_two_servers_do_not_pass_a_limit_on_postgres() {
+    use moqui_core::transaction::PoolConfig;
+    use moqui_drivers::embedded::EmbeddedCluster;
+    use moqui_drivers::entity_facade::open_entity_facade;
+
+    /// The questions of each server in a round.
+    const EACH: usize = 6;
+    const LOCK: &str = "moqui.server.NamedLock";
+
+    struct DirGuard(PathBuf);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let nanos = jiff::Timestamp::now().as_nanosecond();
+    // a short path, for the socket in it
+    let dir = PathBuf::from("/tmp").join(format!("moqui-pg-outside-{}-{nanos}", std::process::id()));
+    let _guard = DirGuard(dir.clone());
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 40).unwrap();
+    let server = || {
+        let pool = PoolConfig {
+            max: EACH as u32 + 4,
+            reserve: 2,
+            acquire_timeout: Duration::from_secs(30),
+            ..PoolConfig::default()
+        };
+        open_entity_facade(&moqui_core::context::framework_dir(), Arc::new(driver.clone()), pool).unwrap()
+    };
+    let servers = [server(), server()];
+    for facade in &servers {
+        facade
+            .check_tables(&[QUESTION, LOCK, "moqui.entity.SequenceValueItem"])
+            .unwrap();
+    }
+    let taken = |limits: Limits, user_of: fn(usize) -> String| -> Vec<Result<String, State>> {
+        for entity in [QUESTION, LOCK] {
+            servers[0].find(entity).unwrap().delete_all().unwrap();
+        }
+        let barrier = Arc::new(Barrier::new(2 * EACH));
+        let threads: Vec<_> = (0..2 * EACH)
+            .map(|index| {
+                let (facade, barrier) = (servers[index % 2].clone(), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    // the connection is open before the race
+                    facade.find(QUESTION).unwrap().count().unwrap();
+                    barrier.wait();
+                    let now = jiff::Timestamp::now().as_millisecond();
+                    count_and_store(&facade, limits, &user_of(index), "Broken?", now).unwrap()
+                })
+            })
+            .collect();
+        threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+    };
+    let wide = Limits {
+        user_per_minute: 50,
+        user_daily: 50,
+        site_daily: 50,
+        max_concurrent: 50,
+    };
+    let each_their_own: fn(usize) -> String = |index| format!("op-{index}");
+    for round in 0..5 {
+        for (what, limits, user_of, most) in [
+            (
+                "at once",
+                Limits {
+                    max_concurrent: 3,
+                    ..wide
+                },
+                each_their_own,
+                3,
+            ),
+            ("of a day", Limits { site_daily: 4, ..wide }, each_their_own, 4),
+            ("of one person at once", wide, |_| "op-one".to_string(), 1),
+        ] {
+            let taken = taken(limits, user_of);
+            let passed = taken.iter().filter(|taken| taken.is_ok()).count();
+            assert_eq!(passed, most, "round {round}, {what}: {taken:?}");
+            let kept = servers[0].find(QUESTION).unwrap().count().unwrap();
+            assert_eq!(kept, most as i64, "round {round}, {what}: the rows");
+        }
+    }
+    drop(servers);
+    drop(cluster);
 }
 
 /// A second question of the same person in this process is not started beside the first.

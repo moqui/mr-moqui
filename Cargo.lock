@@ -5860,6 +5860,7 @@ dependencies = [
  "moqui-core",
  "moqui-db",
  "moqui-devkit",
+ "moqui-drivers",
  "moqui-helper",
  "moqui-lib",
  "moqui-ml",
