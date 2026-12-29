@@ -296,7 +296,8 @@ color profile says, so what is written of it has the photo's colors and no profi
 
 What a photo says of itself (when and where it was taken, camera, rating, keywords) and a copy of it without that are
 `org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
-([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)).
+([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)). The pictures of a page of many photos, videos or covers are
+its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)).
 
 ### ExpressionServices: decimal formulas
 

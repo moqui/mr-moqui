@@ -571,7 +571,8 @@ const LEFT_OVER: std::time::Duration = std::time::Duration::from_secs(24 * 3600)
 /// `expire#MediaVariants` (the daily `expire_MediaVariants_daily`): the variants made more than `media@variant-days`
 /// ago, temporary names and job directories a crash left (a day old), each removal failure logged and the rest gone on
 /// with ([`super::expire`]: no link followed, only this module's names). A variant location off the local disk
-/// (`dbresource://`) is swept through the resource facade, by the same names.
+/// (`dbresource://`) is swept through the resource facade, by the same names. Then the store of derived pictures, which is
+/// held to its size and not to an age, is brought within its limit.
 fn expire_media_variants(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     let now = std::time::SystemTime::now();
@@ -597,6 +598,7 @@ fn expire_media_variants(_parameters: &Parameters, _facade: &EntityFacade) -> Ou
         Some(path) => removed += super::expire::sweep_variants(&path, before, parts_before),
         None => removed += sweep_stored_variants(&factory, &root, before, parts_before),
     }
+    removed += moqui_core::service::sweep_derived_pictures();
     Ok(BTreeMap::from([(
         "removedCount".to_string(),
         Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),

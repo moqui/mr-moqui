@@ -47,6 +47,8 @@ mod contacts;
 mod content;
 pub mod coverage;
 pub mod define;
+mod derived;
+pub use derived::sweep as sweep_derived_pictures;
 mod eca;
 mod eca_rules;
 mod edge;
@@ -64,6 +66,8 @@ mod idle;
 mod images;
 #[cfg(feature = "image")]
 pub(crate) use images::decode_at as decode_image;
+#[cfg(feature = "image")]
+pub(crate) use images::scaled::{work_apart as picture_sizes_apart, APART as APART_PICTURE_SIZES};
 #[cfg(feature = "image")]
 pub(crate) use images::{work_apart as picture_apart, APART as APART_PICTURE};
 pub mod http_fixtures;

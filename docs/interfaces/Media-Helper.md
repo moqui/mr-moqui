@@ -9,7 +9,8 @@ helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moq
 
 Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
 [versions](#versions) · [jobs](#jobs) · [sources in windows](#sources-in-windows) · [commands](#commands) ·
-[answers and progress](#answers-and-progress) · [values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [code and tests](#code-and-tests)
+[answers and progress](#answers-and-progress) · [values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [photos](#photos) ·
+[derived pictures](#derived-pictures) · [code and tests](#code-and-tests)
 
 ## The boundary
 
@@ -355,6 +356,62 @@ or copy. MediaServices.xml has each parameter.
   leave its previews, depth and gain maps and a film beside it. The copy is read again before it is written. A caller
   gives out `outputLocation` only, and never the photo when there is none.
 
+## Derived pictures
+
+`crates/moqui-core/src/service/derived/`, in every package that reads images, with no helper but for a video's poster: the
+pictures that a page of many photos, videos or covers shows. `get#DerivedPicture` answers where the picture of a file is that
+fits 320, 960 or 2048 pixels, with its width and height, a `placeholder` to paint before it is there, and the file's own size.
+MediaServices.xml has each parameter and reason code. The other two are `make#DerivedPictures` (one file ahead, for a job) and
+`remove#DerivedPictures` (a file that is deleted for good).
+
+- **What it is made of**: a picture of a kind the image module reads, a cover's image file, or a video's poster by
+  `make#Thumbnail`. It is upright, in sRGB, with none of the file's metadata, and never larger than the file's own. The
+  process that decodes the photo scales it too, so the server holds the file and the small pictures, and never the whole canvas.
+- **Its name** is the content's SHA-256, under a keyed hash. So a file that moves keeps its pictures, and equal files have them
+  once. The tag that a storage gives a content (`dbresource://`, `git://`) leads there without the file being read. The size
+  and time of a file on a disk are no such tag, as two files may share them: they hold for that path alone, and a file moved
+  on a disk is read once more, found by its hash and not decoded. A video there has its poster made again.
+- **Access**: the store answers nobody. The services check it as the others here do, before anything is looked for, and a
+  caller's `contentTag` chooses nothing: which content a file is of is what its storage answers now.
+- **The limit** (`media/derived-pictures@max-mb`) is held for each of the store's 256 folders with an even part of it, by who
+  adds a file: it lists that folder and removes what was not used for longest, of one day's the largest first. So it holds with
+  any number of workers, and of servers that share the folder, with nothing counted elsewhere. What was made or used in the last
+  ten minutes goes last. The daily `expire#MediaVariants` does the same for every folder, for a limit that was lowered.
+- **Last used** is the file's access time, set by a view only when it is over a day old. The time of change stays, so
+  browsers keep what they have. A tool that reads every file of the store (a backup) spoils the order, and none needs to.
+- **Failures** (`badInput`, `unsupported`, `refused`) are answered again for six hours without another try. `busy`, a helper or
+  a storage that is not there, and a process that did not start are not remembered.
+- **Many at once** (`turns.rs`): a page of 60 photos over an empty store asks for all of them together. Pictures are made at one
+  place fewer than `resource-facade@image-max-concurrent` (one, of its two), so other work on images goes on. Who asks for one
+  that is being made waits for that work. Six requests wait at most, each for `queueWaitSeconds` (10); any other is `busy` at
+  once, and the page shows the placeholder and asks again in a second or two. So a page holds at most seven of the server's
+  request workers. A job waits behind every person.
+
+**Formats, measured** with the made-up photos of 12 and 48 megapixels that the choice was made on (detailed ones of 1.4 to 4.5 MB
+at 12 megapixels; a release build, one core, the longest side in pixels):
+
+| | 320 | 960 | 2048 | The three |
+| --- | --- | --- | --- | --- |
+| JPEG, quality 75 (used) | 15 to 32 KB, 1 ms | 89 to 265 KB, 11 ms | 298 to 1,056 KB, 48 ms | 0.4 to 1.3 MB, 60 ms |
+| Lossy WebP, quality 75 | 7 to 25 KB, 7 ms | 36 to 202 KB, 53 ms | 102 to 733 KB, 230 ms | 0.15 to 0.95 MB, 290 ms |
+| Lossless WebP (used where a picture is transparent) | 115 to 170 KB | 0.8 to 1.5 MB | | |
+
+Lossy WebP takes some 60% of the bytes, and only a C library writes it, which [new dependencies may not
+bring](../Build-Test.md#native-code-and-c-libraries).
+
+**Time and memory** of the process that decodes and scales, its start and the pixels it hands back included, all sizes of one
+call from one decode (the server holds the photo's file and those pixels, 12 MB for the three, beside it, and the encoding above
+comes on top: a whole call takes 70 to 90 ms for the small size of 12 megapixels and some 250 ms for the three). A cold page of 60 photos of 12 megapixels at 320 so takes some five seconds of its one place.
+
+| | 320 | 320 and 960 | The three |
+| --- | --- | --- | --- |
+| 12 megapixels | 60 to 80 ms, 95 MB | 85 to 105 ms, 125 MB | 150 to 175 ms, 185 MB |
+| 48 megapixels | 250 to 280 ms, 240 MB | 275 to 305 ms, 300 MB | 370 to 395 ms, 400 MB |
+
+**What 5 GB hold.** 40,000 photos at all three sizes would take some 36 GB as these JPEGs, and 22 GB as lossy WebP: a picture of
+2048 pixels alone is some 0.7 MB. At 320 pixels they take 1.2 GB, and at 320 and 960 some 8 GB. So a job makes the small size ahead
+(the default of `make#DerivedPictures`), and the larger ones are made when a photo is opened and go first when room is needed.
+
 ## Code and tests
 
 - `crates/moqui-media/src/proto.rs` (feature `helper-proto`): the types, `Request` and `FromHelper` with their `encode`
@@ -399,3 +456,7 @@ or copy. MediaServices.xml has each parameter.
 - The helper's side of a recording is in moqui-gpl-helper (`src/media/compose.rs`; its tests make tiny VP8, Ogg Opus and PNG inputs and
   measure the output: tiles, cards in a gap, the screen share large, the sound alone, cancel, a refused path, and a
   flash in the picture within a frame of its tone in the sound).
+- `crates/moqui-core/src/service/derived/tests.rs`: derived pictures: the sizes upright and with nothing said of the photo, one
+  made once and kept when its file moves, two files of a disk with one size and time told apart, failures remembered, the
+  limit with one writer and with several, a page of 60 in turn with a place left to other work, a person before a job
+  (`cargo test -p moqui-core --lib service::derived`). Their access is in `runtime/components/base/framework/test/PhotoInfo.spec.js`.
