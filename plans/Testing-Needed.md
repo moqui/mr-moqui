@@ -154,6 +154,7 @@ runs under 15 s with the add-ons since 2026-11-26.
 | Notices | Two browsers of one person: a push subscription follows the sign-in, and ends with it | [Security-Review2](Security-Review2.md#untested-changes) |
 | Terminal | A share changed from typing to watching while the window is open. An SSH connection by password after the password is changed: it ends. A session kept by the terminal server ends within a minute after its account is closed | [Security-Review2](Security-Review2.md#untested-changes) |
 | Co-editing | A page with large tables, edited by two people; two people on a board with many pictures, who move, group and undo at the same time | [Security-Review2](Security-Review2.md#untested-changes) |
+| Media grid and viewer | On a real phone, in its browser and the Android app, and in Firefox and Safari (Chromium with made-up touches was used, 2026-12-29): a finger that stays selects a photo, a swipe goes on, two fingers change the size in the grid and zoom in the viewer. A video and a motion photo really playing in the viewer, and a slideshow that plays a video to its end. Full screen, on and off by its button and Escape. A slideshow waits while the page is hidden and goes on after. `/qapps/gallery/Media` has photos, but no video | [Qvt-Client](../docs/ui/Qvt-Client.md#media-grid-and-viewer) |
 | Generic data tools | The pages of Tools on records that only their own services write: the message is clear, and says where to change them | [Security-Review2](Security-Review2.md#untested-changes) |
 
 ### Entity Watch

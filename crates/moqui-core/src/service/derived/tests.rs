@@ -27,8 +27,8 @@ use image::{DynamicImage, ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba, RgbaIm
 use super::pictures::{obtain, Found};
 use super::store::{Entry, Store};
 use super::turns::{Busy, Turns, Who, MOST_WAITING};
-use super::{Asked, Why, SIZES};
-use crate::context::{ExecutionContext, ExecutionContextFactory};
+use super::{name, Asked, Why, SIZES};
+use crate::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use crate::service::images::{self, scaled};
 
 /// A folder of its own for a test, taken away after.
@@ -238,6 +238,21 @@ fn two_files_of_a_disk_with_one_size_and_time_have_each_its_own_picture() {
     std::fs::rename(scratch.0.join("carol.bmp"), scratch.0.join("moved.bmp")).unwrap();
     let moved = one(&ctx, &turns, &store, &asked("moved.bmp"), 320).unwrap();
     assert_eq!((moved.made, &moved.locations), (false, &carol.locations));
+}
+
+#[test]
+fn a_storage_that_is_away_is_told_without_its_name() {
+    let err = Error::of_kind(
+        ErrorKind::Unavailable,
+        "disk://family/2026/a.jpg: that disk does not answer",
+    );
+    let why = name::unread(&err);
+    assert_eq!(why.code, "notAvailable");
+    assert!(
+        !why.message.contains("family") && !why.message.contains("disk:"),
+        "{}",
+        why.message
+    );
 }
 
 #[test]

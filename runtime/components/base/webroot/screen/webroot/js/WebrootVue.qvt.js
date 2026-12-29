@@ -7551,6 +7551,14 @@
             boardScript().then((board) => board.component)));
     }
 
+    // Photos and covers in any number, and one at full size (docs/ui/Qvt-Client.md, Media grid and viewer): js/WebrootMediaViews.js
+    // and its style sheet are loaded when the first of them is drawn, and never before.
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
+        loader: () => moqui.loadScript("/js/WebrootMediaViews.js", null, () => !!(moqui.mediaViews && moqui.mediaViews.components)).then(() => moqui.mediaViews.ready())
+            .then((views) => views.components[name]),
+        errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
+    })));
+
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
     // server seeds and renders it, so the editor never sets content of its own. The presence line shows the others (by user)
     // and the sync state. Emits status ({state: loading, connecting, synced, saving, offline, readonly or failed, peers:
