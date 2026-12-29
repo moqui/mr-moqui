@@ -1,0 +1,101 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The grid of photos and covers and the viewer, over pictures made here (svg text): what a page gives them and what it does with what
+    they emit. Every ninth photo is a favorite, and in each month one file has no picture and can only be downloaded. -->
+<template><div class="m-page-fill">
+    <m-media-grid ref="grid" :key="kind" :kind="kind" :ratio="kind === 'covers' ? 1 : undefined" :label="kind === 'covers' ? 'Made-up albums' : 'Made-up photos'"
+            :source-key="total + kind" :groups="groups" :items="items" v-model:selected="selected" v-model:size="size"
+            @open="shown = $event" @favorite="favorite" @selecting="isSelecting = $event">
+        <template #header>
+            <div class="row items-center q-gutter-sm">
+                <q-btn-toggle v-model="kind" dense no-caps unelevated toggle-color="primary" class="q-px-xs" :options="[{label: 'Photos', value: 'photos'}, {label: 'Covers', value: 'covers'}]"></q-btn-toggle>
+                <q-select v-model="total" dense outlined options-dense :options="[0, 40, 2000, 100000]" label="How many" style="min-width:110px"></q-select>
+                <template v-if="selected.length">
+                    <span>{{selected.length}} selected</span>
+                    <q-btn flat dense no-caps color="primary" icon="sym_o_delete" label="Remove" :disable="isSelecting" @click="remove(selected)"></q-btn>
+                </template>
+            </div>
+        </template>
+        <template #empty>There are no pictures. Choose how many above.</template>
+    </m-media-grid>
+    <m-media-viewer ref="viewer" v-model="shown" :neighbor="neighbor" @closed="closed" @favorite="favorite">
+        <template #actions="{ item }">
+            <q-btn flat round icon="sym_o_star" :aria-label="t('Favorite')" :aria-pressed="String(!!item.isFavorite)" :color="item.isFavorite ? 'yellow' : undefined" @click="favorite(item)"></q-btn>
+            <q-btn flat round icon="sym_o_delete" :aria-label="t('Remove')" @click="remove([item.id])"></q-btn>
+        </template>
+        <template #details="{ item }">
+            <h2 class="text-h6 q-mt-none">{{item.title}}</h2>
+            <p>{{item.day}}</p><p>{{item.width}} × {{item.height}}</p>
+        </template>
+    </m-media-viewer>
+</div></template>
+
+<script>
+const SHAPES = [[4000, 3000], [3000, 4000], [4000, 2250], [3000, 3000], [4000, 3000], [6000, 1800]];
+const PEOPLE = ['Bob Jones', 'Carol Jones', 'Sam Jones'];
+const drawn = (n, width, height, text) => {
+    const hue = n * 47 % 360, w = Math.round(width), h = Math.round(height), size = Math.min(w, h);
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+        '<rect width="100%" height="100%" fill="hsl(' + hue + ',55%,62%)"/><circle cx="75%" cy="28%" r="' + size * 0.1 + '" fill="hsl(' + (hue + 40) + ',90%,86%)"/>' +
+        '<path d="M0 ' + h + 'L' + w * 0.3 + ' ' + h * 0.5 + 'L' + w * 0.55 + ' ' + h * 0.8 + 'L' + w * 0.75 + ' ' + h * 0.6 + 'L' + w + ' ' + h + 'Z" fill="hsl(' + (hue + 130) + ',35%,32%)"/>' +
+        '<text x="4%" y="' + (size * 0.12 + h * 0.03) + '" font-family="sans-serif" font-size="' + size * 0.1 + '" fill="#fff">' + text + '</text></svg>');
+};
+// as the store of derived pictures gives them: 4x3 cells of three hex digits
+const placeholder = (n) => '4x3-' + Array.from({ length: 12 }, (none, cell) => ((n * 2731 + (cell >> 2) * 273) % 4096).toString(16).padStart(3, '0')).join('');
+
+module.exports = {
+    data() { return { kind: 'photos', total: 2000, size: 0, selected: [], isSelecting: false, shown: null, gone: new Set(), favorites: {} }; },
+    methods: {
+        t(text) { return moqui.t(text); },
+        // the numbers of the pictures that are left; months of up to 800, newest first, or all covers in one group
+        numbers() { return Array.from({ length: this.total }, (none, n) => n).filter((n) => !this.gone.has('picture-' + n)); },
+        months() {
+            const each = this.kind === 'covers' ? this.total : Math.max(20, Math.ceil(this.total / 125)), months = [];
+            this.numbers().forEach((n) => { const at = Math.floor(n / each); (months[at] = months[at] || []).push(n); });
+            return months.map((list, at) => ({ id: this.kind === 'covers' ? 'all' : new Date(Date.UTC(2026, 6 - at, 1)).toISOString().slice(0, 7), list })).filter((month) => month);
+        },
+        async groups() { return this.months().map((month) => ({ id: month.id, count: month.list.length, version: month.list.length })); },
+        async items(group, span) {
+            const month = this.months().find((one) => one.id === group.id);
+            return (month ? month.list : []).slice(span.from, span.from + span.count).map((n, at) => this.picture(n, group, (span.from + at) / group.count));
+        },
+        picture(n, group, share) {
+            const shape = this.kind === 'covers' ? [1400, 1400] : SHAPES[(n * 7 + (n >> 3)) % SHAPES.length], scale = (size) => size / Math.max(shape[0], shape[1]);
+            const item = { id: 'picture-' + n, width: shape[0], height: shape[1], placeholder: placeholder(n), isFavorite: this.favorites['picture-' + n] ?? n % 9 === 0 };
+            if (this.kind === 'covers') Object.assign(item, { title: 'Album ' + (n + 1), line: PEOPLE[n % 3] });
+            else Object.assign(item, { title: 'IMG_' + String(n).padStart(6, '0') + '.jpg', day: group.id + '-' + String(28 - Math.floor(share * 28)).padStart(2, '0'), label: undefined });
+            const original = drawn(n, shape[0], shape[1], n + ' original');
+            if (n % 160 === 12) return Object.assign(item, { title: 'IMG_' + n + '.CR2', problem: 'A raw file cannot be shown here.', download: original, pictures: {} });
+            const pictures = {};
+            [320, 960, 2048].forEach((size) => { pictures[size] = drawn(n, shape[0] * scale(size), shape[1] * scale(size), size === 2048 ? n + ' large' : n); });
+            return Object.assign(item, { pictures, original });
+        },
+        neighbor(item, by) { return this.$refs.grid.neighbor(item, by); },
+        closed(item) { this.$refs.grid.focusItem(item); },
+        favorite(item) {
+            const isFavorite = !item.isFavorite;
+            this.favorites[item.id] = isFavorite;
+            this.$refs.grid.update({ id: item.id, isFavorite });
+            if (this.shown && this.shown.id === item.id) this.shown = Object.assign({}, this.shown, { isFavorite });
+        },
+        async remove(ids) {
+            const removed = Array.from(ids);
+            if (this.shown) await this.$refs.viewer.leave();
+            removed.forEach((id) => this.gone.add(id));
+            await this.$refs.grid.refresh({ removed });
+            this.$refs.viewer.refresh();
+        }
+    }
+};
+</script>

@@ -1,0 +1,217 @@
+/* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
+// The grid of photos and the viewer (js/WebrootMediaViews.js) over months of made-up photos that this page answers itself.
+"use strict";
+const views = moqui.mediaViews;
+const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+Quasar.QDialog.props.transitionDuration.default = 0;
+views.pictures.RETRY_MS = 1;
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+const until = async (check, what) => {
+    for (let n = 0; n < 400; n++) { const value = check(); if (value) return value; await new Promise((resolve) => setTimeout(resolve, 5)); }
+    assert.fail("waited for " + what);
+};
+const press = (el, key, more) => el.dispatchEvent(new KeyboardEvent("keydown", Object.assign({ key, bubbles: true, cancelable: true }, more)));
+
+// months of so many photos each, newest first; the ids are the month and a number that stays when others come or go
+const library = (months, each) => {
+    const list = Array.from({ length: months }, (_, m) => {
+        const id = new Date(Date.UTC(2026, 6 - m, 1)).toISOString().slice(0, 7);
+        return { id, ids: Array.from({ length: each }, (none, n) => id + "." + n) };
+    });
+    const data = { list, asked: [], fails: "", busy: "" };
+    data.groups = async () => list.map((month) => ({ id: month.id, count: month.ids.length }));
+    data.items = async (group, { from, count }) => {
+        data.asked.push(group.id);
+        if (data.fails === group.id) throw new Error("not now");
+        return list.find((month) => month.id === group.id).ids.slice(from, from + count).map((id) => {
+            const n = Number(id.split(".")[1]);
+            return { id, width: 4000, height: n % 3 ? 3000 : 5000, day: group.id + "-" + String(28 - n % 28).padStart(2, "0"), pictures: { 320: PIXEL, 2048: PIXEL + "#2048" }, original: PIXEL + "#original" };
+        }).sort((a, b) => (a.day < b.day ? 1 : -1));
+    };
+    return data;
+};
+
+let app = null, vm = null, data = null;
+const show = async (given) => {
+    if (app) { app.unmount(); $("#host").remove(); }
+    data = given;
+    const host = document.createElement("div");
+    host.id = "host";
+    document.body.appendChild(host);
+    app = Vue.createApp({
+        data: () => ({ selected: [], item: null, last: null }),
+        methods: { groups: () => data.groups(), items: (group, span) => data.items(group, span), near(item, by) { return this.$refs.grid.neighbor(item, by); }, back(item) { this.last = item.id; this.$refs.grid.focusItem(item); } },
+        template: '<button id="other">Another</button><m-media-grid ref="grid" height="600px" :groups="groups" :items="items" v-model:selected="selected" @open="item = $event"></m-media-grid>' +
+            '<m-media-viewer ref="viewer" v-model="item" :neighbor="near" @closed="back"></m-media-viewer>'
+    });
+    app.use(Quasar);
+    Object.keys(views.components).forEach((name) => app.component(name, views.components[name]));
+    vm = app.mount(host);
+    await until(() => $(".m-media-cell"), "the first photos");
+};
+const grid = () => vm.$refs.grid;
+const list = () => $(".m-media-list");
+const active = () => { const el = document.getElementById(list().getAttribute("aria-activedescendant")); return el && el.dataset.mediaId; };
+const inView = (id) => { const cell = $('[data-media-id="' + id + '"]').getBoundingClientRect(), view = $(".m-media-scroll").getBoundingClientRect(); return cell.top >= view.top && cell.bottom <= view.bottom; };
+
+test("only the photos near the view are in the page, and only their months are asked for", async () => {
+    await show(library(120, 800));
+    const scroller = $(".m-media-scroll");
+    assert.ok(scroller.scrollHeight > 1000000, "the page has the height of all of them at once: " + scroller.scrollHeight);
+    assert.ok($$(".m-media-cell").length < 150, $$(".m-media-cell").length + " cells");
+    assert.deepEqual(Array.from(new Set(data.asked)), ["2026-07"]);
+    assert.equal($(".m-media-cell").getAttribute("aria-setsize"), "96000");
+    assert.equal($(".m-media-cell").getAttribute("aria-label"), "Photo, July 28, 2026");
+    // by the strip, sixty months down: End is the oldest, and Page up a year
+    press($(".m-media-strip"), "End");
+    press($(".m-media-strip"), "PageUp");
+    await until(() => $$(".m-media-cell").some((cell) => Number(cell.getAttribute("aria-posinset")) > 80000), "the photos of another year");
+    assert.ok(data.asked.length < 12, data.asked.length + " answers for " + grid().m.groups.length + " months");
+    assert.ok($$(".m-media-cell").length < 150);
+});
+
+test("a range goes over months that are not loaded, and is given out whole or not at all", async () => {
+    await show(library(12, 60));
+    const ids = (await Promise.all(data.list.map((month) => data.items({ id: month.id }, { from: 0, count: 60 })))).flat().map((item) => item.id);
+    press(list(), "ArrowRight");
+    await until(active, "an active photo");
+    list().focus();
+    $('[data-index="3"] .m-media-check').click();
+    await settled();
+    assert.deepEqual(vm.selected, [ids[3]]);
+    harness.allowProblems();
+    data.fails = data.list[5].id;
+    press(list(), "End", { shiftKey: true });
+    await until(() => active() === ids[ids.length - 1] && !grid().selecting, "the last photo");
+    assert.deepEqual(vm.selected, [ids[3]]);
+    data.fails = "";
+    press(list(), "X", { shiftKey: true });
+    await until(() => vm.selected.length > 1, "the range");
+    assert.deepEqual(vm.selected, ids.slice(3));
+    // another end of the same range takes its place
+    await grid().focusItem(ids[10]);
+    press(list(), "X", { shiftKey: true });
+    await until(() => vm.selected.length < 100, "the shorter range");
+    assert.deepEqual(vm.selected, ids.slice(3, 11));
+    press(list(), "Escape");
+    await settled();
+    assert.deepEqual(vm.selected, []);
+});
+
+test("the viewer goes on past what is loaded, and gives the focus back at the photo shown last", async () => {
+    await show(library(12, 60));
+    list().focus();
+    press(list(), "ArrowDown");
+    await until(active, "an active photo");
+    press(list(), "Enter");
+    const viewer = await until(() => $(".m-media-viewer"), "the viewer");
+    await until(() => $(".m-media-stage").contains(document.activeElement), "the focus in the viewer");
+    assert.ok($("#other").closest("[inert]"), "the page behind is out of reach");
+    const shown = () => $(".m-media-viewer").dataset.mediaShown;
+    // the next two are loaded ahead, by their large picture, and the file itself only for a zoom
+    await until(() => $$('[data-media-slide="2"] .m-media-img').length, "the second one ahead");
+    assert.ok($('[data-media-slide="1"] .m-media-img').src.endsWith("#2048"));
+    assert.equal($("[data-media-original]"), null);
+    press(viewer, "+"); press(viewer, "+"); press(viewer, "+"); press(viewer, "+");
+    await until(() => $("[data-media-original] .m-media-img"), "the original");
+    press(viewer, "0");
+    for (let n = 0; n < 130; n++) { const was = shown(); press(viewer, "PageDown"); await until(() => shown() !== was, "photo " + n); }
+    const last = shown();
+    assert.ok(last < "2026-06", last);
+    ["keydown", "keyup"].forEach((type) => window.dispatchEvent(new KeyboardEvent(type, { key: "Escape", keyCode: 27, bubbles: true })));
+    await until(() => !$(".m-media-viewer") && active() === last, "the photo in the grid");
+    assert.equal(vm.last, last);
+    assert.equal(document.activeElement, list());
+    assert.ok(inView(last));
+    assert.equal($("[inert]"), null);
+});
+
+test("a slideshow stops at the last one", async () => {
+    await show(library(1, 4));
+    press(list(), "End");
+    await until(() => active(), "an active photo");
+    await grid().moveTo(2);
+    press(list(), "Enter");
+    await until(() => vm.$refs.viewer.ready[vm.item && vm.item.id], "the photo");
+    vm.$refs.viewer.pace = 0.01;
+    press($(".m-media-viewer"), "s");
+    await until(() => !vm.$refs.viewer.isPlaying, "the end");
+    assert.equal(vm.item.id, grid().itemAt(3).id);
+    assert.match($(".m-media-viewer [role=status]").textContent, /over/);
+    vm.item = null;
+    await until(() => !$(".m-media-viewer"), "the grid");
+});
+
+test("the focus and the place stay when photos come and go", async () => {
+    await show(library(3, 40));
+    list().focus();
+    await grid().moveTo(47);
+    const at = () => $('[data-media-id="' + active() + '"]').getBoundingClientRect().top;
+    const id = active(), top = at();
+    data.list[0].ids.push(...Array.from({ length: 30 }, (_, n) => data.list[0].id + "." + (100 + n)));
+    data.list[1].ids = data.list[1].ids.filter((one) => !one.endsWith(".35"));
+    await grid().refresh();
+    await settled();
+    assert.equal(active(), id);
+    assert.ok(Math.abs(at() - top) < 2, at() + " and was at " + top);
+    assert.equal(document.activeElement, list());
+    // it is gone itself: the one after it has the focus, and it leaves the selection
+    const next = grid().itemAt(grid().indexOf(id) + 1).id;
+    press(list(), "x");
+    await settled();
+    assert.deepEqual(vm.selected, [id]);
+    data.list[1].ids = data.list[1].ids.filter((one) => one !== id);
+    await grid().refresh({ removed: [id] });
+    await settled();
+    assert.equal(active(), next);
+    assert.deepEqual(vm.selected, []);
+});
+
+test("a picture that is busy is asked for again, with nothing broken shown, and not once it has gone", async () => {
+    harness.allowProblems();
+    const ask = window.fetch, asked = [];
+    const answers = [503, 503, 200];
+    window.fetch = async (url, options) => {
+        asked.push(url);
+        const status = url.includes("busy") ? answers.shift() : 503;
+        if (status === 200) return new Response(await (await ask(PIXEL)).blob(), { status });
+        return new Response("", { status, headers: { "Retry-After": url.includes("busy") ? "0" : "0.05" } });
+    };
+    try {
+        const states = [];
+        const img = await new Promise((resolve, reject) => { views.pictures.load("/media-busy.jpg", { done: resolve, fail: reject }); states.push(document.images.length); });
+        assert.ok(img.naturalWidth > 0);
+        assert.equal(asked.length, 3);
+        asked.length = 0;
+        const gone = views.pictures.load("/media-gone.jpg", { done() { assert.fail("shown"); }, fail() { assert.fail("failed"); } });
+        await until(() => asked.length, "the first answer");
+        gone.stop();
+        const count = asked.length;
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        assert.equal(asked.length, count);
+        assert.equal(views.pictures.waiting.size + views.pictures.running.size, 0);
+    } finally { window.fetch = ask; }
+});
+
+test("rows are of one height, days of a few photos share one, and the store's placeholder is painted", async () => {
+    const photos = (...counts) => counts.flatMap((count, at) => Array.from({ length: count }, (none, n) => ({ id: at + "." + n, width: n % 3 ? 4 : 3, height: n % 3 ? 3 : 4, day: "2026-07-0" + (9 - at) })));
+    const look = { width: 800, gap: 4, columns: 0, target: 200, dayHeight: 30, dayGap: 20 };
+    const { rows } = views.rowsOf(photos(7, 1, 1, 3), look);
+    const lines = rows.filter((row) => row.boxes), end = (row) => { const box = row.boxes[row.boxes.length - 1]; return Math.round(box[0] + box[1]); };
+    assert.equal(end(lines[0]), 800);
+    assert.ok(lines.every((row) => row.height > 140 && row.height < 260 && end(row) <= 800));
+    assert.deepEqual(rows.map((row) => (row.days ? row.days.map((one) => one.day.slice(-2)).join() : row.to - row.from)), ["09", 4, 3, "08,07", 2, "06", 3]);
+    // three to a row, where a day of one and one of two share it
+    assert.deepEqual(views.rowsOf(photos(4, 1, 2, 1), Object.assign({}, look, { width: 390, columns: 3 })).rows.filter((row) => row.boxes).map((row) => row.to - row.from), [3, 1, 3, 1]);
+    // the day that the part before it ended with is not named again
+    assert.equal(views.rowsOf(photos(2), look, "2026-07-09").rows[0].days, undefined);
+    const img = new Image();
+    img.src = views.placeholder("2x1-f000c8");
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    assert.deepEqual(Array.from(canvas.getContext("2d").getImageData(0, 0, 2, 1).data), [255, 0, 0, 255, 0, 204, 136, 255]);
+    assert.equal(views.placeholder("4x3-abc"), "");
+});
