@@ -37,6 +37,7 @@
 //! ec.resource.getStorageStatus(location)   -> {available, readOnly, message}: of the storage behind it, not of its file
 //! ec.resource.isStorageReadOnly(location)  -> boolean, from the conf alone
 //! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available, totalBytes, availableBytes}] of the conf's disk-root elements
+//! ec.resource.isDiskWithin(location, folder) -> boolean: a disk:// location is that folder of the server, or in it
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
 //!                                          -> {format, contentType, width, height, thumbWidth, thumbHeight} or
@@ -140,6 +141,7 @@ macro_rules! files_js {
     ec.resource.getStorageStatus = (location) => host.filesStorageStatus(String(location));
     ec.resource.isStorageReadOnly = (location) => host.filesStorageReadOnly(String(location));
     ec.resource.getDiskRoots = () => host.filesDiskRoots();
+    ec.resource.isDiskWithin = (location, folder) => host.filesDiskWithin(String(location), String(folder));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
     ec.resource.makeThumbnail = (source, target, maxSize) =>
@@ -214,6 +216,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesStorageStatus", [Text], files_storage_status),
     method!("tools", "filesStorageReadOnly", [Text], files_storage_read_only),
     method!("tools", "filesDiskRoots", [], files_disk_roots),
+    method!("tools", "filesDiskWithin", [Text, Text], files_disk_within),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
     method!("tools", "filesThumbnail", [Text, Text, Number], files_thumbnail),
@@ -746,6 +749,13 @@ fn files_disk_roots(_call: &mut Call<'_>) -> Result<Ret, HostError> {
         })
         .collect();
     Ok(Ret::Value(Value::List(list)))
+}
+
+/// `isDiskWithin(location, folder)`: whether a `disk://` location is that folder of this server, or in it.
+fn files_disk_within(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (location, folder) = (call.text_or_empty(0), call.text_or_empty(1));
+    let within = with_ec(|ec| crate::resource::disk::is_within(ec.factory(), &location, &folder))?;
+    Ok(within.map_err(HostError::Context)?.into())
 }
 
 /// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the file is

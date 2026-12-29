@@ -377,6 +377,23 @@ fn a_storage_that_is_not_here_is_told_from_a_file_that_is_not_there() {
     assert!(resources.stat("disk://box/a/b.txt").is_err());
 }
 
+/// Two roots of the conf that are one folder have the same places, whatever they are called.
+#[test]
+fn locations_are_compared_by_where_they_are_on_the_disk() {
+    let scratch = Scratch::new("within");
+    scratch.put("films/a/b.txt", "b");
+    let context = world(&scratch);
+    let within = |location: &str, folder: &str| is_within(context.factory(), location, folder).unwrap();
+    assert!(within("disk://box/films/a", "disk://shelf/films"));
+    assert!(within("disk://box/films", "disk://shelf/films"));
+    assert!(!within("disk://shelf/films", "disk://box/films/a"));
+    // one that is not there yet, too
+    assert!(within("disk://box/new/one", "disk://shelf/new"));
+    assert!(!within("disk://box/films", "disk://shelf/film"));
+    assert!(!within("disk://box/films", "disk://unknown"));
+    assert!(is_within(context.factory(), "disk://box", "dbresource://box").is_err());
+}
+
 /// A file is pinned by its size and time: one changed to as many bytes answers 409, and an open one is not read on.
 #[test]
 fn a_changed_file_of_the_same_size_is_another_content() {
