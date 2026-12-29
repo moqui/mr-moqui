@@ -572,6 +572,9 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **A transition with no actions is a link.** The form that targets it renders as a GET link form (`m-form-link`),
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
+- **The ticked rows of a `list-mode` row-selection are one comma separated text**, for one row and for all of them. Split it
+  (`typeof ids === 'string' ? ids.split(',') : Array.from(ids || [])`) or hand it to a `List` parameter of a service, which does;
+  `Array.from(ids)` alone takes it a letter at a time. A spec posts the text, not an array.
 - **A bulk action's field has a name of its own**, not that of a `parameter` its list is filtered by: `url="."` answers with the
   screen's parameters as they were posted, so "Assign to" posted as `assigneePartyId` then shows that assignee's rows alone. Post
   `toAssigneePartyId` and hand it on in the transition (`moqui lint --screens` fails the other).

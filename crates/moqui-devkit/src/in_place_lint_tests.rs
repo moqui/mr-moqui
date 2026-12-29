@@ -32,18 +32,29 @@ fn update_in_place_on_a_server_static_screen_is_reported() {
     assert_eq!(found(r#"update-in-place="true""#), 0);
 }
 
+/// The bulk action findings of a component `acme` with these files, below its directory.
+fn bulk_failures(test: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("moqui-bulk-{test}-{}", std::process::id()));
+    for (path, text) in files {
+        let path = dir.join("acme").join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let report = crate::screen_lint::lint_screens(std::slice::from_ref(&dir)).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    report
+        .failures()
+        .into_iter()
+        .filter(|failure| failure.contains("bulk action"))
+        .collect()
+}
+
 /// A bulk action's field with the name of a parameter of its screen fails where the answer is the screen: one of the file's own
 /// transition, and one that a transition-include has from another file. A hidden field, a name of the form's own, an answer that
 /// is another screen, and a transition that sets the name itself do not.
 #[test]
 fn a_bulk_field_named_as_a_parameter_of_its_list_fails() {
-    let dir = std::env::temp_dir().join(format!("moqui-bulk-{}", std::process::id()));
-    let (screen, template) = (dir.join("acme/screen"), dir.join("acme/template"));
-    std::fs::create_dir_all(&screen).unwrap();
-    std::fs::create_dir_all(&template).unwrap();
-    std::fs::write(
-        screen.join("Cases.xml"),
-        r#"<screen>
+    let cases = r#"<screen>
     <parameter name="assigneePartyId"/><parameter name="organizationPartyId"/>
     <transition name="bulk"><actions><script>const done = assigneePartyId === 'x'</script></actions><default-response url="."/></transition>
     <transition name="away"><default-response url="../Other"/><error-response url="."/></transition>
@@ -66,26 +77,119 @@ fn a_bulk_field_named_as_a_parameter_of_its_list_fails() {
         </row-selection>
         <field name="requestId"><default-field><display/></default-field></field>
     </form-list></widgets>
-</screen>"#,
-    )
-    .unwrap();
-    std::fs::write(
-        template.join("Parts.xml"),
-        r#"<screen>
+</screen>"#;
+    let parts = r#"<screen>
     <transition name="shared"><default-response url="."/></transition>
     <transition name="kept"><actions><script>ec.context.put('assigneePartyId', null)</script></actions><default-response url="."/></transition>
-</screen>"#,
-    )
-    .unwrap();
-    let report = crate::screen_lint::lint_screens(std::slice::from_ref(&dir)).unwrap();
-    std::fs::remove_dir_all(&dir).ok();
-    let failures: Vec<String> = report
-        .failures()
-        .into_iter()
-        .filter(|failure| failure.contains("bulk action"))
-        .collect();
+</screen>"#;
+    let failures = bulk_failures("named", &[("screen/Cases.xml", cases), ("template/Parts.xml", parts)]);
     assert_eq!(failures.len(), 2, "{failures:#?}");
     assert!(failures[0].contains("Cases.xml:12 bulk action Assign: its field assigneePartyId"));
     assert!(failures[0].contains("such as toAssigneePartyId"));
     assert!(failures[1].contains("Cases.xml:18 bulk action Shared: its field assigneePartyId"));
+}
+
+/// A name counts as set by the transition only where it is: not for a parameter or `set` that hands the value sent on, a name
+/// in quotes that is not written to the context, a script's own `const` or another object's property. A response with no url
+/// answers with the screen, one of another type does not.
+#[test]
+fn a_transition_that_hands_the_value_on_does_not_set_it() {
+    let failing = [
+        r#"<transition name="bulk"><default-response url="."><parameter name="owner" from="owner"/></default-response></transition>"#,
+        r#"<transition name="bulk"><actions><set field="owner" from="owner || null"/></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><actions><script>rows.push('owner')</script></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><actions><script>const owner = 1; row.owner = 2</script></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><default-response/></transition>"#,
+    ];
+    let passing = [
+        r#"<transition name="bulk"><default-response url="."><parameter name="owner" from="kept.owner"/></default-response></transition>"#,
+        r#"<transition name="bulk"><actions><script>owner = null</script></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><actions><script>context.owner = null</script></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><actions><script>for (const name of ['owner', 'stage']) ec.context.put(name, kept[name])</script></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><actions><script>ec.context.putAll({owner: null})</script></actions><default-response url="."/></transition>"#,
+        r#"<transition name="bulk"><default-response type="none"/></transition>"#,
+        r#"<transition name="bulk"><default-response type="screen-last"/></transition>"#,
+    ];
+    let found = |transition: &str| {
+        let text = format!(
+            r#"<screen><parameter name="owner"/>{transition}<widgets><form-list name="List" list="rows">
+            <row-selection id-field="id" parameter="ids"><action><form-single name="Assign" transition="bulk">
+            <field name="owner"><default-field><text-line/></default-field></field></form-single></action></row-selection>
+            </form-list></widgets></screen>"#
+        );
+        crate::screen_lint::lint_screen_text(std::path::Path::new("List.xml"), &text)
+            .unwrap()
+            .unwrap()
+            .bulk_parameters
+            .len()
+    };
+    for transition in failing {
+        assert_eq!(found(transition), 1, "{transition}");
+    }
+    for transition in passing {
+        assert_eq!(found(transition), 0, "{transition}");
+    }
+}
+
+/// The fields and the transition a bulk form has from the form it extends count as its own; a field it writes again is its own.
+#[test]
+fn a_bulk_form_has_the_fields_of_the_form_it_extends() {
+    let list = r#"<screen>
+    <parameter name="owner"/><parameter name="stage"/>
+    <transition name="bulk"><default-response url="."/></transition>
+    <widgets><form-list name="List" list="rows"><row-selection id-field="id" parameter="ids">
+        <action><form-single name="Assign" extends="component://acme/template/Forms.xml#Assign">
+            <field name="stage"><default-field><hidden/></default-field></field>
+        </form-single></action>
+    </row-selection></form-list></widgets>
+</screen>"#;
+    let forms = r#"<screen><widgets>
+    <form-single name="Base"><field name="owner"><default-field><text-line/></default-field></field></form-single>
+    <form-single name="Assign" extends="Base" transition="bulk"><field name="stage"><default-field><text-line/></default-field></field></form-single>
+</widgets></screen>"#;
+    let failures = bulk_failures("extends", &[("screen/List.xml", list), ("template/Forms.xml", forms)]);
+    assert_eq!(failures.len(), 1, "{failures:#?}");
+    assert!(failures[0].contains("List.xml:5 bulk action Assign: its field owner"));
+}
+
+/// A list in a section that a screen includes, through another section too, is checked with that screen's parameters and
+/// transitions, and said once at the form; a section the screen does not include is not.
+#[test]
+fn a_bulk_action_of_an_included_section_is_checked_with_the_including_screen() {
+    let screen = r#"<screen>
+    <parameter name="owner"/>
+    <transition name="bulk"><default-response url="."/></transition>
+    <widgets><section-include name="Page" location="component://acme/template/Page.xml"/></widgets>
+</screen>"#;
+    let page = r#"<screen><widgets>
+    <section name="Page"><widgets><section-include name="Rows" location="component://acme/template/Lists.xml"/></widgets></section>
+    <section name="Other"><widgets><section-include name="More" location="component://acme/template/Lists.xml"/></widgets></section>
+</widgets></screen>"#;
+    let section = |name: &str| {
+        format!(
+            r#"<section name="{name}"><widgets><form-list name="{name}List" list="rows"><row-selection id-field="id" parameter="ids">
+        <action><form-single name="{name}Assign" transition="bulk">
+            <field name="owner"><default-field><text-line/></default-field></field>
+        </form-single></action></row-selection></form-list></widgets></section>
+"#
+        )
+    };
+    let lists = format!(
+        "<screen><widgets>\n{}{}</widgets></screen>",
+        section("Rows"),
+        section("More")
+    );
+    let failures = bulk_failures(
+        "included",
+        &[
+            ("screen/One.xml", screen),
+            ("screen/Two.xml", screen),
+            ("template/Page.xml", page),
+            ("template/Lists.xml", &lists),
+        ],
+    );
+    assert_eq!(failures.len(), 1, "{failures:#?}");
+    assert!(failures[0].contains(
+        "Lists.xml:4 bulk action RowsAssign: its field owner is a parameter of One.xml, which includes the section"
+    ));
 }

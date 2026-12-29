@@ -300,7 +300,7 @@ pub struct FileReport {
     /// Fields of a list's bulk actions with the name of a parameter of the screen ([`crate::in_place_lint`]): the transition's
     /// answer (`url="."`) then shows the list for the value typed. A failure.
     pub bulk_parameters: Vec<(u32, String)>,
-    /// The file's transitions that answer with the screen, and the bulk fields whose transition is in another file.
+    /// What the check of [`Self::bulk_parameters`] reads of the file.
     pub(crate) bulk: crate::in_place_lint::Bulk,
     /// Declared actions and panels that are not valid ([`moqui_core::screen::ext::problems`]): the load logs each and leaves
     /// it out, so the item is never shown. A failure.
@@ -766,7 +766,7 @@ fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
 }
 
 /// The checks that read more than one file: a screen key a screen above on the same page has ([`crate::shortcut_lint::across`]),
-/// and a bulk action whose transition is in another file ([`crate::in_place_lint::across`]).
+/// and a bulk action's field named as a parameter of the screen that shows it ([`crate::in_place_lint::across`]).
 pub(crate) fn across_files(files: &mut [FileReport]) {
     let found = {
         let keys: Vec<crate::shortcut_lint::ScreenKeys<'_>> = files
@@ -785,9 +785,12 @@ pub(crate) fn across_files(files: &mut [FileReport]) {
         let files: Vec<_> = files.iter().map(|file| (file.path.as_path(), &file.bulk)).collect();
         crate::in_place_lint::across(&files)
     };
+    for file in files.iter_mut() {
+        file.bulk_parameters.clear();
+    }
+    // in the order of their lines
     for (at, line, detail) in bulk {
         files[at].bulk_parameters.push((line, detail));
-        files[at].bulk_parameters.sort_by_key(|(line, _)| *line);
     }
     for (at, line, detail) in found {
         files[at].shortcut_findings.push((line, detail));
@@ -858,7 +861,12 @@ fn scan_screen_text(
     if root.has_name("screen") {
         file.unknown_attributes
             .extend(crate::in_place_lint::static_screen(&root));
-        file.bulk = crate::in_place_lint::scan(&root, &mut file.bulk_parameters);
+        file.bulk = crate::in_place_lint::scan(&root);
+        // what the file decides alone; with the others, `across_files` says it again with what they have
+        file.bulk_parameters = crate::in_place_lint::across(&[(file.path.as_path(), &file.bulk)])
+            .into_iter()
+            .map(|(_, line, detail)| (line, detail))
+            .collect();
         file.screen_keys = crate::shortcut_lint::screen_keys(&root);
         file.subscreen_locations = crate::shortcut_lint::subscreen_locations(&root);
         file.draws_subscreens = crate::shortcut_lint::draws_subscreens(&root);
