@@ -17431,15 +17431,35 @@
         }
     });
 
-    // What the page does as the window crosses phone width (query, a MediaQueryList): it is loaded again (reload), but not while it shows
-    // what a second load would not have, marked m-shown-once (an invitation's link, a code). When that is gone the page follows the width,
-    // unless one of its levels was loaded meanwhile (loads: what each was asked by), which came in the width it has.
+    // Whether the page, or a dialog over it, has what somebody typed or chose and did not save: a form whose fields changed, or a field
+    // of no form (a component's own) that was typed into and is not empty again.
+    const PAGE = "#m-canvas, .q-dialog";
+    const typedInto = new Set();
+    root.document.addEventListener("input", (event) => {
+        const el = event.target;
+        if (el && el.closest && el.closest(PAGE)) typedInto.add(el);
+    }, true);
+    qvt.hasUnsaved = () => {
+        const forms = (moqui.screenForms || []).filter((form) => form.$el && form.$el.isConnected && form.$el.closest && form.$el.closest(PAGE));
+        if (forms.some((form) => form.hasFieldsChanged)) return true;
+        typedInto.forEach((el) => { if (!el.isConnected) typedInto.delete(el); });
+        return Array.from(typedInto).some((el) => !forms.some((form) => form.$el.contains(el)) && !!(el.isContentEditable ? el.textContent : el.value));
+    };
+    const isInField = () => {
+        const el = root.document.activeElement;
+        return !!el && el !== root.document.body && !!el.closest(PAGE) && (el.isContentEditable || /^(input|textarea|select)$/i.test(el.tagName));
+    };
+
+    // What the page does as the window crosses phone width (query, a MediaQueryList): it is loaded again (reload), but not while it has
+    // what a second load would not: what is shown once, marked m-shown-once (an invitation's link, a code), and what somebody typed and
+    // did not save. When that is gone, and the cursor is in no field, the page follows the width, unless one of its levels was loaded
+    // meanwhile (loads: what each was asked by), which came in the width it has.
     qvt.phoneWidth = (query, loads, reload) => {
-        const holds = () => !!root.document.querySelector(".m-shown-once");
+        const holds = () => !!root.document.querySelector(".m-shown-once") || qvt.hasUnsaved();
         let wait = null;
-        const stop = () => { if (wait) wait.observer.disconnect(); wait = null; };
+        const stop = () => { if (wait) { wait.observer.disconnect(); clearInterval(wait.timer); } wait = null; };
         const gone = () => {
-            if (!wait || holds()) return;
+            if (!wait || holds() || isInField()) return;
             const { drawnAt, before } = wait;
             stop();
             const now = loads();
@@ -17450,7 +17470,8 @@
             change() {
                 if (wait) return;
                 if (!holds()) { reload(); return; }
-                wait = { drawnAt: !query.matches, before: loads(), observer: new root.MutationObserver(gone) };
+                // a saved form changes no element, so it is looked for too
+                wait = { drawnAt: !query.matches, before: loads(), observer: new root.MutationObserver(gone), timer: setInterval(gone, 1000) };
                 wait.observer.observe(root.document.body, { childList: true, subtree: true });
             }
         };
