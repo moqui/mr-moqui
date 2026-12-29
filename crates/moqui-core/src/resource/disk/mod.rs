@@ -35,7 +35,7 @@ mod beneath;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek as _, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -44,7 +44,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::resource::SizeWalk;
 
 use self::beneath::{is_missing, read_at, Existing, Folder, Kind, Meta, Name};
-use super::source::ByteSource;
+use super::source::{ByteSource, Draft, SourceReader};
 use super::walk::{self, FolderRead, WalkPage, WalkProblem, WalkRequest, WalkSource, WalkedFile};
 use crate::context::{
     ContentAddress, ContentKind, Error, ErrorKind, ExecutionContextFactory, ResourceChangeInfo, ResourceEntry,
@@ -64,7 +64,10 @@ const TRASH: &str = ".trash";
 /// What the file of a write is called until it is whole: hidden, and never opened by a location.
 const WRITING: &str = ".moqui-write-";
 
-/// How long a draft is left alone after its last byte, and a folder before it is looked through again for one.
+/// What the draft of a file that arrives in parts is called ([`ResourceProvider::begin_draft`]), before its key.
+const ARRIVING: &str = ".moqui-part-";
+
+/// How long a draft of a write is left alone after its last byte, and a folder before it is looked through again for one.
 const DRAFT_AGE: Duration = Duration::from_secs(24 * 3600);
 
 /// The most folders kept as looked through for old drafts.
@@ -185,6 +188,19 @@ fn is_open_name(name: &str) -> bool {
     !name.starts_with('.') || name == TRASH
 }
 
+/// Whether the name is a draft's, which is no file of anybody's yet.
+fn is_draft(name: &str) -> bool {
+    name.starts_with(WRITING) || name.starts_with(ARRIVING)
+}
+
+/// The error of a draft that is not there as its parts left it: another disk is mounted there, or somebody took it away.
+fn draft_gone(location: &str) -> Error {
+    Error::of_kind(
+        ErrorKind::Conflict,
+        format!("{location}: what arrived of the file is not there any more"),
+    )
+}
+
 /// A location in its parts. `hidden` when a name in it is one that is never opened.
 struct Located {
     root: Arc<DiskRoot>,
@@ -263,6 +279,8 @@ struct DiskSource {
     file: File,
     meta: Meta,
     location: String,
+    /// It is not a file yet.
+    draft: Option<Draft>,
 }
 
 impl ByteSource for DiskSource {
@@ -295,6 +313,10 @@ impl ByteSource for DiskSource {
             return Err(changed());
         }
         Ok(buf)
+    }
+
+    fn draft(&self) -> Option<Draft> {
+        self.draft.clone()
     }
 }
 
@@ -498,7 +520,7 @@ impl DiskProvider {
     }
 
     /// Write `input` to a new file beside the one at `location`, then give it the name.
-    fn write(&self, location: &str, input: &mut dyn Read, size: Option<u64>) -> Result<(), Error> {
+    fn write(&self, location: &str, input: &mut dyn Read, size: Option<u64>, existing: Existing) -> Result<(), Error> {
         let at = self.changeable(location)?;
         let (above, name) = at
             .split()
@@ -534,7 +556,7 @@ impl DiskProvider {
             if taken(&folder)? {
                 return Err(refused());
             }
-            folder.rename(&draft, &folder, name, Existing::Replace).map_err(io)
+            folder.rename(&draft, &folder, name, existing).map_err(io)
         })();
         drop(file);
         if written.is_err() {
@@ -547,8 +569,63 @@ impl DiskProvider {
         written
     }
 
+    /// The folder a file arrives in in parts, with its draft's name there.
+    fn drafts(&self, draft: &Draft) -> Result<(Located, String), Error> {
+        let at = self.changeable(&draft.folder)?;
+        if !is_root_name(&draft.key) {
+            return Err(Error::of_kind(ErrorKind::BadRequest, "no such name of a draft"));
+        }
+        Ok((at, format!("{ARRIVING}{}", draft.key)))
+    }
+
+    /// Give the draft of `size` bytes the name at `location`; false when it is on another disk than that.
+    fn place(&self, location: &str, draft: &Draft, size: u64, existing: Existing) -> Result<bool, Error> {
+        let to = self.changeable(location)?;
+        let (from, draft_name) = self.drafts(draft)?;
+        if from.root.name != to.root.name {
+            return Ok(false);
+        }
+        let io = |err: io::Error| failed(location, &err);
+        let (above, name) = to
+            .split()
+            .ok_or_else(|| Error::of_kind(ErrorKind::BadRequest, format!("{location}: a storage is not a file")))?;
+        let folder = Self::folder(&from, &from.parts, &draft.folder)?.ok_or_else(|| missing(&draft.folder))?;
+        let file = folder
+            .file_to_write(&draft_name)
+            .map_err(io)?
+            .ok_or_else(|| draft_gone(location))?;
+        if Folder::file_meta(&file).map_err(io)?.len != size {
+            return Err(draft_gone(location));
+        }
+        let new_folder = Self::folder_made(&to, above, location)?;
+        if new_folder
+            .meta(name)
+            .map_err(io)?
+            .is_some_and(|meta| meta.kind != Kind::File)
+        {
+            return Err(Error::of_kind(
+                ErrorKind::Conflict,
+                format!("{location}: what is there is no file"),
+            ));
+        }
+        new_folder.take_mode(name, &file);
+        file.sync_all().map_err(io)?;
+        drop(file);
+        match folder.rename(&draft_name, &new_folder, name, existing) {
+            Ok(()) => {
+                folder.sync();
+                new_folder.sync();
+                Ok(true)
+            }
+            // another disk is mounted in this one
+            Err(err) if err.kind() == io::ErrorKind::CrossesDevices => Ok(false),
+            Err(err) => Err(io(err)),
+        }
+    }
+
     /// Take away the drafts a write left in this folder when its server ended in the middle of it, at the first write there
-    /// of this process and then once a day: a folder is read for it.
+    /// of this process and then once a day: a folder is read for it. Those of files that arrive in parts are their rows' to
+    /// take away, and go here when no part came for longer than such a row is kept.
     fn sweep_drafts(&self, root: &str, parts: &[String], folder: &Folder) {
         let now = std::time::Instant::now();
         {
@@ -563,7 +640,7 @@ impl DiskProvider {
         }
         let mut drafts = Vec::new();
         let listed = folder.names(|name| {
-            if name.kind == Kind::File && name.whole && name.text.starts_with(WRITING) {
+            if name.kind == Kind::File && name.whole && is_draft(&name.text) {
                 drafts.push(name.text);
             }
             true
@@ -571,11 +648,17 @@ impl DiskProvider {
         if let Err(err) = listed {
             tracing::warn!("a folder of storage {root} is not looked through for old drafts: {err}");
         }
-        let age = i128::try_from(DRAFT_AGE.as_nanos()).unwrap_or(i128::MAX);
+        let nanos = |age: Duration| i128::try_from(age.as_nanos()).unwrap_or(i128::MAX);
+        let arriving_age = nanos(super::upload::kept_for() + DRAFT_AGE);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |now| i128::try_from(now.as_nanos()).unwrap_or(0));
         for draft in drafts {
+            let age = if draft.starts_with(ARRIVING) {
+                arriving_age
+            } else {
+                nanos(DRAFT_AGE)
+            };
             // one that is being written has a time of now
             if !matches!(folder.meta(&draft), Ok(Some(meta)) if now.saturating_sub(meta.modified) > age) {
                 continue;
@@ -751,6 +834,7 @@ impl ResourceProvider for DiskProvider {
             file,
             meta,
             location: location.to_string(),
+            draft: None,
         };
         Ok(super::source::read_all(&source)?)
     }
@@ -770,6 +854,7 @@ impl ResourceProvider for DiskProvider {
             file,
             meta,
             location: location.to_string(),
+            draft: None,
         });
         Ok(Some((stat, source)))
     }
@@ -788,11 +873,86 @@ impl ResourceProvider for DiskProvider {
 
     fn write_bytes(&self, location: &str, mut bytes: &[u8]) -> Result<(), Error> {
         let size = bytes.len() as u64;
-        self.write(location, &mut bytes, Some(size))
+        self.write(location, &mut bytes, Some(size), Existing::Replace)
     }
 
     fn write_from(&self, location: &str, input: &mut dyn Read, size: Option<u64>) -> Result<(), Error> {
-        self.write(location, input, size)
+        self.write(location, input, size, Existing::Replace)
+    }
+
+    /// A draft beneath the same root is given the name, with no copy, unless another disk is mounted in between.
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        _note: Option<&str>,
+        is_new: bool,
+    ) -> Result<(), Error> {
+        let (existing, size) = (if is_new { Existing::Refuse } else { Existing::Replace }, source.len());
+        if let Some(draft) = source.draft() {
+            if self.place(location, &draft, size, existing)? {
+                return Ok(());
+            }
+        }
+        self.write(location, &mut SourceReader::new(source), Some(size), existing)
+    }
+
+    fn begin_draft(&self, draft: &Draft) -> Result<bool, Error> {
+        let (at, name) = self.drafts(draft)?;
+        let folder = Self::folder(&at, &at.parts, &draft.folder)?.ok_or_else(|| missing(&draft.folder))?;
+        self.sweep_drafts(&at.root.name, &at.parts, &folder);
+        folder.create(&name).map_err(|err| failed(&draft.folder, &err))?;
+        Ok(true)
+    }
+
+    fn write_draft(
+        &self,
+        draft: &Draft,
+        offset: u64,
+        write: &mut dyn FnMut(&mut dyn io::Write) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let (at, name) = self.drafts(draft)?;
+        let io = |err: io::Error| failed(&draft.folder, &err);
+        let folder = Self::folder(&at, &at.parts, &draft.folder)?.ok_or_else(|| draft_gone(&draft.folder))?;
+        let mut file = folder
+            .file_to_write(&name)
+            .map_err(io)?
+            .ok_or_else(|| draft_gone(&draft.folder))?;
+        if Folder::file_meta(&file).map_err(io)?.len < offset {
+            return Err(draft_gone(&draft.folder));
+        }
+        file.seek(io::SeekFrom::Start(offset)).map_err(io)?;
+        write(&mut file)?;
+        // on the disk before the row says so
+        file.sync_data().map_err(io)
+    }
+
+    fn open_draft(&self, draft: &Draft) -> Result<Option<Arc<dyn ByteSource>>, Error> {
+        let (at, name) = self.drafts(draft)?;
+        let Some(folder) = Self::folder(&at, &at.parts, &draft.folder)? else {
+            return Ok(None);
+        };
+        let found = folder.file(&name).map_err(|err| failed(&draft.folder, &err))?;
+        Ok(found.map(|(file, meta)| {
+            let source: Arc<dyn ByteSource> = Arc::new(DiskSource {
+                file,
+                meta,
+                location: draft.folder.clone(),
+                draft: Some(draft.clone()),
+            });
+            source
+        }))
+    }
+
+    fn drop_draft(&self, draft: &Draft) -> Result<(), Error> {
+        let (at, name) = self.drafts(draft)?;
+        let Some(folder) = Self::folder(&at, &at.parts, &draft.folder)? else {
+            return Ok(());
+        };
+        match folder.remove_file(&name) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(failed(&draft.folder, &err)),
+            _ => Ok(()),
+        }
     }
 
     fn make_directory(&self, location: &str) -> Result<(), Error> {
@@ -934,7 +1094,7 @@ impl ResourceProvider for DiskProvider {
             .names(|name| {
                 let why = if name.kind == Kind::Other {
                     "a link or a special file"
-                } else if name.text.starts_with(WRITING) {
+                } else if is_draft(&name.text) {
                     return true;
                 } else if name.text.starts_with('.') {
                     "a hidden name"

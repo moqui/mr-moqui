@@ -153,6 +153,26 @@ pub(crate) fn set_head(path: &Path, branch: &str) -> Result<(), Error> {
     durable::replace(&path.join("HEAD"), format!("ref: refs/heads/{branch}\n").as_bytes())
 }
 
+/// Content that is an error when it has more or fewer bytes than were said.
+struct Exact<'a> {
+    input: &'a mut dyn std::io::Read,
+    left: u64,
+}
+
+impl std::io::Read for Exact<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.input.read(buf)?;
+        if count == 0 && self.left > 0 && !buf.is_empty() {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        self.left = self
+            .left
+            .checked_sub(count as u64)
+            .ok_or_else(|| std::io::Error::other("more content than was said"))?;
+        Ok(count)
+    }
+}
+
 impl GitStore for FsStore {
     fn find(&self, id: &ObjectId) -> Result<Option<(Kind, Vec<u8>)>, Error> {
         let repo = self.local();
@@ -210,6 +230,20 @@ impl GitStore for FsStore {
             .local()
             .objects
             .write_buf(kind, data)
+            .map_err(|err| git_error("cannot write an object to", &self.path, err))?;
+        durable::written(&self.path, id)?;
+        Ok(id)
+    }
+
+    /// Deflated into its file as it is read, never all in memory.
+    fn write_stream(&self, kind: Kind, size: u64, input: &mut dyn std::io::Read) -> Result<ObjectId, Error> {
+        not_fenced()?;
+        // the object's header says its size, so it is refused before it has a name when the content is of another
+        let mut exact = Exact { input, left: size };
+        let id = self
+            .local()
+            .objects
+            .write_stream(kind, size, &mut exact)
             .map_err(|err| git_error("cannot write an object to", &self.path, err))?;
         durable::written(&self.path, id)?;
         Ok(id)

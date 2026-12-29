@@ -18,6 +18,7 @@ Entities, data files, search, resources and content.
 | Guide | What it covers |
 |---|---|
 | [Revision-Management.md](data/Revision-Management.md) | Versions of `dbresource://` files and `git://` locations behind the resource API |
+| [Uploads.md](data/Uploads.md) | Files a user sends in parts, which go on after an interruption: the services, a target of your own, where the parts are, the limits |
 | [Vector-Search.md](data/Vector-Search.md) | Finding by meaning on Postgres with `pgvector`: the extension in the embedded Postgres, embeddings of search documents, the `vector` entity field, its fill job and the `nearest` find |
 | [Custom-Fields.md](data/Custom-Fields.md) | The `json` entity field and `custom-fields="true"`: named values in one column, finds of one key, updates that merge, the audit log and the indexes |
 | [Barcodes.md](data/Barcodes.md) | `ec.resource` barcode SVGs and the GS1 check digit and element string helpers |

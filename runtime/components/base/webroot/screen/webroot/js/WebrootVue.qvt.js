@@ -15603,6 +15603,8 @@
         // the layout, below the dialogs, menus and notices; what floats is its owner's content, moved into a window's
         // body
         "<m-float-layer v-if=\"floatsOn\"></m-float-layer>\n" +
+        // the files being sent, which go on under any page (WebrootUploads.js)
+        "<m-upload-tracker v-if=\"uploadsOn\" :user-id=\"userId\"></m-upload-tracker>\n" +
         // what others changed of what the page shows (WebrootWatch.js)
         "<m-watch-layer v-if=\"watchOn\"></m-watch-layer>\n" +
         // the screens in windows (WebrootFloats.js m-float-screens, Terminal-Fancy2 §4.8): each in its window's body
@@ -17207,6 +17209,7 @@
             callsOn() { return !!(moqui.call && this.userId && moqui.config && moqui.config.calls); },
             // floats (WebrootFloats.js): the layer, on any page that loads the store
             floatsOn() { return !!moqui.floats; },
+            uploadsOn() { return !!(moqui.uploads && this.userId); },
             // also with the watch off, to ask about what was typed (moqui.watch.keep)
             watchOn() { return !!(moqui.watch && (moqui.watch.state.on || moqui.watch.state.conflictShow)); },
             terminalOn() { return !!(moqui.terminal && this.userId); },

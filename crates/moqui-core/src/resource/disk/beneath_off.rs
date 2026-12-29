@@ -59,6 +59,9 @@ impl Folder {
     pub(in super::super) fn create(&self, _name: &str) -> io::Result<File> {
         match *self {}
     }
+    pub(in super::super) fn file_to_write(&self, _name: &str) -> io::Result<Option<File>> {
+        match *self {}
+    }
     pub(in super::super) fn make_folder(&self, _name: &str) -> io::Result<()> {
         match *self {}
     }

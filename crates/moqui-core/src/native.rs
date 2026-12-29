@@ -17,6 +17,7 @@ use crate::context::{
     ChangeLogEntry, ChangeSetOutcome, ComponentInfo, Error, ExecutionContext, ExecutionContextFactory, ResourceChange,
     ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion, StorageStatus,
 };
+use crate::resource::source::{ByteSource, Draft};
 use crate::resource::walk::{WalkPage, WalkRequest};
 use crate::script::template::TemplateRenderer;
 
@@ -136,7 +137,7 @@ pub fn tool_value(tool: Arc<dyn Tool>) -> Value {
 pub(crate) struct ToolHandle(pub(crate) Arc<dyn Tool>);
 
 /// A file [`ResourceProvider::open`] found: what it is, and its content to read a window at a time.
-pub type OpenedFile = Option<(ResourceStat, Arc<dyn crate::resource::source::ByteSource>)>;
+pub type OpenedFile = Option<(ResourceStat, Arc<dyn ByteSource>)>;
 
 /// Storage for a configured resource scheme. Mutating operations are opt-in.
 /// Providers must apply their own outbound/sim policy before external I/O.
@@ -170,6 +171,48 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
             .read_to_end(&mut bytes)
             .map_err(|err| Error::new(format!("reading the content for {location}: {err}")))?;
         self.write_bytes(location, &bytes)
+    }
+    /// Write what `source` has at `location`, with a note for the version it makes, read a window at a time unless the
+    /// storage has the content already ([`ByteSource::stored_blob`], [`ByteSource::draft`]). With `is_new` the caller found
+    /// nothing there, and a storage that keeps no versions refuses to write over what came since.
+    ///
+    /// [`ByteSource::stored_blob`]: crate::resource::source::ByteSource::stored_blob
+    /// [`ByteSource::draft`]: crate::resource::source::ByteSource::draft
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        _note: Option<&str>,
+        _is_new: bool,
+    ) -> Result<(), Error> {
+        let size = source.len();
+        self.write_from(
+            location,
+            &mut crate::resource::source::SourceReader::new(source),
+            Some(size),
+        )
+    }
+    /// Begin a file that arrives in parts, in its folder, where nobody sees it: false for a storage that keeps no such
+    /// drafts, whose parts the database keeps ([`crate::resource::upload`]). The caller names the draft, and takes it away
+    /// ([`Self::drop_draft`]) or has it placed ([`Self::write_source`]).
+    fn begin_draft(&self, _draft: &Draft) -> Result<bool, Error> {
+        Ok(false)
+    }
+    /// Have `write` put bytes into a draft from `offset`, which it reached before; they are safe there when this answers.
+    fn write_draft(
+        &self,
+        draft: &Draft,
+        _offset: u64,
+        _write: &mut dyn FnMut(&mut dyn std::io::Write) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        Err(Error::new(format!("no drafts are kept in {}", draft.folder)))
+    }
+    /// What a draft has, `None` when it is not there.
+    fn open_draft(&self, _draft: &Draft) -> Result<Option<Arc<dyn ByteSource>>, Error> {
+        Ok(None)
+    }
+    fn drop_draft(&self, _draft: &Draft) -> Result<(), Error> {
+        Ok(())
     }
     fn make_directory(&self, location: &str) -> Result<(), Error> {
         Err(Error::new(format!("mkdir is not supported: {location}")))
@@ -230,8 +273,7 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
                 last_modified: None,
             };
             let tag = format!("sha256-{}", crate::resource::blob::blob_id(&bytes));
-            let source: Arc<dyn crate::resource::source::ByteSource> =
-                Arc::new(crate::resource::source::MemorySource::new(bytes).with_tag(tag));
+            let source: Arc<dyn ByteSource> = Arc::new(crate::resource::source::MemorySource::new(bytes).with_tag(tag));
             (stat, source)
         }))
     }

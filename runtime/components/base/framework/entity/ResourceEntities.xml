@@ -768,6 +768,50 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
+    <entity entity-name="ResourceUpload" package="moqui.resource" group="content" use="nontransactional" cache="never"
+            generic-access="read">
+        <description>A file a user sends in parts (UploadServices), from its start until expire-hours after its last part, so that it goes
+            on after an interruption, a new page or a restart, and an answer that was lost is given again. In the content
+            group, as a part and the size held are written in one transaction; the scripts of the service use this one entity of
+            that group. A row names services to call and the drive to write, so its services alone write it. The parts are ContentBlobChunk rows of storageKey, or the draft of that key in draftLocation on the
+            storage of a disk:// drive. Only its user reaches it. No Java counterpart.</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="uploadId" type="text-medium" is-pk="true"><description>The client's own name of it,
+            ^[A-Za-z0-9_.:-]{1,64}$, so that a start sent again is the same upload</description></field>
+        <field name="status" type="text-short"><description>open; finishing, until claimedUntilDate; finished, with
+            resultText; refused, with refusedText; cancelled, until its parts are gone</description></field>
+        <field name="fileName" type="text-medium"/>
+        <field name="relativePath" type="text-long"><description>The file's path under the folder it goes to</description></field>
+        <field name="contentType" type="text-medium"/>
+        <field name="modifiedDate" type="date-time"><description>When the file was last changed where it came from</description></field>
+        <field name="contentHash" type="text-medium"><description>The SHA-256 the client says it has, in hex</description></field>
+        <field name="totalSize" type="number-integer"/>
+        <field name="receivedSize" type="number-integer"/>
+        <field name="hashState" type="text-long"><description>The SHA-256 of what is held, to go on with
+            (resource::blob RunningHash)</description></field>
+        <field name="driveId" type="id"><description>The drive it goes to, when no targetServiceName says</description></field>
+        <field name="folderPath" type="text-long"/>
+        <field name="conflictPolicy" type="text-short"/>
+        <field name="versionNote" type="text-long"/>
+        <field name="targetServiceName" type="text-medium"><description>Says where it goes, at the start and at the end
+            (UploadServices.target#Upload)</description></field>
+        <field name="writtenServiceName" type="text-medium"><description>Told once it is there (UploadServices.written#Upload)</description></field>
+        <field name="targetText" type="text-very-long"><description>What the caller gave those two, as JSON</description></field>
+        <field name="storageKey" type="id-long"><description>The key of its parts; empty once they are the content blob or are gone</description></field>
+        <field name="chunkSize" type="number-integer"/>
+        <field name="draftLocation" type="text-long"><description>The folder of its draft; empty when the database has the parts</description></field>
+        <field name="blobId" type="id-long"><description>The content blob the parts became</description></field>
+        <field name="startedDate" type="date-time"/>
+        <field name="lastPartDate" type="date-time"/>
+        <field name="claimedUntilDate" type="date-time"><description>A request puts it in its place until then</description></field>
+        <field name="resultText" type="text-very-long"><description>Where the file is, as JSON, once it is there</description></field>
+        <field name="refusedText" type="text-long"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.resource.ContentBlob"/>
+        <index name="RES_UPLOAD_DATE"><index-field name="lastPartDate"/></index>
+        <index name="RES_UPLOAD_BLOB"><index-field name="blobId"/></index>
+    </entity>
+
     <!-- Rich-text images (ResourceServices upload#RichTextImage, POST /richTextImage; crates/moqui-core/src/service/images.rs).
         No Java counterpart. In the default group, beside the user accounts, so a user's images are counted where the
         user is; the file itself is a dbresource:// file in the content group, written in the same transaction. -->

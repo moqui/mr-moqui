@@ -895,6 +895,7 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         base_resource.merge_single_child(&over_resource, "rich-text-images");
         base_resource.merge_single_child(&over_resource, "malware-scan");
         base_resource.merge_single_child(&over_resource, "uploads");
+        base_resource.merge_single_child(&over_resource, "upload-parts");
         base_resource.merge_single_child(&over_resource, "document-reader");
         base_resource.merge_single_child(&over_resource, "parsers");
     }

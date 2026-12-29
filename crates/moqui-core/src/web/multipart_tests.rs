@@ -497,6 +497,8 @@ fn only_a_piece_on_its_own_route_waits_for_the_rules() {
             Err(_) => panic!("{path}: a form with two files"),
         };
         assert!(files.contains_key("chunk") && files.contains_key("note"), "{path}");
+        assert!(crate::web::multipart::is_piece("uploadPart", "/qapps/uploadPart"));
+        assert!(!crate::web::multipart::is_piece("uploadPart", path));
         let Some(Value::List(all)) = files.get("_fileUploadList") else {
             panic!("{path}: no list of files");
         };

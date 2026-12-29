@@ -273,6 +273,9 @@ const result = ec.resource.makeChangeSet('git://docs/')
         .commit('Reorganize the specs')           // {versionName, applied: [paths], failures: [{path, error}]}
 ```
 
+An uploaded file or a stream is written as it is read, never whole in memory. With `{isNew: true}` as the third argument
+a write onto a file that is there fails on `disk://`, which keeps no versions.
+
 `.author(userId, date)` before `commit` writes the versions as that user at that date (a timestamp or milliseconds), for
 a version copied from other storage with its history: on `git://` the commit's author (name, email, date) and its
 `Moqui-User-Id`, with the current user, now, as committer; on `dbresource://` the history row's `userId` and
@@ -362,6 +365,8 @@ root location with an owner, members and a quota:
 | On a folder of the server (`RdkShared`, storage `disk`, admins only) | `disk://<root>/<folder>`, given as `rootLocation` ([Folders of the server](#folders-of-the-server)) | None |
 | Mirror (`RdkMirror`, storage `mirror`, admins only) | `git://DRIVE_<driveId>/` over a `remote` repository, fetched by `fetch_AllGitRepositories_frequent` | Commits; read only |
 | Records (`RdkRecords`, set up by an application) | Its record attachment tree, for example `dbresource://mantle/content` | As stored |
+
+A page sends files to a drive in parts, up to 50 GB each ([Uploads in parts](Uploads.md)).
 
 **Access.** These are `moqui.*` entities, which entity filters never apply to, so the services check every call: a user
 reaches a drive they own or are a current `ResourceDriveMember` of (a user or a user group) with `RdpView`, `RdpEdit` or

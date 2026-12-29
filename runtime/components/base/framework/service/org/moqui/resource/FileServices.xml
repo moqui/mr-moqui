@@ -1423,7 +1423,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const size = typeof upload === 'string' || upload instanceof Uint8Array ? upload.length : (Number(upload.size) || 0)
                 entries[name] = {name: name, isFile: true, size: size}
                 newBytes += size
-                changeSet.write(full, upload)
+                // on a disk, which keeps no versions, another's file that came to the name since is not written over
+                changeSet.write(full, upload, {isNew: outcome !== 'replaced'})
                 const row = {name: name, path: full, outcome: outcome}
                 written.push(row)
                 uploadedList.push(row)

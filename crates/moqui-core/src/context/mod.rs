@@ -65,9 +65,9 @@ pub(crate) use resource::{
 };
 pub(crate) use resource::{scheme_of, split_version};
 pub use resource::{
-    with_version_author, ChangeLogEntry, ChangeSetOutcome, ContentAddress, ContentKind, EntitySlot, Opened,
-    ResourceChange, ResourceChangeInfo, ResourceEntry, ResourceFacade, ResourceRef, ResourceStat, ResourceVersion,
-    StorageStatus, VersionAuthor,
+    with_version_author, ChangeLogEntry, ChangeSetOutcome, ChangeSource, ContentAddress, ContentKind, EntitySlot,
+    Opened, ResourceChange, ResourceChangeInfo, ResourceEntry, ResourceFacade, ResourceRef, ResourceStat,
+    ResourceVersion, StorageStatus, VersionAuthor,
 };
 pub use save_location::{report_save_location_problem, report_save_roots, DEFAULT_REPORT_SAVE_ROOTS};
 

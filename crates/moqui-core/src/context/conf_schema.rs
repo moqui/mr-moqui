@@ -349,6 +349,8 @@ pub static CATALOG: &[Unit] = &[
             single("malware-scan", Class::Live),
             // what is asked of each file as it arrives (resource::arrival)
             single("uploads", Class::Live),
+            // the limits of files that arrive in parts (resource::upload)
+            single("upload-parts", Class::Live),
             // whether a stranger's file is read by a process of its own (moqui_core::apart)
             single("parsers", Class::Live),
             // the folders that disk:// locations are in (resource::disk), read again after a reload

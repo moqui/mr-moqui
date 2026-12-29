@@ -627,6 +627,45 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <!-- The parts of the files a page sends (moqui.uploads, js/WebrootUploads.js; docs/data/Uploads.md): each is of the current
+        user's own upload, which a screen's own transition began (UploadServices.start#Upload), so the right to write is that
+        one's, asked again before the file is put in its place. uploadPart with finish also finishes the file its bytes made
+        whole. What stands against finishing one is in message, with the status that says whether it can be tried again. -->
+    <transition name="uploadPart" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            const uploads = ec.resource.script('component://webroot/script/UploadParts.js')
+            uploads.answer(() => uploads.part({uploadId, offset, part: uploadPart || null, isLast: finish === 'true'}))
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="uploadFinish" method="post" begin-transaction="false">
+        <actions><script><![CDATA[
+            const uploads = ec.resource.script('component://webroot/script/UploadParts.js')
+            uploads.answer(() => uploads.finish(uploadId))
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="uploadState" method="post">
+        <actions><script><![CDATA[
+            const uploads = ec.resource.script('component://webroot/script/UploadParts.js')
+            uploads.answer(() => uploads.call('get#Upload', {uploadId}))
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="uploadCancel" method="post">
+        <actions><script><![CDATA[
+            const uploads = ec.resource.script('component://webroot/script/UploadParts.js')
+            uploads.answer(() => uploads.call('cancel#Upload', {uploadId}))
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="uploadList" method="post">
+        <actions><script><![CDATA[
+            const uploads = ec.resource.script('component://webroot/script/UploadParts.js')
+            uploads.answer(() => uploads.call('list#Uploads', {}))
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- the browser's service worker sends it too, and holds no session token: it only counts a push of the signed-in
         user's own (a cross-site post could at most count one of theirs that it guessed) -->
     <transition name="ackClientPush" method="post" require-session-token="false">
@@ -691,6 +730,8 @@ along with this software (see the LICENSE.md file). If not, see
         // which floats
         footer_scripts.add('/js/WebrootFloats.js')
         footer_scripts.add('/js/WebrootLayouts.js')
+        // files sent in parts that go on under any page (moqui.uploads, docs/data/Uploads.md)
+        if (ec.user.userId) footer_scripts.add('/js/WebrootUploads.js')
         // changes made elsewhere to what the page shows (moqui.watch, docs/logic/Entity-Watch.md)
         if (ec.user.userId) footer_scripts.add('/js/WebrootWatch.js')
         if (ec.user.userId) footer_scripts.add('/js/WebrootTogether.js')

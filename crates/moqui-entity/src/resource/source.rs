@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 use moqui_lib::error::Error;
 
+use super::blob::BlobInfo;
+
 pub trait ByteSource: Send + Sync {
     /// The size in bytes.
     fn len(&self) -> u64;
@@ -44,6 +46,30 @@ pub trait ByteSource: Send + Sync {
     fn needs_context(&self) -> bool {
         false
     }
+
+    /// The content as a blob of the database's store ([`super::blob`]), where it is one or becomes one with no copy: a
+    /// storage that keeps blobs then refers to it instead of storing it again. It may write that blob's row.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    fn stored_blob(&self) -> Result<Option<BlobInfo>, Error> {
+        Ok(None)
+    }
+
+    /// The draft the content is, on the storage that keeps it ([`Draft`]): the same storage gives it a file's name instead
+    /// of copying it.
+    fn draft(&self) -> Option<Draft> {
+        None
+    }
+}
+
+/// A file that arrives in parts, kept by a storage where nobody sees it until it is whole: by its key, in the folder at a
+/// location.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub folder: String,
+    pub key: String,
 }
 
 /// Bytes in memory.
