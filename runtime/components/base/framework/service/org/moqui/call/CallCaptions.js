@@ -143,9 +143,9 @@ function check(callSessionId, forStart) {
   const session = callSessionId ? find(SESSION).condition('callSessionId', callSessionId).forUpdate(true).one() : null
   if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
   if (session.statusId === 'CssEnded') return { refusal: refuse('callEnded', 'The call has ended') }
-  // the models are the organization's: whoever starts captions is whom the transcription counts for
+  // the models are the server's: whoever starts captions is whom the transcription counts for
   if (forStart && modelsRefused()) {
-    return { refusal: refuse('notAllowed', 'Captions are not available to your account: ask someone of the organization in the call to turn them on') }
+    return { refusal: refuse('notAllowed', 'Captions are not available to your account: ask somebody else in the call to turn them on') }
   }
   const guarded = forStart ? guardedRefusal(session) : null
   if (guarded) return guarded

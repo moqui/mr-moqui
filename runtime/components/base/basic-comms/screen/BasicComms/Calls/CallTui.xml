@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
             : L('A page in Knowledge')}, {value: 'files', label: L('A Markdown file in your Files')}]
         summaryAvailable = summaryInfo.available === true
         summaryAwayText = summaryAvailable && !summaryInfo.local
-            ? L('To be summarized, the transcript is sent to {provider}, outside this organization\'s own servers.').replace('{provider}', () => summaryInfo.providerLabel || L('a model')) : ''
+            ? L('To be summarized, the transcript is sent to {provider}, outside this server.').replace('{provider}', () => summaryInfo.providerLabel || L('a model')) : ''
         nothingYet = !!options && options.turnCount === 0
         outlivesText = options && options.outlivesSource ? L('The saved copy is yours: it stays when the call\'s transcript expires.') : ''
     ]]></script></actions>
