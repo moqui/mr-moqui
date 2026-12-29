@@ -1171,7 +1171,8 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   (`capture#File` with `fileName`, kept in the user's Files under Shared). A note's images go to
   `/rest/s1/moqui/wiki/capture` (`capture#WikiPage` `images`). A copy is deleted once sent, on Cancel, when another
   share replaces the dialog, or after 30 minutes. A file that failed stays for that time, offered again by Retry
-  (or Discard) on the failure's notice.
+  (or Discard) on the failure's notice. The server refuses Files and today's note to an account from outside the
+  organization (a customer, a visitor, a project's client), and the notice says so.
 - **Autofill service** (Android 11 and later). `MoquiAutofillService` answers one entry, a dataset whose
   authentication is `AutofillActivity`. That activity opens the vault from device memory (the key's prompt over it),
   lists what `src/autofill.rs` allows and answers the picked sign-in as the dataset that fills. The answer also

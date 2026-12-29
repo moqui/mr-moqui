@@ -1486,7 +1486,8 @@ along with this software (see the LICENSE.md file). If not, see
             tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
             at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links). With a malware scanner set
             (resource-facade/malware-scan) the images are scanned before the transaction that keeps the section begins, and one
-            that is refused, or that the scanner has no answer on in its time, stays a link.</description>
+            that is refused, or that the scanner has no answer on in its time, stays a link. An account from outside
+            (ec.user.isOutsideAccount) is refused, a 403, before anything of it is read: nothing limits what it could store.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="wikiPageId"/>
@@ -1510,6 +1511,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="imagesKept" type="Integer"/>
         </out-parameters>
         <actions>
+            <if condition="ec.user.isOutsideAccount()">
+                <script>ec.message.addError(ec.l10n.localize('Your account cannot keep notes on this server. Ask the people who run it.'), 'unauthorized')</script>
+                <return/>
+            </if>
             <set field="coEdited" from="false"/>
             <set field="createdRecord" from="false"/>
             <set field="imagesKept" from="0"/>

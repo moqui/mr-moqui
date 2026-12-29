@@ -159,7 +159,7 @@ These keep what came, whatever the settings:
 - **Media of texts and bridged networks**: it came from another network, which has its own copy.
 - **Git** pushes, LFS objects and CI artifacts: each is known by its digest, and a repository holds links by design.
 
-A drive's `quotaBytes` and `quotaFiles`, and for a user's own drive `personal-drive-max-bytes` and `personal-drive-max-files` of the same element, are checked by `resource/DriveQuota.js` for an upload, a saved text, a capture and a copy. The owner may change the drive's own limits, not the deployer's.
+A drive's `quotaBytes` and `quotaFiles`, and for a user's own drive `personal-drive-max-bytes` and `personal-drive-max-files` of the same element, are checked by `resource/DriveQuota.js` for an upload, a saved text, a capture and a copy. The owner may change the drive's own limits, not the deployer's. As shipped there is no limit, so a capture of an account from outside (`capture#File`, and `WikiServices.capture#WikiPage` for a note) is refused ([the REST routes](Attack-Surface-Routes.md)). WebDAV and SFTP still store in such an account's own drive.
 
 ## The malware scan
 

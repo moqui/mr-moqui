@@ -5,7 +5,7 @@
 // page open in the co-editor takes it through its document: moqui-collab's
 // a_capture_appended_to_an_open_page_reaches_its_editors_and_the_next_save. The page's images become its files; the
 // pages the user changed last are offered as places; a screenshot or a PDF is kept in the user's Files
-// (FileServices capture#File). A document is made a page, and a book one for each chapter.
+// (FileServices capture#File). An account from outside keeps neither. A document is made a page, and a book one for each chapter.
 // Run: ./moq test framework --spec WikiCapture
 const W = "org.moqui.resource.WikiServices."
 function invoke(verb, parameters) {
@@ -450,8 +450,8 @@ feature("a shared file is kept in Shared by its own name, of a type on the list 
     }
 })
 
-// the desktop keeps a page through /rest/s1/moqui/wiki/capture with the user's key: open to every signed-in user
-// (MOQUI_API_WIKI_CAPTURE), while the wiki's other REST stays MOQUI_API's, the ADMIN group's
+// the desktop keeps a page through /rest/s1/moqui/wiki/capture with the user's key: open to every signed-in user but an
+// account from outside (MOQUI_API_WIKI_CAPTURE, and the service), while the wiki's other REST stays MOQUI_API's, the ADMIN group's
 function rest(path, body, method) {
     const out = screenTest("rest").render(path, body, method)
     const text = String(out.output || "")
@@ -489,6 +489,50 @@ feature("a user outside ADMIN keeps a page, finds its recent places and keeps a 
         Array.from(recent.json.pageList || []).some((page) => page.wikiPageId == kept.json.wikiPageId)
         shot.status == 200
         String(shot.json.path || "").startsWith("Captures/Over REST ")
+    }
+})
+
+// One could fill the disk, as a drive has no quota as shipped and a notes space none at all. The framework's one rule says who is
+// from outside (ec.user.isOutsideAccount): a customer in no group, and who holds EXTERNAL_USER beside a group. The person who is of
+// a household and no staff is in its group, so is not.
+feature("an account from outside keeps no page and no file, told so before anything is read, and one of a household still may", {
+    when() {
+        const make = (entityName, fields) => ec.entity.makeValue("moqui.security." + entityName).setAll(fields).createOrUpdate()
+        const accounts = ["SPCAP_CUSTOMER", "SPCAP_GUEST", "SPCAP_HOME"]
+        for (const userId of accounts) make("UserAccount", {userId, username: userId, userFullName: userId})
+        for (const [userGroupId, userId] of [["SPCAP_GUESTS", "SPCAP_GUEST"], ["SPCAP_HOUSEHOLD", "SPCAP_HOME"]]) {
+            make("UserGroup", {userGroupId, description: userGroupId})
+            make("UserGroupMember", {userGroupId, userId, fromDate: 0})
+        }
+        make("UserGroupPermission", {userGroupId: "SPCAP_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0})
+        const count = (entityName, field, value) => ec.entity.find(entityName).condition(field, value).disableAuthz().count()
+        const [customer, guest, home] = accounts.map((userId) => {
+            ec.user.internalLoginUser(userId)
+            ec.artifactExecution.enableAuthz()
+            let note, file, broken
+            try {
+                note = rest("s1/moqui/wiki/capture", {markdown: "Kept from outside.", sourceTitle: "Over REST"}, "post")
+                file = rest("s1/moqui/files/capture", {contentType: "image/png", data: PNG, title: "Over REST"}, "post")
+                // a file that is none is not looked at: the answer is the same
+                broken = rest("s1/moqui/files/capture", {contentType: "text/html", data: "%", title: "Over REST"}, "post")
+            } finally {
+                ec.artifactExecution.disableAuthz()
+                ec.user.internalLoginUser("john.doe")
+            }
+            return {
+                status: [note.status, file.status, broken.status],
+                said: [note, file, broken].map(({json}) => String(json.errors || "")),
+                stored: [count("moqui.resource.ResourceDrive", "ownerUserId", userId), count("moqui.resource.wiki.WikiSpace", "wikiSpaceId", "NOTES_" + userId)],
+            }
+        })
+        const no = (what) => `Your account cannot keep ${what} on this server. Ask the people who run it.`
+        return {customer, guest, home, refused: {status: [403, 403, 403], said: [no("notes"), no("files"), no("files")], stored: [0, 0]}}
+    },
+    then({customer, guest, home, refused}) {
+        customer == refused
+        guest == refused
+        home.status == [200, 200, 400]
+        home.stored == [1, 1]
     }
 })
 

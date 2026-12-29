@@ -1686,8 +1686,9 @@ along with this software (see the LICENSE.md file). If not, see
             name, with the time when that name is taken. Refused past the drive's quota, as upload#Resource counts. At
             most 20 MB; a capture a PNG or a PDF only, a shared file one of the types below (images, PDF, plain text and
             CSV, office documents), its first bytes checked to be that type and its extension the type's. The bytes in
-            base64 (data, within the server's body limit) or an uploaded file (file, a multipart upload). Out: driveId,
-            path.</description>
+            base64 (data, within the server's body limit) or an uploaded file (file, a multipart upload). An account from
+            outside (ec.user.isOutsideAccount) is refused, a 403, before anything of it is read: a drive has no quota as
+            shipped. Out: driveId, path.</description>
         <in-parameters>
             <parameter name="contentType" required="true"><description>image/png or application/pdf for a capture; for
                 a shared file, one of the shared types</description></parameter>
@@ -1702,6 +1703,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="path"/>
         </out-parameters>
         <actions><script><![CDATA[
+            if (ec.user.isOutsideAccount()) {
+                ec.message.addError(ec.l10n.localize('Your account cannot keep files on this server. Ask the people who run it.'), 'unauthorized')
+                return
+            }
             // each type's extension and the first bytes that say a file is one
             const at = (bytes, offset, sig) => sig.every((b, i) => bytes[offset + i] === b)
             const zip = (bytes) => at(bytes, 0, [0x50, 0x4b, 0x03, 0x04])

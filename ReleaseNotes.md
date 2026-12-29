@@ -59,6 +59,9 @@ On by default:
 - **Files from outside** (Office files, workbooks, mail, archives, pictures) are each read by a process of its own, held to 1.5 GB,
   so a container needs that memory beside the server's; `resource-facade/parsers@apart` turns it off
   ([the process that reads a file](docs/security/Attack-Surface-Files.md#the-process-that-reads-a-file)).
+- **An account from outside the organization** (a customer, a visitor, a project's client) keeps no page or file on the server from the
+  desktop's *Keep this page* or the phone's *Share to*: as shipped nothing limits what an account's own drive holds
+  (`resource-facade/uploads@personal-drive-max-bytes` sets a limit, for everybody).
 - **The embedded database** is used by a role that is no superuser
   ([the database's role](docs/Run-Deploy.md#the-databases-role)).
 - **People in one place.** Where a component has places in which people see each other move ([rooms](docs/tools/Comms.md#rooms)),
