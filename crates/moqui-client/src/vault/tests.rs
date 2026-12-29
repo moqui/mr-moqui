@@ -634,6 +634,9 @@ fn a_session_the_app_locked_says_so_at_the_pages_next_call() {
         personal,
         format!("refused: the personal key is locked {}", super::LOCKED_BY_APP)
     );
+    // a stream the page was sealing went with the session
+    let stream = vaults.call_at(ACCOUNT, PAGE, "stream_encrypt_finish", json!({ "stream": "00" }), T0);
+    assert!(stream.unwrap_err().ends_with(super::LOCKED_BY_APP));
     // the page's own Lock: the page knows, so the refusals are the module's again
     vaults.call_at(ACCOUNT, PAGE, "lock", json!({}), T0).unwrap();
     let own = vaults

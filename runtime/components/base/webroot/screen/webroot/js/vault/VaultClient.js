@@ -10,6 +10,8 @@
  *   const { body } = await vault.itemOpen({ vault_id, key_version, item_id, wrapped_item_key, sealed_body });
  *   const { code, next, remaining_ms } = await vault.itemOtp({ ...sameArgs, now: Date.now() });   // the seed stays in the module
  *   await vault.copy(secretText);   // cleared from the clipboard after 30 s
+ *   const stream = await vault.streamEncrypt({ vault_id, key_version, item_id, wrapped_item_key, aad });   // a large file
+ *   send(stream.header); send(await stream.update(bytes)); send(await stream.finish());   // see MoquiVaultStream
  *
  * The page fetches the worker's script and the module itself, each with its integrity hash when one is given (and that
  * hash in its URL, ?v=, so a copy cached before an upgrade is not taken), then starts the worker from a blob: URL (the
@@ -44,6 +46,43 @@
     const REFUSED_HERE = "Only the vault's own screens may use the vault";
     // a page loaded anew for that within this long is not loaded again: a refusal that a new document does not end
     const RELOAD_GAP_MS = 10000;
+
+    const toHex = (value) => typeof value === "string" ? value
+        : Array.from(new Uint8Array(value.buffer || value, value.byteOffset || 0, value.byteLength), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const fromHex = (text) => Uint8Array.from({ length: text.length / 2 }, (_, at) => parseInt(text.substr(at * 2, 2), 16));
+
+    /**
+     * A large file sealed or opened piece by piece (streamEncrypt, streamDecrypt). The module holds it, with its key, under an id
+     * of its own, so a page may have several at once. update(bytes) takes the next bytes, as many as there are, and finish(bytes)
+     * the last, if any are left; each resolves to the bytes to send on (a Uint8Array, often empty). They are made one after the other
+     * in the order they are called, awaited or not. What streamDecrypt gives before its finish resolved is only the beginning of the
+     * file: do not take it for all of it. A stream ends with its finish, an error, drop(), a lock, the page, or when 16 others were
+     * used since. It cannot be taken up again: send the pieces already sealed again, or begin anew, which has another header.
+     */
+    class MoquiVaultStream {
+        constructor(client, op, started) {
+            this.client = client;
+            this.op = op;
+            this.id = started.stream;
+            /** The 40 bytes that go in front of the ciphertext. */
+            this.header = fromHex(started.header);
+            this.last = Promise.resolve();
+        }
+        step(name, bytes) {
+            const [from, to] = this.op === "stream_encrypt" ? ["plaintext", "ciphertext"] : ["ciphertext", "plaintext"];
+            const args = { stream: this.id, [from]: bytes ? toHex(bytes) : "" };
+            // the app may answer calls made at once in any order; an earlier error is this call's too
+            this.last = this.last.then(() => this.client.call(this.op + "_" + name, args)).then((out) => fromHex(out[to]));
+            return this.last;
+        }
+        update(bytes) { return this.step("update", bytes); }
+        finish(bytes) { return this.step("finish", bytes); }
+        /** Gives the stream up; its keys are dropped. Never rejects. */
+        async drop() {
+            await this.last.catch(() => {});
+            await this.client.call("stream_drop", { stream: this.id }).catch(() => {});
+        }
+    }
 
     class MoquiVaultClient {
         constructor(options) {
@@ -385,6 +424,25 @@
         /** What a user scanned or pasted ({text, now}: an otpauth URI, a bare secret, or a Google Authenticator export):
          *  {entries: [{issuer, account, algorithm, digits, period, seed, code, next, remaining_ms}]}, seed the otpauth URI to seal. */
         otpParse(args) { return this.call("otp_parse", args); }
+        /**
+         * Begins to seal a large file: {vault_id, key_version, item_id, wrapped_item_key, label?} of an item, or {key}; aad, which says
+         * what the file is (its record, name and version); chunk_size? and total_plaintext_len?. A MoquiVaultStream, whose new
+         * header goes in front of what it gives.
+         */
+        async streamEncrypt(args) { return new MoquiVaultStream(this, "stream_encrypt", await this.call("stream_encrypt_start", this.streamArgs(args))); }
+        /** Begins to open one, from its first chunk: as streamEncrypt, with its {header}. */
+        async streamDecrypt(args) { return new MoquiVaultStream(this, "stream_decrypt", await this.call("stream_decrypt_start", this.streamArgs(args))); }
+        /** The part of the ciphertext to fetch for the bytes {offset, len} of a file ({header, offset, len}): byte_offset_start and
+         *  byte_offset_end, the header counted, and is_final, null when the header has no length. */
+        streamRange(args) { return this.call("stream_range", this.streamArgs(args)); }
+        /** Those bytes, of that ciphertext: streamDecrypt's args with {offset, len, ciphertext}, and is_final when the header has no length. */
+        async streamDecryptRange(args) { return fromHex((await this.call("stream_decrypt_range", this.streamArgs(args))).plaintext); }
+        /** The bytes among a stream's args, as the hex the module takes. */
+        streamArgs(args) {
+            const out = Object.assign({}, args);
+            for (const name of ["header", "aad", "ciphertext"]) if (out[name] != null) out[name] = toHex(out[name]);
+            return out;
+        }
         deliverySend(args) { return this.call("delivery_send", args); }
         deliveryOpen(args) { return this.call("delivery_open", args); }
         leaseApprove(args) { return this.call("lease_approve", args); }

@@ -93,6 +93,43 @@ test("two tabs of one user keep the highest revision either opened, and forget a
     window.localStorage.removeItem(tabs[0].revisionsKey("v"));
 });
 
+test("large files are sealed and opened piece by piece side by side, and one left half way cannot be taken up again", async () => {
+    await needModule();
+    await vault.vaultKeyNew({ vault_id: "files", key_version: 1 });
+    const item = { vault_id: "files", key_version: 1, item_id: "i" };
+    const { wrapped_item_key } = await vault.itemSeal(Object.assign({ revision: 1, body: "{}" }, item));
+    const of = (more) => Object.assign({ wrapped_item_key, aad: new TextEncoder().encode("file 1") }, item, more);
+    const join = (parts) => new Uint8Array(parts.flatMap((part) => Array.from(part)));
+    const files = [1, 2].map((first) => Uint8Array.from({ length: 9000 }, (_, at) => (at * first) % 251));
+    const streams = [await vault.streamEncrypt(of({ chunk_size: 4096 })), await vault.streamEncrypt(of({ chunk_size: 4096 }))];
+    assert.equal(String(streams[0].header) === String(streams[1].header), false, "each has a header of its own");
+    // not awaited, turn by turn: each keeps its own order
+    const pieces = [[], []];
+    for (let at = 0; at < 9000; at += 1000) [0, 1].forEach((one) => pieces[one].push(streams[one].update(files[one].subarray(at, at + 1000))));
+    [0, 1].forEach((one) => pieces[one].push(streams[one].finish()));
+    const sealed = [join(await Promise.all(pieces[0])), join(await Promise.all(pieces[1]))];
+    await assert.rejects(streams[0].update(files[0]), /not open/);
+    for (const one of [0, 1]) {
+        const opening = await vault.streamDecrypt(of({ header: streams[one].header }));
+        const parts = [await opening.update(sealed[one].subarray(0, 5000)), await opening.finish(sealed[one].subarray(5000))];
+        assert.deepEqual(join(parts), files[one]);
+    }
+    const cut = await vault.streamDecrypt(of({ header: streams[0].header }));
+    await assert.rejects(cut.finish(sealed[0].subarray(0, 2 * 4112)), /does not open/);
+
+    const range = await vault.streamRange({ header: streams[1].header, offset: 5000, len: 10 });
+    const ciphertext = sealed[1].subarray(range.byte_offset_start - 40, range.byte_offset_end - 40);
+    const read = await vault.streamDecryptRange(of({ header: streams[1].header, offset: 5000, len: 10, ciphertext, is_final: false }));
+    assert.deepEqual(read, files[1].slice(5000, 5010));
+
+    const dropped = await vault.streamEncrypt(of({}));
+    await dropped.drop();
+    await assert.rejects(dropped.finish(), /not open/);
+    const left = await vault.streamEncrypt(of({}));
+    await vault.lock();
+    await assert.rejects(left.update(files[0]), /not open/);
+});
+
 test("a vault key crosses from one worker to another only through a checked member list", async () => {
     await needModule();
     await vault.lock();

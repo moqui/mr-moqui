@@ -137,7 +137,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-vault/src/personal.rs` | encrypt, derive | A person's key pairs, sealed under the vault password |
 | `crates/moqui-vault/src/recovery.rs` | encrypt, derive, hash | The organization's recovery key |
 | `crates/moqui-vault/src/sign.rs` | sign | Ed25519 signatures over statements |
-| `crates/moqui-vault/src/stream.rs` | encrypt, derive, hash | A large file sealed in chunks (AES-256-GCM under a key of its own, by HKDF-SHA256) |
+| `crates/moqui-vault/src/stream.rs` | encrypt, derive, hash | A large file sealed in chunks (AES-256-GCM under a key of its own, by HKDF-SHA256, from a header that each encryptor makes for its one pass) |
 | `crates/moqui-vault/src/vault.rs` | encrypt, derive, hash | The keys of a vault and of its items |
 | `crates/moqui-vault/src/vectors.rs` | encrypt, derive | Tests only: the known-answer vectors |
 | `crates/moqui-xmpp/src/client.rs` | mac, derive, hash | SCRAM as a client of another XMPP server |

@@ -2627,6 +2627,9 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   `client-url` out of `llm-facade/gateway` in the conf. The alias has to be bound in this server; one of another server's gateway
   takes an endpoint and a model for it. `parsed` comes only with a `responseSchema`, and `usage` has `inputTokens`,
   `cachedInputTokens`, `outputTokens` and `cost` ([From a service's script](ai/Gateway.md#from-a-services-script)). `/llm/v1` is as before.
+- The vault module's calls for a large file are other ones: `stream_encrypt_start`, `_update` and `_finish`, and the same for
+  `stream_decrypt`, in place of `stream_header_new`, `stream_encrypt_chunk` and `stream_decrypt_chunk`; `stream_decrypt_range` reads
+  a part. The format is the same ([Chunked streaming cipher](security/Vaults.md#chunked-streaming-cipher)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 
