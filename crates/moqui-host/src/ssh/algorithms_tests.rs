@@ -114,11 +114,9 @@ async fn the_ssh_server_refuses_plain_macs_group14_and_group_exchange() {
         for case in CASES {
             let (near, far) = tokio::io::duplex(256 * 1024);
             let served = tokio::spawn(server::run_stream(configs.of(access), far, Refuses::default()));
-            let config = Arc::new(client::Config {
-                preferred: case.preferred(),
-                ..client::Config::default()
-            });
-            let connected = client::connect_stream(config, near, AnyKey).await;
+            let mut config = client::Config::default();
+            config.preferred = case.preferred();
+            let connected = client::connect_stream(Arc::new(config), near, AnyKey).await;
             assert_eq!(connected.is_ok(), case.taken, "{}: {:?}", case.name, connected.err());
             served.abort();
         }
@@ -164,12 +162,11 @@ async fn both_ssh_clients_refuse_plain_macs_group14_and_group_exchange() {
         for cluster in [false, true] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
-            let config = Arc::new(server::Config {
-                keys: vec![host.clone()],
-                preferred: case.preferred(),
-                auth_rejection_time: std::time::Duration::ZERO,
-                ..server::Config::default()
-            });
+            let mut config = server::Config::default();
+            config.keys = vec![host.clone()];
+            config.preferred = case.preferred();
+            config.auth_rejection_time = std::time::Duration::ZERO;
+            let config = Arc::new(config);
             let asked = Refuses::default();
             let handler = asked.clone();
             let served = tokio::spawn(async move {

@@ -909,6 +909,25 @@ bindings' own tests and `ironcalc_base` on `wasm32-wasip2`, which upstream's CI 
 - **Code size:** `crates/moqui-calc/src/service.rs` (about 1,700 lines) and `room.rs` (about 1,960) are past
   Practices-Rust's split point.
 
+## Co-editing on yrs 0.30
+
+Held on 2026-12-29 until 0.30 is released, as its API is still changing. `moqui-collab` stays on our fork of 0.28.2
+([Forks](../docs/Build-Test.md#forks)). Upstream's `main` (looked at `d2a982d`, 2026-12-22) is a rewrite of the API; its `yrs/MIGRATION.md`
+says what replaces what.
+
+- **What changes.** One `NodeRef` and one `Transaction` replace the map, array, text and XML types and their traits; a `Doc` is not cloned and
+  changes through `&mut`; what a transaction changed is read from it (`Transaction::delta`), not from an observer; `Awareness` is a trait. It
+  brings reworked undo and cursor positions, less `unsafe`, and differences and suggestions between documents.
+- **Stored documents need no conversion.** The block format is the same. In 3,000 randomly edited documents exchanged with 0.28.2 both ways no
+  update was refused and the content was the same, but for text where an edit cut an emoji in half, which 0.28.2 gets wrong by itself too.
+- **Our side.** About 340 lines of `crates/moqui-collab` and 260 of its tests name yrs types. `nesting.rs`, which checks an update before it
+  is applied, reads blocks with yrs's own decoder and needs the most care; `board.rs` uses an observer.
+- **What the fork still has to carry**, unless upstream has it by then: the limit on nested values (upstream's `main` overflows the stack and ends the
+  process on an update of 200,000 levels), the limit on what a length read from an update reserves (a state vector of 4 bytes
+  reserved 511 MB; issue #675), and the rest of our block placement fix (`Block::splice` keeps the encoded parent). Its #780 is in `main` already.
+- **Order.** At the release: merge it into our fork's `main` and port the three changes with their tests; then `moqui-collab`; then compare old and new on random
+  documents again, and co-edit a page and a board in two browsers.
+
 ## Data model
 
 From the [data model review](archive/Data-Model-Review.md) (archived), for after 0.1.0, when a change keeps an older

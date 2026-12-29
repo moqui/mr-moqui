@@ -91,8 +91,8 @@ allow-git = [
     "https://github.com/huskarl-rs/huskarl",
     "https://github.com/moqui/quickjs-oxide",
     "https://github.com/moqui/rust-mysql-simple",
-    # stun-proto and stun-types, held at the fork by [patch.crates-io] (docs/Build-Test.md, Forks)
-    "https://github.com/moqui/stun-proto",
+    # turn-server-proto, turn-client-proto and turn-types, upstream ahead of its release (docs/Build-Test.md, Forks)
+    "https://github.com/ystreet/turn-proto",
     # yrs, held at the fork by [patch.crates-io] (docs/Build-Test.md, Forks)
     "https://github.com/moqui/y-crdt",
 ]

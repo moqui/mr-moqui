@@ -530,8 +530,9 @@ fn each_budget() {
     // Time: a section that loops forever stops at its budget and is left out; the rest renders.
     let looping = stone_with(&[(
         "sections/hero.html.fancy-locked",
-        // Catastrophic backtracking: runs for ever without allocating.
-        Some("<section>${/(a+)+$/.test('a'.repeat(60) + 'b')}</section>"),
+        // Catastrophic backtracking (the back-reference keeps it from the engine's automaton): runs for ever without
+        // allocating.
+        Some("<section>${/(a+)+\\1$/.test('a'.repeat(60) + 'b')}</section>"),
     )]);
     let mut request = product_request();
     request.limits = Limits::default().lowered_by(&json!({"renderTimeMs": 150}));

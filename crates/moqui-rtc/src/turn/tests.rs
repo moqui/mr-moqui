@@ -32,7 +32,7 @@ use turn_server_proto::types::stun::message::{
 use turn_server_proto::types::stun::prelude::{MessageWrite, MessageWriteExt};
 use turn_server_proto::types::{TransportType, TurnCredentials};
 
-use super::{credential, frame_len, pairing_of, pairing_secret, Turn, TurnConfig, TurnOutput};
+use super::{credential, frame_len, pairing_of, pairing_secret, Turn, TurnConfig, TurnOutput, MAX_ADDRESSES};
 use crate::sfu::Proto;
 
 const SECRET: &[u8] = b"turn-test-secret";
@@ -389,6 +389,70 @@ fn a_username_holds_its_quota() {
     let _ = net.start;
 }
 
+/// The server takes RFC 8489's USERHASH for a name it was given, which says nothing of whose it is: such a request is
+/// refused, so it gets no relay past the leg's quota.
+#[test]
+fn a_hashed_username_gets_no_relay() {
+    let mut net = Net::new(1);
+    let (user, pass) = credential(SECRET, "LEG1", unix_now() + 600);
+    let mut named = net.client(5000, &user, &pass);
+    net.run(&mut [&mut named], Duration::from_secs(1));
+    assert!(named.allocated().is_some());
+    let relays = net.next_relay;
+    let mut config = ClientConfig::new(TurnCredentials::new(&user, &pass));
+    config.set_anonymous_username(turn_server_proto::stun::auth::Feature::Required);
+    let mut hashed = Client {
+        client: TurnClientUdp::allocate(addr(2, 5001), listen(), config),
+        events: Vec::new(),
+        received: Vec::new(),
+    };
+    net.run(&mut [&mut hashed], Duration::from_secs(2));
+    assert!(hashed.allocated().is_none());
+    assert_eq!(net.next_relay, relays, "no relay was asked for");
+}
+
+/// SEC-COM-251: the server keeps each address that signed in and has no allocation for as long as it runs, so one
+/// username signs in from a limited number of them. An address it has goes on, and one whose allocation ended, or whose
+/// username expired, is forgotten.
+#[test]
+fn a_username_signs_in_from_a_limited_number_of_addresses() {
+    let mut net = Net::new(2);
+    let expiry = unix_now() + 600;
+    let (user, pass) = credential(SECRET, "LEG1", expiry);
+    // signs in from `from` with a transport the server refuses, so no allocation comes of it
+    let refused = |net: &mut Net, from: SocketAddr| {
+        let request = allocate("nobody", RequestedTransport::UDP, None);
+        net.turn.handle_client(net.now, Proto::Udp, from, listen(), &request);
+        let answer = answers_to(net, from).pop().expect("a 401");
+        let answer = Message::from_bytes(&answer).unwrap();
+        let realm = answer.attribute::<Realm>().unwrap().realm().to_string();
+        let nonce = answer.attribute::<Nonce>().unwrap().nonce().to_string();
+        let request = allocate(&user, 99, Some((&pass, &realm, &nonce)));
+        net.turn.handle_client(net.now, Proto::Udp, from, listen(), &request);
+        answers_to(net, from).len()
+    };
+    let port = |n: usize| addr(3, 7000 + u16::try_from(n).unwrap());
+    let mut client = net.client(5000, &user, &pass);
+    net.run(&mut [&mut client], Duration::from_secs(1));
+    assert!(client.allocated().is_some());
+    for n in 1..MAX_ADDRESSES {
+        assert_eq!(refused(&mut net, port(n)), 1, "the server's answer to address {n}");
+    }
+    assert_eq!(refused(&mut net, port(MAX_ADDRESSES)), 0, "one too many");
+    assert_eq!(refused(&mut net, port(1)), 1, "an address it has");
+    assert_eq!(net.turn.signed_in[&user].len(), MAX_ADDRESSES);
+
+    // the allocation ends, and its address makes room
+    let tnow = net.tnow();
+    client.client.delete(tnow).expect("the allocation is deleted");
+    net.run(&mut [&mut client], Duration::from_secs(1));
+    assert_eq!(net.turn.allocation_count(), 0);
+    assert_eq!(refused(&mut net, port(MAX_ADDRESSES)), 1);
+
+    net.turn.forget_expired(expiry);
+    assert!(net.turn.signed_in.is_empty());
+}
+
 /// SEC-COM-17: the quota is the leg's, whatever username of it asks: each request for ICE servers gives the leg a new
 /// username, which must not bring a fresh quota.
 #[test]
@@ -444,6 +508,41 @@ fn allocate(username: &str, protocol: u8, signed: Option<(&str, &str, &str)>) ->
         request.add_message_integrity(&key, IntegrityAlgorithm::Sha1).unwrap();
     }
     request.finish()
+}
+
+/// The server reads the last USERNAME of a request and [`Turn`] one: a request with two could name a leg with no quota
+/// left, or a revoked one, behind another name, so it is refused.
+#[test]
+fn a_request_with_two_usernames_is_refused() {
+    let mut net = Net::new(1);
+    let (user, pass) = credential(SECRET, "LEG1", unix_now() + 600);
+    let mut client = net.client(5000, &user, &pass);
+    net.run(&mut [&mut client], Duration::from_secs(1));
+    assert!(client.allocated().is_some());
+
+    let from = addr(3, 7000);
+    let request = allocate("nobody", RequestedTransport::UDP, None);
+    net.turn.handle_client(net.now, Proto::Udp, from, listen(), &request);
+    let answer = answers_to(&mut net, from).pop().expect("a 401");
+    let answer = Message::from_bytes(&answer).unwrap();
+    let realm = answer.attribute::<Realm>().unwrap().realm().to_string();
+    let nonce = answer.attribute::<Nonce>().unwrap().nonce().to_string();
+    let mut request = Message::builder_request(ALLOCATE, MessageWriteVec::new());
+    for name in ["nobody", user.as_str()] {
+        request.add_attribute(&Username::new(name).unwrap()).unwrap();
+    }
+    request
+        .add_attribute(&RequestedTransport::new(RequestedTransport::UDP))
+        .unwrap();
+    request.add_attribute(&Realm::new(&realm).unwrap()).unwrap();
+    request.add_attribute(&Nonce::new(&nonce).unwrap()).unwrap();
+    let key: MessageIntegrityCredentials = LongTermKeyCredentials::new(user, pass, realm).into();
+    request.add_message_integrity(&key, IntegrityAlgorithm::Sha1).unwrap();
+    let both = request.finish();
+    net.turn.handle_client(net.now, Proto::Udp, from, listen(), &both);
+    let asked =
+        std::iter::from_fn(|| net.turn.poll_output()).any(|out| matches!(out, TurnOutput::AllocateRelay { .. }));
+    assert!(!asked, "no relay is asked for");
 }
 
 /// The server's answers to `to` since the last call.

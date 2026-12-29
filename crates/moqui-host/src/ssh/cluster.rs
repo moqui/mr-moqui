@@ -485,12 +485,11 @@ async fn send_frame(
 }
 
 pub(super) async fn connect(address: &str, fingerprint: &str, key: &Arc<PrivateKey>) -> Result<Peer, Error> {
-    let config = Arc::new(client::Config {
-        inactivity_timeout: None,
-        keepalive_interval: Some(Duration::from_secs(60)),
-        preferred: super::algorithms::preferred(),
-        ..client::Config::default()
-    });
+    let mut config = client::Config::default();
+    config.inactivity_timeout = None;
+    config.keepalive_interval = Some(Duration::from_secs(60));
+    config.preferred = super::algorithms::preferred();
+    let config = Arc::new(config);
     let seen = Arc::new(OnceLock::new());
     let check = PinnedKey {
         fingerprint: fingerprint.to_string(),

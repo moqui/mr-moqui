@@ -18,7 +18,8 @@
 
 use std::borrow::Cow;
 
-use russh::{kex, mac, Preferred};
+use russh::keys::{Algorithm, EcdsaCurve, HashAlg};
+use russh::{cipher, kex, mac, Preferred};
 
 /// Key exchanges: the post-quantum hybrid, X25519 and the fixed groups of 3072 bits and more. Not `group14` (2048 bits,
 /// about 112 bits of security), nor group exchange, whose group the server chooses. The last four name the extensions,
@@ -41,10 +42,42 @@ const KEX: &[kex::Name] = &[
 /// authenticate by themselves.
 const MACS: &[mac::Name] = &[mac::HMAC_SHA512_ETM, mac::HMAC_SHA256_ETM];
 
+/// Ciphers: the two authenticated ones, then AES-CTR with one of [`MACS`].
+const CIPHERS: &[cipher::Name] = &[
+    cipher::CHACHA20_POLY1305,
+    cipher::AES_256_GCM,
+    cipher::AES_256_CTR,
+    cipher::AES_192_CTR,
+    cipher::AES_128_CTR,
+];
+
+/// Host keys and users' keys.
+const KEYS: &[Algorithm] = &[
+    Algorithm::Ed25519,
+    Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP256,
+    },
+    Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP384,
+    },
+    Algorithm::Ecdsa {
+        curve: EcdsaCurve::NistP521,
+    },
+    Algorithm::Rsa {
+        hash: Some(HashAlg::Sha512),
+    },
+    Algorithm::Rsa {
+        hash: Some(HashAlg::Sha256),
+    },
+    Algorithm::Rsa { hash: None },
+];
+
 /// What the server and the clients offer, most preferred first.
 pub(super) fn preferred() -> Preferred {
     Preferred {
         kex: Cow::Borrowed(KEX),
+        key: Cow::Borrowed(KEYS),
+        cipher: Cow::Borrowed(CIPHERS),
         mac: Cow::Borrowed(MACS),
         ..Preferred::DEFAULT
     }
