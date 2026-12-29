@@ -46,12 +46,13 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').store(context))</script></actions>
     </service>
 
-    <service verb="reset" noun="AccountPolicy" allow-remote="false">
-        <description>What is allowed to an account is again as at the start, but for disabled, as whoever allowed it looks after the
-            account no more. For an application's service, with authorization disabled, which it needs. The account need not be a
-            guarded one now. Agents and captions around it stop at once in the calls it is in.</description>
+    <service verb="withdraw" noun="Allowances" allow-remote="false">
+        <description>Turn off what is allowed to an account beyond the start (links, outside mail and calls, agents and captions
+            around it), as whoever allowed it looks after the account no more. It never turns anything on: links to other sites that
+            were turned off stay off. For an application's service, with authorization disabled, which it needs. The account
+            need not be a guarded one now. Agents and captions around it stop at once in the calls it is in.</description>
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="changed" type="Boolean"/></out-parameters>
-        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').reset(context))</script></actions>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').withdraw(context))</script></actions>
     </service>
 </services>

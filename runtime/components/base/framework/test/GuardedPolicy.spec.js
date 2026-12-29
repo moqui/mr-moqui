@@ -190,23 +190,24 @@ feature("the policy is set for a guarded account by a service that checked who m
     }
 })
 
-feature("the policy goes back to the start for who looks after the account no more, by a service with authorization disabled", {
+feature("what was allowed is withdrawn when nobody looks after the account, and nothing that was off goes on", {
     when() {
         startingValues()
-        const name = "org.moqui.agent.AccountPolicyServices.reset#AccountPolicy"
+        const name = "org.moqui.agent.AccountPolicyServices.withdraw#Allowances"
         const policy = ec.resource.script("component://framework/service/org/moqui/agent/AccountPolicy.js")
         const none = answer(CAROL, () => sys(() => call(name, {userId: SAM})))
         allow({allowLinks: true, allowAgentsAround: true, allowOutsideSites: false, disabled: true})
-        const unchecked = answer(CAROL, () => policy.reset({userId: SAM}))
-        const reset = answer(CAROL, () => sys(() => call(name, {userId: SAM})))
-        return {none, unchecked, reset, row: rows(POLICY, {userId: SAM})[0]}
+        const unchecked = answer(CAROL, () => policy.withdraw({userId: SAM}))
+        const withdrawn = answer(CAROL, () => sys(() => call(name, {userId: SAM})))
+        return {none, unchecked, withdrawn, row: rows(POLICY, {userId: SAM})[0]}
     },
-    then({none, unchecked, reset, row}) {
+    then({none, unchecked, withdrawn, row}) {
         none.changed == false
         unchecked.errors.includes("authorization disabled") == true
-        reset.changed == true
-        row.allowLinks + row.allowAgentsAround + row.allowOutsideSites == "NNY"
-        // an administrator's
+        withdrawn.changed == true
+        row.allowLinks + row.allowAgentsAround == "NN"
+        // links to other sites were off
+        row.allowOutsideSites == "N"
         row.disabled == "Y"
     }
 })
