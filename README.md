@@ -135,7 +135,7 @@ out under `runtime/components/addon/`. The repository, its directory and its `co
 | [mr-pass](https://github.com/moqui/mr-pass) | IronStone PASS, the Public Application Software Suite: Forum, Shop, Smithy (git hosting), and the customer and supplier pages of the BOSS apps | Built |
 | [mr-marble](https://github.com/moqui/mr-marble) | Marble ERP and the Simple Screens library it is built from, ported from Moqui Java | Ported |
 | [mr-l10n](https://github.com/moqui/mr-l10n) | Language packs: Spanish and Simplified Chinese | Covers the framework, Mantle, Marble, the BOSS apps, HOME and PASS |
-| [mr-home](https://github.com/moqui/mr-home) | IronStone HOME: BOSS's capabilities for a household | Being built. Household works: setting one up, its people and what each may use, and invitations. The other apps are designs |
+| [mr-home](https://github.com/moqui/mr-home) | IronStone HOME: BOSS's capabilities for a household | Being built. Today, Household, Commons, Comms, Home Lab and Maps work. The other apps are designs |
 | [mr-three](https://github.com/moqui/mr-three) | IronStone THREE: 3D in business screens, and a town to walk through to reach them | Being built. Working: viewers of boxes, racks, packing and product sizes in the business screens, the town as a map, a directory and in 3D, and meetings in 3D. Its characters do not talk yet |
 
 ```sh
