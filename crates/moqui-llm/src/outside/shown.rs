@@ -26,11 +26,13 @@ fn pattern(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a pattern of what is shown")
 }
 
-/// Web addresses with a scheme or `www` and mail addresses, or `name`, which reads as a host ([`is_host`]), with its `path`.
+/// Web addresses with a scheme or `www`, mail addresses and what is written as a link (`](a.b)`, `//a.b`), or `name`, which reads
+/// as a host ([`is_host`]), with its `path`.
 static ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         r"(?i:\b[a-z][a-z0-9+.-]*://\S+|\bwww\.\S+|\b(?:mailto|tel|sms):\S+)",
         r"|[\w.%+-]+@[\w-]+(?:\.[\w-]+)+",
+        r"|(?<link>//|\]\()[^\s)]*\.[A-Za-z][^\s)]*",
         r"|\b(?<name>(?:[\w-]+\.)+(?:[a-z]{2,24}|[A-Z]{2,24}))\b(?<path>[/?#:]\S+)?",
     ))
 });
@@ -60,7 +62,7 @@ const COUNTRIES: &str = "ac ad ae af ag ai al am ao aq ar as at au aw ax az ba b
     ye yt za zm zw";
 
 /// The ends of a file's name, which is no address though it has a hyphen or a digit.
-const FILES: &str = "csv doc docx gif heic jpeg jpg mp odt pdf png txt webp xls xlsx";
+const FILES: &str = "csv doc docx gif heic jpeg jpg odt pdf png txt webp xls xlsx";
 
 /// Whether `name` reads as a host. A name whose last part is not known does when a hyphen or a digit is in it, as it is in no
 /// abbreviation. Before a country's letters one or two letters or a number are an abbreviation or an ordinal
@@ -85,8 +87,12 @@ fn is_host(name: &str, has_path: bool) -> bool {
 static NUMBERS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\+?\d[\d \t\u{a0}\u{2009}\u{202f}().\-\u{2010}-\u{2015}/]{5,}\d"));
 /// A date with its year.
-static DATES: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2})\b"));
+static DATES: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(concat!(
+        r"\b(?:\d{4}-\d{2}-\d{2}|(?:19|20)\d{2}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01])|\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2}",
+        r"|(?:0?[1-9]|[12]\d|3[01])(?:\. (?:0?[1-9]|1[0-2])\. | / (?:0?[1-9]|1[0-2]) / )(?:19|20)\d{2})\b",
+    ))
+});
 /// A date with two digits for its year.
 static SHORT_DATES: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
@@ -99,29 +105,44 @@ static GROUPED: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\b[1-9]\d{0,2}(?:(?:\.\d{3}){2,}|(?:[ \u{a0}\u{2009}\u{202f}]\d{3}){2,})\b"));
 /// An amount or a time with a point, a day and month, or a year.
 static SMALL: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:(?:0?\d|[1-9]\d{1,3})\.\d{2}|(?:19|20)\d{2})$"));
-/// From one whole number to another.
-static FROM_TO: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[1-9]\d{0,5} ?[-\u{2010}-\u{2015}] ?[1-9]\d{0,5}$"));
+/// From one whole number to another, which may have a group of three.
+static FROM_TO: LazyLock<Regex> = LazyLock::new(|| {
+    let whole = r"[1-9](?:\d{0,5}|\d{0,2}[. \u{a0}\u{2009}\u{202f}]\d{3})";
+    pattern(&format!(r"^{whole} ?[-\u{{2010}}-\u{{2015}}] ?{whole}$"))
+});
+/// Hours of two or more parts of a day: `8-12 / 14-18`.
+static HOURS: LazyLock<Regex> = LazyLock::new(|| {
+    let part = r"(?:[01]?\d|2[0-4]) ?[-\u{2010}-\u{2015}] ?(?:[01]?\d|2[0-4])";
+    pattern(&format!("^{part}(?: ?/ ?{part})+$"))
+});
+static HOURS_AFTER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s?(?i:Uhr|hours|hrs|h)\b"));
 const MONEY: &str =
     r"(?:[€$£]|(?i:\b(?:EUR|USD|GBP|CHF|MXN|euros?|dollars?|dollar|d[oó]lares|pesos?|pounds?|francs?|franken))\b)";
 static MONEY_BEFORE: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"{MONEY}\s?$")));
 static MONEY_AFTER: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"^(?:,\d\d)?\s?{MONEY}")));
+/// What a range is of, besides money.
+static MEASURE_AFTER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s?(?:km|kg|kWh|m\u{b2})(?:\W|$)"));
 /// What a phone number follows.
 static CALLED: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"(?i)\b(?:tel|call|dial|phone|fon|fax|handy|mobil|m[oó]vil|whatsapp|t[eé]l[eé]f|anruf|ruf|appel|llam|marque|n[uú]mero)",
+        r"(?i)\b(?:t[eé]l|call|dial|phone|fon|fax|handy|mobil|m[oó]vil|whatsapp|anruf|ruf|appel|llam|marque|n[uú]mero|nummer|hotline|kontakt|cont[aá]ct|joindre|reach us|our number|service:)",
     )
 });
+/// A word before a number whose full stop ends no sentence.
+static SHORTENED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?i)\b(?:t[eé]l|fon|fax|mob|t[eé]l[eé]f|nr|no|n[uú]m)$"));
 
 /// `text` without the web addresses, mail addresses and phone numbers the model wrote: where to go is told by the links alone.
 pub(super) fn without_addresses(text: &str) -> String {
     let text = ADDRESSES.replace_all(text, |found: &regex::Captures<'_>| {
         let is_word = |name: regex::Match<'_>| !is_host(name.as_str(), found.name("path").is_some());
-        let shown = if found.name("name").is_some_and(is_word) {
-            &found[0]
-        } else {
-            SEE_LINK
-        };
-        shown.to_string()
+        if found.name("name").is_some_and(is_word) {
+            return found[0].to_string();
+        }
+        let opened = found
+            .name("link")
+            .map_or("", |link| link.as_str().trim_start_matches('/'));
+        format!("{opened}{SEE_LINK}")
     });
     let mut shown = String::new();
     let mut from = 0;
@@ -158,7 +179,7 @@ fn is_ordinary(number: &str, before: &str, after: &str) -> bool {
         return false;
     }
     let is_money = MONEY_BEFORE.is_match(before) || MONEY_AFTER.is_match(after);
-    if is_money && FROM_TO.is_match(number) {
+    if (is_money || MEASURE_AFTER.is_match(after)) && FROM_TO.is_match(number) {
         return true;
     }
     let (rest, _) = cut(number, &DATES, |_| true);
@@ -172,8 +193,14 @@ fn is_ordinary(number: &str, before: &str, after: &str) -> bool {
         .take(30)
         .last()
         .map_or("", |(at, _)| &before[at..]);
-    lately = lately.rsplit_once(". ").map_or(lately, |(_, last)| last);
+    let ended = lately
+        .rmatch_indices(". ")
+        .find(|(at, _)| !SHORTENED.is_match(&lately[..*at]));
+    lately = ended.map_or(lately, |(at, stop)| &lately[at + stop.len()..]);
     let is_called = CALLED.is_match(lately);
+    if HOURS.is_match(number) && (!is_called || HOURS_AFTER.is_match(after)) {
+        return true;
+    }
     // the thousands before or after a comma: 10,250.00
     let mut rest = rest.as_str();
     let joins = |text: Option<char>| text.is_some_and(char::is_numeric);

@@ -35,6 +35,15 @@ fn ordinary_words_and_numbers_stay() {
         "1000-1500 Euro",
         "\u{20ac} 10000 \u{2013} 15000",
         "Entre 2500 - 3000 pesos",
+        "Zwischen 1.500 - 2.000 Euro",
+        "10 000 - 15 000 \u{20ac}",
+        "Entre 1\u{202f}500 \u{2013} 2\u{202f}000 euros",
+        "MXN 1.500 - 2.500",
+        "10.000-15.000 km",
+        // hours with a break
+        "Mo-Fr 8-12 / 14-18 Uhr",
+        "Open 10-12/14-18",
+        "Hotline: 8-12 / 14-18 Uhr",
         // grouped by threes
         "1.250.000 Euro",
         "1 250 000 pesos",
@@ -50,6 +59,9 @@ fn ordinary_words_and_numbers_stay() {
         "Vom 15.03. bis 30.04.2027, also 15.03.-30.04.2027.",
         "From 2026-12-31 10:30 to 2027-01-02",
         "2024-2026 or 2024 \u{2013} 2026",
+        "Am 15. 03. 2027 um 10 Uhr",
+        "El 15 / 03 / 2027",
+        "Until 2027/03/15",
         "24/7, 365 days",
         // lines
         "1. Pay 1250.00\n2. Wait\n3. Send 12 boxes",
@@ -63,6 +75,8 @@ fn ordinary_words_and_numbers_stay() {
         "Innerhalb von 14 Tagen.danach nicht mehr",
         "See invoice.pdf and invoice-2026.pdf",
         "Version 2.4.10",
+        "We sold a lot. 12 345 678 people came",
+        "Ask her/him (or us).",
     ] {
         assert_eq!(without_addresses(text), text);
     }
@@ -88,6 +102,17 @@ fn addresses_and_phone_numbers_go() {
         ("Appelez le 01 23 45 67 89 demain", "01 23 45 67 89"),
         ("Appelez le 06.12.34.56.78 demain", "06.12.34.56.78"),
         ("+34 612 345 678 euros", "+34 612 345 678"),
+        ("Tel. 12 345 678", "12 345 678"),
+        ("Write to us. Tel. 29 123 456", "29 123 456"),
+        ("T\u{e9}l. 91 234 567", "91 234 567"),
+        ("Fon. 1 234 567", "1 234 567"),
+        ("Tel.-Nr. 12 345 678", "12 345 678"),
+        ("Hotline: 12 345 678", "12 345 678"),
+        ("Kontakt: 12.345.678", "12.345.678"),
+        ("Contactez-nous au 12 345 678", "12 345 678"),
+        ("Cont\u{e1}ctenos al 12 345 678", "12 345 678"),
+        ("Our number is 12 345 678", "12 345 678"),
+        ("Call 10-12/14-18", "10-12/14-18"),
         ("Call +1 2010 2020 now", "+1 2010 2020"),
         ("Call 0475 12.11.10 now", "0475 12.11.10"),
         ("Go to 192.168.178.20 now", "192.168.178.20"),
@@ -103,6 +128,8 @@ fn addresses_and_phone_numbers_go() {
         ("See EE.UU.example.com now", "EE.UU.example.com"),
         ("Write to ann.b@evil.whatever now", "ann.b@evil.whatever"),
         ("See http://10.0.0.1/x now", "http://10.0.0.1/x"),
+        ("See [here](evil.money) now", "evil.money"),
+        ("See //evil.money now", "//evil.money"),
     ] {
         assert_eq!(without_addresses(text), text.replace(what, GONE), "{text}");
     }
