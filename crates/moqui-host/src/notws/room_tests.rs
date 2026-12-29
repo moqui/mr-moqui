@@ -1610,6 +1610,36 @@ fn a_lost_ask_gives_its_place_back() {
     assert!(lost >= 12 && world.is_in(&ada) && pages[1..].iter().all(|page| world.is_in(page)));
 }
 
+/// Who left before their ask was answered, so that the turns ended, and joins again waits behind that ask: the turns begin
+/// anew, or nobody would find that it was lost.
+#[test]
+fn who_waits_behind_a_lost_ask_is_asked_for_after_the_turns_ended() {
+    let mut world = World::new();
+    let page = World::page("idle-ada");
+    let join = json!({ "room": "join", "place": "test/hall", "at": [1, 2], "turn": 0, "no": 1 });
+    world.send(&page, &join);
+    world.send(&page, &json!({ "room": "leave" }));
+    let ended = (0..200).any(|_| {
+        world.now += TURN;
+        turn(&world.rooms, &world.limits, &world.reach, world.now).idle
+    });
+    assert!(ended && world.asks.len() == 1);
+    page::receive(
+        &world.factory,
+        &world.rooms.inbox,
+        &world.limits,
+        &page.slot,
+        &join,
+        world.now,
+    );
+    let todo = take_words(&world.rooms, &world.limits, world.now);
+    assert!(todo.asks.is_empty() && todo.wakes(), "behind the first ask, with turns");
+    world.asks.clear();
+    world.turn();
+    world.answer_all(&guest());
+    assert!(world.is_in(&page));
+}
+
 /// What a topic tells comes on a thread that has no runtime, as a request worker: whoever joins meanwhile is asked for all the
 /// same.
 #[test]

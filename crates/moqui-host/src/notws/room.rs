@@ -482,8 +482,17 @@ struct Todo {
     unnamed: Vec<Unnamed>,
     posts: Vec<cluster::Post>,
     voices: voice::Due,
+    /// Someone joins and is not let in yet.
+    waits: bool,
     /// Nobody is anywhere, so the turns end.
     idle: bool,
+}
+
+impl Todo {
+    /// Whether there is to be a turn. One who waits behind another ask of theirs needs it too, as that may be lost.
+    fn wakes(&self) -> bool {
+        !self.asks.is_empty() || self.waits || self.voices.wakes
+    }
 }
 
 /// Further than any place reaches, so that whole centimetres always fit.
@@ -673,6 +682,7 @@ impl Held {
 
     fn ask_next(&mut self, todo: &mut Todo) {
         self.asking.next(&self.joining, &mut self.places, todo);
+        todo.waits = !self.joining.is_empty();
     }
 
     /// The socket is in no place any more and joins none, told `why` when it does not know.
@@ -1394,8 +1404,8 @@ fn go(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>, todo: Todo) {
         asks.extend(todo.asks);
         return;
     }
+    let wakes = todo.wakes();
     cluster::post(factory, todo.posts);
-    let wakes = !todo.asks.is_empty() || todo.voices.wakes;
     voice::go(factory, rooms, todo.voices);
     let Some(runtime) = rooms.runtime() else {
         return;
