@@ -43,6 +43,9 @@ spec({
         }
         // for calls on other threads, where authorization is on
         const make = (entityName, fields) => ec.entity.makeValue("moqui.security." + entityName).setFields(fields, true, null, null).create()
+        // of the organization: an account in no group is one from outside (WikiOutsideAccounts)
+        make("UserGroup", {userGroupId: "SPEC_WKCAP", description: "Spec staff"})
+        make("UserGroupMember", {userGroupId: "SPEC_WKCAP", userId: OTHER, fromDate: 0})
         make("ArtifactGroup", {artifactGroupId: "SPEC_WKCAP", description: "Spec import"})
         make("ArtifactGroupMember", {artifactGroupId: "SPEC_WKCAP", artifactName: W + "keep#ImportedPage", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y"})
         make("ArtifactAuthz", {artifactAuthzId: "SPEC_WKCAP", userGroupId: "ADMIN", artifactGroupId: "SPEC_WKCAP",
