@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<eecas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-eca.xsd">
+    <!-- an account becomes a guarded one (the permission GUARDED_ACCOUNT, docs/ai/Guarded-Accounts.md), by a group that has the permission or
+        by the permission given to a group: in the calls it is in now the captions, the transcript and the agents stop as soon as
+        that is committed. Rooms and every other check ask on their own. A failure is logged and never fails the write (AccountPolicy.js) -->
+    <eeca id="GuardedAccountMember" entity="moqui.security.UserGroupMember" on-create="true" on-update="true" get-original-value="true">
+        <actions><script><![CDATA[
+            const userGroupId = entityValue.userGroupId || originalValue?.userGroupId
+            const userId = entityValue.userId || originalValue?.userId
+            if (userId && !UserSecurityChecks.seedLoadRunning() && ec.entity.find('moqui.security.UserGroupPermission')
+                    .condition({userGroupId: userGroupId, userPermissionId: 'GUARDED_ACCOUNT'}).useCache(true).disableAuthz().list().length)
+                ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').recheckCalls(userId)
+        ]]></script></actions>
+    </eeca>
+    <eeca id="GuardedAccountPermission" entity="moqui.security.UserGroupPermission" on-create="true" on-update="true" get-original-value="true">
+        <actions><script><![CDATA[
+            if ((entityValue.userPermissionId || originalValue?.userPermissionId) === 'GUARDED_ACCOUNT' && !UserSecurityChecks.seedLoadRunning())
+                ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').recheckCalls()
+        ]]></script></actions>
+    </eeca>
+</eecas>

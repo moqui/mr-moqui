@@ -694,6 +694,14 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('bind', context))</script></actions>
     </service>
 
+    <service verb="recheck" noun="GuardedCalls" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>Internal (agent/AccountPolicy.js, once the change is committed): userId became a guarded account, or agents and captions are no
+            longer allowed around it (docs/ai/Guarded-Accounts.md). In each call it is in the captions, the transcript and the
+            agents stop now, as when a guarded account joins. With no userId every running call is asked, each in a transaction of its own.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('recheckGuarded', context))</script></actions>
+    </service>
+
     <service verb="heartbeat" noun="Connections" authenticate="false" allow-remote="false">
         <description>Internal (the host, every 20 seconds): the connections whose sockets are open,
             [{callLegId, generation}]; only an active connection of that generation is refreshed.</description>

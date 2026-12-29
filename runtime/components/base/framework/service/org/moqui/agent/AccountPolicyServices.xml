@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What whoever looks after a guarded account (the permission GUARDED_ACCOUNT, such as a child's) allows it: its row of
+    moqui.agent.AgentUserPolicy (docs/ai/Guarded-Accounts.md). Who may say so is an application's to decide (IronStone HOME: an
+    organizer of the household that keeps the account's sign-in), so neither service is open to a page or another program. The
+    checks are where a link, a mail account or a call is made, by AccountPolicy.js. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="AccountPolicies" type="rust" location="moqui_core::service::account_policy::get_account_policies"
+            transaction="ignore" allow-remote="false">
+        <description>Internal: what is allowed to each guarded account of userIdList. Another account has no entry. One with no row
+            has the starting values, and one whose row cannot be read is allowed nothing.</description>
+        <in-parameters><parameter name="userIdList" type="List"/></in-parameters>
+        <out-parameters><parameter name="policyMap" type="Map"><description>By userId: allowLinks, allowOutsideSites,
+            allowOutsideMail, allowOutsideCalls and allowAgentsAround, true or false as they count now, and of an account with a row
+            its disabled, setByUserId and setDate</description></parameter></out-parameters>
+    </service>
+
+    <service verb="store" noun="AccountPolicy" allow-remote="false">
+        <description>Change what is allowed to a guarded account. One not given stays as it is. It decides no authority: the
+            caller asked who may, and calls it with authorization disabled, which it needs. The signed-in user is kept as who set
+            it, and is refused their own account and, as a guarded account, everybody's; an account that is not a guarded one is
+            refused too. Agents and captions no longer allowed around the account stop at once in the calls it is in.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="allowLinks" type="Boolean"/>
+            <parameter name="allowOutsideSites" type="Boolean"/>
+            <parameter name="allowOutsideMail" type="Boolean"/>
+            <parameter name="allowOutsideCalls" type="Boolean"/>
+            <parameter name="allowAgentsAround" type="Boolean"/>
+            <parameter name="disabled" type="Boolean"><description>true: nothing more than the starting values is allowed, and what
+                was turned off stays off</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="changed" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').store(context))</script></actions>
+    </service>
+</services>

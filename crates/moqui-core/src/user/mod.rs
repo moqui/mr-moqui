@@ -105,8 +105,8 @@ pub(crate) use login::{note_tool_opened, tool_opened, OPENED_SHELL, OPENED_SQL};
 pub use login::{now_effective_millis, value_millis};
 pub use login::{now_effective_value, now_millis};
 pub use models::{
-    agents_kept_from, is_guarded_user, models_refused, no_models_around, outside_embedding_refused, KeptFrom, ModelUse,
-    GUARDED_ACCOUNT,
+    account_policy, account_policy_and_row, agents_kept_from, is_guarded_user, models_refused, no_models_around,
+    outside_embedding_refused, AccountPolicy, KeptFrom, ModelUse, ACCOUNT_POLICY, GUARDED_ACCOUNT,
 };
 pub use moqui_entity::period::period_range;
 pub use password::{hash_login_key, hash_password, scram_sha256_verifier};

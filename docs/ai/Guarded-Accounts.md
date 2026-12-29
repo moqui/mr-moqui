@@ -8,7 +8,9 @@ accounts (IronStone HOME: `HOME_CHILDREN`). It restricts, so no session, key or 
 It is not `EXTERNAL_USER`: its holder is one of the organization's own people and sees others' presence, record rooms and
 record folders as anyone does. What the two share is that no model works for either.
 
-The code is one file, `crates/moqui-core/src/user/models.rs`. Everything that would reach a model asks it one of three things.
+Whoever looks after the account can allow it some of what is refused at the start ([What it is allowed](#what-it-is-allowed)).
+
+What reads the mark and the policy is one file, `crates/moqui-core/src/user/models.rs`. Everything that would reach a model asks it one of three things.
 
 ## For the account
 
@@ -24,8 +26,10 @@ The code is one file, `crates/moqui-core/src/user/models.rs`. Everything that wo
 
 ## Around the account
 
-`agents_kept_from(user)` is asked of the others' agents. An application's policy for one account is to be read in the one
-function `agents_allowed_around`, which now allows none.
+`agents_kept_from(user)` is asked of the others' agents, and answers no for an account whose policy has `allowAgentsAround` on.
+With several guarded accounts in a room or a call, what follows holds until every one of them has it on. It gives the account no
+model of its own: an agent answers what others ask in the room and not what the account asks, and the account starts no captions
+and, as the host of a call in a room that keeps transcripts, no transcript.
 
 - **Rooms.** No agent is added to a room with a guarded account in it, made with one, or given the agent's role there
   (`ChatServices.check#AgentMembers`). A guarded account may join a room an agent is in: the agent then says once for each
@@ -35,7 +39,8 @@ function `agents_allowed_around`, which now allows none.
 - **Calls.** While a guarded account is in a call nobody turns on captions, Assist or a transcript (`guardedInCall`), and no
   agent or presenter joins one that it, or a member of the call's room, is in. When it joins, the captions, the transcript and
   the agents of the call stop before its sound comes in, and the other users in it are told why (a guest or a phone is
-  not). They do not start again by themselves when it leaves.
+  not). They do not start again by themselves when it leaves. The same happens at once when somebody in the call becomes a guarded
+  account, or `allowAgentsAround` is turned off for one (`recheck#GuardedCalls`).
 - **Voices in a place** ([Comms](../tools/Comms.md#voices-in-a-place)), as in the streets of a 3D town. They reach no model and are not recorded or
   written down, and everybody in the same space hears them, strangers too. Whether a guarded account may be there is for the component whose place
   it is to say: the framework asks nothing of it. IronStone THREE keeps guarded accounts out of its town.
@@ -44,6 +49,44 @@ function `agents_allowed_around`, which now allows none.
   made of such a call. This goes with the sound: a voice note that somebody forwards is still that of who recorded it
   (`ChatAttachment.firstUploadedByUserId`), and a call merged into another keeps who was in it (`CallUserLog`). The sound
   itself is kept as any other is.
+
+## What it is allowed
+
+A row of `moqui.agent.AgentUserPolicy` for the account, by `userId`:
+
+| Field | At the start | Allows |
+|---|---|---|
+| `allowLinks` | off | Making a link that works without an account: to a call, into a chat room, to a live location, to a file or folder, a published calendar |
+| `allowOutsideSites` | on | Opening a link to another site from a page here. The page asks (`moqui.config.guardedAccount`), as no server can |
+| `allowOutsideMail` | off | A mail account of another server: adding one, or moving one to another server |
+| `allowOutsideCalls` | off | Calling, forwarding or transferring to, adding to a call and texting an outside number, beside what an administrator allows every user. An emergency number is never refused by it |
+| `allowAgentsAround` | off | Others' agents, captions and transcripts in its rooms and calls ([above](#around-the-account)) |
+
+An account without a row has the values of the start. With `disabled` on, nothing more than those is allowed, and what was turned
+off stays off. A row that cannot be read allows nothing. A refusal says that whoever looks after the account can allow it.
+
+`org.moqui.agent.AccountPolicyServices.store#AccountPolicy` alone writes the row. The framework does not know who looks after an
+account, so an application's service checks that and calls it with authorization disabled, without which it is refused, as it is for
+one's own account and by a guarded one. The row's changes are in the audit log. `get#AccountPolicies` answers what is allowed to
+each guarded account of a list; scripts ask `service/org/moqui/agent/AccountPolicy.js` (`refusalOf`, `refuses`, `guardedAmong`), and a
+new way to reach the outside asks it too.
+
+What was made while it was allowed stays: a link until it ends or is ended, a mail account of another server, which goes on
+receiving. Whoever turns the switch off ends those too where that is meant.
+
+## People
+
+A guarded account and somebody it shares no chat room with do not reach each other: neither finds the other in the people search,
+writes a first message, calls, or puts the other in a room, and each is answered as if the other did not exist
+(`service/org/moqui/chat/RoomReach.js`, asked by `ChatServices.get#RefusedUsers` and the calls' `refusedTargets`). A room that both
+are in now counts, of any kind, and a direct room also after one of them left it.
+
+The framework knows rooms and nothing else, so an application says who else may be reached, such as the relatives of a household:
+its `chat-target` or `call-target` provider ([Comms](../tools/Comms.md#for-app-authors)) names them in `allowedUserIdList`. Being left out
+of `refusedUserIdList` is not enough. A person whom the provider's own suite, or a provider of no suite, refuses stays refused.
+
+On other XMPP servers a guarded account keeps the conversations it has. It starts none, takes no first message and adds no contact
+there, whatever it chose in its settings.
 
 ## Embeddings
 
@@ -67,5 +110,7 @@ An account locked for a while after failed sign-ins is still open. A server that
   anyone's, and it turns them off for itself as anyone does.
 - Speech to text by the person's own device, in its keyboard or browser, is the device's.
 - A business job that runs as an account of its own (a trigger, an email classification) works on the records it is for.
-- An account that becomes guarded while it is in a call: captions that are on go on until the next person joins, though no
-  caption is kept from then on.
+- An account whose membership in the group of guarded accounts starts at a later time: a call it is in at that time goes on with
+  its captions until the next person joins, though no caption is kept from then on. A mark that counts at once stops them at once.
+- Somebody else's public room, record room or invite link, through which people come to share a room.
+- A text that comes in to an outside number the account was given, and a bridge to another network that an administrator set up.

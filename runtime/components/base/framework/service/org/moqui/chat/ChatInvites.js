@@ -149,6 +149,8 @@ function createLink(p) {
   if (!mayMake(room, me)) {
     return refuse('notAllowed', kind === 'private' ? 'Only a moderator or owner may make an invite link' : 'Join the room to make an invite link')
   }
+  const guarded = ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').refusalOf('allowLinks')
+  if (guarded) return refuse(guarded.reasonCode, guarded.text)
   const inForce = rows(LINK, { chatRoomId: room.chatRoomId, revokedDate: null }).filter((link) => !linkProblem(link, room))
   if (inForce.length >= MAX_LINKS) return refuse('tooManyLinks', `A room has at most ${MAX_LINKS} invite links: revoke one first`)
   const hours = Number(p.expiryHours)

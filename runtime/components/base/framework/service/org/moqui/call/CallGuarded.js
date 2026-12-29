@@ -1,8 +1,8 @@
 // This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License.
 //
 // Guarded accounts in calls (docs/ai/Guarded-Accounts.md): the people of a call around whom there are no captions, no
-// transcript, summary or voice agent, whoever asks (ChatServices.get#GuardedUsers says who they are). Somebody in a call with
-// no account signed in, a guest or a phone, cannot be told to be one.
+// transcript, summary or voice agent, whoever asks (ChatServices.get#GuardedUsers says who they are: not those whose policy
+// allows them around the account). Somebody in a call with no account signed in, a guest or a phone, cannot be told to be one.
 
 const PARTICIPANT = "moqui.call.CallParticipant"
 const LEG = "moqui.call.CallLeg"

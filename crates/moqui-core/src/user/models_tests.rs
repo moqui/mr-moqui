@@ -132,6 +132,61 @@ fn the_models_are_refused_to_a_guarded_account_and_kept_from_around_it() {
     session::reset_session();
 }
 
+/// What is allowed around a guarded account is its row's to say, and gives it nothing of the models itself: the starting values
+/// with no row, nothing more than those with a disabled one, and nothing at all when it cannot be read.
+#[test]
+fn a_guarded_accounts_policy_says_what_is_around_it_and_allowed_to_it() {
+    let (ctx, facade) = open_ctx();
+    let entered = ctx.enter();
+    for user in ["sam", "carol"] {
+        account(&facade, user);
+    }
+    join(&facade, "sam", "CHILDREN");
+    grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
+    let start = account_policy("sam");
+    assert_eq!(start, AccountPolicy::START);
+    assert!(start.outside_sites && !start.links);
+
+    let yes = || Value::string("Y");
+    row(
+        &facade,
+        ACCOUNT_POLICY,
+        &[("userId", Value::string("sam")), ("allowAgentsAround", yes())],
+    );
+    assert!(!no_models_around("sam"), "allowed around them");
+    assert_eq!(agents_kept_from("sam"), None);
+    assert!(
+        is_guarded_user("sam") && models_refused("sam", ModelUse::Text),
+        "none of their own"
+    );
+
+    let sam = [("userId", "sam")];
+    let policy_with = |fields: &[(&str, Value)]| {
+        update(&facade, ACCOUNT_POLICY, &sam, fields);
+        account_policy("sam")
+    };
+    let all = policy_with(&[
+        ("allowLinks", yes()),
+        ("allowOutsideMail", yes()),
+        ("allowOutsideCalls", yes()),
+    ]);
+    assert!(all.links && all.outside_sites && all.outside_mail && all.outside_calls && all.agents_around);
+    assert_eq!(policy_with(&[("disabled", yes())]), AccountPolicy::START);
+    assert_eq!(
+        policy_with(&[("allowOutsideSites", Value::string("N"))]),
+        AccountPolicy::NOTHING,
+        "what a disabled row turned off stays off"
+    );
+    assert!(no_models_around("sam"));
+
+    // nothing to read it with
+    policy_with(&[("disabled", Value::string("N"))]);
+    assert!(!no_models_around("sam"));
+    drop(entered);
+    assert_eq!(account_policy("sam"), AccountPolicy::NOTHING);
+    session::reset_session();
+}
+
 /// No text goes to an outside embedding model while an open account is guarded; each change of a grant, a membership or the
 /// account counts from the next question.
 #[test]

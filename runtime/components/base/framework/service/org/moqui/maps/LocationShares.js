@@ -587,6 +587,8 @@ function checkAudience(list, now) {
         entries.push({type, key})
     }
     if (links > 1) return refuse("ONE_LINK", "A share has one guest link")
+    const guarded = links ? ec.resource.script("component://framework/service/org/moqui/agent/AccountPolicy.js").refusalOf("allowLinks") : null
+    if (guarded) return refuse("LINK_NOT_ALLOWED", guarded.text)
     const of = type => entries.filter(entry => entry.type === type).map(entry => entry.key)
     for (const check of [
         () => checkUsers(of("LsaUser"), now),

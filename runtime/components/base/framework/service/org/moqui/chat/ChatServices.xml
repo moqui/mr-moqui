@@ -320,7 +320,8 @@ along with this software (see the LICENSE.md file). If not, see
             transaction="ignore" allow-remote="false">
         <description>Internal: the users of userIdList around whom no agent, captions or
             transcript may be, whoever asks: a guarded account (the framework permission GUARDED_ACCOUNT, such as a child's;
-            docs/ai/Guarded-Accounts.md). A user whose rows cannot be read counts as one.</description>
+            docs/ai/Guarded-Accounts.md) whose policy does not allow them around it (AccountPolicyServices.get#AccountPolicies). A user
+            whose rows cannot be read counts as one.</description>
         <in-parameters><parameter name="userIdList" type="List"/></in-parameters>
         <out-parameters>
             <parameter name="guardedUserIdList" type="List"/>
@@ -455,8 +456,9 @@ along with this software (see the LICENSE.md file). If not, see
             search leaves out and create#Room, add#Member and a public room's mentions answer as users that do not exist:
             those a provider of hook (chat-target, or call-target for the Calls pickers) of the apps the user may open
             refuses (refusedUserIdList of org.moqui.ui.ShellServices.call#Providers, which says how two suites and a provider that
-            fails count, as for call-target in Calls.js), and for an external caller (EXTERNAL_USER) everyone they share no room with. The current user is
-            never refused. A caller with authorization disabled (internal work) is refused no one; with no user everyone is
+            fails count, as for call-target in Calls.js), and for an external caller (EXTERNAL_USER) everyone they share no room with.
+            A guarded account (GUARDED_ACCOUNT, docs/ai/Guarded-Accounts.md) and somebody it shares no room with are refused each other,
+            but for whom a provider names as somebody who may be reached (allowedUserIdList). The current user is never refused. A caller with authorization disabled (internal work) is refused no one; with no user everyone is
             refused.</description>
         <in-parameters>
             <parameter name="userIdList" type="List"/>
@@ -477,6 +479,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (!me) { refusedUserIdList = ids; return }
             const asked = ids.filter((id) => id !== me)
             if (!asked.length) return
+            const reach = ec.resource.script('component://framework/service/org/moqui/chat/RoomReach.js')
             const refused = new Set()
             // a user who blocked this one (ChatUserBlock, plans/archive/Comms-Messaging.md §18.3 phase 11) is refused them, told nothing
             if (blocks) for (const id of ec.resource.script('component://framework/service/org/moqui/chat/ChatBlocks.js').execute('blockersOfMe', {userIdList: asked}).userIdList || []) refused.add(id)
@@ -484,19 +487,12 @@ along with this software (see the LICENSE.md file). If not, see
             const outside = ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers').parameter('userIdList', [me])
                     .disableAuthz().call()
             if (!outside || outside.anyExternal !== false) {
-                const mine = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('userId', me)
-                        .selectField('chatRoomId').selectField('leftDate').disableAuthz().list())
-                const roomIds = Array.from(new Set(mine.map((row) => row.chatRoomId)))
-                const direct = new Set(roomIds.length ? Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('chatRoomId', 'in', roomIds)
-                        .condition('roomTypeEnumId', 'CrtDirect').selectField('chatRoomId').disableAuthz().list()).map((row) => row.chatRoomId) : [])
-                const current = mine.filter((row) => !row.leftDate || direct.has(row.chatRoomId)).map((row) => row.chatRoomId)
-                const shared = new Set(current.length ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition('chatRoomId', 'in', current)
-                        .condition('userId', 'in', asked).selectField('chatRoomId').selectField('userId').selectField('leftDate').disableAuthz().list())
-                        .filter((row) => !row.leftDate || direct.has(row.chatRoomId)).map((row) => row.userId) : [])
+                const shared = reach.sharing(me, asked)
                 for (const id of asked) if (!shared.has(id)) refused.add(id)
             }
             const hookName = hook === 'call-target' ? 'call-target' : 'chat-target'
             const open = asked.filter((id) => !refused.has(id))
+            let allowed = []
             if (open.length) {
                 ec.message.pushErrors()
                 try {
@@ -508,6 +504,7 @@ along with this software (see the LICENSE.md file). If not, see
                         if (Array.from(out.failedParts || []).length)
                             ec.logger.warn(`A ${hookName} provider failed for ${open.join(', ')}: its suite refuses every one`)
                         for (const id of Array.from(out.refusedUserIdList || [])) refused.add(String(id))
+                        allowed = out.allowedUserIdList || []
                     }
                 } catch (err) {
                     ec.logger.warn(`The ${hookName} providers failed for ${open.join(', ')}: ${err && err.message ? err.message : err}`)
@@ -517,6 +514,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.popErrors()
                 }
             }
+            for (const id of reach.guardedRefused(me, asked.filter((id) => !refused.has(id)), allowed)) refused.add(id)
             refusedUserIdList = asked.filter((id) => refused.has(id))
         ]]></script></actions>
     </service>
