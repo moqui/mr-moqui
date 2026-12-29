@@ -35,6 +35,12 @@ const found = userId =>
 const read = (userId, wikiPageId) => String(as(userId, "get#WikiPageInfo", {wikiPageId}).pageReference?.getText() ?? "").includes("WOATEXT")
 const pages = {}
 
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
+
 spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
@@ -44,7 +50,7 @@ spec({
             make("moqui.security.UserGroup", {userGroupId, description: userGroupId})
             make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0})
         }
-        make("moqui.security.UserGroupPermission", {userGroupId: "WOA_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0})
+        unruled(() => make("moqui.security.UserGroupPermission", {userGroupId: "WOA_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0}))
         for (const wikiSpaceId of ["SPWOAA", "SPWOAB"]) as(STAFF, "create#WikiSpace", {wikiSpaceId, description: "Spec " + wikiSpaceId, addCreator: false})
         for (const [name, space] of [["WoaPage one", "SPWOAA"], ["WoaPage two", "SPWOAA"], ["WoaPage three", "SPWOAB"]]) pages[name] = save(space, name)
     },

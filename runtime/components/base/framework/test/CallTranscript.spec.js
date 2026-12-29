@@ -68,12 +68,17 @@ const make = (entityName, fields) => sys(() => {
     return row
 })
 const rows = (entityName, fields) => sys(() => Array.from(ec.entity.find(entityName).condition(fields).list()))
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
 /** What run answers while userId is from outside, in a group with EXTERNAL_USER. */
 function fromOutside(userId, run) {
     const userGroupId = P + "GUESTS"
     make("moqui.security.UserGroup", {userGroupId, description: "Guests"})
     make("moqui.security.UserGroupPermission", {userGroupId, userPermissionId: "EXTERNAL_USER", fromDate: 0})
-    make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0})
+    unruled(() => make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0}))
     try {
         return run()
     } finally {

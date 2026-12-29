@@ -492,6 +492,11 @@ feature("a user outside ADMIN keeps a page, finds its recent places and keeps a 
     }
 })
 
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
 // One could fill the disk, as a drive has no quota as shipped and a notes space none at all. The framework's one rule says who is
 // from outside (ec.user.isOutsideAccount): a customer in no group, and who holds EXTERNAL_USER beside a group. The person who is of
 // a household and no staff is in its group, so is not.
@@ -504,7 +509,7 @@ feature("an account from outside keeps no page and no file, told so before anyth
             make("UserGroup", {userGroupId, description: userGroupId})
             make("UserGroupMember", {userGroupId, userId, fromDate: 0})
         }
-        make("UserGroupPermission", {userGroupId: "SPCAP_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0})
+        unruled(() => make("UserGroupPermission", {userGroupId: "SPCAP_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0}))
         const count = (entityName, field, value) => ec.entity.find(entityName).condition(field, value).disableAuthz().count()
         const [customer, guest, home] = accounts.map((userId) => {
             ec.user.internalLoginUser(userId)

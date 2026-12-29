@@ -197,6 +197,11 @@ feature("a link with a password: the token check, the grant, the listing, and a 
 
 // SEC-BOS-106: an editor of a drive, or the holder of an Edit share of a path, shares with people and with a group of their
 // own, never by a public link, with every user, with a group they are not in or with a group of external users; the owner does
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
 feature("an editor of a drive shares with a person or a group of their own, not by a link, with every user, another group or external users", {
     allowMessageErrors: true,
     when() {
@@ -205,7 +210,7 @@ feature("an editor of a drive shares with a person or a group of their own, not 
             if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", userGroupId).count()) continue
             call("create#moqui.security.UserGroup", { userGroupId, description: userGroupId })
             if (userGroupId !== "FILES_SPEC_OTHER") call("create#moqui.security.UserGroupMember", { userGroupId, userId: "filesEditor", fromDate: 0 })
-            if (external) call("create#moqui.security.UserGroupPermission", { userGroupId, userPermissionId: "EXTERNAL_USER", fromDate: 0 })
+            if (external) unruled(() => call("create#moqui.security.UserGroupPermission", { userGroupId, userPermissionId: "EXTERNAL_USER", fromDate: 0 }))
         }
         const refusal = (params) => {
             try { files("share#Resource", Object.assign({ driveId: folderDriveId, path: "docs" }, params)) } catch (e) { /* in the messages */ }

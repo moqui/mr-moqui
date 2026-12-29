@@ -34,6 +34,12 @@ function as(userId, work) {
     try { return work({run, page}) } finally { ec.message.clearAll(); ec.user.internalLoginUser("john.doe") }
 }
 
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
+
 spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
@@ -46,7 +52,7 @@ spec({
                 make("moqui.security.UserGroupMember", {userGroupId: "BASIC_COMMS_USERS", userId, fromDate: 0})
             }
         }
-        make("moqui.security.UserGroupPermission", {userGroupId: GUESTS, userPermissionId: "EXTERNAL_USER", fromDate: 0})
+        unruled(() => make("moqui.security.UserGroupPermission", {userGroupId: GUESTS, userPermissionId: "EXTERNAL_USER", fromDate: 0}))
     },
     setup() {
         ec.user.internalLoginUser("john.doe")
@@ -133,7 +139,7 @@ feature("the notes and boards of somebody who is from outside now are read and d
         make("moqui.resource.wiki.WikiSpaceUser", {wikiSpaceId, userId: STAFF, allowView: "Y", allowUpdate: "Y"})
         make("moqui.resource.wiki.WikiSpaceUser", {wikiSpaceId, userId: GUEST, allowView: "Y", allowUpdate: "Y"})
         all("moqui.security.UserGroupMember", {userId: LEFT}).condition("userGroupId", "=", WORKERS).deleteAll()
-        make("moqui.security.UserGroupMember", {userGroupId: GUESTS, userId: LEFT, fromDate: 0})
+        unruled(() => make("moqui.security.UserGroupMember", {userGroupId: GUESTS, userId: LEFT, fromDate: 0}))
         const {wikiPageId} = made
         const write = run => ({
             board: run(WIKI + "create#WikiBoard", {pageName: "New", wikiSpaceId}).error,

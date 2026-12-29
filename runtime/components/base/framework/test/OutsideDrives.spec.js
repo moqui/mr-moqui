@@ -38,6 +38,12 @@ function as(userId, name, parameters = {}) {
 /** What became of the one file or folder of an answer's list: its error, or its outcome. */
 const outcome = (out, list) => out.error || Array.from(out[list] || []).map(row => row.error || row.outcome).join()
 
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
+
 spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
@@ -52,7 +58,7 @@ spec({
             for (const userId of members) make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0})
         }
         for (const [userGroupId, userPermissionId] of Object.entries(PERMISSIONS))
-            make("moqui.security.UserGroupPermission", {userGroupId, userPermissionId, fromDate: 0})
+            unruled(() => make("moqui.security.UserGroupPermission", {userGroupId, userPermissionId, fromDate: 0}))
     },
     setup() {
         ec.user.internalLoginUser("john.doe")
