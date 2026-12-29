@@ -1541,4 +1541,24 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.llm.LlmCall"/>
         <index name="AGENT_AUDIT_DATE"><index-field name="auditDate"/></index>
     </entity>
+
+    <!-- ========== Answers for people from outside ========== -->
+
+    <entity entity-name="AgentOutsideQuestion" package="moqui.agent" use="transactional" cache="never">
+        <description>A question of an account from outside and what it was answered (OutsideServices.ask#Question,
+            docs/ai/Outside-Answers.md). The limits count these rows. clean#AgentData deletes one after 13 days, since the
+            asker is told 14. Its words are read by get#Question, which logs each reading.</description>
+        <field name="questionId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="askedDate" type="date-time"/>
+        <field name="statusCode" type="text-short"><description>asked while it is in progress, then the state it ended with:
+            answered, notFound, noArticle or unavailable</description></field>
+        <field name="question" type="text-very-long" ai-opt-out="true"/>
+        <field name="answer" type="text-very-long" ai-opt-out="true"/>
+        <field name="sources" type="text-very-long"><description>JSON: the id and title of each article that was found</description></field>
+        <field name="modelId" type="id"/>
+        <field name="answeredDate" type="date-time"/>
+        <index name="AGENT_OUTQ_DATE"><index-field name="askedDate"/></index>
+        <index name="AGENT_OUTQ_USER"><index-field name="userId"/><index-field name="askedDate"/></index>
+    </entity>
 </entities>
