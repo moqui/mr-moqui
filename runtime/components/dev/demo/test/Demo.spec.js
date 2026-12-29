@@ -70,6 +70,8 @@ const allowedPermissions = [
     "AgentWatchAll",
     // read only: the process stories are the components' own files as they ship, with no record or setting of the instance
     "HEMP_STORY_VIEW",
+    // the address search of the Maps app, as before it asked for a permission
+    "MAPS_OUTSIDE_SEARCH",
     "MONITOR_EVAL", "MONITOR_INCIDENT", "REST_SCHEMA",
 ]
 // the ADMIN grants of the components' seed data, read from their files: {authz: [artifactAuthzId], permissions: [id]}

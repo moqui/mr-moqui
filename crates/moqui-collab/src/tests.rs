@@ -58,6 +58,12 @@ fn user(facade: &EntityFacade, user_id: &str) {
     row.set("username", Value::string(user_id));
     row.set("userFullName", Value::string(format!("{user_id} Example")));
     row.create(facade).unwrap();
+    // of the organization: an account in no group is one from outside, which an open wiki space is not open to
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("STAFF"));
+    member.set("userId", Value::string(user_id));
+    member.set("fromDate", Value::I64(0));
+    member.create(facade).unwrap();
 }
 
 fn login(user_id: &str) {

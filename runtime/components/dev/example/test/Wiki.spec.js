@@ -17,6 +17,10 @@ const user = (userId) => {
     const row = ec.entity.makeValue("moqui.security.UserAccount")
     row.setFields({ userId: userId, username: userId, userFullName: `${userId} Example` }, true, null, null)
     row.create()
+    // of the organization: an account in no group is one from outside, which an open space is not open to
+    const member = ec.entity.makeValue("moqui.security.UserGroupMember")
+    member.setFields({ userGroupId: "WIKI_SPEC", userId: userId, fromDate: 0 }, true, null, null)
+    member.create()
 }
 const save = (space, path, text, note) => {
     const slash = path.lastIndexOf("/")
@@ -30,6 +34,11 @@ spec({
     setupSpec() {
         ec.artifactExecution.disableAuthz()
         try {
+            if (!ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "WIKI_SPEC").count()) {
+                const group = ec.entity.makeValue("moqui.security.UserGroup")
+                group.setFields({ userGroupId: "WIKI_SPEC", description: "Spec staff" }, true, null, null)
+                group.create()
+            }
             for (const id of ["wikiAuthor", "wikiReviewer", "wikiOutsider"]) user(id)
         } finally {
             ec.artifactExecution.enableAuthz()

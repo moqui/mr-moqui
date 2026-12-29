@@ -1047,6 +1047,7 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentWakeEndpoint",
         "moqui.agent.AgentTriggerState",
         // set by who looks after a guarded account, never by a write a sim runs
+        "moqui.agent.AgentOutsideQuestion",
         "moqui.agent.AgentUserPolicy",
         "moqui.agent.AgentUserWithhold",
         "moqui.agent.BrowserWorker",

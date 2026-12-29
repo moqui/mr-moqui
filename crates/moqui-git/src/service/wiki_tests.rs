@@ -84,6 +84,19 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, Value)]) {
     row.create(facade).unwrap();
 }
 
+/// Makes the user one of the organization: an account in no group is one from outside, which an open space is not open to.
+fn staff(facade: &EntityFacade, user_id: &str) {
+    row(
+        facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", text("STAFF")),
+            ("userId", text(user_id)),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
+}
+
 fn users(facade: &EntityFacade) {
     for id in ["alice", "bob", "carol"] {
         row(
@@ -96,6 +109,7 @@ fn users(facade: &EntityFacade) {
                 ("emailAddress", text(&format!("{id}@example.com"))),
             ],
         );
+        staff(facade, id);
     }
 }
 
@@ -1926,6 +1940,7 @@ fn wiki_writes_and_reads_follow_the_access_rule_with_its_admin_overrides() {
             "moqui.security.UserAccount",
             &[("userId", text(id)), ("username", text(id))],
         );
+        staff(&facade, id);
     }
     row(
         &facade,

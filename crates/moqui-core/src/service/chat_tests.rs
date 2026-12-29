@@ -3407,6 +3407,19 @@ fn agents_keep_out_of_a_room_with_a_guarded_account() {
             ],
         );
     }
+    // who looks after the account has a room with it already: a stranger does not reach it
+    row(
+        &facade,
+        "moqui.chat.ChatRoom",
+        &[("chatRoomId", text("GDHOME")), ("roomTypeEnumId", text("CrtPrivate"))],
+    );
+    for member in ["gdcarol", "gdsam"] {
+        row(
+            &facade,
+            "moqui.chat.ChatRoomMember",
+            &[("chatRoomId", text("GDHOME")), ("chatActorId", text(member)), ("userId", text(member))],
+        );
+    }
     login("gdcarol");
     let family = room("private", "Family", &["gdbob", "gdsam"]);
     let parents = room("private", "Parents", &["gdbob"]);
