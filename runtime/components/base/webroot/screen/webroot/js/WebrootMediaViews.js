@@ -1271,7 +1271,7 @@
         name: "mMediaSlide",
         props: { item: Object, by: Number, stage: Object, mayLoad: Boolean, need: Number, isMotion: Boolean },
         emits: ["ready", "ended"],
-        data() { return { large: false, original: false, natural: null, bad: "", tries: 0, hasBegun: this.mayLoad, isSlow: false }; },
+        data() { return { large: false, original: false, natural: null, bad: "", why: "", plays: 0, tries: 0, hasBegun: this.mayLoad, isSlow: false }; },
         watch: {
             mayLoad(may) { if (may) this.hasBegun = true; },
             // the page may have its address only now
@@ -1279,7 +1279,7 @@
             by(by) { if (by === 0) this.begin(); else if (this.$refs.video) this.$refs.video.pause(); }
         },
         mounted() { this.begin(); },
-        beforeUnmount() { root.clearTimeout(this.slowTimer); this.quiet(); },
+        beforeUnmount() { root.clearTimeout(this.slowTimer); this.quiet(); if (this.asking) this.asking.abort(); },
         computed: {
             size() {
                 const its = this.item.width && this.item.height ? this.item : this.natural;
@@ -1323,12 +1323,26 @@
             },
             onOriginalFailed(reason) { if (!this.large) this.fail(reason); },
             fail(reason) { this.bad = reason; this.$emit("ready", this.item.id, true); },
-            retry() { this.bad = ""; this.original = false; this.isSlow = true; this.tries++; },
+            // a video that did not play: one that is being made plays once it is there
+            async askWhy() {
+                if (this.asking) this.asking.abort();
+                const asking = this.asking = new root.AbortController();
+                const { reason, text } = await moqui.whyNoMedia(this.$refs.video, { signal: asking.signal, onPreparing: () => { this.bad = "preparing"; } });
+                if (reason === "stopped" || asking.signal.aborted) return;
+                if (reason === "ready" && this.plays++ < 3) { this.retry(); return; }
+                this.why = text;
+                this.fail(reason === "ready" ? "network" : reason);
+            },
+            retry() { this.bad = ""; this.why = ""; this.original = false; this.isSlow = true; this.tries++; },
             quiet() { const video = this.$refs.video; if (video) { video.pause(); video.removeAttribute("src"); video.load(); } },
             play() { const video = this.$refs.video; if (video) return video.play(); return Promise.reject(new Error("no video")); },
             drawProblem() {
                 const item = this.item, download = this.files.download, isLater = this.bad === "busy" || this.bad === "network";
-                const text = isLater ? L("This is not ready yet.") : item.problem || (this.isVideo ? L("This video cannot be played here.") : L("This file cannot be shown here."));
+                if (this.bad === "preparing") {
+                    return h("div", { class: "m-media-problem", role: "status", "data-media-problem": this.bad }, [h(part("q-spinner"), { size: "40px", color: "white" }),
+                        h("div", { class: "m-media-problem-name" }, item.title || views.labelOf(item)), h("div", L("This video is being prepared. It plays as soon as it is ready."))]);
+                }
+                const text = isLater ? L("This is not ready yet.") : this.why || item.problem || (this.isVideo ? L("This video cannot be played here.") : L("This file cannot be shown here."));
                 return h("div", { class: "m-media-problem", role: "alert", "data-media-problem": this.bad }, [icon(isLater ? "hourglass_top" : "hide_image"), h("div", { class: "m-media-problem-name" }, item.title || views.labelOf(item)), h("div", text),
                     !isLater && download ? h("div", L("Download it to open it with another program.")) : null,
                     h("div", { class: "row justify-center q-gutter-sm q-mt-sm" }, [
@@ -1347,8 +1361,8 @@
                 h(Picture, { key: "large", src: this.hasBegun ? this.source : "", placeholder: item.placeholder && !this.low ? item.placeholder : "", rank: this.rank, onLoaded: this.onLarge, onFailed: this.onLargeFailed,
                     class: this.large ? "" : "m-media-picture--over" }),
                 wantsOriginal ? h(Picture, { key: "original", src: files.original, rank: this.rank, onFailed: this.onOriginalFailed, onLoaded: (img) => { if (!this.large) this.onLarge(img); }, "data-media-original": "" }) : null,
-                isVideo ? h("video", { ref: "video", key: "video", class: "m-media-video", src: files.video, poster: this.source || undefined, controls: true, playsinline: true, preload: "metadata", "aria-label": views.labelOf(item),
-                    onError: () => this.fail("unreadable"), onEnded: () => this.$emit("ended") }) : null,
+                isVideo ? h("video", { ref: "video", key: "video", class: "m-media-video", "data-sound": "video", src: files.video, poster: this.source || undefined, controls: true, playsinline: true, preload: "metadata", "aria-label": views.labelOf(item),
+                    onError: () => this.askWhy(), onEnded: () => this.$emit("ended") }) : null,
                 !this.isVideo && isCurrent && this.isMotion && files.motion ? h("video", { ref: "video", key: "motion", class: "m-media-video", src: files.motion, autoplay: true, playsinline: true, muted: true, "aria-hidden": "true",
                     onError: () => this.$emit("ended"), onEnded: () => this.$emit("ended") }) : null,
                 isCurrent && !this.large && !this.isVideo && this.isSlow ? h("div", { class: "m-media-wait", role: "status", "aria-label": L("Loading") }, [h(part("q-spinner"), { size: "40px", color: "white" })]) : null

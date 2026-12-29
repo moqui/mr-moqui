@@ -28,6 +28,7 @@
 //! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
 //! ec.resource.getTreeFileCount(location)   -> files
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
+//! ec.resource.getPublicTag(tag)            -> what an address or an ETag has in place of a tag
 //! ec.resource.walkChanges(location, {after, limit, sinceVersion})
 //!                                          -> {fileList: [{path, size, date, versionName, tag, isDeleted}],
 //!                                              problemList: [{path, isFolder, reason}], after, versionName,
@@ -129,6 +130,7 @@ macro_rules! files_js {
             : host.filesTreeSize(String(location), Number(maxMillis));
     ec.resource.getTreeFileCount = (location) => host.filesTreeFileCount(String(location));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
+    ec.resource.getPublicTag = (tag) => host.filesPublicTag(String(tag));
     ec.resource.walkChanges = (location, options) => {
         const {after, limit, sinceVersion} = options || {};
         return host.filesWalkChanges(String(location), after == null ? null : String(after),
@@ -201,6 +203,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
     method!("tools", "filesTreeFileCount", [Text], files_tree_file_count),
     method!("tools", "filesContentAddress", [Text], files_content_address),
+    method!("tools", "filesPublicTag", [Text], files_public_tag),
     method!(
         "tools",
         "filesWalkChanges",
@@ -628,6 +631,13 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     );
     map.insert("tag".to_string(), Value::string(address.tag));
     Ok(Ret::Value(Value::Map(map)))
+}
+
+/// `getPublicTag(tag)`: what an address or an `ETag` has in place of a content's tag (`resource::disk::public_tag`).
+fn files_public_tag(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::resource::disk::public_tag(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| HostError::message(err.message()))
 }
 
 /// `walkChanges(location, {after, limit, sinceVersion})`: a page of the files under a location

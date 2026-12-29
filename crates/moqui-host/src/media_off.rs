@@ -167,6 +167,24 @@ pub fn compose(
     Err(not_built())
 }
 
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn plain_copy(
+    _factory: &std::sync::Arc<ExecutionContextFactory>,
+    _source: &MediaSource,
+    _start: bool,
+) -> Result<VariantState, JobError> {
+    Err(not_built())
+}
+
+/// Nothing is kept without media processing.
+pub(crate) fn sweep_plain_copies(_factory: &ExecutionContextFactory) -> usize {
+    0
+}
+
 /// Nothing is kept without media processing.
 pub fn forget(_factory: &ExecutionContextFactory, _source: &MediaSource, _made: &[Made<'_>]) -> usize {
     0

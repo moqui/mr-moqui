@@ -32,8 +32,13 @@
 //! `moquiDesktop.media.on(fn)` events. While the service runs, the activity does not pause the webview.
 //!
 //! The checks here: the action is one of [`ACTIONS`]; the texts are clipped to [`TEXT_MAX`] characters with no
-//! control characters; the artwork is an https URL with a host and no user or password, else none; the numbers are
-//! finite and not negative. Only a server page (`moqui-app`) in the main webview may ask (`commands::media_session`).
+//! control characters; the artwork is a path of the account's server ([`own_path`]), or an https URL with a host and no user or
+//! password, else none; the numbers are finite and not negative. Only a server page (`moqui-app`) in the main webview may ask (`commands::media_session`).
+//!
+//! **The artwork of private media.** A picture at a path of the account's server (`/apps/...`, as the page's own images) is asked for
+//! here, with the account's key as a page's image is ([`fetch_artwork`]), and handed to `MediaPlayback.artwork` as bytes. So it needs no
+//! public address, and it is in the app's memory and in the system's media controls, as a bitmap, and in no file. An https URL is
+//! fetched by `MediaPlayback.kt` with no sign-in, for media of the web.
 //!
 //! **The media relay** ([`RELAY_PATH`], `moquiDesktop.mediaRelay(url)`): some media hosts send an open-ended
 //! range (`Range: bytes=N-`, what `<video>` and `<audio>` ask) at about the media's own bit rate, too slow for a
@@ -132,11 +137,30 @@ fn text(given: Option<&str>) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
-/// The artwork's URL, if it is https with a host and no user or password.
+/// The path and query of a picture on the account's server: a path, or a URL of the page's own origin; not the app's own paths.
+fn own_path(given: &str) -> Option<String> {
+    let origin = Url::parse(moqui_client_tauri::APP_ORIGIN).ok()?;
+    let url = if given.starts_with('/') {
+        origin.join(given)
+    } else {
+        Url::parse(given)
+    }
+    .ok()?;
+    if url.origin() != origin.origin() || url.path().starts_with("/__moqui-app") {
+        return None;
+    }
+    let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
+    Some(format!("{}{query}", url.path()))
+}
+
+/// The artwork's path on the account's server ([`own_path`]), or its URL if that is https with a host and no user or password.
 pub(crate) fn artwork(given: Option<&str>) -> Option<String> {
     let given = given?.trim();
     if given.is_empty() || given.len() > URL_MAX {
         return None;
+    }
+    if let Some(path) = own_path(given) {
+        return Some(path);
     }
     let url = Url::parse(given).ok()?;
     if url.scheme() != "https"
@@ -173,6 +197,68 @@ pub(crate) fn state(info: &MediaInfo) -> MediaState {
             .filter(|a| a.is_finite() && *a > 0.0 && info.video.unwrap_or(false))
             .map(|a| a.clamp(ASPECT_MIN, ASPECT_MAX)),
     }
+}
+
+/// The most bytes of a picture for the notification.
+const ARTWORK_MAX: u64 = 4 * 1024 * 1024;
+/// How often a picture that the server is still drawing (503) is asked for, and the wait between.
+const ARTWORK_TRIES: u32 = 4;
+pub(crate) const ARTWORK_WAIT: Duration = Duration::from_secs(2);
+
+/// The path of the picture to ask the account's server for after the page's word `action`, if it names another than the one
+/// asked for last: a page says it again with each update.
+pub(crate) fn artwork_to_ask(last: &mut Option<String>, action: &str, state: &MediaState) -> Option<String> {
+    if action != "update" {
+        *last = None;
+    }
+    let path = state.artwork_url.as_ref().filter(|url| url.starts_with('/'))?;
+    if action == "stop" || last.as_ref() == Some(path) {
+        return None;
+    }
+    *last = Some(path.clone());
+    Some(path.clone())
+}
+
+/// The picture at `path` of the account's server `base`, asked for with the account's `key` as an image of its page is. Blocks; not on
+/// an async task.
+pub(crate) fn fetch_artwork(
+    proxy: &moqui_client::proxy::Proxy,
+    base: &str,
+    key: Option<&str>,
+    path: &str,
+    wait: Duration,
+) -> Result<Vec<u8>, String> {
+    for tries in 1.. {
+        let request = moqui_client::proxy::Request {
+            method: "GET".to_string(),
+            path: path.to_string(),
+            headers: vec![("Accept".to_string(), "image/*".to_string())],
+            body: Vec::new(),
+        };
+        // as the scheme says of an image: the server does nothing for it but answer
+        let answer = proxy
+            .send_from(base, key, moqui_client_tauri::APP_ORIGIN, request, Some("cross-site"))
+            .map_err(|err| err.to_string())?;
+        if answer.status == 503 && tries < ARTWORK_TRIES {
+            std::thread::sleep(wait);
+            continue;
+        }
+        let kind = moqui_client::proxy::header(&answer.headers, "content-type").unwrap_or("");
+        if answer.status != 200 || !kind.trim().to_ascii_lowercase().starts_with("image/") {
+            return Err(format!("no picture ({})", answer.status));
+        }
+        let mut bytes = Vec::new();
+        answer
+            .into_reader()
+            .take(ARTWORK_MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "the picture was cut off".to_string())?;
+        if bytes.len() as u64 > ARTWORK_MAX {
+            return Err("the picture is too large".to_string());
+        }
+        return Ok(bytes);
+    }
+    unreachable!("the last try returns")
 }
 
 /// What a notification's or the session's button tells the page: the script for `moquiDesktop.media.on`'s listeners,

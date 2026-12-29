@@ -40,6 +40,7 @@ fn hooks(main_frame: bool) -> MobileHooks {
         asker: crate::download::Asker {
             main_frame,
             own: false,
+            fetch: false,
             url: String::new(),
             account: None,
             began: crate::download_ask::gate().began(std::time::Instant::now()),
@@ -133,8 +134,12 @@ fn a_pages_fetch_through_the_host_has_the_hosts_origin_and_fetch_headers_not_its
     let shell = Url::parse("http://moqui-shell.localhost/").unwrap();
     let request = fetch_request(&shell, "POST", "/ChatKeys/storeKey", &hostile, None).unwrap();
     assert_eq!(request.headers()["origin"], "http://moqui-shell.localhost");
+    let began = crate::download_ask::gate().began(std::time::Instant::now());
+    let fetch = FetchHooks {
+        asked: crate::download::Asked::of_page(began, "", false),
+    };
     assert_eq!(
-        FetchHooks.fetch_site(request.headers(), "http://moqui-shell.localhost"),
+        fetch.fetch_site(request.headers(), "http://moqui-shell.localhost"),
         Some("same-origin")
     );
 }

@@ -105,11 +105,13 @@ pub struct Upstream {
     pub headers: Vec<(String, String)>,
     /// Answered on a local address, the server's public name out of reach ([`crate::lan`]).
     pub lan: bool,
+    /// The bytes of the body, when the server says them of the body as it is read here.
+    pub length: Option<u64>,
     response: reqwest::blocking::Response,
 }
 
 impl Upstream {
-    /// The whole body.
+    /// The whole body, for an answer that is known to be small; a page's is read by [`crate::ranges::read`].
     ///
     /// # Errors
     ///
@@ -344,6 +346,7 @@ impl Proxy {
             status,
             headers: response_headers(&answered, base, origin),
             lan,
+            length: response.content_length(),
             response,
         })
     }

@@ -476,6 +476,8 @@ pub static CATALOG: &[Unit] = &[
         keyed("preset", &["name"], Class::Live),
         // the store of derived pictures (service::derived)
         single("derived-pictures", Class::Live),
+        // the store of copies without metadata (moqui-host's media::plain)
+        single("plain-copies", Class::Live),
         // the limits of e-books (service::book)
         single("books", Class::Live),
     ]),

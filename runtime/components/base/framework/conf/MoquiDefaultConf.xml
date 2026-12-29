@@ -1762,6 +1762,11 @@
         own that nothing sweeps by age. It can be deleted at any time and needs no backup: what is asked for is made again.
         max-mb: the most it takes, at least 256; past it the pictures not used for longest are removed.
         What is read of an e-book's package is kept there too.
+        plain-copies: the copies of videos and sound without their metadata, for who may play a file and not see where it was
+        made (MediaServices.copy#MediaWithoutMetadata). location: a folder of this server's disk, or one that several servers
+        mount; deleted at any time without harm, and in no backup. max-mb: the most they take together, 20 GB; past it those not
+        played for longest are removed. Each is as large as its file, and no copy is made of a file over the limit, or of any with
+        0: nobody but who may see the place can play those.
         books: what an e-book (EPUB) may be for a reader (MediaServices read#BookPackage, get#BookMember, search#Book;
         docs/interfaces/Books.md), apart from document-reader's limits, which many illustrated books pass. A book is read by
         range, a member at a time. max-bytes: the file, 2 GB. max-members: the files in it. max-text-bytes: a page, a style sheet
@@ -1782,6 +1787,7 @@
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
             stream-sessions="4">
         <derived-pictures location="runtime://tmp/derived-picture" max-mb="5120"/>
+        <plain-copies location="runtime://tmp/media-plain" max-mb="20480"/>
         <books max-bytes="2147483648" max-members="20000" max-text-bytes="16777216" max-file-bytes="67108864" max-ratio="200"
                 max-search-bytes="67108864" timeout-seconds="30" max-concurrent="4" max-per-user="2"/>
     </media>

@@ -548,6 +548,9 @@
                 if (call.ringtone) {
                     clearInterval(call.ringtone.timer);
                     try { call.ringtone.ctx.close(); } catch (e) { /* closed */ }
+                    // music goes on after a ring that nobody answered: an answer is a call a moment later, in this tab or another
+                    const sound = call.ringtone.sound;
+                    if (sound) setTimeout(() => sound.release(), 3000);
                     call.ringtone = null;
                 }
                 return;
@@ -567,7 +570,7 @@
                 });
             };
             beep();
-            call.ringtone = { ctx, timer: setInterval(beep, 3000) };
+            call.ringtone = { ctx, timer: setInterval(beep, 3000), sound: moqui.sound && moqui.sound.claim({ kind: "ring" }) };
         },
 
         // ---- the call actions ----
@@ -1427,6 +1430,8 @@
             const video = !publishOnly && !listenOnly && options.video !== false && !state.settings.cameraOff;
             state.current = callSessionId;
             state.legId = legId;
+            // music and messages, in the user's other tabs too, are paused, and none plays until the call ends here
+            if (moqui.sound && !call.sound) call.sound = moqui.sound.claim({ kind: "call" });
             // it had gone from here to another tab or device, and this page is in it again
             if (state.movedAway && state.movedAway.callSessionId === callSessionId) state.movedAway = null;
             if (state.calls[callSessionId]) call.stageFrame(state.calls[callSessionId]);
@@ -3050,6 +3055,8 @@
             if (call.talkTail) clearTimeout(call.talkTail);
             call.talkTail = null;
             call.toldStatus = null;
+            if (call.sound) call.sound.release();
+            call.sound = null;
             Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, listenOnly: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, handOrder: 0, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,

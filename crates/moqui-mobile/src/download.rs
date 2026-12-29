@@ -17,6 +17,8 @@
 //!
 //! - a document the page goes to that is an attachment, or a type the WebView cannot show ([`saved_by_host`], from the
 //!   scheme's answer): the page is answered 204 and stays as it is;
+//! - an attachment that a page's own fetch asked for (a form's export) and that is over what a page is given whole
+//!   ([`large_attachment`]): the fetch is answered 204;
 //! - a link with `download` to a path on the page's server ([`download_url`], from the bridge): fetched as the page's
 //!   own request is, from the account's server alone, with its key;
 //! - a file the page made itself, a blob ([`download_blob`], from the bridge, in parts).
@@ -193,6 +195,14 @@ pub(crate) fn saved_by_host(
     }
 }
 
+/// The name to save the answer to a page's own fetch as, when the host saves it, as the desktop's does: an attachment larger than
+/// a page is given whole ([`moqui_client::ranges::WHOLE_MOST`]).
+pub(crate) fn large_attachment(status: u16, headers: &[(String, String)], length: Option<u64>) -> Option<String> {
+    (status == 200 && length.is_some_and(|length| length > moqui_client::ranges::WHOLE_MOST))
+        .then(|| header(headers, "content-disposition").and_then(attachment_name))
+        .flatten()
+}
+
 /// Copy a body to a started file: why not, if it did not come whole or was not taken whole. `from`'s error is the
 /// connection's: a body shorter than its server said is one. It ends once `goes_on` says no.
 fn copy(from: &mut dyn Read, out: &mut dyn Write, goes_on: &dyn Fn() -> bool) -> Result<u64, (Why, String)> {
@@ -355,13 +365,31 @@ impl Drop for Turn {
 /// A download the page started: when, for which account, and whether by the app's own page (the shell), whose downloads
 /// need no question.
 #[derive(Clone, Debug)]
-struct Asked {
+pub(crate) struct Asked {
     began: Began,
     account: String,
     shell: bool,
 }
 
 impl Asked {
+    /// The page `label` on `origin` asks now.
+    pub(crate) fn now(state: &moqui_client_tauri::ClientState, label: &str, origin: &str, began: Began) -> Asked {
+        let account = state
+            .account_of(label)
+            .map(|(account, _)| account.id)
+            .unwrap_or_default();
+        Asked::of_page(began, &account, origin == SHELL_ORIGIN)
+    }
+
+    /// A page of `account` asks, or the shell's.
+    pub(crate) fn of_page(began: Began, account: &str, shell: bool) -> Asked {
+        Asked {
+            began,
+            account: account.to_string(),
+            shell,
+        }
+    }
+
     /// Whether the download may be saved as `name`, of the server's type `kind`: the shell's, one that follows a tap, or
     /// one the person says yes to. Waits for the answer.
     fn allowed(&self, name: &str, kind: &str) -> bool {
@@ -474,6 +502,8 @@ pub(crate) struct Asker {
     pub(crate) main_frame: bool,
     /// A document of the page's own origin started it (`download_ask::own_referer`): of a frame's.
     pub(crate) own: bool,
+    /// The page's own fetch asks (`scheme::OWN_HEADER`).
+    pub(crate) fetch: bool,
     /// The request's address.
     pub(crate) url: String,
     /// The page's account, none while it has none.
@@ -490,6 +520,10 @@ pub(crate) fn take_document(
     upstream: Upstream,
     path: &str,
 ) -> Result<Response<Vec<u8>>, Box<Upstream>> {
+    let asked = Asked::of_page(asker.began, asker.account.as_deref().unwrap_or(""), false);
+    if asker.fetch && !document {
+        return take_fetched(asked, upstream);
+    }
     let Some(name) = saved_by_host(document, asker.main_frame, upstream.status, &upstream.headers, path) else {
         return Err(Box::new(upstream));
     };
@@ -497,17 +531,21 @@ pub(crate) fn take_document(
         log::warn!("Downloads: a file is refused to a frame of another origin, or a sandboxed one");
         return Ok(stays());
     }
-    let asked = Asked {
-        began: asker.began,
-        account: asker.account.clone().unwrap_or_default(),
-        shell: false,
-    };
     save_answer(name, upstream, asked, (!asker.main_frame).then(|| asker.url.clone()));
     if asker.main_frame {
         if let Some(host) = crate::native::host() {
             host.page.stayed();
         }
     }
+    Ok(stays())
+}
+
+/// [`SchemeHooks::take`] for a page's own fetch: a [`large_attachment`], which the page could not be given, is saved.
+pub(crate) fn take_fetched(asked: Asked, upstream: Upstream) -> Result<Response<Vec<u8>>, Box<Upstream>> {
+    let Some(name) = large_attachment(upstream.status, &upstream.headers, upstream.length) else {
+        return Err(Box::new(upstream));
+    };
+    save_answer(name, upstream, asked, None);
     Ok(stays())
 }
 
@@ -561,14 +599,7 @@ pub(crate) async fn download_url(
     // the blocking client, as scheme_fetch
     tauri::async_runtime::spawn_blocking(move || {
         let state = moqui_client_tauri::state(&app)?;
-        let asked = Asked {
-            began,
-            account: state
-                .account_of(&label)
-                .map(|(account, _)| account.id)
-                .unwrap_or_default(),
-            shell: origin == SHELL_ORIGIN,
-        };
+        let asked = Asked::now(&state, &label, &origin, began);
         let hooks = SaveHooks {
             name: name.clone(),
             asked: asked.clone(),
@@ -657,14 +688,7 @@ pub(crate) async fn download_blob(
     let label = webview.label().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let state = moqui_client_tauri::state(&app)?;
-        let asked = Asked {
-            began,
-            account: state
-                .account_of(&label)
-                .map(|(account, _)| account.id)
-                .unwrap_or_default(),
-            shell: origin == SHELL_ORIGIN,
-        };
+        let asked = Asked::now(&state, &label, &origin, began);
         blob_part(&place(), page, &asked.account, part, &|name, kind, why| match why {
             Some(why) => {
                 asked.not_saved(name, why);

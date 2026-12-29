@@ -19,7 +19,8 @@ use base64::Engine;
 use tauri::http::Response;
 
 use super::{
-    blob_page, blob_part, drop_blobs, refused, save, saved_by_host, shown, stop_account, Part, Place, Started, Why,
+    blob_page, blob_part, drop_blobs, large_attachment, refused, save, saved_by_host, shown, stop_account, Part, Place,
+    Started, Why,
 };
 
 /// The files being written or done: id, bytes, whether whole.
@@ -134,6 +135,17 @@ fn headers(kind: &str, disposition: &str) -> Vec<(String, String)> {
         headers.push(("Content-Disposition".to_string(), disposition.to_string()));
     }
     headers
+}
+
+/// A form's export that is too large for the page is a download; a smaller one, and what is no attachment, is the page's.
+#[test]
+fn a_large_attachment_of_a_fetch_is_saved() {
+    let huge = Some(moqui_client::ranges::WHOLE_MOST + 1);
+    let export = headers("text/csv", "attachment; filename=orders.csv");
+    assert_eq!(large_attachment(200, &export, huge).as_deref(), Some("orders.csv"));
+    assert_eq!(large_attachment(200, &export, Some(1000)), None);
+    assert_eq!(large_attachment(200, &headers("video/mp4", ""), huge), None);
+    assert_eq!(large_attachment(500, &export, huge), None);
 }
 
 #[test]
