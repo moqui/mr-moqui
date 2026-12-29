@@ -126,7 +126,7 @@ Recordings screen offers the files to download.
 - **Export audio** (`exportKind` `audio`): the mixed audio of the periods, one after another, as MP3 (M4A with `mp4`
   where the helper has AAC).
 - **Who:** whoever may play the recording (its owner and the call's hosts); anyone else gets "not found". A recording
-  still going is refused (`notAllowed`).
+  still going is refused (`notAllowed`), and so is an account from outside, which has no drive of its own.
 - **Where it goes:** the requester's personal drive (My files), folder `Call recordings`, as a file of their own (a
   name no file there has), streamed into the drive from the helper's job directory, counted against its quota, and
   indexed. An export that would not fit is refused before it starts (`quotaFull`, from what it is expected to take:

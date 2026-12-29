@@ -100,9 +100,17 @@ Work over a whole drive has a limit, since one directory of a git drive may be t
 
 `org.moqui.edge.ClientSyncServices.upload#Chunk` (the `uploadChunk` transition that Compose and Chat include) takes one chunk of a file of the signed-in user. `uploadId` must match `^[A-Za-z0-9_.:-]{1,64}$`. A file is at most 25 MB. A chunk other than the last is at least `client-sync@upload-min-chunk-bytes`. A user holds at most `client-sync@upload-max-count` unfinished uploads and `client-sync@upload-max-mb` MB in all. Chunks are stored under `dbresource://upload/<userId>/<token>` and rows are found by `userId` and `uploadId`. With a malware scanner set the joined file is scanned before the upload is complete, and only a complete one is taken by a message ([The malware scan](#the-malware-scan)).
 
+### An account from outside
+
+An account from outside (`ec.user.isOutsideAccount`: it has `EXTERNAL_USER`, or is in no group but `ALL_USERS`) has no drive of its own, as a drive has no limit as shipped. `ensure#PersonalDrive` and `create#Drive` refuse it with a 403, `get#UserDrives` answers what is shared with it and makes nothing, and so WebDAV and SFTP show it an empty list when nothing is. The export of a call recording, which goes to the asker's drive, is refused too.
+
+A personal drive it had before stays: its owner reads it, moves files to its trash and back, and deletes them for good. Nothing new comes in, from its owner, another account from outside, a public link or a job: `get#DriveAccess` says `readOnly`, and `canTrash` for what is still allowed. Staff it is shared with write as before. An account that is given a group of the organization's has a drive like anyone else, a household's member and child among them.
+
+What is shared with an account from outside is not affected: with the edit right it stores in the drive of whoever shared it, up to that drive's limits.
+
 ### The drive picker
 
-`org.moqui.comms.FilePickerServices` (`get#PickerData`, `list#PickerFolder`, `find#PickerFiles`) lists drives, a folder and search results for Compose and the Inbox through the `pickerData`, `pickerFolder` and `pickerSearch` transitions (GET, `read-only`). Every read goes through `FileServices.get#UserDrives`, `list#Folder`, `find#Recent` and `find#Resources` as the user. `pickerData` without `checkOnly` makes the user's personal drive.
+`org.moqui.comms.FilePickerServices` (`get#PickerData`, `list#PickerFolder`, `find#PickerFiles`) lists drives, a folder and search results for Compose and the Inbox through the `pickerData`, `pickerFolder` and `pickerSearch` transitions (GET, `read-only`). Every read goes through `FileServices.get#UserDrives`, `list#Folder`, `find#Recent` and `find#Resources` as the user. `pickerData` without `checkOnly` makes the user's personal drive, but for an account from outside.
 
 ### A file opened or imported in another screen
 
@@ -159,7 +167,7 @@ These keep what came, whatever the settings:
 - **Media of texts and bridged networks**: it came from another network, which has its own copy.
 - **Git** pushes, LFS objects and CI artifacts: each is known by its digest, and a repository holds links by design.
 
-A drive's `quotaBytes` and `quotaFiles`, and for a user's own drive `personal-drive-max-bytes` and `personal-drive-max-files` of the same element, are checked by `resource/DriveQuota.js` for an upload, a saved text, a capture and a copy. The owner may change the drive's own limits, not the deployer's. As shipped there is no limit, so a capture of an account from outside (`capture#File`, and `WikiServices.capture#WikiPage` for a note) is refused ([the REST routes](Attack-Surface-Routes.md)). WebDAV and SFTP still store in such an account's own drive.
+A drive's `quotaBytes` and `quotaFiles`, and for a user's own drive `personal-drive-max-bytes` and `personal-drive-max-files` of the same element, are checked by `resource/DriveQuota.js` for an upload, a saved text, a capture and a copy. The owner may change the drive's own limits, not the deployer's. As shipped there is no limit, so a capture of an account from outside (`capture#File`, and `WikiServices.capture#WikiPage` for a note) is refused ([the REST routes](Attack-Surface-Routes.md)). For the same reason such an account has [no drive of its own](#an-account-from-outside).
 
 ## The malware scan
 

@@ -1,0 +1,175 @@
+// An account from outside (ec.user.isOutsideAccount) has no drive of its own, as nothing limits what a drive holds: FileServices refuses to make
+// one, what lists drives answers none, and a personal drive it had before is read and emptied and takes nothing new. What is shared
+// with it goes on. WebDAV and SFTP go through the same services: moqui-dav's tests.rs.
+// Run: ./moq test framework --spec OutsideDrives
+const F = "org.moqui.resource.FileServices."
+const id = name => "SPEC_OSD_" + name
+// a customer in no group; a guest, whose group has EXTERNAL_USER; staff; and a household's member and child, whose groups are theirs
+const [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT] = ["CUSTOMER", "GUEST", "STAFF", "MEMBER", "CHILD", "LEFT"].map(id)
+const USERS = [CUSTOMER, GUEST, STAFF, MEMBER, CHILD, LEFT]
+const GROUPS = {[id("GUESTS")]: [GUEST], [id("WORKERS")]: [STAFF, LEFT], [id("HOME")]: [MEMBER], [id("CHILDREN")]: [CHILD]}
+const PERMISSIONS = {[id("GUESTS")]: "EXTERNAL_USER", [id("CHILDREN")]: "GUARDED_ACCOUNT"}
+const ARTIFACT = id("ARTIFACT")
+const NO = "Your account cannot keep files on this server. Ask the people who run it."
+
+const make = (entityName, fields) => ec.entity.makeValue(entityName).setFields(fields, true, null, null).create()
+const all = (entityName, conditions) => ec.entity.find(entityName).condition(conditions).disableAuthz()
+const ownDrives = userId => Array.from(all("moqui.resource.ResourceDrive", {ownerUserId: userId}).list())
+
+/** A service called by the user, with authorization on, from something each user may open; with its error, "" for none. */
+function as(userId, name, parameters = {}) {
+    ec.user.internalLoginUser(userId.toLowerCase())
+    ec.artifactExecution.enableAuthz()
+    let pushed = false
+    try {
+        ec.artifactExecution.push(ARTIFACT, "AT_OTHER", "AUTHZA_ALL", true)
+        pushed = true
+        const out = ec.service.sync().name(name.includes(".") ? name : F + name).parameters(parameters).call() || {}
+        return Object.assign({}, out, {error: ec.message.hasError() ? ec.message.getErrorsString().trim() : ""})
+    } catch (err) {
+        return {error: String(err.message || err)}
+    } finally {
+        ec.artifactExecution.disableAuthz()
+        if (pushed) ec.artifactExecution.pop()
+        ec.message.clearErrors()
+        ec.user.internalLoginUser("john.doe")
+    }
+}
+/** What became of the one file or folder of an answer's list: its error, or its outcome. */
+const outcome = (out, list) => out.error || Array.from(out[list] || []).map(row => row.error || row.outcome).join()
+
+spec({
+    setupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        for (const userId of USERS) make("moqui.security.UserAccount", {userId, username: userId.toLowerCase(), userFullName: userId})
+        make("moqui.security.ArtifactGroup", {artifactGroupId: ARTIFACT, description: ARTIFACT})
+        make("moqui.security.ArtifactGroupMember", {artifactGroupId: ARTIFACT, artifactName: ARTIFACT, artifactTypeEnumId: "AT_OTHER", nameIsPattern: "N", inheritAuthz: "Y"})
+        make("moqui.security.ArtifactAuthz", {artifactAuthzId: ARTIFACT, artifactGroupId: ARTIFACT, userGroupId: "ALL_USERS", authzTypeEnumId: "AUTHZT_ALWAYS",
+            authzActionEnumId: "AUTHZA_ALL"})
+        for (const [userGroupId, members] of Object.entries(GROUPS)) {
+            make("moqui.security.UserGroup", {userGroupId, description: userGroupId})
+            for (const userId of members) make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0})
+        }
+        for (const [userGroupId, userPermissionId] of Object.entries(PERMISSIONS))
+            make("moqui.security.UserGroupPermission", {userGroupId, userPermissionId, fromDate: 0})
+    },
+    setup() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+    },
+    cleanupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        for (const {driveId, rootLocation} of USERS.flatMap(ownDrives)) {
+            for (const name of ["ResourceShare", "ResourceTrash", "ResourceRecent", "ResourceDriveMember", "ResourceDrive"])
+                all("moqui.resource." + name, {driveId}).deleteAll()
+            const at = rootLocation.lastIndexOf("/")
+            ec.resource.makeChangeSet(rootLocation.slice(0, at)).delete(rootLocation.slice(at + 1)).commit(null)
+        }
+        for (const name of ["ArtifactAuthz", "ArtifactGroupMember", "ArtifactGroup"]) all("moqui.security." + name, {artifactGroupId: ARTIFACT}).deleteAll()
+        for (const userGroupId of Object.keys(GROUPS))
+            for (const name of ["UserGroupPermission", "UserGroupMember", "UserGroup"]) all("moqui.security." + name, {userGroupId}).deleteAll()
+        all("moqui.security.UserAccount", {}).condition("userId", "in", USERS).deleteAll()
+    }
+})
+
+feature("an account from outside gets no drive of its own and an empty list, and staff and a household's member and child get theirs", {
+    when() {
+        const ask = userId => {
+            const made = as(userId, "ensure#PersonalDrive")
+            const {driveList, personalDriveId, error} = as(userId, "get#UserDrives")
+            const shared = as(userId, "create#Drive", {driveName: "Shared by " + userId}).error
+            const picker = as(userId, "org.moqui.comms.FilePickerServices.get#PickerData", {checkOnly: true})
+            return {made: made.error, hasOne: !!made.driveId, listed: Array.from(driveList || []).length, isListed: !!personalDriveId, error, shared,
+                offered: picker.hasDrive === true, pickerError: picker.error, stored: ownDrives(userId).length}
+        }
+        const asked = Object.fromEntries(USERS.filter(userId => userId !== LEFT).map(userId => [userId, ask(userId)]))
+        // for them, by the system
+        const bySystem = (() => {
+            ec.service.sync().name(F + "ensure#PersonalDrive").parameter("userId", CUSTOMER).disableAuthz().call()
+            const error = ec.message.getErrorsString().trim()
+            ec.message.clearErrors()
+            return error
+        })()
+        return {asked, bySystem, after: ownDrives(CUSTOMER).length}
+    },
+    then({asked, bySystem, after}) {
+        [CUSTOMER, GUEST].every(userId => JSON.stringify(asked[userId]) === JSON.stringify({made: NO, hasOne: false, listed: 0, isListed: false, error: "",
+            shared: NO, offered: false, pickerError: "", stored: 0}))
+        [STAFF, MEMBER, CHILD].every(userId => JSON.stringify(asked[userId]) === JSON.stringify({made: "", hasOne: true, listed: 1, isListed: true, error: "",
+            shared: "", offered: true, pickerError: "", stored: 2}))
+        bySystem == NO
+        after == 0
+    }
+})
+
+feature("the drive of somebody who is from outside now is read and emptied and takes nothing new, by a share or a link neither", {
+    when() {
+        const {driveId} = as(LEFT, "ensure#PersonalDrive")
+        const put = (userId, path, text, folder = "") =>
+            outcome(as(userId, "upload#Resource", {driveId, path: folder, fileList: [text], relativePathList: [path]}), "uploadedList")
+        const before = [put(LEFT, "old.txt", "old"), put(LEFT, "gone.txt", "gone"), put(LEFT, "drop/a.txt", "a")]
+        const link = as(LEFT, "share#Resource", {driveId, path: "drop", isLink: "Y", permissionEnumId: "RspUpload"})
+        const shared = [CUSTOMER, STAFF].map(sharedWithUserId => as(LEFT, "share#Resource", {driveId, path: "drop", sharedWithUserId, permissionEnumId: "RspEdit"}).error)
+        all("moqui.security.UserGroupMember", {userId: LEFT}).deleteAll()
+
+        const {personalDriveId, driveList} = as(LEFT, "get#UserDrives")
+        const access = as(LEFT, "get#DriveAccess", {driveId})
+        const trashed = as(LEFT, "trash#Resource", {driveId, path: "gone.txt"})
+        const trashId = Array.from(trashed.trashList || [])[0]?.trashId
+        return {
+            before, link: link.error, shared,
+            listed: [personalDriveId === driveId, Array.from(driveList).map(drive => drive.canWrite)],
+            may: [access.level, access.canWrite, access.canUpload, access.canTrash],
+            read: Array.from(as(LEFT, "list#Folder", {driveId, path: ""}).fileList || []).map(({name}) => name).sort(),
+            refused: {
+                ensure: as(LEFT, "ensure#PersonalDrive").error,
+                upload: put(LEFT, "new.txt", "new"),
+                over: put(LEFT, "old.txt", "more"),
+                text: as(LEFT, "save#Text", {driveId, path: "old.txt", text: "more"}).error,
+                folder: as(LEFT, "create#Folder", {driveId, path: "", name: "New"}).error,
+                copy: as(LEFT, "copy#Resource", {driveId, path: "old.txt", toDriveId: driveId, toPath: "drop"}).error,
+                capture: as(LEFT, "capture#File", {contentType: "image/png", data: "iVBORw0KGgo=", title: "x"}).error,
+                share: as(LEFT, "share#Resource", {driveId, path: "drop", sharedWithUserId: GUEST, permissionEnumId: "RspEdit"}).error,
+                customer: put(CUSTOMER, "b.txt", "b", "drop"),
+                link: outcome(as(CUSTOMER, "upload#PublicShare", {token: link.linkToken, fileList: [uploadedFile("b.txt", "b")]}), "uploadedList")
+            },
+            staff: put(STAFF, "c.txt", "c", "drop"),
+            restored: as(LEFT, "restore#Resource", {trashId}).error,
+            again: outcome(as(LEFT, "trash#Resource", {driveId, path: "gone.txt"}), "trashList"),
+            emptied: as(LEFT, "empty#Trash", {driveId})
+        }
+    },
+    then({before, link, shared, listed, may, read, refused, staff, restored, again, emptied}) {
+        before == ["created", "created", "created"] && link == "" && shared == ["", ""]
+        listed == [true, [false]]
+        may == [3, false, false, true]
+        read == ["drop", "old.txt"]
+        refused.ensure == NO && refused.capture == NO
+        refused.upload.includes("may not upload") && refused.over.includes("may not upload")
+        refused.text.includes("may not change") && refused.folder.includes("may not change") && refused.copy.includes("may not change")
+        refused.share.includes("read only")
+        refused.customer.includes("may not upload")
+        !["", "created", "renamed", "replaced"].includes(refused.link)
+        staff == "created"
+        restored == "" && again == "trashed"
+        emptied.error == "" && emptied.deletedCount == 1
+    }
+})
+
+feature("an account from outside writes in the folder of a drive that is shared with it", {
+    when() {
+        const {driveId} = as(STAFF, "ensure#PersonalDrive")
+        const put = (userId, path) => outcome(as(userId, "upload#Resource", {driveId, path: "together", fileList: ["text"], relativePathList: [path]}), "uploadedList")
+        const first = put(STAFF, "a.txt")
+        const share = as(STAFF, "share#Resource", {driveId, path: "together", sharedWithUserId: CUSTOMER, permissionEnumId: "RspEdit"}).error
+        return {first, share, second: put(CUSTOMER, "b.txt"), trashed: outcome(as(CUSTOMER, "trash#Resource", {driveId, path: "together/a.txt"}), "trashList"),
+            stored: ownDrives(CUSTOMER).length}
+    },
+    then({first, share, second, trashed, stored}) {
+        first == "created" && share == "" && second == "created"
+        trashed == "trashed"
+        stored == 0
+    }
+})

@@ -14,6 +14,9 @@ const user = (userId) => {
     const row = ec.entity.makeValue("moqui.security.UserAccount")
     row.setFields({ userId: userId, username: userId, userFullName: `${userId} Example` }, true, null, null)
     row.create()
+    // in a group, as staff are: who is in none is from outside and has no drive
+    ec.entity.makeValue("moqui.security.UserGroup").setAll({ userGroupId: "filesStaff", description: "Files staff" }).createOrUpdate()
+    ec.entity.makeValue("moqui.security.UserGroupMember").setAll({ userGroupId: "filesStaff", userId, fromDate: 0 }).setSequencedIdPrimary().create()
 }
 const names = (out) => out.fileList.map((row) => row.name)
 

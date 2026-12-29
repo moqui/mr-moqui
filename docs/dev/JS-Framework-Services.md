@@ -550,7 +550,9 @@ the reader's places, so they are never `busy`.
 
 ### FileServices
 
-A drive is a tree of files with members and permissions; every user has a personal drive.
+A drive is a tree of files with members and permissions. Every user has a personal drive but an account from outside
+(`ec.user.isOutsideAccount`): `ensure#PersonalDrive` and `create#Drive` refuse it, so ask first where your service keeps something
+in the user's own drive.
 
 | Service | |
 |---|---|
