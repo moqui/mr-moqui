@@ -887,6 +887,11 @@ fn a_large_book_is_read_in_parts() {
 
 #[test]
 fn a_book_is_read_once_and_its_members_as_they_are_now() {
+    let _lock = crate::user::session::cookie_property_lock();
+    moqui_lib::env::set_property(
+        "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7; 32]),
+    );
     let context = ExecutionContextFactory::test_context();
     let _entered = context.enter();
     let dir = std::env::temp_dir().join(format!("moqui-book-{}", std::process::id()));

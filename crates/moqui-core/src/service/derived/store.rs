@@ -115,16 +115,15 @@ impl Store {
             .filter(|mb| *mb > 0)
             .unwrap_or(DEFAULT_MB)
             .max(LEAST_MB);
-        let secret = conf_env::secret("entity-facade@crypt-pass");
-        let secret = secret.as_ref().map_or("", |secret| secret.as_str());
-        Ok(Self::at(folder, location, secret.as_bytes(), mb << 20))
+        let secret = crate::user::derived_cookie_key("moqui.derived.pictures").map_err(|err| err.message().to_string())?;
+        Ok(Self::at(folder, location, &secret, mb << 20))
     }
 
     pub(in crate::service) fn at(folder: PathBuf, location: String, secret: &[u8], max_bytes: u64) -> Self {
         Self {
             folder,
             location,
-            secret: [b"moqui derived picture names\n", secret].concat(),
+            secret: secret.to_vec(),
             max_bytes,
         }
     }
