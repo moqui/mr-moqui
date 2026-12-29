@@ -433,7 +433,7 @@ class ScreenShareService : Service() {
             return START_NOT_STICKY
         }
         try {
-            ScreenShare.begin(this, intent.getLongExtra(EXTRA_ASK, 0L), code, data)
+            ScreenShare.begin(this, intent?.getLongExtra(EXTRA_ASK, 0L) ?: 0L, code, data)
         } catch (err: Throwable) {
             Log.e("moqui-mobile", "Screen share: the capture did not start", err)
             ScreenShare.end(this)
