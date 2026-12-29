@@ -421,11 +421,11 @@ through a `WikiSpaceUser` row with `allowView` or `allowAdmin`, a page with it t
 `restrictUpdate` likewise through `allowUpdate`, and a space's administrators update what they may view; a chat room's space
 follows the room's rights, and a page's own restriction there too; the ADMIN group sees and updates all; a mirror takes no writes; internal work with no user and authorization disabled does everything
 else; an account from outside, one that holds `EXTERNAL_USER` or is in no group, has only what its own rows or a chat room
-give it, as if every space were restricted: a project client who is to read a space with no restriction gets a
+give it, and [no notes of its own](../security/Attack-Surface-Files.md#an-account-from-outside), as if every space were restricted: a project client who is to read a space with no restriction gets a
 `WikiSpaceUser` row there, or a `WikiPageUser` row for one page of it) and `get#WikiViewScope` (the spaces a user may view and the restricted pages hidden from them, for the services that
 read many pages). Every service that reads or writes a page asks it: `get#WikiPageInfo` (and through it the history,
 compare, restore and review requests), `get#PublishedWikiPageText` and `get#WikiPageAttachment` view; `update#WikiPage`,
-`delete#WikiPage`, `set#PublishedVersion` and the attachment upload and delete update.
+`set#PublishedVersion` and the attachment upload update; `delete#WikiPage` and the attachment delete ask `canDelete`.
 
 A page's file is the one at its exact path (`get#WikiPageFile`): under the directory named as the root page without its
 extension, the directories of the parent path, then the file named as the page. Not `findChildFile`, which searches the

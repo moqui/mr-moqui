@@ -316,7 +316,8 @@ recording itself is made and played as any.
   at); a name taken gets " (2)". It is private to them until they share it through the space's or the file's own
   sharing, counts against the drive's quota, and is indexed as any page or file. A live transcript is saved in the
   call (the Transcript menu) or after it: History in Calls shows Transcript for an ended call that kept one, which
-  opens the call's page with Save the transcript (`get#Call`'s `transcriptSavable`), while its rows are kept.
+  opens the call's page with Save the transcript (`get#Call`'s `transcriptSavable`), while its rows are kept. An account from
+  outside has neither notes nor files of its own, so it is told that it cannot keep one (`notAllowed`).
 - **Who.** A live transcript is the call's hosts' (D8): its admitted hosts and the owner of the call link it was opened
   by; a recording's, whoever may play it; a file's, whoever may view it. Anyone else gets "not found"; a call that kept
   no transcript, `notKept`.

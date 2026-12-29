@@ -655,6 +655,37 @@ feature("the transcript is saved to Knowledge and to Files, private to the host;
     }
 })
 
+feature("a host from outside is told that their account keeps no transcript, and saves it only where others let them write", {
+    requires: ["llm"],
+    when() {
+        const count = () => [rows("moqui.resource.wiki.WikiPage", {wikiSpaceId: "NOTES_" + A}).length, rows("moqui.resource.ResourceDrive", {ownerUserId: A}).length]
+        make("moqui.security.UserGroup", {userGroupId: P + "GUESTS", description: "Guests"})
+        make("moqui.security.UserGroupPermission", {userGroupId: P + "GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0})
+        make("moqui.security.UserGroupMember", {userGroupId: P + "GUESTS", userId: A, fromDate: 0})
+        make("moqui.resource.wiki.WikiSpaceUser", {wikiSpaceId: "CTSANY", userId: A, allowView: "Y", allowUpdate: "Y"})
+        const before = count()
+        try {
+            return {
+                before, options: transcripts(A, "get#TranscriptOptions", {callRecordingId: REC}),
+                saves: ["knowledge", "files"].map(target => transcripts(A, "save#Transcript", {callRecordingId: REC, target})),
+                old: transcripts(A, "save#Transcript", {callRecordingId: REC, wikiSpaceId: "NOTES_" + A}),
+                read: transcripts(A, "get#TranscriptDocument", {callRecordingId: REC}).document,
+                shared: transcripts(A, "save#Transcript", {callRecordingId: REC, wikiSpaceId: "CTSANY"}), after: count()
+            }
+        } finally {
+            sys(() => { for (const name of ["UserGroupMember", "UserGroupPermission", "UserGroup"]) ec.entity.find("moqui.security." + name).condition("userGroupId", P + "GUESTS").deleteAll() })
+        }
+    },
+    then({before, options, saves, old, read, shared, after}) {
+        for (const {reasonCode, errors, saved} of [options, ...saves])
+            assert.deepEqual([reasonCode, errors.trim(), saved], ["notAllowed", "Your account cannot keep a transcript on this server. Ask the people who run it.", undefined])
+        old.errors.includes("may not add pages") && !old.saved
+        read.includes("Transcript B: ")
+        shared.errors == "" && shared.saved.wikiSpaceId == "CTSANY"
+        assert.deepEqual(after, before)
+    }
+})
+
 feature("a summary by a model that is not local is refused until the host was told", {
     requires: ["llm"],
     when() {

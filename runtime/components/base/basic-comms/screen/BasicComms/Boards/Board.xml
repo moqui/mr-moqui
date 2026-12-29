@@ -94,7 +94,8 @@
         ec.message.clearErrors()
         const boards = ec.service.sync().name('org.moqui.comms.BoardServices.find#OwnBoards').disableAuthz().call()?.boardList || []
         if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse({changed,boards,...(words.boardsChanged ? {changedTitle:words.boardsChanged} : {})})
+        // an account from outside has no notes to make one in (ensure#UserNotesSpace)
+        else ec.web.sendJsonResponse({canCreate:!ec.user.isOutsideAccount(),changed,boards,...(words.boardsChanged ? {changedTitle:words.boardsChanged} : {})})
     ]]></script></actions><default-response type="none"/></transition>
     <!-- what Assist does on a board (docs/ai/Assist.md "Whiteboards"), on the scene as it is now and never by the page -->
     <agent-skill skill="board-drawing"><![CDATA[

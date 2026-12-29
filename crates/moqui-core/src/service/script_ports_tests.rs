@@ -778,6 +778,14 @@ fn a_users_notes_space_is_made_on_first_use_and_kept() {
             "moqui.security.UserAccount",
             &[("userId", "OTHER"), ("username", "other")],
         );
+        // of the organization: an account in no group is one from outside, which keeps no notes
+        for user in ["NOTER", "OTHER"] {
+            seed(
+                &facade,
+                "moqui.security.UserGroupMember",
+                &[("userGroupId", "STAFF"), ("userId", user), ("fromDate", "0")],
+            );
+        }
         crate::user::internal_login_user("noter").unwrap();
     }
     let ensure = |pairs: &[(&str, &str)]| {

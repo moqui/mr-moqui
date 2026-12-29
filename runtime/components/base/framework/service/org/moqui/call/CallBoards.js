@@ -71,7 +71,7 @@ function list(p) {
     const actor=asMember(p.callSessionId)
     if (!actor) return {}
     const {session}=actor
-    const result=session.chatRoomId ? invoke(rooms+'find#RoomBoards',{chatRoomId:session.chatRoomId}) : {boards:[],canCreate:session.startedByUserId===ec.user.userId}
+    const result=session.chatRoomId ? invoke(rooms+'find#RoomBoards',{chatRoomId:session.chatRoomId}) : {boards:[],canCreate:session.startedByUserId===ec.user.userId && !ec.user.isOutsideAccount()}
     const shown=[]
     for (const row of find(CB,{callSessionId:p.callSessionId}).orderBy('-openedDate').list()) {
         const visible=readable(row.wikiPageId)
@@ -88,6 +88,7 @@ function create(p) {
     if (session.chatRoomId) return invoke(rooms+'create#RoomBoard',{chatRoomId:session.chatRoomId,pageName:p.pageName,numberDuplicates:p.numberDuplicates === true})
     // The starter owns the notes space. Only someone with existing update access can create a file there.
     const space=invoke(wiki+'ensure#UserNotesSpace',{userId:session.startedByUserId})
+    if (ec.message.hasError()) return {}
     return invoke(wiki+'create#WikiBoard',{wikiSpaceId:space.wikiSpaceId,pageName:p.pageName,numberDuplicates:p.numberDuplicates === true})
 }
 function drawing(p, engine) {
