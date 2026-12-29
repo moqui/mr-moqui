@@ -22,6 +22,7 @@
 //! - [`location`]: a live location share sent from this device (the Android app's foreground service): the newest
 //!   point only, sent with the device key, and the server's answers handled as the browser's Maps page does.
 //! - [`proxy`]: a request of the page forwarded to the server with the key, its answer made safe for the page.
+//! - [`ranges`]: how much of an answer a page is given at a time: a media file in parts, everything else within a limit.
 //! - [`lan`]: the server reached on a local address, its key pinned, when its public name cannot be reached
 //!   (plans/archive/Chat-Mesh.md §4.8).
 //! - [`mesh`]: the account's own mesh radio, a path to its server when IP cannot reach it (feature `mesh`,
@@ -83,6 +84,7 @@ pub mod outdated;
 pub mod packages;
 pub mod pins;
 pub mod proxy;
+pub mod ranges;
 pub mod release_check;
 pub mod renewal;
 pub mod socket;

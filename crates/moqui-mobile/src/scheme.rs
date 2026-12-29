@@ -79,7 +79,8 @@ pub(crate) struct MobileHooks {
 }
 
 impl SchemeHooks for MobileHooks {
-    /// A document that is an attachment, or that the WebView does not show, is saved by the host (src/download.rs).
+    /// A document that is an attachment, or that the WebView does not show, is saved by the host (src/download.rs), and an
+    /// attachment that the page's own fetch cannot be given.
     fn take(&self, document: bool, upstream: Upstream, path: &str) -> Result<Response<Vec<u8>>, Box<Upstream>> {
         crate::download::take_document(document, &self.asker, upstream, path)
     }
@@ -114,9 +115,16 @@ pub(crate) fn page_site(headers: &HeaderMap, origin: &str) -> &'static str {
 /// WebView's scheme requests do not tell it, since the IPC takes the main frame's messages only (wry's patch,
 /// `patches/wry/src/android/kotlin/Ipc.kt`) and the request goes to the page's own origin ([`fetch_request`]); the
 /// server's check of a writing GET reads it (SEC-CLI-06, SEC-CLI-102). A redirect is answered as it is, for the bridge.
-pub(crate) struct FetchHooks;
+pub(crate) struct FetchHooks {
+    pub(crate) asked: crate::download::Asked,
+}
 
 impl SchemeHooks for FetchHooks {
+    /// An export that is too large for the page is saved by the host (src/download.rs).
+    fn take(&self, _document: bool, upstream: Upstream, _path: &str) -> Result<Response<Vec<u8>>, Box<Upstream>> {
+        crate::download::take_fetched(self.asked.clone(), upstream)
+    }
+
     fn fetch_site(&self, _headers: &HeaderMap, _origin: &str) -> Option<&'static str> {
         Some("same-origin")
     }
@@ -249,6 +257,7 @@ fn respond(app: &AppHandle, label: &str, request: tauri::http::Request<Vec<u8>>,
         asker: crate::download::Asker {
             main_frame,
             own,
+            fetch: request.headers().contains_key(OWN_HEADER),
             url,
             account: crate::native::host()
                 .and_then(|host| moqui_client::app::ClientHost::page_account(host.as_ref(), label)),
@@ -300,14 +309,18 @@ pub(crate) async fn scheme_fetch(
     headers: HashMap<String, String>,
     body: Option<String>,
 ) -> Result<Value, String> {
+    let began = crate::download_ask::gate().began(std::time::Instant::now());
     let (page, origin) = page_of(&app, &webview, nonce.as_deref())?;
     let request = fetch_request(&page, &method, &url, &headers, body.as_deref())?;
     let label = webview.label().to_string();
     let answered = tauri::async_runtime::spawn_blocking(move || {
         crate::native::await_leave(request.uri().path(), request.body());
         let state = moqui_client_tauri::state(&app)?;
+        let hooks = FetchHooks {
+            asked: crate::download::Asked::now(&state, &label, &origin, began),
+        };
         let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            answer(&state, &label, request, &origin, &FetchHooks)
+            answer(&state, &label, request, &origin, &hooks)
         }))
         .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Not answered"));
         Ok::<Value, String>(fetch_answer(&response))

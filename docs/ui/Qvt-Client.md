@@ -996,7 +996,8 @@ the one before, so it goes on past what the grid has loaded. Escape, Back and Cl
   slot `details`, `F` emits `favorite`, `S` starts and stops the slideshow.
 - The slideshow has 3 to 30 seconds for each (`v-model:seconds`), counted once the picture is there, plays a video to its end, waits while the page is hidden,
   and stops at the last one.
-- What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download; what is only not ready yet, with Try again.
+- What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download; what is only not ready yet, with Try again. A video
+  that is being made is said to be, and plays once it is there ([A file that does not play](#a-file-that-does-not-play)).
 - `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
   the grid's `refresh`. The slots are `title`, `actions` and `details`, each with `item`.
 
@@ -2578,6 +2579,53 @@ layout may have no `moqui.tab`; everything works without it.
 
 Send the id only to the server and in the body of a request, never in an address: addresses are logged. Other people are
 shown the label at most, and only where a user has more than one tab in the same thing. `moqui.watch.tab` is another id.
+
+## A file that does not play
+
+The `error` event of an `<audio>` or `<video>` says no status, so a player asks (`moqui.whyNoMedia`, `MoquiLib.js`; `m-media-viewer` does):
+
+```js
+const {reason, text} = await moqui.whyNoMedia(el, {signal, onPreparing: () => say("This is being prepared")})
+```
+
+The address is asked once more. While the answer is 503, as that of `/apps/mediaFile` is while a copy is made for its first play, `onPreparing` is told and the address asked again
+after its `Retry-After`, for ten minutes at most. Then `reason` is:
+
+| `reason` | What a player does |
+|---|---|
+| `ready` | Plays it again (a few times at most): it was being made, or the connection broke; once also when the element never had its metadata (`readyState` 0), as the file may have become ready before it was asked for |
+| `unreadable` | Says that this browser does not play it, with Download where there is one |
+| `missing` | Says `text`, the server's words, if there are any: trying again does not help |
+| `busy`, `network` | Says that it is not ready, with Try again |
+| `stopped` | Nothing: `signal` was aborted |
+
+## One sound at a time
+
+Who starts to sound on a page claims it (`moqui.sound`, `MoquiLib.js`), and who sounded before is paused, in the user's other
+tabs of this browser too. A player in markup needs only the attribute:
+
+```html
+<audio data-sound="voice" :src="url" controls></audio>
+```
+
+`data-sound` is the kind: `music`, `video`, or `voice` for a message. The element claims while it is heard (not muted), is paused by the next sound, and as
+music plays on by itself after a message. One that sounds in another way claims from a script:
+
+```js
+const sound = moqui.sound.claim({kind: "music", pause: by => player.pause(), resume: () => player.play()})
+sound.release()        // it ended; release(false): the person stopped it, and nothing comes back
+```
+
+| Who starts | What happens to the others |
+|---|---|
+| `music`, `video` | They are paused (`pause(by)`, `by` the kind that took the sound) and stay so |
+| `voice`, `ring` | They are paused. One that gave `resume` hears it when the message or the ring has ended, if nothing else sounded meanwhile and the message was not stopped halfway. It waits for every one it heard of: two tabs ring for one call |
+| `call` | They are paused and stay so: a player shows how to go on (`by` is `"call"`). While the call goes on in any tab, whoever claims is paused at once; an element with `data-sound` then says why |
+
+`isHeld` of a claim is whether it is the one that sounds. Claim at each start, and release at the end only: a claim that was paused for good is over. Claimed by: calls and
+their ring (`WebrootCall.js`), Chat's messages and videos, voicemail, Files' preview and `m-media-viewer`. Not yet: a call recording's page, speech read aloud and
+[talking in a place](#talking-in-a-place). The tabs hear one another on a `BroadcastChannel` of the account; the desktop app's
+shell and its app windows are two origins, so each has a sound of its own. The phone app also pauses a page's media for a call by itself ([Mobile-Client](Mobile-Client.md)).
 
 ## Calls on a page of your own
 

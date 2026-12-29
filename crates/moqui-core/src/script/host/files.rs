@@ -28,6 +28,7 @@
 //! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
 //! ec.resource.getTreeFileCount(location)   -> files
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
+//! ec.resource.getPublicTag(tag)            -> what an address or an ETag has in place of a tag
 //! ec.resource.walkChanges(location, {after, limit, sinceVersion})
 //!                                          -> {fileList: [{path, size, date, versionName, tag, isDeleted}],
 //!                                              problemList: [{path, isFolder, reason}], after, versionName,
@@ -35,7 +36,8 @@
 //! ec.resource.getUnlisted(location, most)  -> [{name, reason}]: what a listing of the folder leaves out
 //! ec.resource.getStorageStatus(location)   -> {available, readOnly, message}: of the storage behind it, not of its file
 //! ec.resource.isStorageReadOnly(location)  -> boolean, from the conf alone
-//! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available}] of the conf's disk-root elements
+//! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available, totalBytes, availableBytes}] of the conf's disk-root elements
+//! ec.resource.isDiskWithin(location, folder) -> boolean: a disk:// location is that folder of the server, or in it
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
 //!                                          -> {format, contentType, width, height, thumbWidth, thumbHeight} or
@@ -129,6 +131,7 @@ macro_rules! files_js {
             : host.filesTreeSize(String(location), Number(maxMillis));
     ec.resource.getTreeFileCount = (location) => host.filesTreeFileCount(String(location));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
+    ec.resource.getPublicTag = (tag) => host.filesPublicTag(String(tag));
     ec.resource.walkChanges = (location, options) => {
         const {after, limit, sinceVersion} = options || {};
         return host.filesWalkChanges(String(location), after == null ? null : String(after),
@@ -138,6 +141,7 @@ macro_rules! files_js {
     ec.resource.getStorageStatus = (location) => host.filesStorageStatus(String(location));
     ec.resource.isStorageReadOnly = (location) => host.filesStorageReadOnly(String(location));
     ec.resource.getDiskRoots = () => host.filesDiskRoots();
+    ec.resource.isDiskWithin = (location, folder) => host.filesDiskWithin(String(location), String(folder));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
     ec.resource.makeThumbnail = (source, target, maxSize) =>
@@ -201,6 +205,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
     method!("tools", "filesTreeFileCount", [Text], files_tree_file_count),
     method!("tools", "filesContentAddress", [Text], files_content_address),
+    method!("tools", "filesPublicTag", [Text], files_public_tag),
     method!(
         "tools",
         "filesWalkChanges",
@@ -211,6 +216,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesStorageStatus", [Text], files_storage_status),
     method!("tools", "filesStorageReadOnly", [Text], files_storage_read_only),
     method!("tools", "filesDiskRoots", [], files_disk_roots),
+    method!("tools", "filesDiskWithin", [Text, Text], files_disk_within),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
     method!("tools", "filesThumbnail", [Text, Text, Number], files_thumbnail),
@@ -630,6 +636,13 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(map)))
 }
 
+/// `getPublicTag(tag)`: what an address or an `ETag` has in place of a content's tag (`resource::disk::public_tag`).
+fn files_public_tag(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::resource::disk::public_tag(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| HostError::message(err.message()))
+}
+
 /// `walkChanges(location, {after, limit, sinceVersion})`: a page of the files under a location
 /// (`ResourceFacade::walk_changes`).
 fn files_walk_changes(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -726,10 +739,23 @@ fn files_disk_roots(_call: &mut Call<'_>) -> Result<Ret, HostError> {
             map.insert("location".to_string(), Value::string(root.location));
             map.insert("readOnly".to_string(), Value::Bool(root.read_only));
             map.insert("available".to_string(), Value::Bool(root.available));
+            let bytes = |of: Option<u64>| of.and_then(|of| i64::try_from(of).ok()).map_or(Value::Null, Value::I64);
+            map.insert("totalBytes".to_string(), bytes(root.space.map(|space| space.total)));
+            map.insert(
+                "availableBytes".to_string(),
+                bytes(root.space.map(|space| space.available)),
+            );
             Value::Map(map)
         })
         .collect();
     Ok(Ret::Value(Value::List(list)))
+}
+
+/// `isDiskWithin(location, folder)`: whether a `disk://` location is that folder of this server, or in it.
+fn files_disk_within(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (location, folder) = (call.text_or_empty(0), call.text_or_empty(1));
+    let within = with_ec(|ec| crate::resource::disk::is_within(ec.factory(), &location, &folder))?;
+    Ok(within.map_err(HostError::Context)?.into())
 }
 
 /// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the file is

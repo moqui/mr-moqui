@@ -216,6 +216,14 @@ fn every_command_round_trips() {
             output: abs("tmp/media/7/voice.pcm"),
         }),
     ));
+    round_trip(Request::new(
+        7,
+        Command::Strip(Strip {
+            dirs: dirs(),
+            input: abs("drive/files/trip.mov"),
+            output: abs("tmp/media/7/copy"),
+        }),
+    ));
     let mut in_windows = transcode();
     in_windows.dirs.windowed = Some(Windowed {
         input: in_windows.input.clone(),

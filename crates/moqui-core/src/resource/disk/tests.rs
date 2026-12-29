@@ -367,9 +367,31 @@ fn a_storage_that_is_not_here_is_told_from_a_file_that_is_not_there() {
         shown,
         [("away", false, false), ("box", false, true), ("shelf", true, true)]
     );
+    assert_eq!(roots[0].space, None);
+    #[cfg(unix)]
+    assert!(roots[1]
+        .space
+        .is_some_and(|space| space.total > 0 && space.total >= space.available));
     // the conf is read again after a reload
     context.factory().replace_conf("<moqui-conf/>".to_string());
     assert!(resources.stat("disk://box/a/b.txt").is_err());
+}
+
+/// Two roots of the conf that are one folder have the same places, whatever they are called.
+#[test]
+fn locations_are_compared_by_where_they_are_on_the_disk() {
+    let scratch = Scratch::new("within");
+    scratch.put("films/a/b.txt", "b");
+    let context = world(&scratch);
+    let within = |location: &str, folder: &str| is_within(context.factory(), location, folder).unwrap();
+    assert!(within("disk://box/films/a", "disk://shelf/films"));
+    assert!(within("disk://box/films", "disk://shelf/films"));
+    assert!(!within("disk://shelf/films", "disk://box/films/a"));
+    // one that is not there yet, too
+    assert!(within("disk://box/new/one", "disk://shelf/new"));
+    assert!(!within("disk://box/films", "disk://shelf/film"));
+    assert!(!within("disk://box/films", "disk://unknown"));
+    assert!(is_within(context.factory(), "disk://box", "dbresource://box").is_err());
 }
 
 /// A file is pinned by its size and time: one changed to as many bytes answers 409, and an open one is not read on.
@@ -387,6 +409,11 @@ fn a_changed_file_of_the_same_size_is_another_content() {
             .set_modified(time)
     };
     set_time(scratch.at("a.txt"), past).unwrap();
+    let _lock = crate::user::session::cookie_property_lock();
+    moqui_lib::env::set_property(
+        "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7; 32]),
+    );
     let context = world(&scratch);
     let resources = context.factory().resource();
     let location = "disk://box/a.txt";
@@ -401,7 +428,12 @@ fn a_changed_file_of_the_same_size_is_another_content() {
         crate::web::set_conditional(&crate::web::WebRequest::new(method, "/f"));
         let file = resources.open(location).unwrap().unwrap();
         let sent = send_pinned_response(&file, "a.txt", FileDisposition::Inline, &address.tag, address.size).unwrap();
-        (sent, crate::web::take_response().status)
+        let response = crate::web::take_response();
+        // the name that an address has too, and not its size and time
+        let name = super::public_tag(&address.tag).unwrap();
+        assert!(name.starts_with("file-") && name.len() == 37, "{name}");
+        assert!(response.header("ETag").is_none_or(|etag| etag == format!("\"{name}\"")));
+        (sent, response.status)
     };
     assert_eq!(pinned("GET"), (Pinned::Sent, 200));
 

@@ -446,6 +446,64 @@ fn a_401_checks_the_key_and_one_that_no_longer_signs_in_is_forgotten_and_signed_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A film of any size plays: the server is asked for a part, with the account's key and the version that the page has, and
+/// the page hears which part it got.
+#[test]
+fn a_page_plays_a_film_in_parts() {
+    use std::io::{BufRead as _, Write as _};
+    const PART: u64 = moqui_client::ranges::PART_MOST;
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = fixture("film", true);
+    *moqui_lib::sync::lock(&host.network) = true;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    {
+        let mut accounts = moqui_lib::sync::lock(state.core.accounts());
+        let mut kept = accounts.get(&account).unwrap().clone();
+        kept.server = format!("http://{}", listener.local_addr().unwrap());
+        accounts.put(kept);
+        accounts.set_current(&account);
+    }
+    // a server that would send 9 GB
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let head: Vec<String> = std::io::BufReader::new(&stream)
+            .lines()
+            .map_while(Result::ok)
+            .take_while(|line| !line.is_empty())
+            .map(|line| line.to_ascii_lowercase())
+            .collect();
+        let told =
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nETag: \"v1\"\r\nContent-Length: 8999999000\r\n\
+             Content-Range: bytes 1000-8999999999/9000000000\r\nConnection: close\r\n\r\n";
+        stream.write_all(told.as_bytes()).unwrap();
+        // until the app takes no more
+        while stream.write_all(&[7; 65536]).is_ok() {}
+        head
+    });
+    let film = get(
+        "/apps/mediaFile?mediaFileId=1",
+        &[("range", "bytes=1000-"), ("if-range", "\"v1\"")],
+    );
+    let answered = super::answer(&state, "main", film, APP_ORIGIN, &super::NoHooks);
+    assert_eq!(answered.status(), 206);
+    let range = format!("bytes 1000-{}/9000000000", 999 + answered.body().len());
+    assert_eq!(answered.headers()["content-range"], range.as_str());
+    assert!(!answered.body().is_empty() && answered.body().len() as u64 <= PART);
+    let head = server.join().unwrap();
+    for line in [
+        format!("range: bytes=1000-{}", 999 + PART).as_str(),
+        "if-range: \"v1\"",
+        "login_key: the-key",
+    ] {
+        assert!(head.iter().any(|sent| sent == line), "{line}: {head:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-2 (docs/security/proofs/clients/README.md): the shell hears with its
 /// account's settings that the server takes no app this old, whether the server refused the request or a kept answer says
 /// so; the server's pages get the refusal's text, and the account stays signed in here.

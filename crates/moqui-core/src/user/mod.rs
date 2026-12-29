@@ -133,7 +133,7 @@ pub use session::{
     HttpLogIdentity, SessionCookies, SessionGuard, SECURE_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME,
     VISITOR_COOKIE_NAME,
 };
-pub use session::{derived_cookie_key, purpose_keys};
+pub use session::{derived_cookie_key, keyed_name, purpose_keys};
 pub use standing::PasswordStanding;
 pub use visit::record_visit;
 

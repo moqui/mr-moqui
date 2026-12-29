@@ -2896,6 +2896,19 @@ along with this software (see the LICENSE.md file). If not, see
                             default.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="plain-copies">
+                    <xs:annotation><xs:documentation>The store of the copies of videos and sound without their metadata
+                        (MediaServices.copy#MediaWithoutMetadata; docs/interfaces/Media-Helper.md, A copy without metadata). Read at
+                        each copy; made by the media helper.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="location" type="xs:string" default="runtime://tmp/media-plain"><xs:annotation><xs:documentation>A
+                            folder of this server's disk, or one that several servers mount. It can be deleted at any time and
+                            needs no backup.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-mb" type="non-neg-int-expandable" default="20480"><xs:annotation><xs:documentation>The
+                            most they take together; past it those not played for longest are removed. No copy is made of a larger
+                            file, or of any with 0.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="books">
                     <xs:annotation><xs:documentation>What an e-book (EPUB) may be for a reader (MediaServices.read#BookPackage,
                         get#BookMember and search#Book; docs/interfaces/Books.md). Read at each call; an empty value or 0 is the

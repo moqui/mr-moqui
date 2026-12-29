@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.app.Notification
 import android.media.session.PlaybackState
 
 /** The rules of [MediaPlayback] that need no Android runtime (MediaRulesTest). */
@@ -12,6 +13,13 @@ internal object MediaRules {
      */
     const val PAUSE_PAGE_MEDIA =
         "document.querySelectorAll('audio,video').forEach(function (m) { try { m.pause() } catch (e) {} })"
+
+    /** Android's setting whether the lock screen shows what is private in notifications: 1 or 0, and 0 when it is not set. */
+    const val LOCK_SCREEN_ALLOWS = "lock_screen_allow_private_notifications"
+
+    /** Whether the person hides what is private on the lock screen: for every app, or for the channel of [visibility]. */
+    fun hidesOnLockScreen(allowed: Int, visibility: Int?): Boolean =
+        allowed == 0 || visibility == Notification.VISIBILITY_PRIVATE || visibility == Notification.VISIBILITY_SECRET
 
     /** Restores any media element volume that was transiently ducked by [duckPageMediaScript]. */
     const val RESTORE_PAGE_MEDIA_VOLUME =

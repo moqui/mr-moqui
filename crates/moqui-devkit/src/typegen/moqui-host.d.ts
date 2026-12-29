@@ -960,6 +960,9 @@ interface MoquiResourceFacade {
      * and size to give sendPinnedResourceResponse. On disk:// its size and modification time. Null for a file:// one or
      * nothing there. */
     getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest" | "file-time"; id: string; size: number; tag: string } | null;
+    /** What a page's address or an ETag has in place of a content's tag: for a disk:// file, or what was made of one, a name
+     * by the server's key, as its tag says its size and time, the same on every server of an installation; else the tag. */
+    getPublicTag(tag: string): string;
     /** A page of the files under a location (dbresource://, git://, disk://), a folder's files before its folders, by name in
      * the order of their UTF-8 bytes. `after` of a page asks for the next one, and only a null `after` is the end: a page may
      * be short or empty. `limit` is 500 and at most 5000. With `sinceVersion` on git:// (the `versionName` of an earlier
@@ -979,8 +982,13 @@ interface MoquiResourceFacade {
     getStorageStatus(location: string): { available: boolean; readOnly: boolean; message: string | null };
     /** The readOnly of getStorageStatus from the conf alone, without a look at the disk. */
     isStorageReadOnly(location: string): boolean;
-    /** The folders of the server that disk:// locations are in (the conf's resource-facade/disk-root), without their paths. */
-    getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean }[];
+    /** The folders of the server that disk:// locations are in (the conf's resource-facade/disk-root), without their paths.
+     * totalBytes and availableBytes are of the disk each is on, null where the folder is away or the platform does not say. */
+    getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean; totalBytes: number | null;
+        availableBytes: number | null }[];
+    /** Whether a disk:// location is that folder of the server, or in it, by where the two are on the disk: two roots of the
+     * conf may be one folder, or a link to it. */
+    isDiskWithin(location: string, folder: string): boolean;
     /** A version written back as the newest; the new version's name. */
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;
@@ -1362,8 +1370,9 @@ interface MoquiWebFacade {
     /** The bytes at a resource location, inline or (the default) as an attachment. 404 when nothing is there. */
     sendResourceResponse(location: string, inline?: boolean): void;
     /** One revision of a file (`location#versionName`, read by range where the storage can) when it is still the
-     * content recorded by getContentAddress (its tag and size; else 409 and false), with that tag as its ETag; cached
-     * private, a GET's range and If-Range answered, nothing written. */
+     * content recorded by getContentAddress (its tag and size; else 409 and false), with that tag as its ETag (a
+     * digest of a disk:// file's, which is its size and time); cached private, a GET's range and If-Range answered,
+     * nothing written. */
     sendPinnedResourceResponse(location: string, checksum: string, size: number, inline?: boolean, filename?: string | null): boolean;
     saveScreenLastInfo(path?: string | null, parameters?: MoquiMap | null): void;
     getPageMessages(): MoquiPageMessage[];

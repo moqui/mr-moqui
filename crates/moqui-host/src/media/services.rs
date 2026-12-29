@@ -49,6 +49,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, make_thumbnail)?;
     moqui_core::rust_service!(map, transcode_media)?;
     moqui_core::rust_service!(map, get_media_variant)?;
+    moqui_core::rust_service!(map, copy_media_without_metadata)?;
     moqui_core::rust_service!(map, get_media_peaks)?;
     moqui_core::rust_service!(map, get_media_status)?;
     moqui_core::rust_service!(map, check_media_readiness)?;
@@ -369,12 +370,6 @@ fn get_media_variant(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     };
     if flag(parameters, "keptOnly") {
         // what the variant is now, with no job: a player asks before it starts one and while it waits
-        let not_yet = |reason_code: &str, message: &str| {
-            Ok(BTreeMap::from([
-                ("reasonCode".to_string(), Value::string(reason_code)),
-                ("message".to_string(), Value::string(message)),
-            ]))
-        };
         return match super::variant_state(&*factory()?, &source, &param(parameters, "preset"), &params) {
             Ok(super::VariantState::Kept(kept)) => Ok(stored(&kept, "variantLocation")),
             Ok(super::VariantState::Making) => not_yet("preparing", "The media file is being made"),
@@ -387,6 +382,33 @@ fn get_media_variant(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     match super::variant(&*factory()?, &source, &param(parameters, "preset"), &params) {
         Ok(made) => Ok(stored(&made, "variantLocation")),
         Err(error) => outcome(&error),
+    }
+}
+
+/// What is to be waited for, or was not asked to begin: a reason and no error.
+fn not_yet(reason_code: &str, message: &str) -> Out {
+    Ok(BTreeMap::from([
+        ("reasonCode".to_string(), Value::string(reason_code)),
+        ("message".to_string(), Value::string(message)),
+    ]))
+}
+
+/// `copy#MediaWithoutMetadata`.
+fn copy_media_without_metadata(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    match super::plain_copy(&factory()?, &source, flag(parameters, "start")) {
+        Ok(super::VariantState::Kept(kept)) => Ok(BTreeMap::from([
+            ("copyLocation".to_string(), Value::string(&kept.location)),
+            ("contentType".to_string(), Value::string(&kept.content_type)),
+        ])),
+        Ok(super::VariantState::Making) => not_yet("preparing", "The copy is being made"),
+        Ok(super::VariantState::Absent(None)) => not_yet("notReady", "The copy is not made yet"),
+        Ok(super::VariantState::Failed(error) | super::VariantState::Absent(Some(error))) | Err(error) => {
+            outcome(&error)
+        }
     }
 }
 
@@ -434,6 +456,7 @@ fn status_value(status: &MediaStatus) -> Value {
         map.insert(key.to_string(), strings(value));
     }
     map.insert("tags".to_string(), Value::Bool(pool.tags));
+    map.insert("strips".to_string(), Value::Bool(pool.strips));
     for (key, value) in [
         ("workers", pool.workers),
         ("readyWorkers", pool.ready_workers),
@@ -572,7 +595,7 @@ const LEFT_OVER: std::time::Duration = std::time::Duration::from_secs(24 * 3600)
 /// ago, temporary names and job directories a crash left (a day old), each removal failure logged and the rest gone on
 /// with ([`super::expire`]: no link followed, only this module's names). A variant location off the local disk
 /// (`dbresource://`) is swept through the resource facade, by the same names. Then the store of derived pictures, which is
-/// held to its size and not to an age, is brought within its limit.
+/// held to its size and not to an age, is brought within its limit, and so is that of copies without metadata.
 fn expire_media_variants(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let factory = factory()?;
     let now = std::time::SystemTime::now();
@@ -599,6 +622,7 @@ fn expire_media_variants(_parameters: &Parameters, _facade: &EntityFacade) -> Ou
         None => removed += sweep_stored_variants(&factory, &root, before, parts_before),
     }
     removed += moqui_core::service::sweep_derived_pictures();
+    removed += super::sweep_plain_copies(&factory);
     Ok(BTreeMap::from([(
         "removedCount".to_string(),
         Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),

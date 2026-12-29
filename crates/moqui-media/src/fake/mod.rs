@@ -412,6 +412,7 @@ impl FakeMedia {
             }
             Command::Compose(body) => encoded(&config, job, body.output),
             Command::Pcm(body) => encoded(&config, job, body.output),
+            Command::Strip(body) => encoded(&config, job, body.output),
             Command::Waveform(body) => FromHelper::Peaks(Peaks {
                 job,
                 peaks: config

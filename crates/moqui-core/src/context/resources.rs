@@ -667,6 +667,13 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
         .map(|filesystem| filesystem.available)
 }
 
+/// The bytes of the filesystem of the folder `path`, and those left to this user; `None` where the platform does not say.
+pub(crate) fn space_of(path: &Path) -> Option<(u64, u64)> {
+    filesystems(&[(String::new(), path.to_path_buf())])
+        .first()
+        .map(|filesystem| (filesystem.total, filesystem.available))
+}
+
 /// One row per filesystem `directories` are on, in their order: a second directory on a filesystem already listed
 /// adds what it holds to that row, unless it is inside a directory of the row (the runtime's `log` on the runtime's
 /// own filesystem says nothing new). A directory that is not there, or cannot be read, is left out.

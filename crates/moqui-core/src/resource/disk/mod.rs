@@ -241,9 +241,30 @@ fn millis(modified: i128) -> Option<i64> {
     i64::try_from(modified.div_euclid(1_000_000)).ok()
 }
 
-/// The strong tag of a file: the same size and time are the same content here.
+/// How the tag of a file of this storage begins.
+const TAG: &str = "disk-";
+
+/// The strong tag of a file: the same size and time are the same content here. It is for the server's own records; a
+/// response and an address have [`public_tag`] of it.
 fn tag_of(meta: &Meta) -> String {
-    format!("disk-{}-{}", meta.len, meta.modified)
+    format!("{TAG}{}-{}", meta.len, meta.modified)
+}
+
+/// What a browser is told in place of a content's tag, in an `ETag` or an address: for a file of this storage, or what was
+/// made of one, a name by the server's key, since its size and the time it was changed say when a photo was taken; for
+/// other storage the tag.
+///
+/// # Errors
+///
+/// The server has no key ([`crate::user::keyed_name`]).
+pub fn public_tag(tag: &str) -> Result<String, moqui_lib::error::Error> {
+    if !tag.starts_with(TAG) {
+        return Ok(tag.to_string());
+    }
+    Ok(format!(
+        "file-{}",
+        crate::user::keyed_name("moqui.resource.disk.tag", tag)?
+    ))
 }
 
 fn stat_of(meta: &Meta) -> Option<ResourceStat> {
@@ -353,6 +374,15 @@ pub struct DiskRootInfo {
     pub read_only: bool,
     /// Its folder is on this server.
     pub available: bool,
+    /// The space of the disk it is on and what is left of it; `None` where the folder is away or the platform does not say.
+    pub space: Option<DiskSpace>,
+}
+
+/// The bytes of a filesystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub available: u64,
 }
 
 /// The roots that the running conf names, by name.
@@ -360,13 +390,44 @@ pub fn disk_roots(factory: &ExecutionContextFactory) -> Vec<DiskRootInfo> {
     DiskRoots::of(factory)
         .0
         .values()
-        .map(|root| DiskRootInfo {
-            name: root.name.clone(),
-            location: format!("{SCHEME}://{}", root.name),
-            read_only: root.read_only,
-            available: Folder::root(&root.path).is_ok(),
+        .map(|root| {
+            let available = Folder::root(&root.path).is_ok();
+            DiskRootInfo {
+                name: root.name.clone(),
+                location: format!("{SCHEME}://{}", root.name),
+                read_only: root.read_only,
+                available,
+                space: available
+                    .then(|| crate::context::resources::space_of(&root.path))
+                    .flatten()
+                    .map(|(total, available)| DiskSpace { total, available }),
+            }
         })
         .collect()
+}
+
+/// Whether a location of `disk://` is the folder at another, or in it: by where the two are on the disk, as two roots of the
+/// conf may be one folder, or a link to it. A root that the conf does not name holds nothing.
+///
+/// # Errors
+///
+/// When one is no location of this storage.
+pub fn is_within(factory: &ExecutionContextFactory, location: &str, folder: &str) -> Result<bool, Error> {
+    let roots = DiskRoots::of(factory);
+    let place = |location: &str| -> Result<Option<PathBuf>, Error> {
+        let (name, parts) = parse(location)?;
+        Ok(roots.0.get(name).map(|root| {
+            let below = |top: PathBuf| parts.iter().fold(top, |path, part| path.join(part));
+            // a folder that is not there is still in that of its root
+            below(root.path.clone())
+                .canonicalize()
+                .unwrap_or_else(|_| below(root.path.canonicalize().unwrap_or_else(|_| root.path.clone())))
+        }))
+    };
+    let (location, folder) = (place(location)?, place(folder)?);
+    Ok(location
+        .zip(folder)
+        .is_some_and(|(location, folder)| location.starts_with(folder)))
 }
 
 impl DiskProvider {

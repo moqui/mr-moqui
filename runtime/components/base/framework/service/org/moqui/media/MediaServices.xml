@@ -176,6 +176,28 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="copy" noun="MediaWithoutMetadata" type="rust" location="moqui_host::media::services::copy_media_without_metadata" transaction="ignore">
+        <description>A copy of a video or sound file that does not say where, when, with what or by whom it was made
+            (docs/interfaces/Media-Helper.md, "A copy without metadata"), for who may play the file and not see that. Its picture
+            and sound are the file's own, not coded again. It never waits: copyLocation and its contentType when the copy is kept
+            (media/plain-copies), else reasonCode preparing while this server makes it, which start begins and all who ask share;
+            notReady without start; busy when too many are being made, so ask again in a few seconds; or why there is none:
+            notAvailable (no helper, or an older one), refused (the file is over the store's limit), badInput, unsupported (its
+            picture is of a kind that is not looked into, or no container takes it), noSpace, failed. The file itself says the place,
+            so with a reason nothing is sent. A failure is answered again for a while without another try. For photos see
+            copy#ImageWithoutMetadata. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="start" type="Boolean" default="true"><description>Have the copy made when it is not there</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="copyLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <service verb="get" noun="MediaPeaks" type="rust" location="moqui_host::media::services::get_media_peaks" transaction="ignore">
         <description>A waveform of the source's audio for a player: count peaks (16 to 2000, 200 by default; held to
             that range), each 0 to 255, evenly over the file, and durationMs. Made once for the source's version and its
@@ -199,7 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
             name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, whether it
-            puts tags into a file (tags), the workers
+            puts tags into a file (tags) and copies a film or a sound without its metadata (strips), the workers
             (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
             failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
             waited for a few seconds.</description>
@@ -219,8 +241,8 @@ along with this software (see the LICENSE.md file). If not, see
             ago (made again when next asked for), their temporary names and the job directories under the helpers' roots
             (runtime/tmp/media/w*) a crash left, a day old, and the variants' folders left empty. Only the names the media
             jobs make are removed, and no link is followed: the helpers may write under their roots. A file that cannot
-            be removed is logged and the others go on. The store of derived pictures (get#DerivedPicture) is brought within
-            its limit too. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
+            be removed is logged and the others go on. The store of derived pictures (get#DerivedPicture) and that of
+            copies without metadata (copy#MediaWithoutMetadata) are brought within their limits too. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
             build without the media feature too.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
