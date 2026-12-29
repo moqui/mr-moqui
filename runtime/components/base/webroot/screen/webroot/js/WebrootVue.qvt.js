@@ -360,14 +360,15 @@
             root.dispatchEvent(event);
         });
     };
-    // The fields of dialogs that somebody typed into while a page has a layer with an address (moqui.layerAddress): its Back asks
-    // before what was typed goes with its dialog
+    // The fields of the page and of the dialogs over it that somebody typed into: Back asks before what was typed goes with its dialog
+    // (leavePopup), and a page with such a field is not loaded again by itself (qvt.hasUnsaved)
+    const PAGE = "#m-canvas, .q-dialog";
     const typedInto = new Set();
-    const noteTyped = (event) => { const el = event.target; if (el && el.closest && el.closest(".q-dialog")) typedInto.add(el); };
-    const watchTyped = (isOn) => {
-        root.document[isOn ? "addEventListener" : "removeEventListener"]("input", noteTyped, true);
-        if (!isOn) typedInto.clear();
-    };
+    // (no document where the templates are precompiled)
+    if (root.document) root.document.addEventListener("input", (event) => {
+        const el = event.target;
+        if (el && el.closest && el.closest(PAGE)) typedInto.add(el);
+    }, true);
     const isTyped = (popup) => {
         typedInto.forEach((el) => { if (!el.isConnected) typedInto.delete(el); });
         return Array.from(typedInto).some((el) => popup.contains(el));
@@ -453,9 +454,8 @@
         const isMarked = () => { const state = root.history && root.history.state; return !!state && state.moquiLayer === name; };
         const placeNow = () => { const entries = root.navigation, now = entries && entries.currentEntry; return now ? now.index : -1; };
         let entry = !asked ? "" : isMarked() ? "pushed" : "direct";
-        let isLeaving = false, restoring = 0, asking = asked || null, isWatching = false, place = placeNow();
+        let isLeaving = false, restoring = 0, asking = asked || null, place = placeNow();
         const wanted = () => shown() || asking || null;
-        const watch = (isOn) => { if (isOn !== isWatching) { isWatching = isOn; watchTyped(isOn); } };
         const write = (how, id) => {
             const now = Object.assign({}, params());
             if (id) now[name] = id; else delete now[name];
@@ -466,7 +466,6 @@
         };
         const sync = () => {
             if (shown()) asking = null;
-            watch(!!shown());
             if (!shell.currentParameters || !root.history || !root.history.replaceState || isLeaving || restoring) return;
             const id = wanted();
             // the entry goes with what it showed, once Back has been there
@@ -514,7 +513,7 @@
             return true;
         };
         if (shell.rememberHistory) layerPops.add(onPop);
-        return { sync, open: ask, asks: (id) => asking === id, stop: () => { layerPops.delete(onPop); restored(); watch(false); } };
+        return { sync, open: ask, asks: (id) => asking === id, stop: () => { layerPops.delete(onPop); restored(); } };
     };
     moqui.layerAddress.popped = () => Array.from(layerPops).some((onPop) => onPop());
 
@@ -17575,13 +17574,6 @@
 
     // Whether the page, or a dialog over it, has what somebody typed or chose and did not save: a form whose fields changed, or a field
     // of no form (a component's own) that was typed into and is not empty again.
-    const PAGE = "#m-canvas, .q-dialog";
-    const typedInto = new Set();
-    // (no document where the templates are precompiled)
-    if (root.document) root.document.addEventListener("input", (event) => {
-        const el = event.target;
-        if (el && el.closest && el.closest(PAGE)) typedInto.add(el);
-    }, true);
     qvt.hasUnsaved = () => {
         const forms = (moqui.screenForms || []).filter((form) => form.$el && form.$el.isConnected && form.$el.closest && form.$el.closest(PAGE));
         if (forms.some((form) => form.hasFieldsChanged)) return true;
