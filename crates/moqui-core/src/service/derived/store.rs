@@ -18,6 +18,7 @@
 //!   photo can work out from it where its pictures are, and servers that share a database and a folder agree on it.
 //! - **`<key>.json`** says what is known of a content ([`Entry::Picture`]), or of a name that a storage gives a file which
 //!   content that is ([`Entry::Of`]), or why there is no picture ([`Entry::Failed`]).
+//! - **`<key>.book-<n>.json`** is what was read of an e-book ([`crate::service::book`]), under the key of its name.
 //! - **`<key>-<size>.jpg`** (or `.webp`) is a picture. It is written under a temporary name and renamed, so it is there whole
 //!   or not at all, and two servers that make the same one leave one.
 //! - **Last used** is the file's access time, set when a view finds one that is over a day old. The time of change stays, by
@@ -33,6 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use hmac::{Hmac, KeyInit, Mac};
+#[cfg(feature = "image")]
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
@@ -50,11 +52,12 @@ const DAY: Duration = Duration::from_secs(24 * 3600);
 /// A file made or used this lately goes last: it may be on its way to somebody.
 const JUST_NOW: Duration = Duration::from_secs(10 * 60);
 /// How long a failure is answered again without another try.
-pub(super) const FAILED_FOR: Duration = Duration::from_secs(6 * 3600);
+pub(in crate::service) const FAILED_FOR: Duration = Duration::from_secs(6 * 3600);
 /// The mark of a temporary name.
 const PART: &str = ".part-";
 
 /// What is known under a key.
+#[cfg(feature = "image")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Entry {
@@ -68,6 +71,7 @@ pub(super) enum Entry {
 }
 
 /// What the pictures of a content are made of.
+#[cfg(feature = "image")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Picture {
     pub(super) width: u32,
@@ -78,8 +82,12 @@ pub(super) struct Picture {
 }
 
 /// The store as the conf has it now.
-pub(super) struct Store {
+pub(in crate::service) struct Store {
     folder: PathBuf,
+    #[cfg_attr(
+        not(feature = "image"),
+        expect(dead_code, reason = "only pictures are answered by their location")
+    )]
     location: String,
     secret: Vec<u8>,
     max_bytes: u64,
@@ -89,7 +97,7 @@ impl Store {
     /// # Errors
     ///
     /// Why there is no store: its location is no folder of this server's disk.
-    pub(super) fn open() -> Result<Self, String> {
+    pub(in crate::service) fn open() -> Result<Self, String> {
         let location = match conf_env::setting("media/derived-pictures@location").trim() {
             "" => "runtime://tmp/derived-picture".to_string(),
             location => location.trim_end_matches('/').to_string(),
@@ -112,7 +120,7 @@ impl Store {
         Ok(Self::at(folder, location, secret.as_bytes(), mb << 20))
     }
 
-    pub(super) fn at(folder: PathBuf, location: String, secret: &[u8], max_bytes: u64) -> Self {
+    pub(in crate::service) fn at(folder: PathBuf, location: String, secret: &[u8], max_bytes: u64) -> Self {
         Self {
             folder,
             location,
@@ -122,7 +130,7 @@ impl Store {
     }
 
     /// The key of what `text` names.
-    pub(super) fn key(&self, text: &str) -> String {
+    pub(in crate::service) fn key(&self, text: &str) -> String {
         // a key of any length is taken
         let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(&self.secret) else {
             return String::new();
@@ -144,11 +152,13 @@ impl Store {
         self.folder.join(name)
     }
 
+    #[cfg(feature = "image")]
     fn picture_name(key: &str, side: u32, suffix: &str) -> String {
         Self::name(key, &format!("-{side}.{suffix}"))
     }
 
     /// What is known under `key`; a failure only for as long as it is kept.
+    #[cfg(feature = "image")]
     pub(super) fn entry(&self, key: &str) -> Option<Entry> {
         let path = self.path(&Self::name(key, ".json"));
         let meta = std::fs::metadata(&path).ok()?;
@@ -163,6 +173,7 @@ impl Store {
     }
 
     /// Where the picture of `side` of the content `key` is, when it is there. It counts as used.
+    #[cfg(feature = "image")]
     pub(super) fn picture(&self, key: &str, side: u32, suffix: &str) -> Option<String> {
         let name = Self::picture_name(key, side, suffix);
         let path = self.path(&name);
@@ -173,13 +184,29 @@ impl Store {
         Some(format!("{}/{name}", self.location))
     }
 
+    #[cfg(feature = "image")]
     pub(super) fn put_entry(&self, key: &str, entry: &Entry) -> Result<(), String> {
         let bytes = serde_json::to_vec(entry).map_err(|err| err.to_string())?;
         self.put(&Self::name(key, ".json"), &bytes)
     }
 
+    #[cfg(feature = "image")]
     pub(super) fn put_picture(&self, key: &str, side: u32, suffix: &str, bytes: &[u8]) -> Result<(), String> {
         self.put(&Self::picture_name(key, side, suffix), bytes)
+    }
+
+    /// The file `rest` that is kept beside the pictures of `key`, and how long ago it was written. It counts as used.
+    pub(in crate::service) fn beside(&self, key: &str, rest: &str) -> Option<(Vec<u8>, Duration)> {
+        let path = self.path(&Self::name(key, rest));
+        let meta = std::fs::metadata(&path).ok()?;
+        let bytes = std::fs::read(&path).ok()?;
+        used(&path, &meta);
+        Some((bytes, age(meta.modified().ok())))
+    }
+
+    /// Keep what a sibling of the pictures made of a file, `rest` being the end of its name.
+    pub(in crate::service) fn put_beside(&self, key: &str, rest: &str, bytes: &[u8]) -> Result<(), String> {
+        self.put(&Self::name(key, rest), bytes)
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -206,7 +233,7 @@ impl Store {
 
     /// Remove what was not used for longest from the folder of `key` until it is within its part of the limit, but
     /// nothing of `key`. The files removed.
-    pub(super) fn settle(&self, key: &str) -> usize {
+    pub(in crate::service) fn settle(&self, key: &str) -> usize {
         self.settle_folder(key.get(..2).unwrap_or("00"), Some(key))
     }
 

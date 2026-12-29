@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- m-media-grid and m-media-viewer (docs/ui/Qvt-Client.md, Media grid and viewer) over made-up pictures: photos by month and day, or
+    covers with their title and a line, in a number chosen on the page. Media.qvue draws the pictures in the browser and answers the
+    grid's functions itself, so nothing is read here. Not in the menu: /qapps/gallery/Media. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Media" default-menu-include="false" render-modes="qvue,tui">
+    <widgets>
+        <render-mode>
+            <text type="qvue" location="component://example/screen/Gallery/Media.qvue" template="false"/>
+            <text type="tui"><![CDATA[[{"t": "text", "id": "GalleryMediaIntro", "text": "Pictures are shown in the browser: open this screen under /qapps. A terminal lists files by name."}]]]></text>
+        </render-mode>
+    </widgets>
+</screen>

@@ -55,6 +55,9 @@ oxc_ast = { workspace = true }
 oxc_span = { workspace = true }
 ammonia = { workspace = true }
 html5ever = { workspace = true }
+# A book's CSS cleaned by its tokens, and the addresses out of a book (src/service/book). Already in the graph under ammonia.
+cssparser = { workspace = true }
+url = { workspace = true }
 indexmap = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
