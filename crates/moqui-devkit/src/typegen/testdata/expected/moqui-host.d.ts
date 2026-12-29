@@ -958,8 +958,17 @@ interface MoquiResourceFacade {
     /** How many files are under a location; more than are counted (a million) throw. */
     getTreeFileCount(location: string): number;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
-     * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
-    getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest"; id: string; size: number; tag: string } | null;
+     * and size to give sendPinnedResourceResponse. On disk:// its size and modification time. Null for a file:// one or
+     * nothing there. */
+    getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest" | "file-time"; id: string; size: number; tag: string } | null;
+    /** Whether the storage behind a location can be reached from this server, with the words for a user when not, and whether
+     * the conf lets it be changed: a disk:// root this server lacks, or whose folder is not mounted, is not available, and
+     * reading there throws. It says nothing of the location's own file. Other storage is always available. */
+    getStorageStatus(location: string): { available: boolean; readOnly: boolean; message: string | null };
+    /** The readOnly of getStorageStatus from the conf alone, without a look at the disk. */
+    isStorageReadOnly(location: string): boolean;
+    /** The folders of the server that disk:// locations are in (the conf's resource-facade/disk-root), without their paths. */
+    getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean }[];
     /** A version written back as the newest; the new version's name. */
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;

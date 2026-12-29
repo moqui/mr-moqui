@@ -1715,6 +1715,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="apart" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>true reads an Office file, a workbook, mail, an archive, a SQLite file or a picture in a process of its own, started for that file and ended with it, held to a time and 1.5 GB of memory and on Linux to no file of the server and no connection. false reads it in the server's process. A mobile app can start no process and always does the latter.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="disk-root"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="object-store"/>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
@@ -1795,6 +1796,19 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
         </xs:complexType>
     </xs:element>
+    <xs:element name="disk-root">
+        <xs:annotation><xs:documentation>A folder of the server whose files are disk://[name]/[path] locations, for a drive
+            on it (docs/data/Revision-Management.md, Folders of the server). None ships. The database and every message
+            have the name alone, so each server may have the folder elsewhere; on one that has none its files are "not
+            available here". Nothing outside the folder is reached, and no symbolic link in it is followed. No Java
+            counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>The name in a location, up to 63 letters, digits, '-' and '_'. Drives keep it: one renamed here is another storage to them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="path" type="xs:string" default=""><xs:annotation><xs:documentation>The absolute path of the folder on this server, which the server's own user can read. Empty: no such storage here.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="read-only" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>false lets files be written, moved and deleted there, by those a drive on it lets. With any other value every change is refused.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+
     <xs:element name="object-store">
         <xs:annotation><xs:documentation>A named server-side object storage profile used by
             org.moqui.storage.ObjectStoreServices: a local directory (file:///path) or an S3 / S3-compatible bucket

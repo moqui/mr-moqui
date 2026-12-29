@@ -115,6 +115,10 @@ pub(crate) trait ChangeTarget {
     fn list(&self, location: &str) -> Result<Vec<ResourceEntry>, Error>;
     fn write_noted(&self, location: &str, bytes: &[u8], note: Option<&str>) -> Result<(), Error>;
     fn delete(&self, location: &str) -> Result<bool, Error>;
+    /// Delete a file, or a directory after everything under it.
+    fn delete_tree(&self, location: &str) -> Result<bool, Error> {
+        delete_recursive(self, location, 0)
+    }
     fn make_directory(&self, location: &str) -> Result<(), Error>;
     fn rename(&self, location: &str, new_location: &str) -> Result<(), Error>;
 }
@@ -133,6 +137,9 @@ impl<P: ResourceProvider + ?Sized> ChangeTarget for ProviderTarget<'_, P> {
     }
     fn delete(&self, location: &str) -> Result<bool, Error> {
         self.0.delete(location)
+    }
+    fn delete_tree(&self, location: &str) -> Result<bool, Error> {
+        self.0.delete_tree(location)
     }
     fn make_directory(&self, location: &str) -> Result<(), Error> {
         self.0.make_directory(location)
@@ -174,7 +181,7 @@ impl ChangeTarget for FacadeTarget<'_> {
 }
 
 /// Delete a file, or a directory after everything under it.
-fn delete_recursive(target: &dyn ChangeTarget, location: &str, depth: usize) -> Result<bool, Error> {
+fn delete_recursive<T: ChangeTarget + ?Sized>(target: &T, location: &str, depth: usize) -> Result<bool, Error> {
     let Some(stat) = target.stat(location)? else {
         return Ok(false);
     };
@@ -187,6 +194,11 @@ fn delete_recursive(target: &dyn ChangeTarget, location: &str, depth: usize) -> 
         }
     }
     target.delete(location)
+}
+
+/// [`ResourceProvider::delete_tree`] of a storage that deletes a file or an empty directory at a time.
+pub(crate) fn delete_provider_tree<P: ResourceProvider + ?Sized>(provider: &P, location: &str) -> Result<bool, Error> {
+    delete_recursive(&ProviderTarget(provider), location, 0)
 }
 
 /// Apply `changes` under `root` one at a time, in order: what a storage without change sets of its own does. A change
@@ -210,7 +222,7 @@ fn apply_each(
     for change in changes {
         let applied = match change {
             ResourceChange::Write { path, bytes } => target.write_noted(&join_location(root, path), bytes, message),
-            ResourceChange::Delete { path } => delete_recursive(target, &join_location(root, path), 0).map(|_| ()),
+            ResourceChange::Delete { path } => target.delete_tree(&join_location(root, path)).map(|_| ()),
             ResourceChange::MakeDirectory { path } => target.make_directory(&join_location(root, path)),
             ResourceChange::Move { from, to } => {
                 let (from_location, to_location) = (join_location(root, from), join_location(root, to));
@@ -314,11 +326,12 @@ pub fn millis_of(value: &Value) -> Option<i64> {
     }
 }
 
-/// The bytes of every file under a location, by walking it as far as `walk` lets.
-pub(crate) fn tree_size_by_walk<P: ResourceProvider + ?Sized>(
+/// The sum of what `of` takes from each file under a location, by walking it as far as `walk` lets.
+pub(crate) fn tree_total_by_walk<P: ResourceProvider + ?Sized>(
     provider: &P,
     location: &str,
     walk: &mut SizeWalk,
+    of: impl Fn(&ResourceStat) -> u64,
 ) -> Result<u64, Error> {
     let mut total = 0u64;
     let mut pending = vec![(location.to_string(), 0usize)];
@@ -328,7 +341,7 @@ pub(crate) fn tree_size_by_walk<P: ResourceProvider + ?Sized>(
             continue;
         };
         if stat.is_file {
-            total = total.saturating_add(stat.size);
+            total = total.saturating_add(of(&stat));
         } else if depth <= 64 {
             pending.extend(
                 provider
@@ -560,7 +573,10 @@ impl ResourceFacade {
     pub fn tree_file_count(&self, location: &str) -> Result<u64, Error> {
         let location = strip_hash(location);
         let walk = &mut SizeWalk::default();
-        if self.provider(location)?.is_none() && scheme_of(location) == "dbresource" {
+        if let Some(provider) = self.provider(location)? {
+            return provider.tree_file_count(location, walk);
+        }
+        if scheme_of(location) == "dbresource" {
             return self
                 .db_facade()?
                 .db_resource_file_count(location, walk)

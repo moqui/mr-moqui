@@ -13,9 +13,10 @@
  */
 
 //! Resource revision support behind the resource facade (`crate::context::resource`): line diffs of versions. The
-//! `git://` location scheme is moqui-git's. Guide: `docs/data/Revision-Management.md`.
+//! `git://` location scheme is moqui-git's; `disk://` is here ([`disk`]). Guide: `docs/data/Revision-Management.md`.
 
 pub mod arrival;
+pub mod disk;
 pub mod locks;
 pub mod malware;
 pub use moqui_entity::resource::{blob, protected, source, textdiff, version};
