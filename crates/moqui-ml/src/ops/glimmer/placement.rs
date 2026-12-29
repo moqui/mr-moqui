@@ -89,6 +89,26 @@ impl Memory {
     }
 }
 
+/// The backends whose cache allocations differ from the plain sizes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Cuda,
+    Metal,
+    Other,
+}
+
+impl Backend {
+    fn of(dev: &Device) -> Self {
+        if dev.is_cuda() {
+            Self::Cuda
+        } else if dev.is_metal() {
+            Self::Metal
+        } else {
+            Self::Other
+        }
+    }
+}
+
 type Measurement = ([u64; LAYERS], Allocation);
 
 // The target and drafter each have a 13 MB tokenizer. Reuse their table counts across
@@ -245,21 +265,41 @@ fn budget(dev: &Device, others: &[(String, i64)], reserve: u64) -> Result<u64> {
         .saturating_sub(reserve))
 }
 
+// Candle's Metal pool rounds a buffer it allocates empty, as each cache and scratch tensor is, up to a
+// power of two (metal_backend/device.rs, buf_size). Uploaded and mapped weights keep their own size.
+const fn pooled(bytes: u64, metal: bool) -> u64 {
+    if metal {
+        bytes.next_power_of_two()
+    } else {
+        bytes
+    }
+}
+
 // Bytes per global layer per slot and temporary bytes per GPU. CUDA tensor-core
 // attention converts the live FP8 prefix to FP16, rounded up to a 16-position tile.
-fn cache_size(kind: GlobalCache, context: u64, chunk: u64, unit: u64, cuda: bool) -> (u64, u64, &'static str) {
+// Sealed INT4 pages are uploaded, so only the open chunk and the scratch come from Metal's pool.
+fn cache_size(kind: GlobalCache, context: u64, chunk: u64, unit: u64, dev: Backend) -> (u64, u64, &'static str) {
+    let metal = dev == Backend::Metal;
     match kind {
-        GlobalCache::Native => (512 * unit * context, 0, if unit == 4 { "f32" } else { "f16" }),
+        GlobalCache::Native => (
+            pooled(512 * unit * context, metal),
+            0,
+            if unit == 4 { "f32" } else { "f16" },
+        ),
         GlobalCache::Fp8 => (
-            512 * context,
-            if cuda {
+            pooled(512 * context, metal),
+            if dev == Backend::Cuda {
                 context.next_multiple_of(16) * 512 * 2
             } else {
                 0
             },
             "fp8",
         ),
-        GlobalCache::Int4 => (512 * (context * 20 / 32 + unit * chunk), context * 512 * unit, "int4"),
+        GlobalCache::Int4 => (
+            512 * (context * 20 / 32) + pooled(512 * unit * chunk, metal),
+            pooled(context * 512 * unit, metal),
+            "int4",
+        ),
     }
 }
 
@@ -319,7 +359,11 @@ pub(crate) fn plan(
     let name = device_name(dev);
     let body_budget = budget(dev, others, reserve)?;
     let unit = if dev.is_cpu() { 4 } else { 2 };
-    let local = unit * 512 * context.min(2048 + chunk) * contexts;
+    let backend = Backend::of(dev);
+    // One window layer's cache in one slot. The drafter's have four times the heads.
+    let window = unit * 512 * context.min(2048 + chunk);
+    let local = pooled(window, backend == Backend::Metal) * contexts;
+    let draft_local = pooled(4 * window, backend == Backend::Metal) * contexts;
     let global_cache = match settings.get("kv_cache").and_then(Value::as_str).unwrap_or("auto") {
         "auto" | "f16" => GlobalCache::Native,
         "int4" => GlobalCache::Int4,
@@ -327,7 +371,7 @@ pub(crate) fn plan(
         "fp8" => return Err(Error::invalid("Glimmer", "FP8 cache requires a GPU")),
         other => return Err(Error::invalid("Glimmer", format!("unknown global cache type {other}"))),
     };
-    let (global, scratch, cache_name) = cache_size(global_cache, context, chunk, unit, dev.is_cuda());
+    let (global, scratch, cache_name) = cache_size(global_cache, context, chunk, unit, backend);
     let scratch = if dev.is_vulkan() {
         scratch + vulkan_scratch(global_cache, context, chunk)
     } else {
@@ -340,7 +384,7 @@ pub(crate) fn plan(
         window_kv: (n - full) * local,
         global_kv: full * global,
         drafter: if main && sizes.draft.bytes != 0 {
-            sizes.draft.bytes + 5 * local * 4
+            sizes.draft.bytes + 5 * draft_local
         } else {
             0
         },
@@ -494,12 +538,42 @@ fn vulkan_reuses_bounded_attention_scratch() {
 #[test]
 fn fp8_halves_global_storage_and_reserves_the_padded_conversion_once() {
     assert_eq!(
-        cache_size(GlobalCache::Fp8, 1 << 20, 512, 2, true),
+        cache_size(GlobalCache::Fp8, 1 << 20, 512, 2, Backend::Cuda),
         (512 * MIB, 1024 * MIB, "fp8")
     );
-    assert_eq!(cache_size(GlobalCache::Fp8, 17, 16, 2, true), (8704, 32768, "fp8"));
-    assert_eq!(cache_size(GlobalCache::Fp8, 17, 16, 2, false), (8704, 0, "fp8"));
-    assert_eq!(cache_size(GlobalCache::Native, 17, 16, 2, true), (17408, 0, "f16"));
+    assert_eq!(
+        cache_size(GlobalCache::Fp8, 17, 16, 2, Backend::Cuda),
+        (8704, 32768, "fp8")
+    );
+    assert_eq!(
+        cache_size(GlobalCache::Fp8, 17, 16, 2, Backend::Other),
+        (8704, 0, "fp8")
+    );
+    assert_eq!(
+        cache_size(GlobalCache::Native, 17, 16, 2, Backend::Cuda),
+        (17408, 0, "f16")
+    );
+}
+
+#[test]
+fn metal_caches_take_whole_powers_of_two() {
+    let size = |kind, context| cache_size(kind, context, 512, 2, Backend::Metal);
+    // 682,000 positions at FP16 are 666 MiB a layer and take 1 GiB, which ran a 24 GiB budget out of memory.
+    assert_eq!(size(GlobalCache::Native, 682_000), (1024 * MIB, 0, "f16"));
+    assert_eq!(size(GlobalCache::Native, 1 << 19), (512 * MIB, 0, "f16"));
+    assert_eq!(size(GlobalCache::Fp8, 719_000), size(GlobalCache::Fp8, 1 << 20));
+    // Sealed pages keep their size. The open chunk is a power of two already, the scratch is rounded.
+    assert_eq!(
+        size(GlobalCache::Int4, 200_000),
+        (200_000 * 320 + 512 * 1024, 256 * MIB, "int4")
+    );
+    assert_eq!(
+        cache_size(GlobalCache::Native, 682_000, 512, 2, Backend::Other).0,
+        682_000 * 1024
+    );
+    // The window caches: 2,560 positions, and the drafter's eight heads of them.
+    assert_eq!(pooled(1024 * 2560, true), 4 * MIB);
+    assert_eq!(pooled(4 * 1024 * 2560, true), 16 * MIB);
 }
 
 #[test]

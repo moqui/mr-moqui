@@ -359,6 +359,7 @@ with **Use in place** to use existing files. Each row lists the suffixes after
 The ISTA-DASLab target and drafter total 13.3 GiB on disk. The helper reads the 2.5 GiB BF16
 embedding table by row on the CPU. CUDA and Metal use 188 MiB extra for a lossless conversion of
 the IQ1_S and Q2_0 blocks. The placement plan measures each layer from the GGUF tensor table.
+On Metal each cache takes a power of two of memory, which the plan counts, so choose a power of two for `max_tokens`.
 
 The BF16 image projector adds 3.6 GiB on disk and uses about 7.2 GiB when expanded to FP32.
 Keep a text-only installation if no matching projector is available. The helper accepts still
