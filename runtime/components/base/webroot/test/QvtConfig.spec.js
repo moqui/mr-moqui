@@ -16,23 +16,33 @@
 // No screen render or database is needed for the policy/choice precedence rule.
 spec({database: false})
 
-function configFor(policy, savedMode, getConfValue = () => null, options = {}) {
+// isOutside: what the framework says of the account; site: what the service of the public sites does for the user it is given.
+const SITE_SERVICE = 'test.Sites.get#AccountSite'
+function configFor(policy, savedMode, getConfValue = () => null, {accountPolicy = null, ...options} = {}, {isOutside = false, isLocked = false, site = () => null, log = []} = {}) {
     const configModule = runInContext(ec.resource.getLocationText('component://webroot/screen/includes/QvtConfig.js'), {
         System: {getProperty: () => ''}
     })
     const preferences = {QUASAR_DARK: savedMode, 'qz.print.enabled': 'true', 'qz.printer.main.active': 'Legacy queue'}
     const keys = Object.keys(preferences)
     const appearance = {policy}
-    const service = {name() { return this }, parameter() { return this }, disableAuthz() { return this }, call: () => ({appearance})}
+    const serviceOf = () => ({
+        name(name) { this.called = name; return this }, parameter() { return this }, parameters(map) { this.given = map; return this },
+        throwOnError() { return this }, disableAuthz() { return this },
+        call() { return this.called === SITE_SERVICE ? site(this.given.userId) : {appearance} }
+    })
     const find = {condition() { return this }, disableAuthz() { return this }, list: () => ({length: keys.length, get: index => ({get: () => keys[index]})})}
     const context = {
-        user: {userId: 'UI_TEST', username: 'ui.test', userAccount: {}, getPreference: key => preferences[key] || null},
-        entity: {find: () => find}, service: {sync: () => service}, context: {sharedMap: {}},
-        artifactExecution: {authzLocked: () => false},
+        user: {userId: 'UI_TEST', username: 'ui.test', userAccount: {}, getPreference: key => preferences[key] || null, isOutsideAccount: () => isOutside},
+        entity: {find: () => find}, service: {sync: serviceOf}, context: {sharedMap: {}},
+        artifactExecution: {authzLocked: () => isLocked},
         web: {getHostName: () => 'localhost'}, l10n: {localize: text => text},
-        resource: {expand: text => text},
+        resource: {expand: text => text, script: () => ({policyOf: () => accountPolicy})},
         factory: {moquiVersion: 'test', getConfValue},
-        logger: {error: message => { throw new Error(message) }}
+        message: {pushErrors: () => log.push('push'), clearErrors: () => log.push('clear'), popErrors: () => log.push('pop')},
+        logger: {error: message => {
+            if (!message.startsWith('The account page')) throw new Error(message)
+            log.push(message)
+        }}
     }
     const sri = {getThemeValues: () => [], getCurrentThemeId: () => 'DEFAULT_QUASAR', buildUrl: path => ({url: path})}
     return configModule.build(context, sri, {localeTag: 'en-US', quasarLang: 'en-US', ...options})
@@ -51,6 +61,32 @@ feature('the shell ignores obsolete printer preferences on upgraded accounts', {
         const cfg = configFor({}, 'true')
         assert.equal(cfg.qz, undefined)
         assert.deepEqual(Object.keys(cfg.preferences), ['QUASAR_DARK'])
+    }
+})
+
+// Their account is on the public site whose customer they are; anybody else has theirs on this server.
+feature('only an account from outside is given the address of its account on its site, and only a safe one', {
+    expect() {
+        const url = 'https://club.example.test/account/Settings'
+        const conf = name => name === 'user-facade/account-notices@site-service' ? SITE_SERVICE : null
+        const of = (more, getConfValue = conf) => configFor({}, 'true', getConfValue, {}, more).accountUrl
+        const asked = []
+        const site = userId => { asked.push(userId); return {siteName: 'Club', accountUrl: url} }
+        assert.equal(of({isOutside: true, site}), url)
+        assert.equal(of({isOutside: false, site}), '')
+        // a preview asks nothing
+        assert.equal(of({isOutside: true, isLocked: true, site}), '')
+        assert.deepEqual(asked, ['UI_TEST'])
+        // of no site, and with no component that has sites
+        assert.equal(of({isOutside: true, site: () => null}), '')
+        assert.equal(of({isOutside: true, site}, () => null), '')
+        for (const unsafe of ['javascript:alert(1)', 'http://club.example.test/', '//club.example.test/', ' https://club.example.test/'])
+            assert.equal(of({isOutside: true, site: () => ({accountUrl: unsafe})}), '', unsafe)
+        // what fails is logged, and leaves the page and the messages of its request as they were
+        const log = []
+        assert.equal(of({isOutside: true, log, site: () => { throw new Error('no sites today') }}), '')
+        assert.deepEqual([log[0], ...log.slice(2), log.length], ['push', 'clear', 'pop', 4])
+        assert.ok(log[1].includes('no sites today'))
     }
 })
 
@@ -104,5 +140,15 @@ feature('the find by meaning is loaded only with an embedding model, for a signe
         assert.equal(of(null, true), false)
         assert.equal(lib.findByMeaning({user: {userId: 'UI_TEST'}, search: {hasEmbedder: () => { throw new Error('no search') }},
             logger: {warn: () => {}}}), false)
+    }
+})
+
+feature('the shell is told whether a guarded account opens links to other sites, and of no other account anything', {
+    expect() {
+        const guarded = policy => configFor({}, 'true', () => null, {accountPolicy: policy}).guardedAccount
+        assert.equal(guarded(null), null)
+        assert.deepEqual(guarded({allowOutsideSites: true, allowLinks: false}), {allowOutsideSites: true})
+        assert.deepEqual(guarded({allowOutsideSites: false, allowLinks: true}), {allowOutsideSites: false})
+        assert.deepEqual(guarded({}), {allowOutsideSites: false})
     }
 })

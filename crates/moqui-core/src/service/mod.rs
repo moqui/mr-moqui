@@ -16,6 +16,7 @@
 
 #[macro_use]
 pub(crate) mod rust_services;
+mod account_policy;
 #[cfg(test)]
 mod anonymous_tests;
 pub(crate) mod backup;

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!-- No copyright or license for configuration file, details here are not considered a creative work. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
-    <!-- Where links to the Comms screens go in notifications, mail and push: an app that mounts the BasicComms screens under its
-        own root (IronStone BOSS: /qapps/Comms) sets it to that root. -->
-    <comms app-root="/qapps/BasicComms"/>
+    <!-- Where links to the Comms screens go in notifications, mail and push. Each person's go to the Comms app they may open (the app
+        roots whose shell-providers say comms="true"); app-root goes first where no suite of apps decides, and is for who may open
+        none: an app that mounts the BasicComms screens under its own root (IronStone BOSS: /qapps/Comms) sets it to that root.
+        room-suite-service says which suite a chat room is of (IronStone HOME sets it). -->
+    <comms app-root="/qapps/BasicComms" room-suite-service=""/>
     <!-- A call link (plans/archive/Comms-Framework.md W3, D-A5): /call/<token>, the guest page screen/CallGuest.xml in the public shell,
         after org.moqui.call.CallServices.check#CallLinkToken; a guest joins with their name (a few a minute from a client). -->
     <webapp-list>

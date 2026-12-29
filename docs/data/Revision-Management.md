@@ -325,7 +325,7 @@ commit and `ResourceTrash.versionName` is the version before), `list#Trash`, `re
 `delete#TrashForever`, `empty#Trash`; `TrashServices.purge#Trash` deletes what has been there longer than
 `resource-facade` `trash-days` ([Trash](#trash)). Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
 `share#Resource` (people or a link; a link's random token is returned once and only its hash kept, as the password),
-`revoke#Share`, `accept#Share`, `decline#Share`, `get#Shares` (outgoing, links, incoming), `set#Favorite`,
+`revoke#Share`, `accept#Share`, `decline#Share`, `get#Shares` (outgoing, links, incoming; with `ownOnly` only what the user shared and what is shared of drives they own), `set#Favorite`,
 `get#Favorites`, `set#Tags`, `get#Tags`. A move or rename carries the path's shares, favorites, tags and recent rows.
 `upload#Resource` takes uploaded files or streams (`ref.openStream()`, named by `relativePathList`); a stream passed to a
 service, or kept in the context, stays the stream, and anything else that is not a file (an object, a list) fails that
@@ -420,7 +420,9 @@ own rules: `get#WikiPageAccess` (view, update, admin, and the storage of a space
 through a `WikiSpaceUser` row with `allowView` or `allowAdmin`, a page with it through a `WikiPageUser` row;
 `restrictUpdate` likewise through `allowUpdate`, and a space's administrators update what they may view; a chat room's space
 follows the room's rights, and a page's own restriction there too; the ADMIN group sees and updates all; a mirror takes no writes; internal work with no user and authorization disabled does everything
-else) and `get#WikiViewScope` (the spaces a user may view and the restricted pages hidden from them, for the services that
+else; an account from outside, one that holds `EXTERNAL_USER` or is in no group, has only what its own rows or a chat room
+give it, as if every space were restricted: a project client who is to read a space with no restriction gets a
+`WikiSpaceUser` row there, or a `WikiPageUser` row for one page of it) and `get#WikiViewScope` (the spaces a user may view and the restricted pages hidden from them, for the services that
 read many pages). Every service that reads or writes a page asks it: `get#WikiPageInfo` (and through it the history,
 compare, restore and review requests), `get#PublishedWikiPageText` and `get#WikiPageAttachment` view; `update#WikiPage`,
 `delete#WikiPage`, `set#PublishedVersion` and the attachment upload and delete update.

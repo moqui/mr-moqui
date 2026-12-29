@@ -132,6 +132,114 @@ fn the_models_are_refused_to_a_guarded_account_and_kept_from_around_it() {
     session::reset_session();
 }
 
+/// What is allowed around a guarded account is its row's to say, and gives it nothing of the models itself: the starting values
+/// with no row, nothing more than those with a disabled one, and nothing at all when it cannot be read.
+#[test]
+fn a_guarded_accounts_policy_says_what_is_around_it_and_allowed_to_it() {
+    let (ctx, facade) = open_ctx();
+    let entered = ctx.enter();
+    for user in ["sam", "carol"] {
+        account(&facade, user);
+    }
+    join(&facade, "sam", "CHILDREN");
+    grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
+    let start = account_policy("sam");
+    assert_eq!(start, AccountPolicy::START);
+    assert!(start.outside_sites && !start.links);
+
+    let yes = || Value::string("Y");
+    row(
+        &facade,
+        ACCOUNT_POLICY,
+        &[("userId", Value::string("sam")), ("allowAgentsAround", yes())],
+    );
+    assert!(!no_models_around("sam"), "allowed around them");
+    assert_eq!(agents_kept_from("sam"), None);
+    assert!(
+        is_guarded_user("sam") && models_refused("sam", ModelUse::Text),
+        "none of their own"
+    );
+
+    let sam = [("userId", "sam")];
+    let policy_with = |fields: &[(&str, Value)]| {
+        update(&facade, ACCOUNT_POLICY, &sam, fields);
+        account_policy("sam")
+    };
+    let all = policy_with(&[
+        ("allowLinks", yes()),
+        ("allowOutsideMail", yes()),
+        ("allowOutsideCalls", yes()),
+    ]);
+    assert!(all.links && all.outside_sites && all.outside_mail && all.outside_calls && all.agents_around);
+    assert_eq!(policy_with(&[("disabled", yes())]), AccountPolicy::START);
+    assert_eq!(
+        policy_with(&[("allowOutsideSites", Value::string("N"))]),
+        AccountPolicy::NOTHING,
+        "what a disabled row turned off stays off"
+    );
+    assert!(no_models_around("sam"));
+
+    // nothing to read it with
+    policy_with(&[("disabled", Value::string("N"))]);
+    assert!(!no_models_around("sam"));
+    drop(entered);
+    assert_eq!(account_policy("sam"), AccountPolicy::NOTHING);
+    session::reset_session();
+}
+
+/// Only an account from outside with the permission may ask what is answered from published articles, and everything else of
+/// the models stays refused to it.
+#[test]
+fn only_an_account_from_outside_with_the_permission_may_ask() {
+    let (ctx, facade) = open_ctx();
+    let _entered = ctx.enter();
+    for (user, groups) in [
+        ("visitor", vec!["GUESTS", "ASKERS"]),
+        ("guest", vec!["GUESTS"]),
+        ("staff", vec!["ASKERS"]),
+        ("child", vec!["GUESTS", "ASKERS", "CHILDREN"]),
+    ] {
+        account(&facade, user);
+        for group in groups {
+            join(&facade, user, group);
+        }
+    }
+    grant(&facade, "GUESTS", EXTERNAL_USER);
+    grant(&facade, "ASKERS", ASK_OUTSIDE);
+    grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
+
+    assert!(outside_answer_allowed("visitor"));
+    assert!(!outside_answer_allowed("guest"), "outside, without the permission");
+    assert!(!outside_answer_allowed("staff"), "not from outside");
+    assert!(!outside_answer_allowed("child"), "a guarded account");
+    assert!(!outside_answer_allowed(""), "nobody");
+    // the permission is one that such an account can hold, and it opens nothing else
+    assert!(user_has_permission("visitor", ASK_OUTSIDE).unwrap());
+    for asked in [ModelUse::Agent, ModelUse::Text, ModelUse::Embedding, ModelUse::Picture] {
+        assert!(models_refused("visitor", asked), "{asked:?}");
+    }
+
+    let membership = [("userGroupId", "ASKERS"), ("userId", "visitor")];
+    update(&facade, GROUP_MEMBER, &membership, &[("thruDate", stamp_value(1))]);
+    assert!(!outside_answer_allowed("visitor"), "no longer in the group");
+    session::reset_session();
+}
+
+/// Grants that cannot be read allow nothing, though they count as an account from outside everywhere else.
+#[test]
+fn grants_that_cannot_be_read_let_nobody_ask() {
+    session::reset_session();
+    // no database at all
+    let ctx = ExecutionContextFactory::test_context();
+    let _entered = ctx.enter();
+    assert!(
+        is_external_user("visitor"),
+        "what cannot be read counts as from outside"
+    );
+    assert!(!outside_answer_allowed("visitor"));
+    session::reset_session();
+}
+
 /// No text goes to an outside embedding model while an open account is guarded; each change of a grant, a membership or the
 /// account counts from the next question.
 #[test]

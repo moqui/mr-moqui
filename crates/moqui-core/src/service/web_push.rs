@@ -852,9 +852,9 @@ struct Push {
     notice: super::fcm::Notice,
 }
 
-fn push_of(parameters: &BTreeMap<String, Value>) -> Push {
+fn push_of(parameters: &BTreeMap<String, Value>, link: &str) -> Push {
     let title = truncated(&text(parameters, "title").unwrap_or_default(), MAX_TITLE);
-    let link = truncated(&text(parameters, "link").unwrap_or_default(), MAX_LINK);
+    let link = truncated(link, MAX_LINK);
     let topic = truncated(&text(parameters, "topic").unwrap_or_default(), MAX_TITLE);
     let tag = truncated(&text(parameters, "tag").unwrap_or_default(), MAX_TITLE);
     let payload = serde_json::json!({"title": title, "link": link, "topic": topic, "tag": tag}).to_string();
@@ -923,24 +923,42 @@ fn push_of(parameters: &BTreeMap<String, Value>) -> Push {
 }
 
 /// `send#WebPush`: push the notice to every active subscription and FCM registration of `userIdList`. Internal: run by
-/// [`queue`] and by a call's ring. Each provider and each device fails on its own: a server without its VAPID key still
-/// sends FCM, and the other way around.
+/// [`queue`] and by a call's ring. With a `linkList` in place of `link` each user gets the first they may open. Each provider and
+/// each device fails on its own: a server without its VAPID key still sends FCM, and the other way around.
 fn send_web_push(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let mut tally = Tally::default();
-    let summary = |tally: &Tally| {
-        BTreeMap::from([
-            ("sentCount".to_string(), Value::I64(tally.sent)),
-            ("failedCount".to_string(), Value::I64(tally.failed)),
-        ])
-    };
     let users = super::shell::user_ids(parameters.get("userIdList"));
-    if users.is_empty() {
-        return Ok(summary(&tally));
+    if !users.is_empty() {
+        let links = super::shell::user_ids(parameters.get("linkList"));
+        if links.is_empty() {
+            let link = text(parameters, "link").unwrap_or_default();
+            push_to(parameters, facade, &users, &link, &mut tally)?;
+        } else {
+            for group in crate::notify::for_recipients(facade, links, &users) {
+                if let Err(err) = push_to(parameters, facade, &group.users, &group.link, &mut tally) {
+                    tracing::error!(link = %group.link, error = %err, "The push to the users of one link was not sent");
+                }
+            }
+        }
     }
-    let push = push_of(parameters);
+    Ok(BTreeMap::from([
+        ("sentCount".to_string(), Value::I64(tally.sent)),
+        ("failedCount".to_string(), Value::I64(tally.failed)),
+    ]))
+}
+
+/// The push of [`send_web_push`] to `users`, with `link` as its link.
+fn push_to(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+    users: &[String],
+    link: &str,
+    tally: &mut Tally,
+) -> Result<(), LibError> {
+    let push = push_of(parameters, link);
     // only the registrations of these device keys (stored hashes), when given; a contacts change goes to none without
     let login_keys = parameters
         .get("loginKeyList")
@@ -953,7 +971,7 @@ fn send_web_push(
     );
     if keyed && login_keys.as_ref().is_none_or(Vec::is_empty) {
         tracing::debug!("send#WebPush of a device's own kind with no loginKeyList: nothing sent");
-        return Ok(summary(&tally));
+        return Ok(());
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut find = facade
@@ -993,16 +1011,16 @@ fn send_web_push(
     );
     let mut results = Results::default();
     if push_crypto::BUILT && !app_only && !browsers.is_empty() {
-        send_browsers(&browsers, &push, &mut tally, &mut results);
+        send_browsers(&browsers, &push, tally, &mut results);
     }
     if !native.is_empty() {
-        send_native(facade, &native, &push.notice, &mut tally, &mut results);
+        send_native(facade, &native, &push.notice, tally, &mut results);
     }
     if push_crypto::BUILT && !unified.is_empty() {
-        send_unified(facade, &unified, &push, &mut tally, &mut results);
+        send_unified(facade, &unified, &push, tally, &mut results);
     }
     results.store(facade);
-    Ok(summary(&tally))
+    Ok(())
 }
 
 /// What the pushes came to, written after them: the service holds no transaction across its HTTP calls, and the rows

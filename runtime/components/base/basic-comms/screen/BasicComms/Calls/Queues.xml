@@ -29,6 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
 
+    <!-- an app that mounts Calls and puts nobody into queues leaves the page out (ScreenMount.js) -->
+    <condition><expression>!ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state().hide.callQueues</expression></condition>
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
         const mine = ec.service.sync().name('org.moqui.call.CallQueueServices.find#MyCallQueues').requireNewTransaction(true).disableAuthz().call() || {}

@@ -966,6 +966,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserGroup" short-alias="userGroup"/>
         <index name="RES_SHARE_DRIVE"><index-field name="driveId"/></index>
         <index name="RES_SHARE_USER"><index-field name="userId"/></index>
+        <index name="RES_SHARE_MAKER"><index-field name="createdByUserId"/></index>
         <index name="RES_SHARE_TOKEN"><index-field name="linkTokenHash"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Drive#dp275 -->
@@ -1128,6 +1129,16 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="Old" related="moqui.resource.wiki.WikiSpace">
             <key-map field-name="oldWikiSpaceId" related="wikiSpaceId"/></relationship>
     </entity>
+    <view-entity entity-name="WikiPageChangeLast" package="moqui.resource.wiki">
+        <description>When a user last saved or moved each page, or a page of each space, in one query: find by userId, select wikiPageId or
+            wikiSpaceId and lastChangeDate (grouped by it).</description>
+        <member-entity entity-alias="WPH" entity-name="moqui.resource.wiki.WikiPageHistory"/>
+        <member-relationship entity-alias="WKPG" join-from-alias="WPH" relationship="page"/>
+        <alias entity-alias="WPH" name="wikiPageId"/>
+        <alias entity-alias="WPH" name="userId"/>
+        <alias entity-alias="WKPG" name="wikiSpaceId"/>
+        <alias entity-alias="WPH" name="lastChangeDate" field="changeDateTime" function="max"/>
+    </view-entity>
     <!-- hemp: framework:data-statement/WikiPageRecord#d02tr -->
     <entity entity-name="WikiPageLink" package="moqui.resource.wiki" rebuilt="true" use="nontransactional" cache="never">
         <description>A link in a page's text to another wiki page, indexed by update#WikiPage from the page's markdown (or

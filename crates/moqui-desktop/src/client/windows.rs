@@ -363,9 +363,9 @@ const SHELL_SCREENS: [&str; 7] = [
 ];
 
 /// Whether the server's `path` (`/qapps/...` or `/apps/...`, with its query, a `.qvt`, `.qvue` or `.qjs` ending as
-/// Root.qvue takes it) is a comms screen the shell shows, under the account's comms app at `comms_root`
-/// (`calls.appRoot`, `/qapps/BasicComms` or an app's own such as `/qapps/Comms`).
-pub(crate) fn shown_in_shell(path: &str, comms_root: &str) -> bool {
+/// Root.qvue takes it) is a comms screen the shell shows, under one of the account's comms apps at
+/// `comms_roots` (`/qapps/BasicComms` or an app's own such as `/qapps/Comms`); the shell shows it under its own (Root.qvue `route`).
+pub(crate) fn shown_in_shell(path: &str, comms_roots: &[String]) -> bool {
     let under_apps = |text: &str| {
         text.strip_prefix("/qapps/")
             .or_else(|| text.strip_prefix("/apps/"))
@@ -377,13 +377,14 @@ pub(crate) fn shown_in_shell(path: &str, comms_root: &str) -> bool {
         .find_map(|ext| bare.strip_suffix(ext))
         .unwrap_or(bare)
         .trim_end_matches('/');
-    let (Some(screen), Some(root)) = (under_apps(bare), under_apps(comms_root.trim().trim_end_matches('/'))) else {
+    let Some(screen) = under_apps(bare) else {
         return false;
     };
-    screen
-        .strip_prefix(root.as_str())
-        .and_then(|rest| rest.strip_prefix('/'))
-        .is_some_and(|rest| SHELL_SCREENS.contains(&rest))
+    comms_roots
+        .iter()
+        .filter_map(|root| under_apps(root.trim().trim_end_matches('/')))
+        .filter_map(|root| screen.strip_prefix(root.as_str())?.strip_prefix('/'))
+        .any(|rest| SHELL_SCREENS.contains(&rest))
 }
 
 /// Where a server page opened from the OS, a notification or the shell goes.
@@ -396,8 +397,8 @@ enum PageGoes {
     AppWindow,
 }
 
-fn page_goes(path: &str, comms_root: &str, signed_in: bool) -> PageGoes {
-    if shown_in_shell(path, comms_root) {
+fn page_goes(path: &str, comms_roots: &[String], signed_in: bool) -> PageGoes {
+    if shown_in_shell(path, comms_roots) {
         PageGoes::Shell { poke: signed_in }
     } else {
         PageGoes::AppWindow
@@ -424,14 +425,19 @@ pub(crate) fn open_page(app: &AppHandle, url: &Url) {
     };
     let current = client.core.current();
     let signed_in = current.as_ref().is_some_and(|(_, key)| key.is_some());
-    let root = current.map_or_else(
-        || moqui_client::offline::DEFAULT_COMMS_ROOT.to_string(),
-        |(account, _)| client.core.comms_root_of(&account.id),
-    );
-    match page_goes(&path, &root, signed_in) {
+    let roots = comms_roots(&client, current.as_ref().map(|(account, _)| account.id.as_str()));
+    match page_goes(&path, &roots, signed_in) {
         PageGoes::Shell { poke } => keep_for_shell(app, path, poke),
         PageGoes::AppWindow => super::open_link(app, url),
     }
+}
+
+/// The comms apps of `account`; the default one for none.
+fn comms_roots(client: &Client, account: Option<&str>) -> Vec<String> {
+    account.map_or_else(
+        || vec![moqui_client::offline::DEFAULT_COMMS_ROOT.to_string()],
+        |id| client.core.comms_roots_of(id),
+    )
 }
 
 /// Keep `path` for the shell to take (`client_take_open`), poke a shell that shows a signed-in account to take it now, and
@@ -451,10 +457,10 @@ fn keep_for_shell(app: &AppHandle, path: String, poke: bool) {
 }
 
 /// Whether an app window of `window_account` may have the shell show `path`: a comms screen the shell shows, under that
-/// account's comms app at `comms_root`, while that account is the one the shell shows (`current`).
+/// account's comms apps at `comms_roots`, while that account is the one the shell shows (`current`).
 fn shell_path_for(
     path: &str,
-    comms_root: &str,
+    comms_roots: &[String],
     window_account: Option<&str>,
     current: Option<&str>,
 ) -> Result<(), String> {
@@ -464,14 +470,14 @@ fn shell_path_for(
     if current != Some(account) {
         return Err("This window's account is not the one the main window shows: switch to it there first".to_string());
     }
-    if !shown_in_shell(path, comms_root) {
+    if !shown_in_shell(path, comms_roots) {
         return Err(format!("The main window does not show {path}"));
     }
     Ok(())
 }
 
 /// An app window's "Open in Chat" or "Open in the app's Calls" (an encrypted room or call, whose crypto device is the
-/// shell's): `path`, a comms screen the shell shows under the window's account's comms app, shown in the main window, for
+/// shell's): `path`, a comms screen the shell shows under a comms app of the window's account, shown in the main window, for
 /// that account only while it is current.
 #[tauri::command(async)]
 pub(crate) fn open_in_shell(app: AppHandle, webview: tauri::Webview, path: String) -> Result<(), String> {
@@ -484,11 +490,8 @@ pub(crate) fn open_in_shell(app: AppHandle, webview: tauri::Webview, path: Strin
     let current = client.core.current();
     let signed_in = current.as_ref().is_some_and(|(_, key)| key.is_some());
     let current_id = current.map(|(account, _)| account.id);
-    let root = window_account.as_deref().map_or_else(
-        || moqui_client::offline::DEFAULT_COMMS_ROOT.to_string(),
-        |id| client.core.comms_root_of(id),
-    );
-    shell_path_for(&path, &root, window_account.as_deref(), current_id.as_deref())?;
+    let roots = comms_roots(&client, window_account.as_deref());
+    shell_path_for(&path, &roots, window_account.as_deref(), current_id.as_deref())?;
     keep_for_shell(&app, path, signed_in);
     Ok(())
 }

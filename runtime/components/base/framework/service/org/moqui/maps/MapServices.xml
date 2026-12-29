@@ -331,10 +331,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="SavedViews">
         <description>The saved map views the signed-in user may read: their own and those others shared, by name, at most
-            500, narrowed to a profile. Each has its view (center and zoom or extent, projection, basemap, layers), whether
+            500 and 200, narrowed to a profile. Each has its view (center and zoom or extent, projection, basemap, layers), whether
             it is the user's own and shared, and its owner's name; a layer or basemap of it the reader may not be offered
             is left out, with an explanation.</description>
-        <in-parameters><parameter name="profileId"/></in-parameters>
+        <in-parameters>
+            <parameter name="profileId"/>
+            <parameter name="exceptOwnerUserIdList" type="List"><description>Whose shared views are left out, before they are counted. An
+                application's rule of who shares with whom adds to it</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="savedViewList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapConfig.js').execute('findSavedViews', context))</script></actions>
     </service>
@@ -802,7 +806,8 @@ along with this software (see the LICENSE.md file). If not, see
             (the Census geocoder's: an address placed by street-range interpolation, GPP_STREET_RANGE, never a rooftop; an address point
             GPP_ADDRESS_MATCH; a postal code GPP_POSTAL_AREA; a street or place GPP_PLACE_ESTIMATE), extent}; several are
             ambiguous, choices with none chosen; with the provider's name, attribution and terms. Refused, nothing sent:
-            outside requests off (EXTERNAL_REQUESTS_OFF), no enabled tested geocoder (NO_GEOCODER), a text of fewer than 2 or
+            outside requests off (EXTERNAL_REQUESTS_OFF), no local geocoder and a user without MAPS_OUTSIDE_SEARCH, which an outside
+            one needs (SEARCH_NOT_PERMITTED), no enabled tested geocoder (NO_GEOCODER), a text of fewer than 2 or
             more than 200 characters (QUERY_INVALID), a country the geocoder does not cover (COUNTRY_NOT_COVERED, the Census
             geocoder outside the US), a provider whose allowedOperations name neither geocode nor search
             (OPERATION_NOT_ALLOWED), the provider's rate passed (RATE_LIMITED: requestsPerSecond, 1 for Nominatim and Photon

@@ -857,7 +857,7 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   (`org.moqui.mobile:/room?account=...&chatRoomId=...&eventSeq=...&sig=...`): the activity is exported, so the link is
   signed by Rust (`Native.roomLink`, an HMAC with the app's own link key) and another app's opens nothing.
 - **A room's invite link** (plans/archive/Comms-Messaging.md §18.3 phase 17). A link or QR code opens the room's join page in
-  the phone's browser; on Android the page's "Open in the MR Moqui app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
+  the phone's browser; on Android the page's "Open in the app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
   (a `BROWSABLE` intent filter, `src/join.rs`). A web page makes it, so it is not signed, and it only opens a page: the
   app opens `/join/<token>` in the current account when it is on that host, where the person presses Join. It never
   switches the account (`join_action`, SEC-CLI-99): with another account here on that host the page shown says the

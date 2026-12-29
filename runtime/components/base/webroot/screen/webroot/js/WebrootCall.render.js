@@ -5202,7 +5202,7 @@
               }, null, 12, ["muted"]))
             }
         } },
-        "m-transcript-save": { hash: "9c109a3d", make: function (Vue) {
+        "m-transcript-save": { hash: "c9561951", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -5313,7 +5313,7 @@
                                         _createVNode(_component_q_icon, { name: "sym_o_cloud_upload" })
                                       ]),
                                       default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('To be summarized, the transcript is sent to {provider}, outside this organization\'s own servers.').replace('{provider}', _ctx.summaryInfo.providerLabel || _ctx.t('a model'))), 1)
+                                        _createTextVNode(_toDisplayString(_ctx.t('To be summarized, the transcript is sent to {provider}, outside this server.').replace('{provider}', _ctx.summaryInfo.providerLabel || _ctx.t('a model'))), 1)
                                       ]),
                                       _: 1
                                     }))

@@ -28,7 +28,9 @@ along with this software (see the LICENSE.md file). If not, see
     item: callSessionId). Voicemail (V2, outcome voicemail): the user's messages (org.moqui.call.VoicemailServices
     find#Voicemails) in the Inbox or the Trash (folder), all, unheard or heard, with the unheard count on the tab; each opens
     in Voicemail (the player and transcript), and is marked heard or unheard, deleted (to the Trash, and from it for good) or
-    put back; Empty trash. -->
+    put back; Empty trash. An app that mounts it may leave out (ScreenMount.js) what is of phone numbers for who has none (phoneForms), the board of a
+    call link by its id (callBoardId) and the making of links (outsideLinks); with its word callLinkConfirm a link asks for a recent sign-in, for
+    which the terminal has a form of its own. -->
 <!-- hemp: basic-comms:outline/Calls -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Calls" default-menu-index="1" menu-image="sym_o_call" menu-image-type="icon">
@@ -145,6 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
     <transition name="revokeLink" method="post">
         <actions><script><![CDATA[
             ec.service.sync().name('org.moqui.call.CallServices.revoke#CallLink').parameter('callLinkId', callLinkId || '')
@@ -178,10 +181,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions><script><![CDATA[
         const L = (text) => ec.l10n.localize(text)
+        const {hide, words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
         const caps = ec.service.sync().name('org.moqui.call.CallServices.get#Capabilities').requireNewTransaction(true).disableAuthz().call() || {}
         callsActive = !!caps.active
         callsReason = caps.active ? '' : caps.reasonCode === 'notBuilt' ? L('Calls are not built into this server.')
-            : L('Calls are not available: no media server is running. An administrator sets media-server@enabled to start one.')
+            : words.callsOff || L('Calls are not available: no media server is running. An administrator sets media-server@enabled to start one.')
         const when = (millis) => millis ? ec.l10n.format(new Date(Number(millis)), 'MMM d, h:mm a') : ''
         const active = ec.service.sync().name('org.moqui.call.CallServices.find#ActiveCalls').requireNewTransaction(true).disableAuthz().call() || {}
         callList = Array.from(active.callList || []).map((call) => {
@@ -198,7 +202,10 @@ along with this software (see the LICENSE.md file). If not, see
         ec.message.clearErrors()
         callerIdOptions = Array.from(myIds.numberList || []).map((n) => ({key: n.phoneNumber, text: n.phoneNumber + (n.description ? ' · ' + n.description : '')}))
         phoneActive = !!voice.active
-        phoneReason = !voice.active ? L('Phone calls are not available here.') : !callerIdOptions.length ? L('You have no number to call from; an administrator can give you one.') : ''
+        phoneReason = !voice.active ? words.phoneOff || L('Phone calls are not available here.')
+            : !callerIdOptions.length ? words.phoneNoNumber || L('You have no number to call from; an administrator can give you one.') : ''
+        phoneFormsShown = !phoneReason || !hide.phoneForms
+        callBoardIdShown = !hide.callBoardId
         newPhoneCall = {phoneNumber: '', fromNumber: callerIdOptions.length ? callerIdOptions[0].key : ''}
         // Text a number (C4-SMS): the user's numbers with messaging
         const texting = ec.service.sync().name('org.moqui.call.SmsServices.find#MyTextNumbers').requireNewTransaction(true).disableAuthz().call() || {}
@@ -212,6 +219,14 @@ along with this software (see the LICENSE.md file). If not, see
         // voicemail (V2): the tab's unheard count, and its list when it is the tab shown
         const unheardOut = ec.service.sync().name('org.moqui.call.VoicemailServices.count#UnheardVoicemails').requireNewTransaction(true).disableAuthz().call() || {}
         voicemailText = unheardOut.unheardCount ? L('Voicemail') + ' (' + unheardOut.unheardCount + ')' : L('Voicemail')
+        // who has no phone number has none, unless one is kept from before
+        voicemailShown = phoneFormsShown || shownOutcome === 'voicemail' || !!unheardOut.unheardCount
+        if (!voicemailShown) {
+            const kept = ec.service.sync().name('org.moqui.call.VoicemailServices.find#Voicemails').parameters({folder: 'inbox', pageSize: 1})
+                .requireNewTransaction(true).disableAuthz().call() || {}
+            ec.message.clearErrors()
+            voicemailShown = Array.from(kept.voicemailList || []).length > 0 || Number(kept.trashCount || 0) > 0
+        }
         shownFolder = folder === 'trash' ? 'trash' : 'inbox'
         shownHeard = ['heard', 'unheard'].includes(heard) ? heard : ''
         voicemailList = []
@@ -253,6 +268,12 @@ along with this software (see the LICENSE.md file). If not, see
             kindText: (link.video ? L('Video') : L('Audio')) + (link.e2ee ? ' · ' + L('End-to-end encrypted') : ''),
             expiryText: when(link.expireDate), stateText: link.callSessionId ? (link.waitingCount ? ec.resource.expand('In progress, ${n} waiting', '',
                 {n: link.waitingCount}) : L('In progress')) : (link.lastUsedDate ? L('Used') + ' ' + when(link.lastUsedDate) : L('Not used yet'))}))
+        linksMade = !hide.outsideLinks
+        callLinksOff = linksMade ? '' : words.callLinksOff || ''
+        // a browser asks for a recent sign-in as the form is sent, a terminal before it
+        callLinkConfirm = words.callLinkConfirm || ''
+        linkWaits = !!callLinkConfirm && linksMade && sri.getRenderMode() === 'tui' &&
+            ec.service.sync().name('org.moqui.sso.RecentAuthServices.check#RecentAuth').call()?.recent !== true
         newLink = {name: '', policy: 'lobby', video: 'Y', expiryDays: '7', encrypted: 'N'}
         const nowMillis = Number(ec.user.nowTimestamp)
         const meetings = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: 'meetings-source',
@@ -290,14 +311,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Call a number"/><box-body>
                     <section name="PhoneNote" condition="phoneReason"><widgets><label type="p" text="${phoneReason}" style="m-muted"/></widgets></section>
                     <!-- hemp: basic-comms:outline/Calls#eq3ev -->
-                    <form-single name="CallNumber" transition="callNumber" map="newPhoneCall">
+                    <section name="CallNumberForm" condition="phoneFormsShown"><widgets><form-single name="CallNumber" transition="callNumber" map="newPhoneCall">
                         <field name="phoneNumber"><default-field title="Number"><text-line size="20"/></default-field></field>
                         <field name="fromNumber"><conditional-field condition="callerIdOptions.length" title="From">
                             <drop-down><list-options list="callerIdOptions" key="${key}" text="${text}"/></drop-down></conditional-field>
                             <default-field><hidden/></default-field></field>
                         <field name="submitButton"><default-field title="Call"><submit icon="sym_o_dialpad"/></default-field></field>
                         <field-layout><field-row-big><field-ref name="phoneNumber"/><field-ref name="fromNumber"/><field-ref name="submitButton"/></field-row-big></field-layout>
-                    </form-single>
+                    </form-single></widgets></section>
                 </box-body></container-box>
                 <section name="TextNumber" condition="textNumberOptions.length"><widgets>
                     <container-box><box-header title="Text a number"/><box-body>
@@ -334,11 +355,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="All" type="span" style="text-weight-bold q-px-sm" condition="!shownOutcome"/>
                 <link url="." text="${missedText}" condition="shownOutcome != 'missed'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="missed"/></link>
                 <label text="${missedText}" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'missed'"/>
-                <link url="." text="Placed" condition="shownOutcome != 'placed'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="placed"/></link>
-                <label text="Placed" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'placed'"/>
+                <link url="." text="Outgoing" condition="shownOutcome != 'placed'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="placed"/></link>
+                <label text="Outgoing" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'placed'"/>
                 <link url="." text="Answered" condition="shownOutcome != 'answered'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="answered"/></link>
                 <label text="Answered" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'answered'"/>
-                <link url="." text="${voicemailText}" icon="sym_o_voicemail" condition="shownOutcome != 'voicemail'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="voicemail"/></link>
+                <link url="." text="${voicemailText}" icon="sym_o_voicemail" condition="voicemailShown &amp;&amp; shownOutcome != 'voicemail'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="voicemail"/></link>
                 <label text="${voicemailText}" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'voicemail'"/>
                 <link url="../Recordings" text="Recordings" icon="sym_o_radio_button_checked" btn-type="default"/>
             </container>
@@ -397,8 +418,13 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Call links"/><box-body>
                     <label type="p" style="m-muted" text="A link to a meeting for people with no account: they open it in a browser and give their name. With a lobby, someone in the call lets each one in."/>
                     <!-- hemp: basic-comms:outline/Calls#e6lvy -->
-                    <form-single name="NewCallLink" transition="createLink" map="newLink">
-                        <field name="wikiPageId"><default-field title="Recurring board ID"><text-line size="32"/></default-field></field>
+                    <section name="CallLinksOff" condition="callLinksOff"><widgets><label type="p" text="${callLinksOff}"/></widgets></section>
+                    <section name="CallLinkSignIn" condition="linkWaits"><widgets>
+                        <label type="p" text="${callLinkConfirm}"/>
+                        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
+                    </widgets></section>
+                    <section name="NewLinkForm" condition="linksMade"><widgets><form-single name="NewCallLink" transition="createLink" map="newLink" recent-auth="${!!callLinkConfirm}">
+                        <field name="wikiPageId"><conditional-field condition="!callBoardIdShown"><hidden/></conditional-field><default-field title="Recurring board ID"><text-line size="32"/></default-field></field>
                         <field name="name"><default-field title="Name"><text-line size="40"/></default-field></field>
                         <field name="policy"><default-field title="Guests"><radio><option key="lobby" text="Wait in a lobby"/><option key="link" text="Come straight in"/></radio></default-field></field>
                         <field name="video"><default-field title="With video"><radio><option key="Y" text="Video"/><option key="N" text="Audio only"/></radio></default-field></field>
@@ -406,7 +432,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="expiryDays"><default-field title="Works for"><drop-down><option key="1" text="A day"/><option key="7" text="A week"/>
                             <option key="30" text="A month"/><option key="90" text="90 days"/></drop-down></default-field></field>
                         <field name="submitButton"><default-field title="Make a link"><submit icon="sym_o_add_link"/></default-field></field>
-                    </form-single>
+                    </form-single></widgets></section>
                     <!-- hemp: basic-comms:outline/Calls#e6lvy -->
                     <form-list name="CallLinks" list="linkList" skip-form="true">
                         <field name="name"><default-field title="Link"><display/></default-field></field>

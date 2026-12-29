@@ -292,7 +292,7 @@ function send(p) {
   const label = sticker.emoji ? localize('Sticker') + ' ' + sticker.emoji : localize('Sticker')
   const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({ chatRoomId: p.chatRoomId, body: '<p>' + escape(label) + '</p>',
     chatAttachmentIdList: [file.chatAttachmentId], replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null,
-    clientRef: p.clientRef || null, roomUrl: p.roomUrl || null }).call()
+    clientRef: p.clientRef || null }).call()
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: (sent && sent.reasonCode) || null })
   out.eventSeq = sent.eventSeq
   out.event = sent.event

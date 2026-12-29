@@ -228,6 +228,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::tools::rewrap_encrypted_fields",
         "moqui_core::service::tools::send_document_notifications",
         "moqui_core::service::tools::send_print_job_internal",
+        "moqui_core::service::account_policy::get_account_policies",
         "moqui_core::service::user_keys::check_plain_password",
         "moqui_core::service::user_keys::create_access_token",
         "moqui_core::service::user_keys::create_app_password",

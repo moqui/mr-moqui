@@ -55,11 +55,12 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org\.moqui\.chat\.MeshAdminServices\.(get#MyMeshAdmin|enable#AddressAdmin|disable#AddressAdmin|lock#AllAddresses|create#CommandKey|find#MeshAdmins|grant#AdminTrust|end#AdminTrust)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="MeshAdminServicesALL" userGroupId="ALL_USERS" artifactGroupId="MeshAdminServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
-    <!-- An unlock over a mesh, to the user's other devices and to the administrators; ten failures in a row from an
+    <!-- An unlock over a mesh, to the user's other devices and to the administrators, each with the chat settings of their own Comms app
+        (mesh_admin.rs notify); ten failures in a row from an
         address, to the administrators -->
     <moqui.security.user.NotificationTopic topic="MeshAdminUnlock" inboxEnumId="NinNotifications"
             description="Chat Mesh: an admin session was unlocked from a radio" typeString="warning" showAlert="Y"
-            persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" linkTemplate="/qapps/BasicComms/Settings/Chat"/>
+            persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>
     <moqui.security.user.NotificationTopic topic="MeshAdminFailures" inboxEnumId="NinNotifications"
             description="Chat Mesh: ten failed admin tries from a radio" typeString="danger" showAlert="Y"
             persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"/>

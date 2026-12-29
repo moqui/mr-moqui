@@ -380,7 +380,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="invite" noun="RemoteMember">
         <description>A member's invitation of a JID on another server to a room open to other servers (an XMPP app's invite):
             the room sends it (XEP-0045, mediated) once this commits, and the invited joins by themselves, by the room's
-            rules. One who was taken out may join again after a moderator's or owner's invitation only. reasonCode: badJid,
+            rules. One who was taken out may join again after a moderator's or owner's invitation only. A guarded
+            account invites its contacts alone. reasonCode: badJid,
             notFound, notFederated, domainBlocked, notAllowed.</description>
         <in-parameters><parameter name="chatRoomId" required="true"/><parameter name="remoteJid" required="true"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
@@ -446,7 +447,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="store" noun="RosterItem">
-        <description>A JID on another server in the current user's roster, with its name (at most 1000).</description>
+        <description>A JID on another server in the current user's roster, with its name (at most 1000). A guarded account
+            (docs/ai/Guarded-Accounts.md) names one it has and adds none (notAllowed).</description>
         <in-parameters><parameter name="jid" required="true"/><parameter name="name"/></in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/XmppFederation.js').execute('storeRosterItem', context))</script></actions>

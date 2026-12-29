@@ -239,7 +239,7 @@ function send(p) {
   const checked = normalize({ rich: p.rich, attachmentTypeList: types, allowProviderContent: ec.artifactExecution.authzDisabled() === true })
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: checked.reasonCode || 'badRich' })
   const message = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({ chatRoomId: p.chatRoomId, body: checked.body,
-    chatAttachmentIdList: ids, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null, roomUrl: p.roomUrl || null,
+    chatAttachmentIdList: ids, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null,
     senderUserId: p.senderUserId || null, rcsOnly: p.rcsOnly === true || p.rcsOnly === false ? p.rcsOnly : null })
   // Only the internal app call may delegate its sender. send#Message checks that sender's room access.
   if (p.senderUserId && p.senderUserId !== ec.user.userId && ec.artifactExecution.authzDisabled()) message.disableAuthz()
@@ -279,8 +279,7 @@ function reply(p) {
   const suggestion = Array.from(list || [])[Number(p.index)]
   if (!suggestion || suggestion.type !== 'reply') return Object.assign(out, refuse('notReply', localize('That button is not a reply')))
   const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({ chatRoomId: p.chatRoomId,
-    body: '<p>' + escape(suggestion.text) + '</p>', threadRootEventSeq: row.threadRootEventSeq ?? null, clientRef: p.clientRef || null,
-    roomUrl: p.roomUrl || null }).call()
+    body: '<p>' + escape(suggestion.text) + '</p>', threadRootEventSeq: row.threadRootEventSeq ?? null, clientRef: p.clientRef || null }).call()
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: (sent && sent.reasonCode) || null })
   out.eventSeq = sent.eventSeq
   out.event = sent.event

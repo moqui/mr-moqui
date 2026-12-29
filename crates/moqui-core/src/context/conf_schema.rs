@@ -432,6 +432,17 @@ pub static CATALOG: &[Unit] = &[
             ("conversation-days", Class::Live),
             ("private-days", Class::Live),
         ]),
+        // read at each question of an account from outside (moqui_llm::outside)
+        single("outside-answers", LLM).attrs(&[
+            ("enabled", Class::Live),
+            ("sources-service", Class::Live),
+            ("brief", Class::Live),
+            ("remote-origin", Class::Live),
+            ("user-per-minute", Class::Live),
+            ("user-daily", Class::Live),
+            ("site-daily", Class::Live),
+            ("max-concurrent", Class::Live),
+        ]),
         // read by the watch tool and its keeper each time
         single("agent-watch", LLM).attrs(&[
             ("enabled", Class::Live),

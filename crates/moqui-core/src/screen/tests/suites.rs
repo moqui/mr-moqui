@@ -49,6 +49,7 @@ const SERVICES: &str = r#"<services>
     <service verb="ask" noun="Hook" authenticate="false">
         <in-parameters><parameter name="hook"/></in-parameters>
         <out-parameters><parameter name="sources" type="List"/><parameter name="of" type="List"/><parameter name="refused" type="List"/>
+            <parameter name="allowed" type="List"/>
             <parameter name="failed" type="Integer"/><parameter name="unavailable" type="Boolean"/>
             <parameter name="topics" type="List"/><parameter name="apps" type="List"/><parameter name="mode"/></out-parameters>
         <actions><script><![CDATA[
@@ -58,6 +59,7 @@ const SERVICES: &str = r#"<services>
             sources = results.map((one) => one.sourceId)
             of = results.map((one) => one.of ?? null)
             refused = out.refusedUserIdList ?? null
+            allowed = out.allowedUserIdList ?? null
             failed = Array.from(out.failedParts || []).length
             unavailable = out.unavailable
             topics = ec.service.sync().name('org.moqui.ui.ShellServices.get#OtherSuiteTopics').call().topicList
@@ -85,10 +87,12 @@ const SERVICES: &str = r#"<services>
         <actions><script>of = ec.user.context.mode ?? null; ec.user.context.mode = 'left behind'</script></actions>
     </service>
     <service verb="get" noun="HouseRefuses" authenticate="false">
-        <description>the house app reaches its people alone: sam and dan</description>
+        <description>the house app reaches its people alone, sam and dan, and says of sam, and of eve whom it refuses, that they may be
+            reached</description>
         <in-parameters><parameter name="userIdList" type="List"/></in-parameters>
-        <out-parameters><parameter name="refusedUserIdList" type="List"/></out-parameters>
-        <actions><script>refusedUserIdList = Array.from(userIdList).filter((id) => !['sam', 'dan'].includes(id))</script></actions>
+        <out-parameters><parameter name="refusedUserIdList" type="List"/><parameter name="allowedUserIdList" type="List"/></out-parameters>
+        <actions><script>refusedUserIdList = Array.from(userIdList).filter((id) => !['sam', 'dan'].includes(id))
+            allowedUserIdList = ['sam', 'eve', 'zoe']</script></actions>
     </service>
     <service verb="get" noun="WorkRefuses" authenticate="false">
         <description>the work app reaches its people alone: carol and dan</description>
@@ -629,6 +633,12 @@ fn a_person_is_reached_in_the_suite_that_knows_them() {
         refused("homeless", "/apps/House/ask", None, "chat-target"),
         json!(["carol", "dan", "eve", "sam"])
     );
+    // whom a provider names as somebody who may be reached, unless its own suite refuses them; not to refuse says nothing
+    let allowed = |path: &str, suite: Option<&str>, hook: &str| suites.ask("bob", path, suite, hook)["allowed"].clone();
+    assert_eq!(allowed("/apps/House/ask", None, "chat-target"), json!(["sam"]));
+    assert_eq!(allowed("/ask", None, "chat-target"), json!(["sam"]));
+    assert_eq!(allowed("/apps/Work/ask", None, "chat-target"), json!([]));
+    assert_eq!(allowed("/apps/House/ask", None, "call-target"), json!([]));
     // other hooks answer none
     assert_eq!(refused("bob", "/ask", None, "record-lookup"), json!(null));
 

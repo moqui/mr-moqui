@@ -453,7 +453,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="search" noun="Dialable">
         <description>People and numbers to call for text: the recipient-source providers' recipients that have
             numbers (ShellServices.call#Providers, kinds phone; each {sourceId, itemId, name, kind, phoneList [{number,
-            label}]}, each source its own page), or with no provider the framework's users that one of our numbers rings; and
+            label}]}, each source its own page), or with no provider the framework's users that one of our numbers rings and whom
+            the user may call (ChatServices.get#RefusedUsers, hook call-target); and
             number, what was typed made E.164 when it is a number. failedParts lists the providers that failed.</description>
         <in-parameters>
             <parameter name="text"/>

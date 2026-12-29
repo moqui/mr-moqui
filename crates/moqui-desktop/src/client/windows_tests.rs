@@ -126,6 +126,11 @@ fn the_speech_commands_are_the_shells_only() {
     }
 }
 
+/// An account with one comms app.
+fn of(comms_root: &str) -> [String; 1] {
+    [comms_root.to_string()]
+}
+
 #[test]
 fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_window() {
     for path in [
@@ -146,15 +151,15 @@ fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_wi
         // My devices: the shell's, which holds the account's crypto device
         "/qapps/BasicComms/Settings/Devices",
     ] {
-        assert!(shown_in_shell(path, "/qapps/BasicComms"), "{path}");
+        assert!(shown_in_shell(path, &of("/qapps/BasicComms")), "{path}");
     }
     // an app that mounts them under its own root (BOSS's Comms): there, not under BasicComms
-    assert!(shown_in_shell("/qapps/Comms/Inbox/Compose?to=x", "/qapps/Comms"));
-    assert!(shown_in_shell("/qapps/Comms/Chat", "/qapps/Comms/"));
-    assert!(!shown_in_shell("/qapps/BasicComms/Chat", "/qapps/Comms"));
+    assert!(shown_in_shell("/qapps/Comms/Inbox/Compose?to=x", &of("/qapps/Comms")));
+    assert!(shown_in_shell("/qapps/Comms/Chat", &of("/qapps/Comms/")));
+    assert!(!shown_in_shell("/qapps/BasicComms/Chat", &of("/qapps/Comms")));
     assert!(shown_in_shell(
         "/qapps/Comms/Calls/Call?callSessionId=C1",
-        "/qapps/Comms"
+        &of("/qapps/Comms")
     ));
     for path in [
         "/qapps/BasicComms",
@@ -176,9 +181,14 @@ fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_wi
         "/BasicComms/Chat",
         "",
     ] {
-        assert!(!shown_in_shell(path, "/qapps/BasicComms"), "{path}");
+        assert!(!shown_in_shell(path, &of("/qapps/BasicComms")), "{path}");
     }
-    assert!(!shown_in_shell("/qapps/BasicComms/Chat", ""));
+    assert!(!shown_in_shell("/qapps/BasicComms/Chat", &of("")));
+    // a person with several comms apps: a link under any of them, and under no other
+    let several = ["/qapps/Comms".to_string(), "/qapps/HomeComms".to_string()];
+    assert!(shown_in_shell("/qapps/HomeComms/Chat?chatRoomId=R1", &several));
+    assert!(shown_in_shell("/qapps/Comms/Inbox/Mail", &several));
+    assert!(!shown_in_shell("/qapps/BasicComms/Chat", &several));
 }
 
 #[test]
@@ -186,61 +196,68 @@ fn a_comms_screen_is_kept_for_the_shell_also_signed_out_and_the_rest_opens_in_an
     let compose = "/qapps/BasicComms/Inbox/Compose?to=a%40example.com";
     // signed in: kept and the shell poked to take it now
     assert_eq!(
-        page_goes(compose, "/qapps/BasicComms", true),
+        page_goes(compose, &of("/qapps/BasicComms"), true),
         PageGoes::Shell { poke: true }
     );
     // signed out (or no account): kept for the shell that mounts after the sign-in, not lost
     assert_eq!(
-        page_goes(compose, "/qapps/BasicComms", false),
+        page_goes(compose, &of("/qapps/BasicComms"), false),
         PageGoes::Shell { poke: false }
     );
     // a tel: link's Dialer and a ringing call's notification: the shell's too
     assert_eq!(
-        page_goes("/qapps/BasicComms/Calls/Dialer?number=1", "/qapps/BasicComms", true),
+        page_goes(
+            "/qapps/BasicComms/Calls/Dialer?number=1",
+            &of("/qapps/BasicComms"),
+            true
+        ),
         PageGoes::Shell { poke: true }
     );
     assert_eq!(
         page_goes(
             "/qapps/BasicComms/Calls/Call?callSessionId=C1",
-            "/qapps/BasicComms",
+            &of("/qapps/BasicComms"),
             false
         ),
         PageGoes::Shell { poke: false }
     );
     assert_eq!(
-        page_goes("/qapps/BasicComms/Calls/History", "/qapps/BasicComms", true),
+        page_goes("/qapps/BasicComms/Calls/History", &of("/qapps/BasicComms"), true),
         PageGoes::AppWindow
     );
-    assert_eq!(page_goes(compose, "/qapps/Comms", true), PageGoes::AppWindow);
+    assert_eq!(page_goes(compose, &of("/qapps/Comms"), true), PageGoes::AppWindow);
     assert_eq!(SHELL_POKE, "window.moquiShell && window.moquiShell.poke()");
 }
 
 #[test]
 fn an_app_window_may_have_the_shell_show_a_comms_screen_of_its_own_current_account_only() {
     let room = "/qapps/Comms/Chat?chatRoomId=R1";
-    assert_eq!(shell_path_for(room, "/qapps/Comms", Some("a1"), Some("a1")), Ok(()));
+    assert_eq!(
+        shell_path_for(room, &of("/qapps/Comms"), Some("a1"), Some("a1")),
+        Ok(())
+    );
     // the shell (no app window of an account), another account's window, or no account current: refused
-    assert!(shell_path_for(room, "/qapps/Comms", None, Some("a1")).is_err());
-    let other = shell_path_for(room, "/qapps/Comms", Some("a2"), Some("a1")).unwrap_err();
+    assert!(shell_path_for(room, &of("/qapps/Comms"), None, Some("a1")).is_err());
+    let other = shell_path_for(room, &of("/qapps/Comms"), Some("a2"), Some("a1")).unwrap_err();
     assert!(other.contains("switch to it"), "{other}");
-    assert!(shell_path_for(room, "/qapps/Comms", Some("a1"), None).is_err());
+    assert!(shell_path_for(room, &of("/qapps/Comms"), Some("a1"), None).is_err());
     // an encrypted call of the window's (m-call's Open in the app's Calls)
     assert_eq!(
         shell_path_for(
             "/qapps/Comms/Calls/Call?callSessionId=C1",
-            "/qapps/Comms",
+            &of("/qapps/Comms"),
             Some("a1"),
             Some("a1")
         ),
         Ok(())
     );
     // not a screen the shell shows, or under another comms app than the window's account's
-    assert!(shell_path_for("/qapps/Comms/Settings", "/qapps/Comms", Some("a1"), Some("a1")).is_err());
-    assert!(shell_path_for("/qapps/system/Users", "/qapps/Comms", Some("a1"), Some("a1")).is_err());
-    assert!(shell_path_for("/qapps/BasicComms/Chat", "/qapps/Comms", Some("a1"), Some("a1")).is_err());
+    assert!(shell_path_for("/qapps/Comms/Settings", &of("/qapps/Comms"), Some("a1"), Some("a1")).is_err());
+    assert!(shell_path_for("/qapps/system/Users", &of("/qapps/Comms"), Some("a1"), Some("a1")).is_err());
+    assert!(shell_path_for("/qapps/BasicComms/Chat", &of("/qapps/Comms"), Some("a1"), Some("a1")).is_err());
     assert!(shell_path_for(
         "https://elsewhere.example.com/qapps/Comms/Chat",
-        "/qapps/Comms",
+        &of("/qapps/Comms"),
         Some("a1"),
         Some("a1")
     )

@@ -186,7 +186,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="org.moqui.mobile" android:path="/room" />
             </intent-filter>
-            <!-- A chat room's invite link from its join page's "Open in the MR Moqui app" (org.moqui.mobile:/join?host=&token=,
+            <!-- A chat room's invite link from its join page's "Open in the app" (org.moqui.mobile:/join?host=&token=,
                 src/join.rs): the page in the account on that host (src/lib.rs), where the person presses Join. BROWSABLE: a
                 web page opens it; it only opens a page. -->
             <intent-filter>

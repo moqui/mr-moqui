@@ -88,8 +88,8 @@ pub struct Client {
     packages: Packages,
     /// The client's settings, which each connection asks for the build's key pin too ([`crate::pins`]).
     conf: Arc<Settings>,
-    /// Each account's comms app (`calls.appRoot` of its client config), once known.
-    comms: Mutex<HashMap<String, String>>,
+    /// Each account's comms apps ([`comms_roots_in`]), once known: the one its screens are under first, never empty.
+    comms: Mutex<HashMap<String, Vec<String>>>,
     /// When each account's server that takes no app this old was last asked again, ms since the epoch ([`Self::waits_for_update`]).
     asked_again: Mutex<HashMap<String, i64>>,
     pub(crate) mirror: Mirror,
@@ -295,16 +295,20 @@ impl Client {
 
     /// The comms app of an account's server: `calls.appRoot` of its kept client config, else the default.
     pub fn comms_root_of(&self, id: &str) -> String {
-        if let Some(root) = moqui_lib::sync::lock(&self.comms).get(id) {
-            return root.clone();
+        self.comms_roots_of(id).swap_remove(0)
+    }
+
+    /// Every comms app the account may open, [`Self::comms_root_of`] first: a link under any of them is a link to a comms screen.
+    pub fn comms_roots_of(&self, id: &str) -> Vec<String> {
+        if let Some(roots) = moqui_lib::sync::lock(&self.comms).get(id) {
+            return roots.clone();
         }
-        let root = self
+        let kept = self
             .with_store(id, |store| store.answer("/qapps/clientConfig", ""))
-            .flatten()
-            .and_then(|config| comms_root_in(&config.body))
-            .unwrap_or_else(|| offline::DEFAULT_COMMS_ROOT.to_string());
-        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), root.clone());
-        root
+            .flatten();
+        let roots = comms_roots_in(kept.as_ref().map_or(&[], |config| &config.body));
+        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), roots.clone());
+        roots
     }
 
     /// What the account's server supports of the client's sync (its `clientApi` and features), from its kept client
@@ -385,7 +389,7 @@ impl Client {
 
     /// The comms app of an account as noted in memory, never read from the store or the conf (for the main thread).
     pub fn noted_comms_root(&self, id: &str) -> Option<String> {
-        moqui_lib::sync::lock(&self.comms).get(id).cloned()
+        moqui_lib::sync::lock(&self.comms).get(id)?.first().cloned()
     }
 
     /// Forget the noted comms app of an account (it was removed).
@@ -393,12 +397,11 @@ impl Client {
         moqui_lib::sync::lock(&self.comms).remove(id);
     }
 
-    /// A client config of an account was answered by its server: its comms app noted, and the pin and local addresses
+    /// A client config of an account was answered by its server: its comms apps noted, and the pin and local addresses
     /// of its LAN path kept (`server.features.lan`, [`Routes::learn`]); a pin only from an answer over the public name
     /// (`over_lan` false: the sign-in's, or a page's request whose answer did not come on a local address).
     pub fn config_seen(&self, id: &str, body: &[u8], over_lan: bool) {
-        let root = comms_root_in(body).unwrap_or_else(|| offline::DEFAULT_COMMS_ROOT.to_string());
-        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), root);
+        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), comms_roots_in(body));
         let server = moqui_lib::sync::lock(&self.accounts)
             .get(id)
             .map(|account| account.server.clone());
@@ -483,13 +486,21 @@ impl Client {
     }
 }
 
-/// `calls.appRoot` of a client config's JSON.
-fn comms_root_in(config: &[u8]) -> Option<String> {
-    let config: Value = serde_json::from_slice(config).ok()?;
-    config["calls"]["appRoot"]
+/// The comms apps of a client config's JSON: `calls.appRoot`, the default where it has none, then the others of `calls.appRoots`.
+fn comms_roots_in(config: &[u8]) -> Vec<String> {
+    let config: Value = serde_json::from_slice(config).unwrap_or_default();
+    let calls = &config["calls"];
+    let own = calls["appRoot"]
         .as_str()
         .filter(|root| !root.is_empty())
-        .map(str::to_string)
+        .unwrap_or(offline::DEFAULT_COMMS_ROOT);
+    let mut roots = vec![own.to_string()];
+    for root in calls["appRoots"].as_array().into_iter().flatten() {
+        if let Some(path) = root["path"].as_str().filter(|path| !path.is_empty() && *path != own) {
+            roots.push(path.to_string());
+        }
+    }
+    roots
 }
 
 #[cfg(test)]

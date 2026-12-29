@@ -59,7 +59,8 @@ inline script and no inline event handler, and the settings are a data block:
 | `labels` | text the shell needs localized |
 | `quasar`, `currencies` | optional: Quasar configuration (brand, notify, loading bar), and `{USD: {symbol, fractionDigits}}` for `formatCurrency` |
 
-The settings are built in `includes/QvtConfig.js`, which `qapps.xml` runs. `/qapps/clientConfig` answers the same as JSON
+The settings are built in `includes/QvtConfig.js`, which `qapps.xml` runs. `guardedAccount` is what the page itself decides for a
+[guarded account](../ai/Guarded-Accounts.md#links-to-other-sites) (`allowOutsideSites`), and null for any other. `/qapps/clientConfig` answers the same as JSON
 for a client that signs in by key and has no `/qapps` page (the desktop app's bundled shell,
 [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#configuration-3-offline-capable-client-of-a-remote-server)): for the runtime build, with no `sessionToken` and an empty `pageTraceId`, and with `server` `{name,
 moquiVersion, clientApi}` (`clientApi` is the version of what that client reads and calls: 2 added
@@ -684,7 +685,9 @@ it is opened for another value. A null count is one that failed or that there is
 **Who may be reached** (`chat-target`, `call-target`). A page of a suite asks the providers of that suite: a colleague is reached in the business's apps
 and a relative in the household's. Without a page (an XMPP client, an invite link, a job), and on a page of no suite, a person is refused only when every suite
 with a provider refuses them; `refusedUserIdList` of `call#Providers` is that answer. A provider that fails, or whose app is not available, refuses
-everybody in its suite. A suite with no provider of the hook does not answer for the others: their providers are asked.
+everybody in its suite. A suite with no provider of the hook does not answer for the others: their providers are asked. A provider may also
+name in `allowedUserIdList` whom a [guarded account](../ai/Guarded-Accounts.md#people) reaches though they share no chat room; what its own suite, or a
+provider of no suite, refuses is not in the answer of `call#Providers`.
 
 **How a request says its suite.** By its path, where that is under an app root that names one. For the rest (`/shellSearch`, REST, Maps) the client sends
 the suite of the page in the header `X-Moqui-Suite` (`moqui.request`, `moqui.tabHeaders()`; the terminal and the native clients too). The header is the
@@ -695,7 +698,7 @@ last), else the user's only one. The tray, the header's buttons and `shellCounts
 `+` and account menus, the go-to keys, the notification topics, the openers of a file and the palette take the providers of `suiteApps`. A tray tab open while the suite
 changes shows the other suite's screen, and so does a tab in a window of its own. What was opened in the tray of the suite left stays mounted, out of sight, and the
 windows of tabs the other has not are hidden (`trayScreens`, `changeTrayShell`): back there each is where it was, with what was typed in it, and is
-refreshed. The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
+refreshed. `moqui.call.appRoot()` is the Comms app of the suite, of those in the page's settings (`calls.appRoots`; [Links to Comms](../tools/Comms.md#links-to-comms)). The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
 its Comms app.
 
 ### The shell in the client
@@ -711,7 +714,8 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
   no errors (it injects `mSubmitHide`); going to another screen closes it too. A quick-create screen answers its form with JSON (messages in
   `messageInfos`) and no `screenUrl` to stay on the page (example `Gallery/QuickNote.xml`), or with a `screenUrl` to open the new record. A
   message info may carry a `link` and `linkText`: `{messageInfos: [{message, type, link, linkText}]}` notifies with a button (`linkText`, "Open"
-  by default) that follows it (`moqui.openLink`: an app link through `$root.setUrl`, an external one in a new window), so a quick create can
+  by default) that follows it (`moqui.openLink`: an app link through `$root.setUrl`, an external one in a new window; a script that opens an
+  outside address itself does it in `moqui.askOutside(url, open)`, which asks a [guarded account](../ai/Guarded-Accounts.md#links-to-other-sites) first), so a quick create can
   offer the record it made and stay. A transition's `<message>` has no link; `moqui.notifyMessages` takes texts and maps alike.
 - **Today, Alerts, a divider, Chat, Call, Mail** (`headerCounters`): each only when its theme value is set (R27). Today, Alerts
   (`m-counter-notifications`), Chat and Call (`m-counter-dialer`) open the tray on their tab; the tray's tabs have the same order, names and icons.
@@ -728,7 +732,8 @@ latest counts). The header, left to right (IronStone style-guide §2.2, design �
     record.
 - **Account menu**: the user's avatar with their presence dot as its button; in the menu, the status (`m-user-status-menu`, below) after the user's
   name, then the `accountMenuItems` of every app, **Reports of errors and use** while the server offers a choice (`reportsUrl`;
-  [Client events](../tools/Monitoring.md#client-events)), Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
+  [Client events](../tools/Monitoring.md#client-events)), **Account** (`m-account-site`) for an account from outside that is a customer of a public site
+  (`accountUrl`: its account page there, in a new tab), Dark/Light, **Theme** (see Themes) and **Appearance…**. The Chat button has the user's own dot
   too. The right `q-drawer` slot stays free for Assist (R1).
 
 **Tray** (`m-shell-tray`, id `m-tray`): the drawer at the right, a `q-page-sticky` at the right of the canvas, inside the
@@ -1357,7 +1362,8 @@ are taken out first and cleaned as CSS), form or control, frame, object or embed
 
 The frame is `<iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"
 srcdoc="...">`: no `allow-scripts`, so nothing in the message runs even if the cleaning missed it; `allow-same-origin` only so the
-host can measure the content (with no script in the frame it cannot use it); links open in a normal window. The document's
+host can measure the content (with no script in the frame it cannot use it); links open in a normal window. For a
+[guarded account](../ai/Guarded-Accounts.md#links-to-other-sites) it is `allow-same-origin` alone, so no link opens before the page has asked. The document's
 policy (`moqui.htmlView.csp`) is `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none';
 form-action 'none'; frame-src 'none'`, with `data: https: http:` for images and fonts once images are allowed, and a
 `<meta name="referrer" content="no-referrer">`.
@@ -2179,8 +2185,12 @@ mountPolicy = {hide: ["publicRooms", "mailInside"], words: {chatStart: "Message 
 - The names belong to the screen that asks for them: grep `mount.hide` and `ScreenMount.js`. basic-comms has `publicRooms` (Browse rooms,
   the choice Public of a new room and of a room's settings), `mailInside` (the automatic reply for people inside the organization),
   `mailRequests` (a request made from a message), `mailboxes` (an app's mailboxes that several people read), `mailShared` (a mail account of
-  several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts), and
-  the words `chatStart` and `chatPanelStart`.
+  several people, though one that is shared already shows it), `mailFiling` (mail put on the records of an app's contacts),
+  `callQueues` (Calls, Queues: out of the menu, and not offered by its address), `phoneForms` (the forms and keys of phone calls, and Voicemail, for who has no phone number), `callBoardId` (the board of a call link
+  by its id), `outsideLinks` (the making of a link into a call or a room), and the words `chatStart`, `chatPanelStart`, `callsOff`,
+  `phoneOff`, `phoneNoNumber`, `callLinksOff`, `callLinkConfirm` (a link asks for a recent sign-in, which the terminal then has a form
+  for), `boardsChanged` (the boards of others that the user changed lately are listed at once) and `inviteOutside` (beside a room's
+  people for who moderates it; the root has the transition `inviteOutside`, given `thing=room:<chatRoomId>`).
 - The map is data, never authority. It hides and renames, and the service of a hidden part answers whoever may call it: what a
   person must not do or read is the service's to refuse. The root of an app whose screens are all its own sets the map to null, so that a
   request parameter of the name is no policy, as does a screen that an app puts under another's root; a value that is not a map leaves
@@ -2737,7 +2747,8 @@ user-specific permission decisions.
   `<template v-if="_uiType === 'mobile'">` and the default under `v-else`: the client shows the one of the `_uiType` its request carries
   (`moqui.loadComponent` sends `mobile` below 600 px, and the screen package has the parameter), as the merged render picks it on the server.
   The shell's `matchMedia("(max-width: 600px)")` listener loads the screen again when the window crosses 600 px (not on a Quasar mobile
-  platform, which is mobile at any width), so a resize shows the other set.
+  platform, which is mobile at any width), so a resize shows the other set. A page that shows something only once (an invitation's link, a
+  code) has the class `m-shown-once` on it: the page is then not loaded again until that is gone.
 - **An editable select's lookups.** The options of an `editable` select's `list-options` and `entity-options` are in the package by its id
   (`mqOpt_editable_{id}`; a form-single's in its `mqExtra_{form}`), and the template adds them to its `option` elements. It needs a plain id, and
   not in a form-list row (the report notes `editable-options` there).

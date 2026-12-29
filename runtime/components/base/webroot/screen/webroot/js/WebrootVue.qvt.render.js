@@ -6692,7 +6692,7 @@
               }, 8, ["model-value", "maximized", "onUpdate:modelValue"]))
             }
         } },
-        "m-chat-invites": { hash: "86ac85fd", make: function (Vue) {
+        "m-chat-invites": { hash: "d3275ca0", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -6823,25 +6823,31 @@
                                   _createVNode(_component_q_item_section, { side: "" }, {
                                     default: _withCtx(() => [
                                       _createElementVNode("div", { class: "row no-wrap" }, [
-                                        _createVNode(_component_q_btn, {
-                                          flat: "",
-                                          round: "",
-                                          dense: "",
-                                          icon: "sym_o_content_copy",
-                                          "aria-label": _ctx.t('Copy'),
-                                          onClick: $event => (_ctx.copy(link))
-                                        }, null, 8, ["aria-label", "onClick"]),
-                                        _createVNode(_component_q_btn, {
-                                          flat: "",
-                                          round: "",
-                                          dense: "",
-                                          icon: "sym_o_qr_code_2",
-                                          "aria-label": _ctx.t('QR code'),
-                                          onClick: $event => (_ctx.showQr(link))
-                                        }, null, 8, ["aria-label", "onClick"]),
-                                        (_ctx.canShare)
+                                        (link.path || link.pathWaits)
                                           ? (_openBlock(), _createBlock(_component_q_btn, {
                                               key: 0,
+                                              flat: "",
+                                              round: "",
+                                              dense: "",
+                                              icon: "sym_o_content_copy",
+                                              "aria-label": _ctx.t('Copy'),
+                                              onClick: $event => (_ctx.copy(link))
+                                            }, null, 8, ["aria-label", "onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (link.path || link.pathWaits)
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                                              key: 1,
+                                              flat: "",
+                                              round: "",
+                                              dense: "",
+                                              icon: "sym_o_qr_code_2",
+                                              "aria-label": _ctx.t('QR code'),
+                                              onClick: $event => (_ctx.showQr(link))
+                                            }, null, 8, ["aria-label", "onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.canShare && (link.path || link.pathWaits))
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                                              key: 2,
                                               flat: "",
                                               round: "",
                                               dense: "",
@@ -11235,7 +11241,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-html-view": { hash: "b2da5b44", make: function (Vue) {
+        "m-html-view": { hash: "bf63c8c4", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -11273,12 +11279,12 @@
                   ref: "frame",
                   class: _normalizeClass(["m-html-view-frame", {'m-html-view-card': _ctx.designed && _ctx.isDark}]),
                   title: _ctx.title,
-                  sandbox: "allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+                  sandbox: _ctx.sandbox,
                   referrerpolicy: "no-referrer",
                   srcdoc: _ctx.srcdoc,
                   style: _normalizeStyle(_ctx.frameStyle),
                   onLoad: _ctx.onLoad
-                }, null, 46, ["title", "srcdoc", "onLoad"])
+                }, null, 46, ["title", "sandbox", "srcdoc", "onLoad"])
               ], 8, ["data-state", "data-blocked"]))
             }
         } },
@@ -14042,7 +14048,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "3767c0ae", make: function (Vue) {
+        "m-qapps-root": { hash: "d372236c", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -14847,8 +14853,37 @@
                                             [_directive_close_popup]
                                           ])
                                         }), 128)),
-                                        (_ctx.accountMenuItems.length)
-                                          ? (_openBlock(), _createBlock(_component_q_separator, { key: 4 }))
+                                        (_ctx.accountUrl)
+                                          ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                              key: 4,
+                                              id: "m-account-site",
+                                              tag: "a",
+                                              href: _ctx.accountUrl,
+                                              target: "_blank",
+                                              rel: "noopener",
+                                              clickable: ""
+                                            }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                  default: _withCtx(() => [
+                                                    _createVNode(_component_q_icon, { name: "account_circle" })
+                                                  ]),
+                                                  _: 1
+                                                }),
+                                                _createVNode(_component_q_item_section, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(_ctx.labels.account), 1)
+                                                  ]),
+                                                  _: 1
+                                                })
+                                              ]),
+                                              _: 1
+                                            }, 8, ["href"])), [
+                                              [_directive_close_popup]
+                                            ])
+                                          : _createCommentVNode("", true),
+                                        (_ctx.accountMenuItems.length || _ctx.accountUrl)
+                                          ? (_openBlock(), _createBlock(_component_q_separator, { key: 5 }))
                                           : _createCommentVNode("", true),
                                         (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.accountPlugins, (accountPlugin, accountIndex) => {
                                           return (_openBlock(), _createBlock(_component_q_item, {
@@ -14868,7 +14903,7 @@
                                         }), 128)),
                                         (_ctx.terminalUrl)
                                           ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                              key: 5,
+                                              key: 6,
                                               id: "m-account-terminal",
                                               clickable: "",
                                               onClick: $event => (_ctx.setUrl(_ctx.terminalUrl))
@@ -14893,11 +14928,11 @@
                                             ])
                                           : _createCommentVNode("", true),
                                         (_ctx.pushOn)
-                                          ? (_openBlock(), _createBlock(_component_m_push_item, { key: 6 }))
+                                          ? (_openBlock(), _createBlock(_component_m_push_item, { key: 7 }))
                                           : _createCommentVNode("", true),
                                         (_ctx.appearanceAllowed('QUASAR_DARK'))
                                           ? (_openBlock(), _createBlock(_component_q_item, {
-                                              key: 7,
+                                              key: 8,
                                               tag: "label",
                                               clickable: ""
                                             }, {
@@ -14930,7 +14965,7 @@
                                           : _createCommentVNode("", true),
                                         (_ctx.themeMenuAllowed())
                                           ? (_openBlock(), _createBlock(_component_q_item, {
-                                              key: 8,
+                                              key: 9,
                                               id: "m-account-theme",
                                               clickable: ""
                                             }, {
@@ -15006,7 +15041,7 @@
                                           : _createCommentVNode("", true),
                                         (_ctx.appearanceMenuAllowed())
                                           ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                              key: 9,
+                                              key: 10,
                                               id: "m-account-appearance",
                                               clickable: "",
                                               onClick: $event => (_ctx.appearanceShow = true)
@@ -15032,7 +15067,7 @@
                                           : _createCommentVNode("", true),
                                         (_ctx.desktopPrinting)
                                           ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                              key: 10,
+                                              key: 11,
                                               clickable: "",
                                               onClick: _ctx.configurePrinters
                                             }, {

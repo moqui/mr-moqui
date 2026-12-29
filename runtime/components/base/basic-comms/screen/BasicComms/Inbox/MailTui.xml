@@ -46,9 +46,12 @@ along with this software (see the LICENSE.md file). If not, see
 
     <actions>
         <script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'find#InboxRows', parameters: {view: view || null, emailAccountId: account || null,
+            const ran = ec.service.sync().name('org.moqui.comms.InboxServices.run#Operation').parameters({operation: 'find#InboxRows', parameters: {view: view || null, emailAccountId: account || null,
                 emailFolderId: folder || null, emailLabelId: label || null, contactListId: mailbox || null, searchText: q || null,
-                unreadOnly: String(unreadOnly) === 'true', cursor: cursor || null, pageSize: 50}}).call()?.result || {}
+                unreadOnly: String(unreadOnly) === 'true', cursor: cursor || null, pageSize: 50}}).call()
+            const out = ran?.result || {}
+            // the messages an app keeps beside the mail, where one answers the Inbox
+            internalOptions = ran?.source ? [{key: 'internal', text: ec.l10n.localize('Internal messages')}] : []
             // the view's parameters, carried by each action and the next page
             viewParams = {}
             const given = {view: view, account: account, folder: folder, label: label, mailbox: mailbox, q: q, unreadOnly: unreadOnly}
@@ -118,7 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <option key="inbox" text="Inbox"/><option key="flagged" text="Flagged"/><option key="snoozed" text="Snoozed"/>
                 <option key="drafts" text="Drafts"/><option key="sent" text="Sent"/><option key="scheduled" text="Scheduled"/>
                 <option key="outbox" text="Outbox"/><option key="archive" text="Archive"/><option key="junk" text="Spam"/>
-                <option key="trash" text="Trash"/><option key="all" text="All mail"/><option key="internal" text="Internal messages"/>
+                <option key="trash" text="Trash"/><option key="all" text="All mail"/><list-options list="internalOptions" key="${key}" text="${text}"/>
             </drop-down></default-field></field>
             <field name="q"><default-field title="Search"><text-line size="30"/></default-field></field>
             <field name="searchButton"><default-field title="Find"><submit/></default-field></field>

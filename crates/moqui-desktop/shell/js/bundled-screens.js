@@ -1626,6 +1626,11 @@ module.exports = {
             return this.view === start.view && moqui.objToSearch(start.parameters || {}) === this.currentSearch;
         },
         commsRel() { return String(this.commsPath || '/apps/BasicComms').replace(/^\/apps\/?/, ''); },
+        // that and the person's other comms apps (the clientConfig's calls.appRoots)
+        commsRels() {
+            const others = (this.config.calls && this.config.calls.appRoots) || [];
+            return [this.commsRel].concat(others.map((root) => String(root.path).replace(/^\/q?apps\//, '')));
+        },
         commsLink() { return this.linkBasePath + '/' + this.commsRel; },
         currentPath() { return this.basePath + (this.currentPathList.length ? '/' + this.currentPathList.join('/') : ''); },
         currentLinkPath() { return this.linkBasePath + (this.currentPathList.length ? '/' + this.currentPathList.join('/') : ''); },
@@ -1971,9 +1976,11 @@ module.exports = {
             // Maps' Offline screen: the bundled offline Maps screen (the device's packages), online or not
             if (match && match[1] === MAPS_OFFLINE_PATH && this.componentOf('maps'))
                 return { view: 'maps', pathList: MAPS_OFFLINE_PATH.split('/'), parameters: moqui.searchToObj(quest >= 0 ? text.slice(quest + 1) : '') };
+            // a link under any comms app the person may open, shown under this shell's
             const comms = this.commsRel;
-            if (!match || match[1].indexOf(comms + '/') !== 0) return null;
-            const view = SHELL_ROUTES[match[1].slice(comms.length + 1)];
+            const linked = match && this.commsRels.find((root) => match[1].indexOf(root + '/') === 0);
+            if (!linked) return null;
+            const view = SHELL_ROUTES[match[1].slice(linked.length + 1)];
             if (!view || !this.componentOf(view)) return null;
             return { view, pathList: comms.split('/').concat(VIEW_PATHS[view]), parameters: moqui.searchToObj(quest >= 0 ? text.slice(quest + 1) : '') };
         },
@@ -7105,7 +7112,7 @@ const messageTemplate = `
             <chat-edit v-if="room.isEditing(item)" :room="room" :item="item"></chat-edit>
             <chat-rich v-else-if="item.event.rich" :item="item" :room="room"></chat-rich>
             <div v-else-if="item.bodyHtml && !item.poll && !item.event.calEvent && !item.event.sticker && !item.event.location" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                    v-html="item.bodyHtml" @click="room.bodyClick($event)"></div>
+                    v-html="item.bodyHtml" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
             <!-- an answer to a button (content.postback: tapped here, or an RCS reply) -->
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
@@ -7118,7 +7125,7 @@ const messageTemplate = `
                 <div class="q-pl-sm" style="min-width:0">
                     <div class="text-caption m-muted"><q-icon name="sym_o_forward" size="14px" class="q-mr-xs"></q-icon>{{room.forwardedText(item.forwardOf)}}</div>
                     <div v-if="item.forwardOf.body" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                            v-html="item.forwardOf.body" @click="room.bodyClick($event)"></div>
+                            v-html="item.forwardOf.body" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
                 </div>
             </div>
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
@@ -7212,7 +7219,7 @@ const messageTemplate = `
                         <q-tooltip>{{room.isVideo(file) ? room.t('Play') : room.t('Download')}} {{file.fileName}}</q-tooltip></q-chip>
                 </template>
             </div>
-            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px">
+            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-card v-for="preview in item.linkPreviews" :key="preview.url" flat bordered class="row no-wrap q-pa-sm q-mb-xs m-chat-link-preview">
                     <div class="self-stretch bg-primary q-mr-sm" style="width:3px;border-radius:2px"></div>
                     <div class="col" style="min-width:0">
@@ -7404,7 +7411,7 @@ const calCardTemplate = `
             <div class="text-weight-medium m-chat-cal-title" :class="{ 'text-strike': cal.cancelled }" style="overflow-wrap:anywhere">{{cal.title}}</div>
             <div class="text-body2 m-chat-cal-when">{{when}}</div>
             <div v-if="zoneNote" class="text-caption m-muted m-chat-cal-zone">{{zoneNote}}</div>
-            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place">
+            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-icon name="sym_o_location_on" size="16px" class="q-mr-xs"></q-icon>
                 <a :href="placeUrl" target="_blank" rel="noopener noreferrer" class="ellipsis" :title="room.t('Find it on the map')" @click.stop>{{cal.place}}</a></div>
         </div>
@@ -7508,7 +7515,7 @@ const chatCalCard = {
             this.busy = true;
             this.room.answerCalEvent(this.item, params).then((json) => {
                 this.busy = false;
-                if (json && json.eventUrl) this.eventUrl = json.eventUrl;
+                if (json && json.eventUrl) this.eventUrl = moqui.withPageParameters(json.eventUrl);
             }, () => { this.busy = false; });
         }
     },
@@ -7705,7 +7712,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div v-if="state === 'live'" class="row q-mt-xs" style="gap:4px">
-        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(position)"></q-btn>
+        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(position)"></q-btn>
         <q-btn v-if="position" flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(position)"></q-btn>
         <template v-if="view.owner">
             <q-btn v-if="!sentFrom" flat dense no-caps size="sm" color="primary" class="m-chat-live-here" :label="nativeApp ? room.t('Send from this device') : room.t('Send from here')" @click.stop="sendHere"></q-btn>
@@ -7724,7 +7731,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div class="row q-mt-xs" style="gap:4px">
-        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(place)"></q-btn>
+        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(place)"></q-btn>
         <q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(place)"></q-btn>
     </div>
 </q-card>`;
@@ -9108,7 +9115,7 @@ const roomTemplate = `
             <div v-else-if="side === 'links'" class="col scroll m-chat-tab" style="min-height:0" data-pane="links" @scroll="onTabScroll">
                 <div v-if="sealed" class="q-pa-sm m-muted text-caption m-chat-links-sealed" role="note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('The server cannot read the links of an encrypted room: these are the links of the messages opened on this device.')}}</div>
                 <q-linear-progress v-if="tabs.links.loading" indeterminate color="primary"></q-linear-progress>
-                <q-list dense separator>
+                <q-list dense separator :data-links-off="filtered === 'spam' || undefined">
                     <q-item v-for="link in tabs.links.list" :key="link.eventSeq + ':' + link.url" class="m-chat-link" :data-seq="link.eventSeq">
                         <q-item-section avatar><q-avatar size="40px" rounded class="m-tonal text-primary" icon="sym_o_link"></q-avatar></q-item-section>
                         <q-item-section style="min-width:0">
@@ -9183,6 +9190,8 @@ const roomTemplate = `
                     <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
+                <!-- a guest whom the app that mounts Chat can invite to the room (inviteOutside of its root) -->
+                <q-btn v-if="outsideOffered" flat no-caps icon="sym_o_group_add" class="q-ml-sm m-chat-invite-outside" :label="inviteOutside.text" @click="goInviteOutside"></q-btn>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>
                 <q-list dense>
                     <q-item v-for="person in members.filter((one) => !one.textMember)" :key="person.userId || person.chatActorId">
@@ -9288,7 +9297,7 @@ const roomTemplate = `
             <span class="col">{{t('RCS only')}}: {{rcsOnlyLabel}}</span>
             <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openRcsOnly"></q-btn></div>
         <template v-if="isOwner">
-            <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
+            <m-drop-down v-if="visibilityOptions.length > 1" v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
         <!-- XMPP federation (plans/archive/JMP-Chat.md J2d): users of other servers may join, while this server federates -->
         <template v-if="isOwner && me && me.xmppFederation && !sealed && !isDirect && room && room.roomTypeEnumId !== 'CrtExternal'">
@@ -9694,7 +9703,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', hide: {}, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, inviteOutside: null, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -9765,7 +9774,7 @@ const chatRoom = {
         // Android's FLAG_SECURE while this room is shown (phase 21): the setting, or the member's own switch here
         screenWanted() { return this.state === 'ready' && moqui.chat.screen.wanted((this.prefs || {}).screenSecurity || 'off', this.room, this.member); },
         screenAvailable() { return moqui.chat.screen.available(); },
-        stickerManageUrl() { return String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'; },
+        stickerManageUrl() { return moqui.withPageParameters(String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'); },
         timerNote() { return this.timerSeconds ? fill(t('This room\'s messages disappear after {time}: the event\'s card goes too'), { time: this.timerLabel }) : ''; },
         timerShort() { return moqui.chat.expiry.short(this.timerSeconds, t); },
         timerBlocked() {
@@ -9818,8 +9827,11 @@ const chatRoom = {
         // invite links (Comms-Messaging §18.3 phase 17): a private room's moderators, a public room's members
         inviteOffered() {
             const type = this.room && this.room.roomTypeEnumId;
-            if (!this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
+            if (this.hide.outsideLinks || !this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
+        },
+        outsideOffered() {
+            return !!this.inviteOutside && this.canModerate && !this.access.isArchived && this.room.roomTypeEnumId === 'CrtPrivate';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
         // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
@@ -10082,8 +10094,10 @@ const chatRoom = {
         waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // the address of what the browser fetches by itself: it says what the page is of, as no header does (moqui.withPageParameters)
+        fetchedUrl(name, query) { return moqui.withPageParameters(this.url(name) + '?' + query); },
         // a video's poster (make#AttachmentMedia, Media §2.5)
-        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
+        posterUrl(file) { return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'); },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -10337,6 +10351,9 @@ const chatRoom = {
             if (moqui.call) moqui.call.startCall(Object.assign({ chatRoomId: this.roomId, video: video !== false }, this.sealed ? { requireE2ee: true } : {}));
         },
         go(target) { if (target) this.$root.setUrl(target); },
+        goInviteOutside() {
+            moqui.request(this.inviteOutside.url, { params: { thing: 'room:' + this.roomId } }).then((result) => this.go((result.json || {}).screenUrl), moqui.handleAjaxError);
+        },
         // Sign out (the single-room mode): the client's shell signs the account out itself (its confirm, what waits unsent);
         // the web page follows the logout link, through m-qapps-root's logoutClick (the push, crypto and screens' hooks first)
         signOut(event) {
@@ -10451,6 +10468,7 @@ const chatRoom = {
                 if (!json.room) { this.state = 'missing'; return; }
                 // what the app that mounts Chat leaves out of a room
                 this.hide = json.hide || {};
+                this.inviteOutside = json.inviteOutside || null;
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);
@@ -11658,7 +11676,7 @@ const chatRoom = {
             if (!link) return;
             const href = link.getAttribute('href') || '';
             event.preventDefault();
-            // a room in Spam: its links do not open (Not spam first)
+            // a room in Spam: its links do not open (Not spam first), here and, by data-links-off, wherever else a message has one
             if (this.filtered === 'spam') return;
             const origin = window.location.origin;
             const local = href.indexOf(origin + '/qapps') === 0 ? href.slice(origin.length) : href;
@@ -11667,7 +11685,7 @@ const chatRoom = {
         },
         fileUrl(file, inline) {
             if (file && file.sealed) return file.blobUrl || '';
-            return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : '');
+            return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : ''));
         },
         // an encrypted room's file is fetched as ciphertext and decrypted here
         sealedUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId); },
@@ -11787,7 +11805,7 @@ const chatRoom = {
 
         // ---- the side pane ----
         boardPreview(id) {
-            return moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg';
+            return moqui.withPageParameters(moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg');
         },
         openBoard(id) { this.$root.setUrl(moqui.call.appRoot() + '/Boards/Board?wikiPageId=' + encodeURIComponent(id)); },
         async loadBoards() {
@@ -12042,7 +12060,8 @@ const chatRoom = {
             return !item.mine && this.canPost && !this.roomBridges.some((bridge) => bridge.outbound !== false) && !(this.room && this.room.roomTypeEnumId === 'CrtExternal');
         },
         tapSuggestion(item, one, index, cardIndex) {
-            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) window.open(one.url, '_blank', 'noopener,noreferrer'); return; }
+            if (this.filtered === 'spam' && (one.type === 'url' || one.type === 'dial')) return;
+            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) moqui.askOutside(one.url, () => window.open(one.url, '_blank', 'noopener,noreferrer')); return; }
             if (one.type === 'dial') { if (/^\+[1-9]\d{3,14}$/.test(one.phone || '')) window.open('tel:' + one.phone, '_self'); return; }
             if (!this.canTap(item, one)) return;
             this.post('replySuggestion', { chatRoomId: this.roomId, eventSeq: item.eventSeq, index, cardIndex: cardIndex == null ? '' : cardIndex,
@@ -12178,7 +12197,7 @@ const chatRoom = {
                 }, () => {});
             });
         },
-        calIcsUrl(item) { return this.url('calEventIcs') + '?chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq); },
+        calIcsUrl(item) { return this.fetchedUrl('calEventIcs', 'chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq)); },
         downloadCalEvent(item) {
             const link = document.createElement('a');
             link.href = this.calIcsUrl(item);
@@ -12237,7 +12256,7 @@ const chatRoom = {
             this.post('keepCode', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then(() => this.applyFields(item.eventSeq, { expireDate: null }), () => {});
         },
         // ---- stickers and locations (Comms-Messaging §18.3 phase 20) ----
-        stickerUrl(chatStickerId, thumb) { return this.url('stickerImage') + '?chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : ''); },
+        stickerUrl(chatStickerId, thumb) { return this.fetchedUrl('stickerImage', 'chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : '')); },
         loadStickers() {
             if (this.stickerPacksLoaded) return;
             this.get('stickerPacks', {}).then((json) => {
@@ -12387,8 +12406,10 @@ const chatRoom = {
         openPlace(place) {
             const desktop = window.moquiDesktop;
             const phone = !!(desktop && typeof desktop.dialAccount === 'function' && typeof desktop.openExternal === 'function');
-            if (phone) { Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(() => window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener')); return; }
-            window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener');
+            const map = moqui.chat.place.osmUrl(place);
+            const openMap = () => moqui.askOutside(map, () => window.open(map, '_blank', 'noopener'));
+            if (phone) Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(openMap);
+            else openMap();
         },
         copyPlace(place) {
             const text = place.latitude != null ? moqui.chat.place.coordinatesText(Object.assign({}, place, { accuracy: null })) : place.address || '';
@@ -15239,7 +15260,7 @@ module.exports = {
                       width: "560"
                     }, {
                       default: _withCtx(() => [
-                        (!_ctx.mount.hide.publicRooms)
+                        (_ctx.loaded && !_ctx.mount.hide.publicRooms)
                           ? (_openBlock(), _createBlock(_component_q_btn_toggle, {
                               key: 0,
                               modelValue: _ctx.newRoom.type,
@@ -18194,7 +18215,8 @@ module.exports = {
                                             : _createCommentVNode("", true),
                                           _createVNode(_component_q_list, {
                                             dense: "",
-                                            separator: ""
+                                            separator: "",
+                                            "data-links-off": _ctx.filtered === 'spam' || undefined
                                           }, {
                                             default: _withCtx(() => [
                                               (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.tabs.links.list, (link) => {
@@ -18279,7 +18301,7 @@ module.exports = {
                                               }), 128))
                                             ]),
                                             _: 1
-                                          }),
+                                          }, 8, ["data-links-off"]),
                                           (_ctx.tabs.links.loaded && !_ctx.tabs.links.loading && !_ctx.tabs.links.list.length && _ctx.tabs.links.next == null)
                                             ? (_openBlock(), _createElementBlock("div", {
                                                 key: 2,
@@ -18609,9 +18631,20 @@ module.exports = {
                                                       }, null, 8, ["label", "loading", "disable", "onClick"])
                                                     ]))
                                                   : _createCommentVNode("", true),
+                                                (_ctx.outsideOffered)
+                                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                      key: 2,
+                                                      flat: "",
+                                                      "no-caps": "",
+                                                      icon: "sym_o_group_add",
+                                                      class: "q-ml-sm m-chat-invite-outside",
+                                                      label: _ctx.inviteOutside.text,
+                                                      onClick: _ctx.goInviteOutside
+                                                    }, null, 8, ["label", "onClick"]))
+                                                  : _createCommentVNode("", true),
                                                 (!_ctx.isDirect)
                                                   ? (_openBlock(), _createBlock(_component_m_chat_text_members, {
-                                                      key: 2,
+                                                      key: 3,
                                                       base: _ctx.base,
                                                       "room-id": _ctx.roomId,
                                                       "can-moderate": _ctx.canModerate,
@@ -18877,7 +18910,7 @@ module.exports = {
                                                 }),
                                                 (_ctx.canModerate && _ctx.removedMembers.length)
                                                   ? (_openBlock(), _createBlock(_component_q_list, {
-                                                      key: 3,
+                                                      key: 4,
                                                       dense: "",
                                                       class: "m-chat-removed"
                                                     }, {
@@ -19288,15 +19321,19 @@ module.exports = {
                             ]))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner)
-                          ? (_openBlock(), _createBlock(_component_m_drop_down, {
-                              key: 1,
-                              modelValue: _ctx.settings.visibility,
-                              "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
-                              name: 'settingsVisibility' + _ctx.uid,
-                              options: _ctx.visibilityOptions,
-                              label: _ctx.t('Who may join'),
-                              class: "q-mt-xs"
-                            }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                              (_ctx.visibilityOptions.length > 1)
+                                ? (_openBlock(), _createBlock(_component_m_drop_down, {
+                                    key: 0,
+                                    modelValue: _ctx.settings.visibility,
+                                    "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
+                                    name: 'settingsVisibility' + _ctx.uid,
+                                    options: _ctx.visibilityOptions,
+                                    label: _ctx.t('Who may join'),
+                                    class: "q-mt-xs"
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
+                                : _createCommentVNode("", true)
+                            ], 64))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner && _ctx.me && _ctx.me.xmppFederation && !_ctx.sealed && !_ctx.isDirect && _ctx.room && _ctx.room.roomTypeEnumId !== 'CrtExternal')
                           ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
@@ -22630,8 +22667,9 @@ module.exports = {
                                         class: "m-rich-text-content text-body2",
                                         style: {"padding":"0","cursor":"auto","max-height":"none","overflow":"visible","overflow-wrap":"anywhere"},
                                         innerHTML: _ctx.item.bodyHtml,
+                                        "data-links-off": _ctx.room.filtered === 'spam' || undefined,
                                         onClick: $event => (_ctx.room.bodyClick($event))
-                                      }, null, 8, ["innerHTML", "onClick"]))
+                                      }, null, 8, ["innerHTML", "data-links-off", "onClick"]))
                                     : _createCommentVNode("", true),
                               (_ctx.item.event.postback)
                                 ? (_openBlock(), _createElementBlock("div", {
@@ -22703,8 +22741,9 @@ module.exports = {
                                             class: "m-rich-text-content text-body2",
                                             style: {"padding":"0","cursor":"auto","max-height":"none","overflow":"visible","overflow-wrap":"anywhere"},
                                             innerHTML: _ctx.item.forwardOf.body,
+                                            "data-links-off": _ctx.room.filtered === 'spam' || undefined,
                                             onClick: $event => (_ctx.room.bodyClick($event))
-                                          }, null, 8, ["innerHTML", "onClick"]))
+                                          }, null, 8, ["innerHTML", "data-links-off", "onClick"]))
                                         : _createCommentVNode("", true)
                                     ])
                                   ]))
@@ -23117,7 +23156,8 @@ module.exports = {
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 16,
                                     class: "q-mt-xs",
-                                    style: {"max-width":"440px"}
+                                    style: {"max-width":"440px"},
+                                    "data-links-off": _ctx.room.filtered === 'spam' || undefined
                                   }, [
                                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.item.linkPreviews, (preview) => {
                                       return (_openBlock(), _createBlock(_component_q_card, {
@@ -23182,7 +23222,7 @@ module.exports = {
                                         _: 2
                                       }, 1024))
                                     }), 128))
-                                  ]))
+                                  ], 8, ["data-links-off"]))
                                 : _createCommentVNode("", true),
                               (_ctx.item.records.length)
                                 ? (_openBlock(), _createElementBlock("div", {
@@ -23662,7 +23702,8 @@ module.exports = {
                               (_ctx.cal.place)
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 1,
-                                    class: "row no-wrap items-center text-body2 m-chat-cal-place"
+                                    class: "row no-wrap items-center text-body2 m-chat-cal-place",
+                                    "data-links-off": _ctx.room.filtered === 'spam' || undefined
                                   }, [
                                     _createVNode(_component_q_icon, {
                                       name: "sym_o_location_on",
@@ -23677,7 +23718,7 @@ module.exports = {
                                       title: _ctx.room.t('Find it on the map'),
                                       onClick: _withModifiers(() => {}, ["stop"])
                                     }, _toDisplayString(_ctx.cal.place), 9, ["href", "title", "onClick"])
-                                  ]))
+                                  ], 8, ["data-links-off"]))
                                 : _createCommentVNode("", true)
                             ]),
                             _createVNode(_component_q_btn, {
@@ -24183,8 +24224,9 @@ module.exports = {
                                       icon: "sym_o_map",
                                       class: "m-chat-location-open",
                                       label: _ctx.room.t('Open in maps'),
+                                      disable: _ctx.room.filtered === 'spam',
                                       onClick: _withModifiers($event => (_ctx.room.openPlace(_ctx.position)), ["stop"])
-                                    }, null, 8, ["label", "onClick"]))
+                                    }, null, 8, ["label", "disable", "onClick"]))
                                   : _createCommentVNode("", true),
                                 (_ctx.position)
                                   ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -24297,8 +24339,9 @@ module.exports = {
                               icon: "sym_o_map",
                               class: "m-chat-location-open",
                               label: _ctx.room.t('Open in maps'),
+                              disable: _ctx.room.filtered === 'spam',
                               onClick: _withModifiers($event => (_ctx.room.openPlace(_ctx.place)), ["stop"])
-                            }, null, 8, ["label", "onClick"]),
+                            }, null, 8, ["label", "disable", "onClick"]),
                             _createVNode(_component_q_btn, {
                               flat: "",
                               dense: "",
@@ -25561,6 +25604,8 @@ const railTemplate = '' +
                         '</q-item>' +
                     '</template>' +
                 '</template>' +
+                // the messages an app keeps beside the mail (its inbox-source); on a server or in an app with none nothing says a word of them
+                '<template v-if="inbox.hasInternal">' +
                 '<q-separator spaced></q-separator>' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Internal messages\')}}</q-item-label>' +
                 '<q-item v-for="item in inbox.internalItems" :key="item.key" clickable dense :active="inbox.isActiveView(item.params)" active-class="text-primary text-weight-medium" ' +
@@ -25575,6 +25620,7 @@ const railTemplate = '' +
                     '<q-item-section avatar style="min-width:30px"><q-icon name="sym_o_label" size="18px" :color="label.color || undefined"></q-icon></q-item-section>' +
                     '<q-item-section class="ellipsis">{{label.labelName}}</q-item-section>' +
                 '</q-item>' +
+                '</template>' +
                 // mailboxes are an app's (IronStone's): shown when the app answers the Inbox
                 '<template v-if="inbox.data.mailboxesAvailable">' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Mailboxes\')}}</q-item-label>' +
@@ -25711,7 +25757,10 @@ module.exports = {
             items.push({ key: 'all', label: t('All mail'), icon: 'sym_o_all_inbox', params: { view: 'all' } });
             return items;
         },
+        // an app answers the Inbox with messages of its own (inboxData)
+        hasInternal() { return !!this.data.recordsAvailable; },
         internalItems() {
+            if (!this.hasInternal) return [];
             return [{ key: 'internal', label: t('Received'), icon: 'sym_o_move_to_inbox', params: { view: 'internal' }, count: this.totals.internalUnreadCount || 0 },
                 { key: 'internalSent', label: t('Sent'), icon: 'sym_o_send', params: { view: 'internalSent' } },
                 { key: 'comments', label: t('Comments on my records'), icon: 'sym_o_comment', params: { view: 'comments' } },
@@ -26713,7 +26762,7 @@ module.exports = {
         },
         cidMap(message) {
             const map = {};
-            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = this.url(message.cidMap[cid]) + '&inline=true'; });
+            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = moqui.withPageParameters(this.url(message.cidMap[cid]) + '&inline=true'); });
             return map;
         },
         canReplyTo(message) {
@@ -26767,7 +26816,7 @@ module.exports = {
             }, () => { this.saveTo.saving = false; });
         },
         openAttachment(message, file) {
-            const href = (inline) => this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' });
+            const href = (inline) => moqui.withPageParameters(this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' }));
             const name = String(file.name || '').toLowerCase();
             if (/\.(png|jpe?g|gif|webp|pdf)$/.test(name) || /^image\/|pdf/.test(String(file.contentType || ''))) { window.open(href(true), '_blank', 'noopener'); return; }
             const link = document.createElement('a');
@@ -26835,7 +26884,7 @@ module.exports = {
         },
         unsubscribe(message) {
             const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
-                if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
+                if (json.method === 'url' && json.url) moqui.askOutside(json.url, () => window.open(json.url, '_blank', 'noopener'));
                 if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
             }, () => {});
             // a list that asks for a message has one question, with that message in it
@@ -27384,7 +27433,7 @@ module.exports = {
                 key('g t', t('Go to Sent'), () => { this.openView({ view: 'sent' }); return true; }),
                 key('g d', t('Go to Drafts'), () => { this.openView({ view: 'drafts' }); return true; }),
                 key('g a', t('Go to All mail'), () => { this.openView({ view: 'all' }); return true; }),
-                key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }),
+                { ...key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }), when: () => this.hasInternal },
                 key('g l', t('Go to a folder, label or mailbox'), () => { this.goto = { open: true, filter: '' }; return true; }),
                 key('Ctrl+Left', t('Focus the folders'), () => { if (this.inField()) return false; const el = this.$el.querySelector('.q-item'); if (el) el.focus(); return true; }),
                 key('Ctrl+Right', t('Focus the reading pane'), () => { if (this.inField() || !this.$refs.pane) return false; this.$refs.pane.setAttribute('tabindex', '-1'); this.$refs.pane.focus(); return true; })
@@ -28666,7 +28715,7 @@ module.exports = {
                                               }),
                                               _createElementVNode("div", { class: "col" }, [
                                                 _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.t('Read your email here')), 1),
-                                                _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')), 1)
+                                                _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.hasInternal ? _ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.') : _ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email.')), 1)
                                               ])
                                             ]),
                                             _createVNode(_component_q_btn, {
@@ -28743,7 +28792,7 @@ module.exports = {
                                       rounded: ""
                                     }, {
                                       default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.failedStores.includes('email') ? _ctx.t('Your mail could not be read just now; internal messages are shown.') : _ctx.t('Internal messages could not be read just now; mail is shown.')), 1)
+                                        _createTextVNode(_toDisplayString(_ctx.failedStores.includes('email') ? (_ctx.hasInternal ? _ctx.t('Your mail could not be read just now; internal messages are shown.') : _ctx.t('Your mail could not be read just now.')) : _ctx.t('Internal messages could not be read just now; mail is shown.')), 1)
                                       ]),
                                       _: 1
                                     }))
@@ -32704,94 +32753,98 @@ module.exports = {
                                     : _createCommentVNode("", true)
                                 ], 64))
                               }), 128)),
-                              _createVNode(_component_q_separator, { spaced: "" }),
-                              _createVNode(_component_q_item_label, {
-                                header: "",
-                                class: "q-py-xs text-caption text-weight-medium"
-                              }, {
-                                default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.t('Internal messages')), 1)
-                                ]),
-                                _: 1
-                              }),
-                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.inbox.internalItems, (item) => {
-                                return (_openBlock(), _createBlock(_component_q_item, {
-                                  key: item.key,
-                                  clickable: "",
-                                  dense: "",
-                                  active: _ctx.inbox.isActiveView(item.params),
-                                  "active-class": "text-primary text-weight-medium",
-                                  onClick: $event => (_ctx.inbox.openView(item.params))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, {
-                                      avatar: "",
-                                      style: {"min-width":"30px"}
-                                    }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, {
-                                          name: item.icon,
-                                          size: "18px"
-                                        }, null, 8, ["name"])
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    _createVNode(_component_q_item_section, { class: "ellipsis" }, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(item.label), 1)
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    (item.count)
-                                      ? (_openBlock(), _createBlock(_component_q_item_section, {
-                                          key: 0,
-                                          side: ""
-                                        }, {
-                                          default: _withCtx(() => [
-                                            _createElementVNode("span", { class: "text-caption text-weight-bold" }, _toDisplayString(item.count), 1)
-                                          ]),
-                                          _: 2
-                                        }, 1024))
-                                      : _createCommentVNode("", true)
-                                  ]),
-                                  _: 2
-                                }, 1032, ["active", "onClick"]))
-                              }), 128)),
-                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((_ctx.inbox.internalAccount ? _ctx.inbox.internalAccount.labelList : []), (label) => {
-                                return (_openBlock(), _createBlock(_component_q_item, {
-                                  key: label.emailLabelId,
-                                  clickable: "",
-                                  dense: "",
-                                  active: _ctx.inbox.isActiveView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}),
-                                  "active-class": "text-primary text-weight-medium",
-                                  onClick: $event => (_ctx.inbox.openView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, {
-                                      avatar: "",
-                                      style: {"min-width":"30px"}
-                                    }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, {
-                                          name: "sym_o_label",
-                                          size: "18px",
-                                          color: label.color || undefined
-                                        }, null, 8, ["color"])
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    _createVNode(_component_q_item_section, { class: "ellipsis" }, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(label.labelName), 1)
-                                      ]),
-                                      _: 2
-                                    }, 1024)
-                                  ]),
-                                  _: 2
-                                }, 1032, ["active", "onClick"]))
-                              }), 128)),
-                              (_ctx.inbox.data.mailboxesAvailable)
+                              (_ctx.inbox.hasInternal)
                                 ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                    _createVNode(_component_q_separator, { spaced: "" }),
+                                    _createVNode(_component_q_item_label, {
+                                      header: "",
+                                      class: "q-py-xs text-caption text-weight-medium"
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.t('Internal messages')), 1)
+                                      ]),
+                                      _: 1
+                                    }),
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.inbox.internalItems, (item) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, {
+                                        key: item.key,
+                                        clickable: "",
+                                        dense: "",
+                                        active: _ctx.inbox.isActiveView(item.params),
+                                        "active-class": "text-primary text-weight-medium",
+                                        onClick: $event => (_ctx.inbox.openView(item.params))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, {
+                                            avatar: "",
+                                            style: {"min-width":"30px"}
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: item.icon,
+                                                size: "18px"
+                                              }, null, 8, ["name"])
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          _createVNode(_component_q_item_section, { class: "ellipsis" }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(item.label), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          (item.count)
+                                            ? (_openBlock(), _createBlock(_component_q_item_section, {
+                                                key: 0,
+                                                side: ""
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createElementVNode("span", { class: "text-caption text-weight-bold" }, _toDisplayString(item.count), 1)
+                                                ]),
+                                                _: 2
+                                              }, 1024))
+                                            : _createCommentVNode("", true)
+                                        ]),
+                                        _: 2
+                                      }, 1032, ["active", "onClick"]))
+                                    }), 128)),
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((_ctx.inbox.internalAccount ? _ctx.inbox.internalAccount.labelList : []), (label) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, {
+                                        key: label.emailLabelId,
+                                        clickable: "",
+                                        dense: "",
+                                        active: _ctx.inbox.isActiveView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}),
+                                        "active-class": "text-primary text-weight-medium",
+                                        onClick: $event => (_ctx.inbox.openView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, {
+                                            avatar: "",
+                                            style: {"min-width":"30px"}
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_label",
+                                                size: "18px",
+                                                color: label.color || undefined
+                                              }, null, 8, ["color"])
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          _createVNode(_component_q_item_section, { class: "ellipsis" }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(label.labelName), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024)
+                                        ]),
+                                        _: 2
+                                      }, 1032, ["active", "onClick"]))
+                                    }), 128))
+                                  ], 64))
+                                : _createCommentVNode("", true),
+                              (_ctx.inbox.data.mailboxesAvailable)
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
                                     _createVNode(_component_q_item_label, {
                                       header: "",
                                       class: "q-py-xs text-caption text-weight-medium"
@@ -32911,7 +32964,7 @@ module.exports = {
                                   ], 64))
                                 : _createCommentVNode("", true),
                               (_ctx.inbox.data.searchList.length)
-                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
                                     _createVNode(_component_q_separator, { spaced: "" }),
                                     _createVNode(_component_q_item_label, {
                                       header: "",
@@ -34341,7 +34394,7 @@ module.exports = {
                                             dense: "",
                                             "no-caps": "",
                                             color: "primary",
-                                            href: _ctx.appLink() + 'Settings/MailAccounts',
+                                            href: _ctx.moqui.withPageParameters(_ctx.appLink() + 'Settings/MailAccounts'),
                                             target: "_blank",
                                             rel: "noopener",
                                             label: _ctx.t('Mail accounts (new tab)')
@@ -35455,6 +35508,9 @@ module.exports = {
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
+        words() { return this.data.mount?.words || {}; },
+        formsOff() { return this.loaded && !this.phone && !!this.data.mount?.hide.phoneForms && !(this.data.phoneActive && this.data.callerIdList.length); },
+        callsUrl() { return this.base.replace(/^\/apps\//, '/qapps/').replace(/\/(Panel|Calls)\/Dialer$/, '/Calls'); },
         compact() { return /\/Panel\//.test(this.base); },
         // the desktop client's server out of reach (never on the web)
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -35826,7 +35882,7 @@ module.exports = {
                             class: "m-tonal"
                           }, {
                             default: _withCtx(() => [
-                              _createTextVNode(_toDisplayString(_ctx.t('Phone calls are not available here.')), 1)
+                              _createTextVNode(_toDisplayString(_ctx.words.phoneOff || _ctx.t('Phone calls are not available here.')), 1)
                             ]),
                             _: 1
                           }))
@@ -35838,289 +35894,301 @@ module.exports = {
                               class: "m-tonal"
                             }, {
                               default: _withCtx(() => [
-                                _createTextVNode(_toDisplayString(_ctx.t('You have no number to call from; an administrator can give you one.')), 1)
+                                _createTextVNode(_toDisplayString(_ctx.words.phoneNoNumber || _ctx.t('You have no number to call from; an administrator can give you one.')), 1)
                               ]),
                               _: 1
                             }))
                           : _createCommentVNode("", true),
-                    _createVNode(_component_q_input, {
-                      outlined: "",
-                      modelValue: _ctx.text,
-                      "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.typed],
-                      label: _ctx.t('Name or number'),
-                      autofocus: "",
-                      clearable: "",
-                      class: "text-h6",
-                      onKeyup: _withKeys(_ctx.call, ["enter"]),
-                      "input-class": "text-mono",
-                      "aria-label": "Name or number"
-                    }, {
-                      append: _withCtx(() => [
-                        (_ctx.text)
-                          ? (_openBlock(), _createBlock(_component_q_btn, {
-                              key: 0,
-                              flat: "",
-                              dense: "",
-                              round: "",
-                              icon: "sym_o_backspace",
-                              "aria-label": _ctx.t('Delete'),
-                              onClick: _ctx.back
-                            }, null, 8, ["aria-label", "onClick"]))
-                          : _createCommentVNode("", true)
-                      ]),
-                      _: 1
-                    }, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup"]),
-                    (_ctx.number)
-                      ? (_openBlock(), _createElementBlock("div", {
+                    (_ctx.formsOff)
+                      ? (_openBlock(), _createBlock(_component_q_btn, {
                           key: 4,
-                          class: "text-caption m-muted"
-                        }, [
-                          _createTextVNode(_toDisplayString(_ctx.t('Calls')) + " ", 1),
-                          _createElementVNode("span", { class: "text-mono" }, _toDisplayString(_ctx.number), 1)
-                        ]))
-                      : _createCommentVNode("", true),
-                    (_ctx.results.length)
-                      ? (_openBlock(), _createBlock(_component_q_list, {
-                          key: 5,
-                          dense: "",
-                          bordered: "",
-                          separator: "",
-                          class: "rounded-borders"
-                        }, {
-                          default: _withCtx(() => [
-                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.results, (r) => {
-                              return (_openBlock(), _createElementBlock(_Fragment, {
-                                key: r.sourceId + ':' + (r.itemId || r.name)
+                          unelevated: "",
+                          "no-caps": "",
+                          color: "primary",
+                          icon: "sym_o_call",
+                          label: _ctx.t('Call somebody here'),
+                          onClick: $event => (_ctx.$root.setUrl(_ctx.callsUrl))
+                        }, null, 8, ["label", "onClick"]))
+                      : (_openBlock(), _createElementBlock(_Fragment, { key: 5 }, [
+                          _createVNode(_component_q_input, {
+                            outlined: "",
+                            modelValue: _ctx.text,
+                            "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.typed],
+                            label: _ctx.t('Name or number'),
+                            autofocus: "",
+                            clearable: "",
+                            class: "text-h6",
+                            onKeyup: _withKeys(_ctx.call, ["enter"]),
+                            "input-class": "text-mono",
+                            "aria-label": "Name or number"
+                          }, {
+                            append: _withCtx(() => [
+                              (_ctx.text)
+                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                    key: 0,
+                                    flat: "",
+                                    dense: "",
+                                    round: "",
+                                    icon: "sym_o_backspace",
+                                    "aria-label": _ctx.t('Delete'),
+                                    onClick: _ctx.back
+                                  }, null, 8, ["aria-label", "onClick"]))
+                                : _createCommentVNode("", true)
+                            ]),
+                            _: 1
+                          }, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup"]),
+                          (_ctx.number)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 0,
+                                class: "text-caption m-muted"
                               }, [
-                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(r.phoneList, (ph) => {
-                                  return (_openBlock(), _createBlock(_component_q_item, {
-                                    key: ph.number,
-                                    clickable: "",
-                                    onClick: $event => (_ctx.pick(ph.number, r.userId))
-                                  }, {
-                                    default: _withCtx(() => [
-                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                _createTextVNode(_toDisplayString(_ctx.t('Calls')) + " ", 1),
+                                _createElementVNode("span", { class: "text-mono" }, _toDisplayString(_ctx.number), 1)
+                              ]))
+                            : _createCommentVNode("", true),
+                          (_ctx.results.length)
+                            ? (_openBlock(), _createBlock(_component_q_list, {
+                                key: 1,
+                                dense: "",
+                                bordered: "",
+                                separator: "",
+                                class: "rounded-borders"
+                              }, {
+                                default: _withCtx(() => [
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.results, (r) => {
+                                    return (_openBlock(), _createElementBlock(_Fragment, {
+                                      key: r.sourceId + ':' + (r.itemId || r.name)
+                                    }, [
+                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(r.phoneList, (ph) => {
+                                        return (_openBlock(), _createBlock(_component_q_item, {
+                                          key: ph.number,
+                                          clickable: "",
+                                          onClick: $event => (_ctx.pick(ph.number, r.userId))
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_item_section, { avatar: "" }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_icon, { name: "sym_o_person" })
+                                              ]),
+                                              _: 1
+                                            }),
+                                            _createVNode(_component_q_item_section, null, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_label, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(r.name), 1)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024),
+                                                _createVNode(_component_q_item_label, {
+                                                  caption: "",
+                                                  class: "text-mono"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(ph.number), 1),
+                                                    (ph.label)
+                                                      ? (_openBlock(), _createElementBlock("span", { key: 0 }, " · " + _toDisplayString(ph.label), 1))
+                                                      : _createCommentVNode("", true)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024)
+                                              ]),
+                                              _: 2
+                                            }, 1024)
+                                          ]),
+                                          _: 2
+                                        }, 1032, ["onClick"]))
+                                      }), 128))
+                                    ], 64))
+                                  }), 128))
+                                ]),
+                                _: 1
+                              }))
+                            : _createCommentVNode("", true),
+                          _createElementVNode("div", {
+                            class: "m-dialer-keys",
+                            role: "group",
+                            "aria-label": _ctx.t('Keypad')
+                          }, [
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.keys, (k) => {
+                              return (_openBlock(), _createBlock(_component_q_btn, {
+                                key: k.key,
+                                outline: "",
+                                "no-caps": "",
+                                class: "m-dialer-key",
+                                onClick: $event => (_ctx.press(k.key, $event)),
+                                "aria-label": _ctx.voicemailKey(k.key) ? _ctx.t('1, hold for voicemail') : k.key,
+                                onPointerdown: $event => (_ctx.holdStart(k.key)),
+                                onPointerup: $event => (_ctx.holdUp(k.key)),
+                                onPointerleave: _ctx.holdEnd,
+                                onPointercancel: _ctx.holdEnd,
+                                onContextmenu: $event => (_ctx.phone && $event.preventDefault())
+                              }, {
+                                default: _withCtx(() => [
+                                  _createElementVNode("div", { class: "column items-center" }, [
+                                    _createElementVNode("span", { class: "text-h6" }, _toDisplayString(k.key), 1),
+                                    (_ctx.voicemailKey(k.key))
+                                      ? (_openBlock(), _createBlock(_component_q_icon, {
+                                          key: 0,
+                                          name: "sym_o_voicemail",
+                                          size: "16px",
+                                          class: "m-muted m-dialer-voicemail"
+                                        }))
+                                      : (_openBlock(), _createElementBlock("span", {
+                                          key: 1,
+                                          class: "text-caption m-muted",
+                                          style: {"line-height":"1"}
+                                        }, _toDisplayString(k.letters || '\u00a0'), 1))
+                                  ])
+                                ]),
+                                _: 2
+                              }, 1032, ["onClick", "aria-label", "onPointerdown", "onPointerup", "onPointerleave", "onPointercancel", "onContextmenu"]))
+                            }), 128))
+                          ], 8, ["aria-label"]),
+                          (_ctx.phone && _ctx.lineOptions.length)
+                            ? (_openBlock(), _createBlock(_component_q_select, {
+                                key: 2,
+                                dense: "",
+                                outlined: "",
+                                "emit-value": "",
+                                "map-options": "",
+                                modelValue: _ctx.lineKey,
+                                "onUpdate:modelValue": $event => ((_ctx.lineKey) = $event),
+                                options: _ctx.lineOptions,
+                                label: _ctx.t('Call on'),
+                                class: "m-dialer-line"
+                              }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                            : (!_ctx.phone && _ctx.data.callerIdList.length > 1)
+                              ? (_openBlock(), _createBlock(_component_q_select, {
+                                  key: 3,
+                                  dense: "",
+                                  outlined: "",
+                                  "emit-value": "",
+                                  "map-options": "",
+                                  modelValue: _ctx.fromNumber,
+                                  "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
+                                  options: _ctx.callerIdOptions,
+                                  label: _ctx.t('Call from')
+                                }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                              : (!_ctx.phone && _ctx.data.callerIdList.length === 1)
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 4,
+                                    class: "text-caption m-muted"
+                                  }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
+                                : _createCommentVNode("", true),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.hideCallerId,
+                            "onUpdate:modelValue": $event => ((_ctx.hideCallerId) = $event),
+                            label: _ctx.t('Hide my number'),
+                            dense: ""
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "positive",
+                            icon: "sym_o_call",
+                            label: _ctx.t('Call'),
+                            loading: _ctx.busy,
+                            disable: !_ctx.text || (!_ctx.phone && (!_ctx.data.phoneActive || _ctx.noConnection)),
+                            onClick: _ctx.call
+                          }, null, 8, ["label", "loading", "disable", "onClick"]),
+                          (_ctx.phone)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 5,
+                                class: "m-dialer-recents"
+                              }, [
+                                _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recents')), 1),
+                                _createVNode(_component_q_list, {
+                                  dense: "",
+                                  separator: ""
+                                }, {
+                                  default: _withCtx(() => [
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.recents, (r) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, {
+                                        key: r.key + ':' + r.time,
+                                        clickable: "",
+                                        onClick: $event => (_ctx.pickRecent(r))
+                                      }, {
                                         default: _withCtx(() => [
-                                          _createVNode(_component_q_icon, { name: "sym_o_person" })
-                                        ]),
-                                        _: 1
-                                      }),
-                                      _createVNode(_component_q_item_section, null, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_label, null, {
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(r.name), 1)
+                                              _createVNode(_component_q_icon, {
+                                                name: _ctx.recentIcon(r),
+                                                color: r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null
+                                              }, null, 8, ["name", "color"])
                                             ]),
                                             _: 2
                                           }, 1024),
-                                          _createVNode(_component_q_item_label, {
-                                            caption: "",
-                                            class: "text-mono"
-                                          }, {
+                                          _createVNode(_component_q_item_section, null, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(ph.number), 1),
-                                              (ph.label)
-                                                ? (_openBlock(), _createElementBlock("span", { key: 0 }, " · " + _toDisplayString(ph.label), 1))
-                                                : _createCommentVNode("", true)
+                                              _createVNode(_component_q_item_label, {
+                                                class: _normalizeClass(r.unseen ? 'text-weight-bold' : '')
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.recentName(r)), 1),
+                                                  (r.count > 1)
+                                                    ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (" + _toDisplayString(r.count) + ")", 1))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                _: 2
+                                              }, 1032, ["class"]),
+                                              _createVNode(_component_q_item_label, { caption: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.lineLabel(r.line)) + " · " + _toDisplayString(_ctx.when(r.time)), 1)
+                                                ]),
+                                                _: 2
+                                              }, 1024)
                                             ]),
                                             _: 2
                                           }, 1024)
                                         ]),
                                         _: 2
-                                      }, 1024)
-                                    ]),
-                                    _: 2
-                                  }, 1032, ["onClick"]))
-                                }), 128))
-                              ], 64))
-                            }), 128))
-                          ]),
-                          _: 1
-                        }))
-                      : _createCommentVNode("", true),
-                    _createElementVNode("div", {
-                      class: "m-dialer-keys",
-                      role: "group",
-                      "aria-label": _ctx.t('Keypad')
-                    }, [
-                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.keys, (k) => {
-                        return (_openBlock(), _createBlock(_component_q_btn, {
-                          key: k.key,
-                          outline: "",
-                          "no-caps": "",
-                          class: "m-dialer-key",
-                          onClick: $event => (_ctx.press(k.key, $event)),
-                          "aria-label": _ctx.voicemailKey(k.key) ? _ctx.t('1, hold for voicemail') : k.key,
-                          onPointerdown: $event => (_ctx.holdStart(k.key)),
-                          onPointerup: $event => (_ctx.holdUp(k.key)),
-                          onPointerleave: _ctx.holdEnd,
-                          onPointercancel: _ctx.holdEnd,
-                          onContextmenu: $event => (_ctx.phone && $event.preventDefault())
-                        }, {
-                          default: _withCtx(() => [
-                            _createElementVNode("div", { class: "column items-center" }, [
-                              _createElementVNode("span", { class: "text-h6" }, _toDisplayString(k.key), 1),
-                              (_ctx.voicemailKey(k.key))
-                                ? (_openBlock(), _createBlock(_component_q_icon, {
-                                    key: 0,
-                                    name: "sym_o_voicemail",
-                                    size: "16px",
-                                    class: "m-muted m-dialer-voicemail"
-                                  }))
-                                : (_openBlock(), _createElementBlock("span", {
-                                    key: 1,
-                                    class: "text-caption m-muted",
-                                    style: {"line-height":"1"}
-                                  }, _toDisplayString(k.letters || '\u00a0'), 1))
-                            ])
-                          ]),
-                          _: 2
-                        }, 1032, ["onClick", "aria-label", "onPointerdown", "onPointerup", "onPointerleave", "onPointercancel", "onContextmenu"]))
-                      }), 128))
-                    ], 8, ["aria-label"]),
-                    (_ctx.phone && _ctx.lineOptions.length)
-                      ? (_openBlock(), _createBlock(_component_q_select, {
-                          key: 6,
-                          dense: "",
-                          outlined: "",
-                          "emit-value": "",
-                          "map-options": "",
-                          modelValue: _ctx.lineKey,
-                          "onUpdate:modelValue": $event => ((_ctx.lineKey) = $event),
-                          options: _ctx.lineOptions,
-                          label: _ctx.t('Call on'),
-                          class: "m-dialer-line"
-                        }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                      : (!_ctx.phone && _ctx.data.callerIdList.length > 1)
-                        ? (_openBlock(), _createBlock(_component_q_select, {
-                            key: 7,
-                            dense: "",
-                            outlined: "",
-                            "emit-value": "",
-                            "map-options": "",
-                            modelValue: _ctx.fromNumber,
-                            "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
-                            options: _ctx.callerIdOptions,
-                            label: _ctx.t('Call from')
-                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                        : (!_ctx.phone && _ctx.data.callerIdList.length === 1)
-                          ? (_openBlock(), _createElementBlock("div", {
-                              key: 8,
-                              class: "text-caption m-muted"
-                            }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
-                          : _createCommentVNode("", true),
-                    _createVNode(_component_q_toggle, {
-                      modelValue: _ctx.hideCallerId,
-                      "onUpdate:modelValue": $event => ((_ctx.hideCallerId) = $event),
-                      label: _ctx.t('Hide my number'),
-                      dense: ""
-                    }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
-                    _createVNode(_component_q_btn, {
-                      unelevated: "",
-                      "no-caps": "",
-                      color: "positive",
-                      icon: "sym_o_call",
-                      label: _ctx.t('Call'),
-                      loading: _ctx.busy,
-                      disable: !_ctx.text || (!_ctx.phone && (!_ctx.data.phoneActive || _ctx.noConnection)),
-                      onClick: _ctx.call
-                    }, null, 8, ["label", "loading", "disable", "onClick"]),
-                    (_ctx.phone)
-                      ? (_openBlock(), _createElementBlock("div", {
-                          key: 9,
-                          class: "m-dialer-recents"
-                        }, [
-                          _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recents')), 1),
-                          _createVNode(_component_q_list, {
-                            dense: "",
-                            separator: ""
-                          }, {
-                            default: _withCtx(() => [
-                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.recents, (r) => {
-                                return (_openBlock(), _createBlock(_component_q_item, {
-                                  key: r.key + ':' + r.time,
-                                  clickable: "",
-                                  onClick: $event => (_ctx.pickRecent(r))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, { avatar: "" }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, {
-                                          name: _ctx.recentIcon(r),
-                                          color: r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null
-                                        }, null, 8, ["name", "color"])
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    _createVNode(_component_q_item_section, null, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_item_label, {
-                                          class: _normalizeClass(r.unseen ? 'text-weight-bold' : '')
-                                        }, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.recentName(r)), 1),
-                                            (r.count > 1)
-                                              ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (" + _toDisplayString(r.count) + ")", 1))
-                                              : _createCommentVNode("", true)
-                                          ]),
-                                          _: 2
-                                        }, 1032, ["class"]),
-                                        _createVNode(_component_q_item_label, { caption: "" }, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.lineLabel(r.line)) + " · " + _toDisplayString(_ctx.when(r.time)), 1)
-                                          ]),
-                                          _: 2
-                                        }, 1024)
-                                      ]),
-                                      _: 2
-                                    }, 1024)
+                                      }, 1032, ["onClick"]))
+                                    }), 128))
                                   ]),
-                                  _: 2
-                                }, 1032, ["onClick"]))
-                              }), 128))
-                            ]),
-                            _: 1
-                          }),
-                          (_ctx.recentsLoaded && !_ctx.recents.length)
-                            ? (_openBlock(), _createElementBlock("div", {
-                                key: 0,
-                                class: "text-caption m-muted"
-                              }, _toDisplayString(_ctx.t('No calls yet')), 1))
+                                  _: 1
+                                }),
+                                (_ctx.recentsLoaded && !_ctx.recents.length)
+                                  ? (_openBlock(), _createElementBlock("div", {
+                                      key: 0,
+                                      class: "text-caption m-muted"
+                                    }, _toDisplayString(_ctx.t('No calls yet')), 1))
+                                  : _createCommentVNode("", true),
+                                (_ctx.recentsBefore)
+                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                      key: 1,
+                                      flat: "",
+                                      dense: "",
+                                      "no-caps": "",
+                                      label: _ctx.t('More'),
+                                      loading: _ctx.recentsBusy,
+                                      onClick: $event => (_ctx.loadRecents(false))
+                                    }, null, 8, ["label", "loading", "onClick"]))
+                                  : _createCommentVNode("", true)
+                              ]))
                             : _createCommentVNode("", true),
-                          (_ctx.recentsBefore)
-                            ? (_openBlock(), _createBlock(_component_q_btn, {
-                                key: 1,
-                                flat: "",
-                                dense: "",
-                                "no-caps": "",
-                                label: _ctx.t('More'),
-                                loading: _ctx.recentsBusy,
-                                onClick: $event => (_ctx.loadRecents(false))
-                              }, null, 8, ["label", "loading", "onClick"]))
+                          (!_ctx.phone && _ctx.data.recentList.length)
+                            ? (_openBlock(), _createElementBlock("div", { key: 6 }, [
+                                _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recent')), 1),
+                                _createElementVNode("div", { class: "row q-gutter-xs" }, [
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.data.recentList, (r) => {
+                                    return (_openBlock(), _createBlock(_component_q_chip, {
+                                      key: r.number,
+                                      clickable: "",
+                                      dense: "",
+                                      icon: "sym_o_history",
+                                      onClick: $event => (_ctx.pick(r.number))
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createElementVNode("span", { class: "text-mono" }, _toDisplayString(r.number), 1)
+                                      ]),
+                                      _: 2
+                                    }, 1032, ["onClick"]))
+                                  }), 128))
+                                ])
+                              ]))
                             : _createCommentVNode("", true)
-                        ]))
-                      : _createCommentVNode("", true),
-                    (!_ctx.phone && _ctx.data.recentList.length)
-                      ? (_openBlock(), _createElementBlock("div", { key: 10 }, [
-                          _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recent')), 1),
-                          _createElementVNode("div", { class: "row q-gutter-xs" }, [
-                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.data.recentList, (r) => {
-                              return (_openBlock(), _createBlock(_component_q_chip, {
-                                key: r.number,
-                                clickable: "",
-                                dense: "",
-                                icon: "sym_o_history",
-                                onClick: $event => (_ctx.pick(r.number))
-                              }, {
-                                default: _withCtx(() => [
-                                  _createElementVNode("span", { class: "text-mono" }, _toDisplayString(r.number), 1)
-                                ]),
-                                _: 2
-                              }, 1032, ["onClick"]))
-                            }), 128))
-                          ])
-                        ]))
-                      : _createCommentVNode("", true)
+                        ], 64))
                   ], 6))
                 }
             })();

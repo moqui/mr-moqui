@@ -26,7 +26,12 @@ along with this software (see the LICENSE.md file). If not, see
         const L = (s) => ec.l10n.localize(s)
         const data = ec.service.sync().name('org.moqui.call.CallHandlingServices.get#DialerData').requireNewTransaction(true).disableAuthz().call() || {}
         ec.message.clearErrors()
+        // what the app that mounts the dialer leaves out for who has no phone number, and its words (ScreenMount.js)
+        const {hide, words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
         phoneActive = !!data.phoneActive
+        const hasNumber = Array.from(data.callerIdList || []).length > 0
+        dialerShown = !hide.phoneForms || (phoneActive && hasNumber)
+        phoneOffText = !phoneActive ? words.phoneOff || L('Phone calls are not available here.') : !hasNumber ? words.phoneNoNumber || '' : ''
         callerIdText = Array.from(data.callerIdList || []).map((n) => n.phoneNumber + (n.description ? ' (' + n.description + ')' : '')).join(', ')
             || L('No number to call from; an administrator can give you one.')
         hideText = data.hideCallerId ? L('Your number is hidden on calls you place (Settings, Call handling).') : ''
@@ -49,7 +54,8 @@ along with this software (see the LICENSE.md file). If not, see
     <widgets>
         <label type="h5" text="Dialer"/>
         <label type="p" text="A call is not live in the terminal; call from the browser to talk." style="m-muted"/>
-        <section name="PhoneOff" condition="!phoneActive"><widgets><label type="p" text="Phone calls are not available here." style="text-warning"/></widgets></section>
+        <label type="p" text="${phoneOffText}" condition="phoneOffText" style="text-warning"/>
+        <section name="DialerParts" condition="dialerShown"><widgets>
         <label type="p" text="Calls from: ${callerIdText}"/>
         <label type="p" text="${hideText}" condition="hideText" style="m-muted"/>
         <!-- hemp: basic-comms:outline/Dialer#e9294 -->
@@ -72,5 +78,6 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="whenText"><default-field title="When"><display/></default-field></field>
             </form-list>
         </box-body></container-box>
+        </widgets></section>
     </widgets>
 </screen>

@@ -67,8 +67,7 @@ const property = (selector, fallback) => { const value = Number(ec.factory.getCo
 const awayDays = () => property('chat@held-overdue-days', 7)
 /** The most messages of one sender a run of the job sends (a minute's): the rest wait for the next run. */
 const perUserPerRun = () => property('chat@schedule-user-per-run', 20)
-const appRoot = () => (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '')
-const roomLink = (chatRoomId, eventSeq) => `${appRoot()}/Chat?chatRoomId=${encodeURIComponent(chatRoomId)}${eventSeq != null ? '&eventSeq=' + eventSeq : ''}`
+const { roomLinks } = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
 const parseList = (text) => { try { const value = text ? JSON.parse(text) : []; return Array.isArray(value) ? value : [] } catch (err) { return [] } }
 
 function refuse(reasonCode, text) {
@@ -362,7 +361,7 @@ function deliver(p) {
   const sent = asSender(row.senderUserId, 'send#Message', { chatRoomId: row.chatRoomId, body: row.body ?? null,
     replyToEventSeq: row.replyToEventSeq != null ? Number(row.replyToEventSeq) : null,
     threadRootEventSeq: row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null,
-    chatAttachmentIdList: files, recordList: parseList(row.recordsJson), roomUrl: roomLink(row.chatRoomId), clientRef: 'sched:' + row.chatScheduledMessageId },
+    chatAttachmentIdList: files, recordList: parseList(row.recordsJson), clientRef: 'sched:' + row.chatScheduledMessageId },
   row)
   if (sent.state === 'locked') return { waiting: true }
   if (sent.errors || sent.result.eventSeq == null) return refused(sent.result.reasonCode || 'sendRefused', sent.errors || null)
@@ -381,8 +380,8 @@ function notifyFailed(row) {
       return name ? ec.l10n.localize('Your scheduled message in ${roomName} was not sent: ${reason}').replace('${roomName}', name).replace('${reason}', why)
         : ec.l10n.localize('Your scheduled message was not sent: ${reason}').replace('${reason}', why)
     })
-    ec.makeNotificationMessage().topic('ChatScheduleFailed').userIds([row.senderUserId]).message({ title, link: roomLink(row.chatRoomId),
-      chatRoomId: row.chatRoomId, chatScheduledMessageId: row.chatScheduledMessageId, reasonCode: row.reasonCode }).record(ROOM, row.chatRoomId).send()
+    ec.makeNotificationMessage().topic('ChatScheduleFailed').userIds([row.senderUserId]).message({ title, chatRoomId: row.chatRoomId,
+      chatScheduledMessageId: row.chatScheduledMessageId, reasonCode: row.reasonCode }).link(roomLinks(row.chatRoomId)).record(ROOM, row.chatRoomId).send()
   } catch (err) {
     ec.logger.error(`The sender of scheduled message ${row.chatScheduledMessageId} was not told it was not sent: ${message(err)}`)
   }
@@ -567,7 +566,7 @@ function sendHeld(p) {
   }
   const out = ec.service.sync().name(CHAT + 'send#Message').parameters({ chatRoomId: row.chatRoomId, encrypted: p.encrypted || null,
     mentionUserIdList: p.mentionUserIdList || null, replyToEventSeq: row.replyToEventSeq != null ? Number(row.replyToEventSeq) : null,
-    threadRootEventSeq: row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null, roomUrl: roomLink(row.chatRoomId),
+    threadRootEventSeq: row.threadRootEventSeq != null ? Number(row.threadRootEventSeq) : null,
     clientRef: 'sched:' + row.chatScheduledMessageId }).call() || {}
   if (ec.message.hasError()) return { reasonCode: out.reasonCode || 'sendRefused' }
   markSent(row, out.eventSeq)
@@ -731,8 +730,8 @@ function fire(p) {
   ec.message.clearErrors()
   ec.message.popErrors()
   try {
-    ec.makeNotificationMessage().topic('ChatReminder').userIds([row.userId]).message({ title: texts.title, link: roomLink(row.chatRoomId, Number(row.eventSeq)),
-      chatRoomId: row.chatRoomId, eventSeq: Number(row.eventSeq) }).reason('reminder').record(ROOM, row.chatRoomId).send()
+    ec.makeNotificationMessage().topic('ChatReminder').userIds([row.userId]).message({ title: texts.title, chatRoomId: row.chatRoomId,
+      eventSeq: Number(row.eventSeq) }).link(roomLinks(row.chatRoomId, Number(row.eventSeq))).reason('reminder').record(ROOM, row.chatRoomId).send()
   } catch (err) {
     ec.logger.error(`The notification of chat reminder ${row.chatMessageReminderId} was not sent: ${message(err)}`)
   }

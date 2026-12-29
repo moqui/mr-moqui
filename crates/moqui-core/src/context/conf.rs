@@ -1040,6 +1040,7 @@ fn merge_llm_facade(base: &MNode, over: &MNode) {
         "auto-approve",
         "content-log",
         "retention",
+        "outside-answers",
         "agent-watch",
         "self-audit",
         "constitution",

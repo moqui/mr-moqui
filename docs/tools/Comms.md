@@ -329,7 +329,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   hear your own other tab unless you press Hear this tab on its tile (in the side panel and on a phone: in the menu). Leave
   leaves with the tab you press it in. Four tabs of yours can be in a call. **Call waiting:** a
   call that rings while you are in one offers Hold and answer (the first call waits on hold, and the others in it see
-  that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Placed, Answered) with Call back (an end-to-end
+  that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Outgoing, Answered) with Call back (an end-to-end
   encrypted call is called back encrypted); Home counts the missed calls until the Missed tab is opened, and so does the
   header's Call badge, whose tab in the drawer links to them (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
   seeds both, with the tray's Chat and Call tabs and the Mail button, and IronStone's theme rows replace them).
@@ -450,7 +450,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     after; there are no guests: you need an account on the server. Signed in, Join puts you in the room ("joined by an
     invite link"), or Ask to join with a note sends a request. Someone a member took out of the room comes back only by a
     request. In an encrypted room you read what is sent after you join, on a device set up for encrypted chat. On Android
-    the page offers Open in the MR Moqui app, which opens the same page in the app's account on that server.
+    the page offers Open in the app, which opens the same page in the app's account on that server.
   - *Join requests.* A moderator hears of a new request by the notification bell, and the room shows "2 people ask to
     join · Review" above the composer; the dialog lists each person with their note and where they came from, with Approve,
     Deny and Approve all. The person is told either way. A request waits 30 days; after a deny the person may ask again
@@ -769,6 +769,11 @@ selected). It asks once for the board. Everyone who has the board open sees its 
 undoes a step
 ([Assist, Whiteboards](../ai/Assist.md#whiteboards)).
 
+The boards of others that you changed lately are offered beside your own, up to ten, and in an app that asks for it they are always
+listed. An application whose users share the server with others says which spaces' boards are not offered on a page by a
+service ECA on `WikiServices.check#BoardSpace` (`offered` false), as Mantle does for a household's; it is asked before the ten are
+counted. That is an offer and no right: who may open a board is said by its page. In the terminal Boards lists both and opens one as text.
+
 In a room, open **Room → Boards** to list or create boards. Room boards follow current membership. Archiving
 the room keeps its drawings available to read. In a call, **Whiteboard** opens a board on the stage. Viewers
 can follow the presenter’s viewport or pan independently and choose **Follow again**. Hosts can change who draws.
@@ -862,8 +867,8 @@ A screen that shows a call in its own way uses `moqui.call`
 ```
 
 To keep one Comms in the launcher, the app's `MoquiConf.xml` hides BasicComms
-(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works) and sets
-`comms@app-root` to its own root, for the links in notifications and mail. A screen's own links are relative to the
+(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works). Its root says that
+it is a Comms app, and `comms@app-root` names it ([Links to Comms](#links-to-comms)). A screen's own links are relative to the
 mount (the `appRoot` its root sets, `mScreen.path`).
 
 **screen-extend.** A file at `<app>/screen-extend/basic-comms/screen/BasicComms/<path>.xml` adds transitions,
@@ -887,12 +892,12 @@ records drive's folders by their records.
 | `home-source` | Boxes of its own on Home (answers `cardList`, each with its rows and a link to more), after Home's parts whoever answered them (`CommsHomeServices.get#HomeSources`; IronStone: its mailboxes with unread; the example gallery has two, one failing on purpose) |
 | `external-conversation` | Filing the conversation of a new outside party on a record: the first text of a new number's pair room (`chatRoomId`, `chatBridgeId`, `chatActorId`, `eventSeq`, `idempotencyKey`; answers `filed`, `recordUrl`), as the room's first local member; tried again on the next text until one filed it (`ChatRoomBridge.filedDate`; IronStone: on the one party with that number) |
 | `meetings-source` | The user's meetings in a range, for the Calls screen's Meetings (IronStone: the calendar's) |
-| `recipient-source` | People with phone numbers for the Dialer's search (`kinds` phone; IronStone: the parties and contacts the user may see) |
+| `recipient-source` | People with phone numbers for the Dialer's search (`kinds` phone; IronStone: the parties and contacts the user may see), each with `phoneList`, and with email addresses for To, Cc and Bcc of a mail (`kinds` email), each with `emailList` [{`address`}]. Where an app has one, the framework offers its people for a mail, and not the accounts of this server |
 | `sms-consent` | Whether a promotional text may go to a number (`fromNumber`, `toNumber`; answers `consent`); one no refuses it, and without a yes it is refused ([SMS](../interfaces/SMS.md#texts-that-go-out)). Also answerable from a component's conf (below): Mantle registers its consent records' answer there, so a campaign's text, sent with no user, is asked too |
 | `call-context` | Who a phone caller is, for the ring bar and the call (V5; `number`; IronStone: the party with that number the user may see, and its open requests; the example gallery has two, one failing on purpose) |
-| `call-target` | Which users the current user may not call, transfer a call to or add to one (`userIdList`; answers `refusedUserIdList`): a refused user is answered as one that does not exist, a desk phone's REFER to one gets 403; with no provider any enabled user may be reached, and one that fails refuses (IronStone: the users of the parties the user may see, under the organization filter of `recipient-source`; a user with no party is in no organization and may be reached; the example gallery refuses users named `*.offlimits`) |
+| `call-target` | Which users the current user may not call, transfer a call to or add to one (`userIdList`; answers `refusedUserIdList`): a refused user is answered as one that does not exist, a desk phone's REFER to one gets 403; with no provider any enabled user may be reached, and one that fails refuses (IronStone: the users of the parties the user may see, under the organization filter of `recipient-source`; a user with no party is in no organization and may be reached; the example gallery refuses users named `*.offlimits`). `allowedUserIdList` names those a [guarded account](../ai/Guarded-Accounts.md#people), or who writes to one, may reach though they share no chat room |
 | `chat-calendar` | A chat event's entry on the current user's calendar (`ProviderInterfaces.chat#CalendarEntry`: `chatRoomId`, `eventSeq`, `action` answer, change or cancel; answers `eventUrl`). Called by `ChatCalServices` after its writes are committed, each provider in a transaction of its own; one that fails is logged and the answer stands. It is given ids only and reads `ChatCalEvent` and the user's `ChatCalAnswer` itself. Without a provider Add to calendar is the `.ics` file (IronStone: one Mantle event per chat event, its `universalId` the chat event's UID, changed only by one who can read the chat room; it is shared, so an edit of it in Commons, Calendar is overwritten by the next change of the chat event). A change or cancel a provider failed is kept (`ChatCalEvent.calendarSyncPending`) and tried again at the event's next answer or change, after a wait that doubles from a minute to a day, ten times at most |
-| `chat-target` | Which users the current user may not find in the people search (`CommsServices.search#Users`), start a direct room with, add to a room or mention in a public room they are not in (`userIdList`; answers `refusedUserIdList`, the interface `chat#Target`, whose parameters are `call#Target`'s): a refused user is left out of the search and answered as one that does not exist; with no provider any enabled user may be reached, and one that fails refuses (`ChatServices.get#RefusedUsers`). The search leaves out every external user (`EXTERNAL_USER`), and an external user reaches only the people of their own rooms. The example gallery refuses users named `*.offlimits`; one service may answer both hooks |
+| `chat-target` | Which users the current user may not find in the people search (`CommsServices.search#Users`), start a direct room with, add to a room or mention in a public room they are not in (`userIdList`; answers `refusedUserIdList`, and, asked with `listAmong` before a search by name, `amongUserIdList`: whom to look among, for a provider that knows it, the interface `chat#Target`, whose parameters are `call#Target`'s): a refused user is left out of the search and answered as one that does not exist; with no provider any enabled user may be reached, and one that fails refuses (`ChatServices.get#RefusedUsers`). The search leaves out every external user (`EXTERNAL_USER`) but for whom a provider names them to in `allowedUserIdList`, and an external user reaches only the people of their own rooms. A [guarded account](../ai/Guarded-Accounts.md#people) and somebody it shares no room with reach each other only where a provider names them in `allowedUserIdList`. The example gallery refuses users named `*.offlimits`; one service may answer both hooks |
 | `fill-source` | Not a Comms hook: a person's or an organization's details for a form of a web page, for the desktop app's "Fill from a contact" (`org.moqui.ui.ShellServices.get#FillRecords`, `/rest/s1/moqui/fill/sources`; [Autofill-Tools §3.8](../../plans/archive/Autofill-Tools.md#38-identity-contact-and-card)). Given `text` the records it finds, given `partyId` that one or none (answers `recordList`, each `{partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country, countryCode}`); the framework puts the user's own first, from their account and what the providers answer for its party. IronStone: Commons' contacts the user may see; the example gallery has one contact |
 | `custom-field-screens` | Not a Comms hook: the screens of the app whose custom fields the current user manages, and the groups a field may be limited to (no parameters; answers `screenList`, `groupList` and `recordLabels`: [Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)) |
 | `same-organization` | Not a Comms hook: which users are of the current user's organization (`userIdList`; answers `sameUserIdList`), who then see each other's full names at a record both have open ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)). Mantle answers it from its conf |
@@ -979,6 +984,53 @@ To show a link only for a time, the app sets the list again without it.
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
 
+### Links to Comms
+
+A server may have several Comms apps, such as one for each [suite](../ui/Qvt-Client.md#suites), and not everyone may open each. An app
+root that mounts the BasicComms screens under their own names (Home, Inbox, Chat, Calls, Panel, Boards, Settings) says so:
+
+```xml
+<shell-providers suite="business" comms="true">
+```
+
+A link to a room, a call, a mail or a board goes to the Comms app of the person who follows it:
+
+- **Their own** (a page, a menu, the palette, a call on the page): the one of the page's suite, else one of no suite, else another they
+  may open.
+- **To others** (a notification, a push): the same page under every Comms app, and each recipient gets the first they may open. The app
+  of the room's suite goes first, where `comms@room-suite-service` knows it: a service of an app with a suite, given `chatRoomId`, that
+  answers `suite`, or nothing for a room it does not know. It may answer `pageParameters` too, a Map that the links under the apps of
+  that suite then have, such as the household a room is of for who is in several.
+- **A text that all of a room read** (a live location's message): of an app that every one of them may open, else without a link.
+
+Where no suite decides, the app that `comms@app-root` names goes first, then the others in menu order, and last those the launcher hides.
+Who may open none gets the setting's. A Comms app that does not say `comms` is known by the setting alone.
+
+Whom a link is for is asked only where a server has more than one Comms app. BasicComms counts also where another app hides it from the
+launcher: a server with IronStone BOSS has two, and each notification there asks what its recipients may open, once for those in the same
+user groups. The framework alone asks nobody.
+
+Never read the setting for a link. A script asks `CommsLinks.js`:
+
+```js
+const comms = ec.resource.script("component://framework/service/org/moqui/ui/CommsLinks.js")
+comms.appRoot()                                    // "/qapps/Comms": the current user's, for this page
+comms.appRoot(userId)                              // another user's, as for a mail to them
+ec.makeNotificationMessage().link(comms.roomLinks(chatRoomId, eventSeq))
+comms.links("/Calls/Voicemail?voicemailId=" + id)  // link([...]), or linkList of send#WebPush
+comms.linkForAll(comms.roomPath(chatRoomId), chatRoomId, userIds)
+```
+
+Rust code has `screen/comms_roots.rs`, and a page `moqui.call.appRoot()`.
+
+### Public rooms
+
+Every user of the server finds, reads and joins a public room (`CrvUsers`). An application whose users share the server with
+others says where there are none by a service ECA on `ChatServices.check#PublicRooms` (`available` false), as Mantle does for a
+household's request and for a household's room. The services ask it before they list, search, open, make or set one, and so do
+those of a private room that its owner lists in Browse for every user to ask into (`find#ListedRooms`, `request#Join`,
+`set#RoomListed`).
+
 ### Rooms
 
 People who have the same place open see each other move there, wave, and say short things. A place is a component's: a room
@@ -1003,10 +1055,20 @@ see who opened the socket. So the framework refuses first, at the join and each 
 session of somebody who signed in as them (Login as), and a presenter's. An agent has no socket, and no access token, app
 password or key made for one use opens one.
 
-**Who may be there is the service's to decide.** The rooms and the voices ask for no mark of an account: whom the service admits
+**Who may be there is the service's to decide.** The rooms and the voices refuse nobody for what their account is: whom the service admits
 is told of the others, and hears and is heard by everybody in a space with a `sound`. So the service itself decides about people from outside
 (`EXTERNAL_USER`), about [guarded accounts](../ai/Guarded-Accounts.md) (`GUARDED_ACCOUNT`, such as a child's) and about who is on the server only
-for a household. One thing holds by itself: a user from outside is told the status of nobody, as in the chat.
+for a household.
+
+**People from outside.** Whether an account is one from outside the framework finds itself (`ec.user.isOutsideAccount()`: it holds
+`EXTERNAL_USER`, or is in no group but `ALL_USERS`; where that cannot be read, it is), and no answer can say otherwise:
+
+- Everybody who is told of them is told that they are from outside (`outside`), and what they are called only by the answer's `publicName`, or
+  nothing. No user id, username, `memberId` or tab goes with it, whoever asks and whatever that one knows of them elsewhere, an administrator too.
+  A name is what its owner chose, and can be that of somebody who works here: a page shows the mark wherever it shows the name.
+- They are told the status and the `userId` of nobody, and a name, which is the username, only of somebody they may write to in the chat. By the chat's
+  own rule that is, for who holds `EXTERNAL_USER`, somebody they share a chat with. An account in no group at all, without that permission, may
+  write to anybody, and so is told every username: a service that admits such accounts should ask for the permission.
 
 The service's answer:
 
@@ -1014,15 +1076,23 @@ The service's answer:
 |---|---|
 | `admitted` | anything but true refuses them |
 | `shown` | whether the others see them. **One who is not shown is told of nobody**, unless `sees` is `all` |
+| `publicName` | for a user from outside alone: what everybody is told they are called. Not given, they are a figure without a name |
 | `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call`, which a user from outside is not told |
-| `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters, sound}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none`. `sound`, a text of 1 to 100 characters, lets the people in it [talk to each other](#voices-in-a-place); it counts where the user `enters` the zone and `sees` it `full` |
-| `says` | by word `{crosses, text, seconds}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), and the least time between two of one user, over all their tabs. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
+| `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters, seen, sound}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none`. `seen` true lets those in a zone that this user sees as `none` [be told of them](#seen-from-a-zone). `sound`, a text of 1 to 100 characters, lets the people in it [talk to each other](#voices-in-a-place); it counts where the user `enters` the zone and `sees` it `full` |
+| `says` | by word `{crosses, text, seconds, to}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), the least time between two of one user, over all their tabs, and with `to` false that it may not be said to one person: then a word with a `to` is not taken. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
+| `saysOnly` | true: `says` is the whole list. The user may say no other word, none of those eight either, and is told no other that is said there, and the text of a word only where their own entry for it has `text` |
 | `userIds` | whether the page gets the user id of those this user may start a chat with |
 | `memberIds` | false unless it is true: whether the page is told the user id of everybody it is told of there, as `memberId`. For a place whose people all have each other in a list already, as those in one call do, so that the page finds somebody in that list. It is no leave to start a chat: that is `userId`, which goes by its own rule |
 
 **Nobody watches unseen.** Besides `shown`, a user is told of another, and hears them, only if the other's answer has the zone the
 user is in as `full` or `veiled`: one who stands in a zone that the other's answer has as `none`, or not at all, sees nobody who is not to know
 that somebody can be there. `sees` `all` is without this rule too.
+
+<a id="seen-from-a-zone"></a>**The one exception is `seen`**, for a zone that an answer has as `none`: those in it are told of the user, by the rules
+for whoever sees the zone the user is in, and hear what they say there; the user is told nothing of the zone, not that it is there, who is in it, or a word
+said in it. It is for a counter whose visitors are not to learn who works behind it. **A service that uses it has to have its page tell the user, in words that are always
+there, that they can be seen from it**, whether anybody is there now or not; else somebody is watched who cannot know. What it cannot hide is the border: who walks out
+of sight there went in.
 
 **Each tab of a user is a person** in a place: it stands where that tab has it, and the user's other tabs are told of it as others are (`own`, with
 no name). A page says in its join which tab it is: 8 to 32 small hexadecimal digits, random, which it keeps for a reload. Pages of a user that say
@@ -1064,13 +1134,13 @@ as she leaves there is hers. Where that is too much, give the zone as `none`.
 
 | To the page | |
 |---|---|
-| `joined` `{place, no, me, tab, full, veiled, shown, voice, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. It comes again when those or `voice` change |
-| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user, `status` null for a user from outside, but on their own other tabs; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
+| `joined` `{place, no, me, tab, full, veiled, shown, voice, outside, name, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. `outside` (true) and `name`, for a user from outside alone: what the others are told of them, `name` null for nothing. It comes again when those or `voice` change |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, outside, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user, `status` null for a user from outside, but on their own other tabs; `outside` true for one from outside, who has none of the ids; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
 | `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
 | `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
 | `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
 
-Names are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together, and nobody is told of before theirs
+Names, but those of [people from outside](#rooms), are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together, and nobody is told of before theirs
 was asked for. A name is what its owner typed: line breaks, control characters, those that turn the direction of text and those without a width are
 taken out, and it is cut at 60 characters. Two people can have the same name, so a page shows the username where it offers to write or call.
 

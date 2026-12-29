@@ -18,7 +18,10 @@
 //!
 //! - [`models_refused`]: a run, a text, an embedding, speech or a picture *for* the user;
 //! - [`agents_kept_from`]: an agent, captions or a transcript *around* the user, whoever asked for it;
-//! - [`outside_embedding_refused`]: the text of any record sent to an embedding model that is not this server's own.
+//! - [`outside_embedding_refused`]: the text of any record sent to an embedding model that is not this server's own;
+//! - [`outside_answer_allowed`]: the one thing a model does for a user from outside, answers from published articles.
+//!
+//! What whoever looks after a guarded account allows it beyond that, links, mail and calls among it, is its [`AccountPolicy`].
 //!
 //! Each reads the grants on the clock, through the entity cache, which a change of a grant or a membership clears here and on
 //! the other nodes; so a mark counts from the next question on. What cannot be read counts as marked.
@@ -26,10 +29,10 @@
 use moqui_lib::object::Value;
 
 use super::authz::membership_open;
-use super::login::{account_closed, now_millis, now_value};
-use super::preference::{is_external_user, text, user_granted, GROUP_MEMBER, GROUP_PERMISSION};
+use super::login::{account_closed, entity_facade, now_millis, now_value};
+use super::preference::{is_external_user, text, user_granted, EXTERNAL_USER, GROUP_MEMBER, GROUP_PERMISSION};
 use crate::context::Error;
-use crate::entity::EntityFacade;
+use crate::entity::{EntityFacade, EntityValue};
 
 /// The framework permission of an account that others look after, such as a child's: no model works for it, no agent acts in a
 /// room it is in, a call it is in has no captions, transcript or voice agent, and while any open account holds it no text is
@@ -38,6 +41,11 @@ use crate::entity::EntityFacade;
 /// ([`super::withhold::NEVER_WITHHELD`]). The framework grants it to no group; an app grants it to its group of such accounts
 /// (IronStone HOME: `HOME_CHILDREN`).
 pub const GUARDED_ACCOUNT: &str = "GUARDED_ACCOUNT";
+
+/// The framework permission of an account from outside that may ask questions a model answers from published articles
+/// ([`outside_answer_allowed`]). It opens nothing else of the models, so [`models_refused`] does not ask for it, and it is not
+/// one of the permissions of the agents, which such an account never holds. The framework grants it to no group.
+pub const ASK_OUTSIDE: &str = "AgentAskOutside";
 
 /// What a model is asked for, as [`models_refused`] is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +82,23 @@ pub fn is_guarded_user(user_id: &str) -> bool {
     })
 }
 
+/// Whether `user_id` may ask a question that a model answers from published articles (docs/ai/Outside-Answers.md): an account
+/// from outside that holds [`ASK_OUTSIDE`] and is no guarded one. Unlike [`models_refused`] this allows, so what cannot be read
+/// (logged) counts as not allowed: [`is_external_user`] would answer true then.
+pub fn outside_answer_allowed(user_id: &str) -> bool {
+    if user_id.is_empty() || is_guarded_user(user_id) {
+        return false;
+    }
+    let now = now_value();
+    let holds = |permission: &str| {
+        user_granted(user_id, permission, &now).unwrap_or_else(|err| {
+            tracing::error!("Could not read whether user {user_id} holds {permission}, so they may not ask: {err}");
+            false
+        })
+    };
+    holds(EXTERNAL_USER) && holds(ASK_OUTSIDE)
+}
+
 /// Why agents, captions and transcripts keep away from somebody ([`agents_kept_from`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeptFrom {
@@ -101,11 +126,85 @@ pub fn no_models_around(user_id: &str) -> bool {
     is_guarded_user(user_id) && !agents_allowed_around(user_id)
 }
 
-/// Whether whoever looks after the guarded account `user_id` allows agents and captions around it. The one place that is to
-/// read the account's policy (IronStone HOME, design-core-apps §11.2 `allowAgentsAround`). No account has a policy yet, and an
-/// account with none, or with one that cannot be read, has no model around it.
-fn agents_allowed_around(_user_id: &str) -> bool {
-    false
+/// Whether whoever looks after the guarded account `user_id` allows agents and captions around it ([`AccountPolicy`]). It gives
+/// the account no model of its own ([`models_refused`]).
+fn agents_allowed_around(user_id: &str) -> bool {
+    account_policy(user_id).agents_around
+}
+
+/// The entity of what whoever looks after a guarded account allows it, one row an account.
+pub const ACCOUNT_POLICY: &str = "moqui.agent.AgentUserPolicy";
+
+/// What whoever looks after a guarded account allows it (`moqui.agent.AgentUserPolicy`, IronStone HOME design-core-apps §11.2).
+/// It says something of a guarded account alone: ask [`is_guarded_user`] first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccountPolicy {
+    /// A link that works without an account: to a call, a chat room, a live location, a file, a calendar.
+    pub links: bool,
+    /// Another site opened from a link of a page here.
+    pub outside_sites: bool,
+    /// A mail account at another server.
+    pub outside_mail: bool,
+    /// Calls and texts to outside numbers; an emergency number needs no leave.
+    pub outside_calls: bool,
+    /// Agents, captions and transcripts of others in a room or call it is in.
+    pub agents_around: bool,
+}
+
+impl AccountPolicy {
+    /// Of an account nobody has set anything for.
+    pub const START: Self = Self {
+        outside_sites: true,
+        ..Self::NOTHING
+    };
+    /// Of an account whose row cannot be read.
+    pub const NOTHING: Self = Self {
+        links: false,
+        outside_sites: false,
+        outside_mail: false,
+        outside_calls: false,
+        agents_around: false,
+    };
+
+    /// The policy of a row. A disabled one allows nothing more than the start, and what it turned off stays off.
+    #[must_use]
+    pub fn of_row(row: &EntityValue) -> Self {
+        let is = |field: &str, flag: &str| text(row, field).as_deref() == Some(flag);
+        let allows = |field: &str| !is("disabled", "Y") && is(field, "Y");
+        Self {
+            links: allows("allowLinks"),
+            outside_sites: !is("allowOutsideSites", "N"),
+            outside_mail: allows("allowOutsideMail"),
+            outside_calls: allows("allowOutsideCalls"),
+            agents_around: allows("allowAgentsAround"),
+        }
+    }
+}
+
+/// The policy of the guarded account `user_id`: nothing allowed when its row cannot be read (logged).
+pub fn account_policy(user_id: &str) -> AccountPolicy {
+    account_policy_and_row(user_id).0
+}
+
+/// [`account_policy`], and the row it is of when there is one.
+pub fn account_policy_and_row(user_id: &str) -> (AccountPolicy, Option<EntityValue>) {
+    match policy_row(user_id) {
+        Ok(Some(row)) => (AccountPolicy::of_row(&row), Some(row)),
+        Ok(None) => (AccountPolicy::START, None),
+        Err(err) => {
+            tracing::error!("Could not read the policy of the guarded account {user_id}, so it allows nothing: {err}");
+            (AccountPolicy::NOTHING, None)
+        }
+    }
+}
+
+fn policy_row(user_id: &str) -> Result<Option<EntityValue>, Error> {
+    Ok(entity_facade()?
+        .find(ACCOUNT_POLICY)?
+        .eq("userId", Value::string(user_id))
+        .use_cache(true)
+        .disable_authz()
+        .one()?)
 }
 
 /// Whether no text goes to an embedding model outside this server now: while any open account holds [`GUARDED_ACCOUNT`], since

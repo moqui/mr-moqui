@@ -23,28 +23,61 @@
             <if condition="!(info.attachmentList || []).some(a => a.filename === previewName)"><set field="previewName" from="null"/></if>
         </actions>
     </service>
+    <service verb="find" noun="OwnBoards">
+        <description>The boards among the current user's notes, by their names.</description>
+        <out-parameters><parameter name="boardList" type="List"><parameter name="board" type="Map">
+            <parameter name="wikiPageId"/><parameter name="title"/></parameter></parameter></out-parameters>
+        <actions><script><![CDATA[
+            const wikiSpaceId = 'NOTES_' + ec.user.userId
+            boardList = []
+            if (!ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId', wikiSpaceId).disableAuthz().one()) return
+            const out = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiSpacePages').parameters({wikiSpaceId, includeDetail: true}).call()
+            if (ec.message.hasError()) return
+            boardList = Array.from(out.allChildFileFlatList || []).filter(p => p.wikiPageId && p.location.endsWith('.excalidraw'))
+                .map(p => ({wikiPageId: p.wikiPageId, title: p.name}))
+        ]]></script></actions>
+    </service>
     <service verb="find" noun="ChangedBoards">
         <description>The boards outside the user's own notes that they changed lately and may still change, the latest first (at
-            most ten, of the last pages they changed): what the page My boards offers beside their own to add a file to.</description>
+            most ten, of the last 40 pages they changed): what the page My boards offers beside their own to add a file to. Those of a wiki
+            space that WikiServices.check#BoardSpace does not offer here take no place among them. A space or a page that cannot be read is
+            named in the log, and the others are answered.</description>
         <out-parameters><parameter name="boardList" type="List"><parameter name="board" type="Map">
             <parameter name="wikiPageId"/><parameter name="title"/></parameter></parameter></out-parameters>
         <actions><script><![CDATA[
             const WIKI = 'org.moqui.resource.WikiServices.'
-            const ask = (name, wikiPageId) => {
-                const out = ec.service.sync().name(WIKI + name).parameters({wikiPageId}).call()
-                const failed = ec.message.hasError()
-                ec.message.clearErrors()
-                return failed ? null : out
+            const ask = (name, parameters) => {
+                const out = ec.service.sync().name(WIKI + name).parameters(parameters).call()
+                if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+                return out || {}
             }
-            const own = 'NOTES_' + ec.user.userId
-            const changed = Array.from(ec.entity.find('moqui.resource.wiki.WikiPageHistory').condition('userId', ec.user.userId)
-                .selectField('wikiPageId').orderBy('-changeDateTime').limit(300).list(), row => row.wikiPageId)
+            // read() in a transaction of its own, so that what cannot be read is named in the log and left out alone
+            const apart = (what, read) => {
+                ec.message.pushErrors()
+                try {
+                    return ec.transaction.runRequireNew(null, 'Error reading the whiteboards changed lately', read)
+                } catch (error) {
+                    ec.logger.error(what + ' is left out of the whiteboards changed lately: ' + (error?.message || error))
+                    return null
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+            }
+            // the last changes of the user, each page or space once
+            const changes = (name) => ec.entity.find('moqui.resource.wiki.WikiPageChangeLast').condition('userId', ec.user.userId)
+                .selectField(name + ',lastChangeDate').orderBy('-lastChangeDate')
             boardList = []
-            for (const wikiPageId of Array.from(new Set(changed)).slice(0, 40)) {
-                const access = ask('get#WikiPageAccess', wikiPageId)
-                if (!access?.canUpdate || access.readOnly) continue
-                const info = ask('get#WikiPageInfo', wikiPageId)
-                if (info?.wikiType === 'excalidraw' && info.wikiSpaceId !== own) boardList.push({wikiPageId, title: info.pageName})
+            const own = 'NOTES_' + ec.user.userId
+            const spaceIds = Array.from(changes('wikiSpaceId').list(), row => row.wikiSpaceId).filter(wikiSpaceId => wikiSpaceId && wikiSpaceId !== own
+                && apart('Wiki space ' + wikiSpaceId, () => ask('check#BoardSpace', {wikiSpaceId}).offered))
+            if (!spaceIds.length) return
+            for (const {wikiPageId} of Array.from(changes('wikiPageId').condition('wikiSpaceId', 'in', spaceIds).limit(40).list())) {
+                const info = apart('Page ' + wikiPageId, () => {
+                    const access = ask('get#WikiPageAccess', {wikiPageId})
+                    return access.canUpdate && !access.readOnly ? ask('get#WikiPageInfo', {wikiPageId}) : null
+                })
+                if (info?.wikiType === 'excalidraw') boardList.push({wikiPageId, title: info.pageName})
                 if (boardList.length === 10) break
             }
         ]]></script></actions>

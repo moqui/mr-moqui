@@ -32,8 +32,9 @@
 // calls/captions@retention-days (CallRecordings.js expireItem); a document saved from them belongs to the one who saved
 // it (CallTranscripts.js).
 //
-// A guarded account (docs/ai/Guarded-Accounts.md) in the call: nobody turns any of this on (guardedInCall), and when one
-// joins, all of it goes off before their media comes (guardedJoined). Nothing starts again by itself when they leave.
+// A guarded account (docs/ai/Guarded-Accounts.md) in the call with no models allowed around it: nobody turns any of this on
+// (guardedInCall), and when one joins, all of it goes off before their media comes (guardedJoined).
+// Nothing starts again by itself when they leave.
 
 const SESSION = 'moqui.call.CallSession'
 const PARTICIPANT = 'moqui.call.CallParticipant'
@@ -62,6 +63,7 @@ const SERVER_READABLE = ['', 'dtls-srtp']
 
 const {find, one, toMillis: ms} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
+const accountPolicy = ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -141,9 +143,9 @@ function check(callSessionId, forStart) {
   const session = callSessionId ? find(SESSION).condition('callSessionId', callSessionId).forUpdate(true).one() : null
   if (!session || !inCall(session, userId)) return { refusal: refuse('notFound', 'Call not found') }
   if (session.statusId === 'CssEnded') return { refusal: refuse('callEnded', 'The call has ended') }
-  // the models are the organization's: whoever starts captions is whom the transcription counts for
+  // the models are the server's: whoever starts captions is whom the transcription counts for
   if (forStart && modelsRefused()) {
-    return { refusal: refuse('notAllowed', 'Captions are not available to your account: ask someone of the organization in the call to turn them on') }
+    return { refusal: refuse('notAllowed', 'Captions are not available to your account: ask somebody else in the call to turn them on') }
   }
   const guarded = forStart ? guardedRefusal(session) : null
   if (guarded) return guarded
@@ -514,7 +516,7 @@ function guardedJoined({ callSessionId }) {
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
   const row = session ? one(CAPTIONS, { callSessionId }) : null
   if (!row || row.captionsOn !== 'Y') return {}
-  ec.logger.info(`Call ${callSessionId}: a guarded account joined, so its captions are off`)
+  ec.logger.info(`Call ${callSessionId}: a guarded account is in it now, so its captions are off`)
   // told first, so that a fault below leaves no media node listening
   if (session.mediaNodeId && session.statusId !== 'CssEnded') control(session, { action: 'stopCaptions' })
   const added = row.assistOn === 'Y' && row.assistAddedMember === 'Y'
@@ -865,7 +867,8 @@ function transcriptChange({ callSessionId, change, callLegId }) {
     if (room?.keepCallTranscript !== 'Y' || !enabled() || !serverReadable(session) || !session.mediaNodeId) return {}
     const participant = leg.callParticipantId ? one(PARTICIPANT, { callParticipantId: leg.callParticipantId }) : null
     if (!participant?.userId || participant.roleEnumId !== 'CprHost' || participant.admissionStatusId !== 'CasAdmitted') return {}
-    if (isExternal(participant.userId)) return {}
+    // nor as a host no model works for: a guarded account starts none, whatever is allowed around it
+    if (isExternal(participant.userId) || accountPolicy.guardedAmong([participant.userId]).size) return {}
     const on = startTranscriptAs(session, participant.userId)
     if (on.refusal) ec.logger.warn(`Call ${callSessionId}: its room keeps transcripts, but none was started: ${ec.message.errorsString}`)
   } catch (err) {

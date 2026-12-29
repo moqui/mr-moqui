@@ -80,6 +80,7 @@ const NANP_OTHER_COUNTRIES = ['242', '246', '264', '268', '284', '345', '441', '
   '784', '809', '829', '849', '868', '869', '876']
 
 const {yes, blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const accountPolicy = ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js')
 const flag = (value) => (yes(value) ? 'Y' : 'N')
 const list = (text) => String(text || '').split(',').map((x) => x.trim()).filter((x) => x)
 
@@ -414,6 +415,8 @@ function place(p, viaNode) {
       voiceTrunkId: ready.trunk.voiceTrunkId, fromNumber: ready.location.callbackNumber, destinationClass: 'emergency' }
   }
 
+  const guarded = accountPolicy.refusalOf('allowOutsideCalls')
+  if (guarded) return refuse(guarded.reasonCode, guarded.text)
   const setting = userSetting(me)
   if (setting.outboundEnabled !== 'Y') return refuse('notAllowed', 'You may not place phone calls; an administrator can allow it')
   const granted = grantsOf(me)
@@ -560,9 +563,10 @@ function receive(p) {
 
 /**
  * Whether a call may be forwarded to an outside number for a user (CallHandling.js): number (E.164) and its
- * destinationClass, and allowed with reasonCode when not. Emergency numbers are never forwarded to; the user needs
+ * destinationClass, and allowed with reasonCode when not (text, of a refusal that says more than its code). Emergency numbers are never forwarded to; the user needs
  * outbound calls and forwardEnabled (VoiceUserSetting), and international and premium destinations need the
- * deployment's and the user's permission, as for a call they place. A ring group's fallback (byAdmin, set by a voice
+ * deployment's and the user's permission, as for a call they place, and a guarded account needs its policy's
+ * (allowOutsideCalls). A ring group's fallback (byAdmin, set by a voice
  * admin) needs only the deployment's.
  */
 function forwardCheck(p) {
@@ -571,6 +575,9 @@ function forwardCheck(p) {
   if (!dest) return { number: null, allowed: false, reasonCode: 'badNumber' }
   const out = { number: dest.number, destinationClass: dest.destinationClass, allowed: false }
   if (dest.destinationClass === 'emergency') return Object.assign(out, { reasonCode: 'emergency' })
+  // a guarded account's forwards, transfers and added numbers, as its calls
+  const guarded = p.byAdmin ? null : accountPolicy.refusalOf('allowOutsideCalls', [p.userId])
+  if (guarded) return Object.assign(out, guarded)
   const setting = p.byAdmin ? {} : userSetting(p.userId)
   // V5: a transfer to a number, or a number added to a call, is a call the user places: outbound calls, not forwards
   if (!p.byAdmin && p.transfer && setting.outboundEnabled !== 'Y') return Object.assign(out, { reasonCode: 'outboundNotAllowed' })

@@ -213,9 +213,18 @@
         asked: {},
 
         // ---- the call transitions: the Comms app's, or for one call those of the screen it was joined through ----
+        // The Comms app for the page the user is on: of its suite, else of no suite, else calls.appRoot
         appRoot() {
-            const config = moqui.config || {};
-            return (config.calls && config.calls.appRoot) || "/qapps/BasicComms";
+            const calls = (moqui.config && moqui.config.calls) || {};
+            const roots = calls.appRoots || [];
+            const of = (suite) => roots.find((root) => (root.suite || "") === suite);
+            const own = moqui.pageSuite && (of(moqui.pageSuite) || of(""));
+            return own ? own.path : calls.appRoot || "/qapps/BasicComms";
+        },
+        // Every Comms app the user may open, by the paths of their transitions
+        appPaths() {
+            const roots = ((moqui.config && moqui.config.calls && moqui.config.calls.appRoots) || []).map((root) => root.path);
+            return [call.appRoot(), ...roots, "/qapps/BasicComms"].map((path) => path.replace(/^\/qapps\//, "/apps/"));
         },
         base(callSessionId) {
             return (callSessionId && call.paths[callSessionId]) || "/apps" + call.appRoot().replace(/^\/qapps/, "") + "/Calls";
@@ -472,7 +481,10 @@
             // the desktop client's connection back: the calls ringing and going on now
             if (moqui.onConnection) moqui.onConnection((offline) => { if (!offline) call.loadActive(); });
         },
+        // of nobody who has no app with calls, as somebody of a household with Comms off
         loadActive() {
+            const roots = moqui.config && moqui.config.calls && moqui.config.calls.appRoots;
+            if (roots && !roots.length) return Promise.resolve();
             return call.request("activeCalls", {}, "GET").then((json) => (json.callList || []).forEach(call.remember), () => null);
         },
 
@@ -2336,8 +2348,7 @@
                 const path=target.path.replace(/^\/qapps\//,"/apps/");
                 // A follower's own authenticated request must succeed before data or identifiers can enter the shell.
                 const reads=[path+".qvt"+suffix];
-                const commsPath=call.appRoot().replace(/^\/qapps\//,"/apps/");
-                const app=[commsPath,"/apps/BasicComms"].find(prefix=>path.startsWith(prefix+"/"));
+                const app=call.appPaths().find(prefix=>path.startsWith(prefix+"/"));
                 const screen=app && path.slice(app.length);
                 const board=screen==="/Boards/Board" && filtered.params.wikiPageId;
                 const room=screen==="/Chat" && filtered.params.chatRoomId;
@@ -5430,7 +5441,7 @@
     // The captions notice, as m-call and m-call-guest show it: who hears what people say
     function captionNotice(c) {
         const who = c.provider || t("the configured provider");
-        const on = c.local ? t("Captions are on: speech is transcribed on this organization's own server") + " (" + who + ")"
+        const on = c.local ? t("Captions are on: speech is transcribed on this server") + " (" + who + ")"
             : t("Captions are on: what people say is sent to") + " " + who + " " + t("to be transcribed");
         // Assist listens through the captions (plans/archive/Machine-Learning.md §2.8)
         const listening = c.assist ? ". " + t("Assist is listening: the hosts, and the members they choose, can ask it by name") : "";
@@ -5536,7 +5547,7 @@
             '<q-checkbox v-model="summary" :disable="!summaryInfo.available" class="m-transcript-summary" :label="t(\'Add a summary, decisions and action items by Assist\')"></q-checkbox>' +
             '<div v-if="!summaryInfo.available" class="text-caption m-muted">{{t(\'No model is set up to summarize.\')}}</div>' +
             '<q-banner v-if="summaryAway" dense rounded class="m-tonal text-warning m-transcript-away"><template v-slot:avatar><q-icon name="sym_o_cloud_upload"></q-icon></template>' +
-            '{{t(\'To be summarized, the transcript is sent to {provider}, outside this organization\\\'s own servers.\').replace(\'{provider}\', summaryInfo.providerLabel || t(\'a model\'))}}</q-banner>' +
+            '{{t(\'To be summarized, the transcript is sent to {provider}, outside this server.\').replace(\'{provider}\', summaryInfo.providerLabel || t(\'a model\'))}}</q-banner>' +
             '<div class="text-caption m-muted">{{t(\'Only you can see it until you share it from the space or the file.\')}}</div>' +
             '<div v-if="options.outlivesSource" class="text-caption m-muted m-transcript-outlives">{{options.kind === \'recording\' ? t(\'The saved copy is yours: it stays when the recording is deleted.\') : t(\'The saved copy is yours: it stays when the call\\\'s transcript expires.\')}}</div>' +
             '</q-card-section>' +

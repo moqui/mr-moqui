@@ -35,7 +35,6 @@ Contents: [the file](#the-file) · [events](#events) · [jobs](#jobs) · [the bu
 ```xml
 <ci>
     <pipeline name="check" on="push merge-request" branches="main release/*">
-        <env name="CARGO_BUILD_JOBS" value="4"/>
         <job name="framework" image="moqui-build" pool="linux" timeout-minutes="30">
             <cache key="cargo-${hash:Cargo.lock}" path="target"/>
             <step run="cargo lint"/>

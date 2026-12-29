@@ -15,7 +15,9 @@ description: How to build mr-moqui without wasting the build cache or the machin
   build`): it waits for the build before it, and a test's run holds no lock. When several agents change Rust, have
   them commit, merge their branches in one warm worktree, and build, lint and test there once. Delete a worktree's
   `target/` when its work is merged.
-- What still costs: each worktree compiles the whole workspace, and sccache cannot share incremental workspace crates across paths. Build Rust only when the change touches `.rs` files; otherwise run specs on an already built `moqui` binary. Cap each build with `-j 4` (or `CARGO_BUILD_JOBS=4`), run only the specs for the change, and build a release binary once, at the end.
+- Let that one build use every core: set no `-j` or `CARGO_BUILD_JOBS`. Look at the free memory first (`free -g`), and cap the jobs
+  only when it is short: a compiler of a large crate takes 3 to 5 GB.
+- What still costs: each worktree compiles the whole workspace, and sccache cannot share incremental workspace crates across paths. Build Rust only when the change touches `.rs` files; otherwise run specs on an already built `moqui` binary. Run only the specs for the change, and build a release binary once, at the end.
 - A second worktree never shares this one's `target/` (`CARGO_TARGET_DIR`): workspace crates are fingerprinted by their
   path within the workspace, so both trees write the same artifact names, and cargo reports the other tree's binary
   as fresh without rebuilding. Give each worktree its own target directory, or copy a built binary aside before

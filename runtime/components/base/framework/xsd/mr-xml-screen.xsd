@@ -810,6 +810,11 @@ along with this software (see the LICENSE.md file). If not, see
             out: quick-create kinds, Today sources, palette, notification topics, keys, menu items and provider hooks. An app
             root with no suite is of every one, and its pages keep the suite the person came from.
         </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="comms" type="boolean" default="false"><xs:annotation><xs:documentation>
+            The app is a Comms app: its root mounts the screens of BasicComms under their own names (Home, Inbox, Chat, Calls, Panel, Boards,
+            Settings). Links to a room, a call, a mail or a board go to the one each person may open, of the suite they are in or the
+            room is of (docs/tools/Comms.md, "Links to Comms").
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="context-service" type="xs:string"><xs:annotation><xs:documentation>
             A service that sets what the providers of this root are of (org.moqui.ui.ShellServices.enter#ProviderContext), as its
             always-actions do for its screens, which a provider does not run. It is called before a provider, a palette source or a

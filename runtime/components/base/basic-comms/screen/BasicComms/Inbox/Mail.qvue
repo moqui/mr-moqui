@@ -180,14 +180,14 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-separator></q-separator>
 
                     <div ref="list" class="col scroll" style="min-height:0" @scroll="onListScroll">
-                        <!-- no mail account: the setup card, the Internal account still here -->
+                        <!-- no mail account: the setup card; the Internal account is still here where an app keeps one -->
                         <q-card v-if="loaded && !mailAccounts.length && showSetupCard" flat bordered class="q-ma-sm">
                             <q-card-section class="m-inbox-setup row items-center justify-end" style="gap:12px">
                                 <div class="row items-center no-wrap" style="flex:1 1 260px;min-width:0">
                                     <q-icon name="sym_o_mail" size="md" color="primary" class="q-mr-sm"></q-icon>
                                     <div class="col">
                                         <div class="text-subtitle2">{{t('Read your email here')}}</div>
-                                        <div class="text-caption m-muted">{{t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')}}</div>
+                                        <div class="text-caption m-muted">{{hasInternal ? t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.') : t('Add a mail account (Gmail, Outlook, your own domain) to read and send email.')}}</div>
                                     </div>
                                 </div>
                                 <q-btn unelevated no-caps color="primary" :label="t('Add an account')" @click="go(appLink() + 'Settings/MailAccounts/Add?fresh=Y')"></q-btn>
@@ -204,7 +204,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Change')" @click="go(appLink() + 'Settings/OutOfOffice?emailAccountId=' + encodeURIComponent(data.outOfOfficeList[0].emailAccountId))"></q-btn></template>
                         </q-banner>
                         <q-banner v-if="failedStores.length" dense class="q-ma-sm m-tonal text-warning" rounded>
-                            {{failedStores.includes('email') ? t('Your mail could not be read just now; internal messages are shown.') : t('Internal messages could not be read just now; mail is shown.')}}
+                            {{failedStores.includes('email') ? (hasInternal ? t('Your mail could not be read just now; internal messages are shown.') : t('Your mail could not be read just now.')) : t('Internal messages could not be read just now; mail is shown.')}}
                         </q-banner>
                         <div v-if="listError" class="q-pa-md text-negative">{{listError}}</div>
                         <!-- the desktop client: offline, and what waits in its outbox (never on the web) -->
@@ -898,6 +898,8 @@ const railTemplate = '' +
                         '</q-item>' +
                     '</template>' +
                 '</template>' +
+                // the messages an app keeps beside the mail (its inbox-source); on a server or in an app with none nothing says a word of them
+                '<template v-if="inbox.hasInternal">' +
                 '<q-separator spaced></q-separator>' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Internal messages\')}}</q-item-label>' +
                 '<q-item v-for="item in inbox.internalItems" :key="item.key" clickable dense :active="inbox.isActiveView(item.params)" active-class="text-primary text-weight-medium" ' +
@@ -912,6 +914,7 @@ const railTemplate = '' +
                     '<q-item-section avatar style="min-width:30px"><q-icon name="sym_o_label" size="18px" :color="label.color || undefined"></q-icon></q-item-section>' +
                     '<q-item-section class="ellipsis">{{label.labelName}}</q-item-section>' +
                 '</q-item>' +
+                '</template>' +
                 // mailboxes are an app's (IronStone's): shown when the app answers the Inbox
                 '<template v-if="inbox.data.mailboxesAvailable">' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Mailboxes\')}}</q-item-label>' +
@@ -1048,7 +1051,10 @@ module.exports = {
             items.push({ key: 'all', label: t('All mail'), icon: 'sym_o_all_inbox', params: { view: 'all' } });
             return items;
         },
+        // an app answers the Inbox with messages of its own (inboxData)
+        hasInternal() { return !!this.data.recordsAvailable; },
         internalItems() {
+            if (!this.hasInternal) return [];
             return [{ key: 'internal', label: t('Received'), icon: 'sym_o_move_to_inbox', params: { view: 'internal' }, count: this.totals.internalUnreadCount || 0 },
                 { key: 'internalSent', label: t('Sent'), icon: 'sym_o_send', params: { view: 'internalSent' } },
                 { key: 'comments', label: t('Comments on my records'), icon: 'sym_o_comment', params: { view: 'comments' } },
@@ -2050,7 +2056,7 @@ module.exports = {
         },
         cidMap(message) {
             const map = {};
-            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = this.url(message.cidMap[cid]) + '&inline=true'; });
+            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = moqui.withPageParameters(this.url(message.cidMap[cid]) + '&inline=true'); });
             return map;
         },
         canReplyTo(message) {
@@ -2104,7 +2110,7 @@ module.exports = {
             }, () => { this.saveTo.saving = false; });
         },
         openAttachment(message, file) {
-            const href = (inline) => this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' });
+            const href = (inline) => moqui.withPageParameters(this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' }));
             const name = String(file.name || '').toLowerCase();
             if (/\.(png|jpe?g|gif|webp|pdf)$/.test(name) || /^image\/|pdf/.test(String(file.contentType || ''))) { window.open(href(true), '_blank', 'noopener'); return; }
             const link = document.createElement('a');
@@ -2172,7 +2178,7 @@ module.exports = {
         },
         unsubscribe(message) {
             const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
-                if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
+                if (json.method === 'url' && json.url) moqui.askOutside(json.url, () => window.open(json.url, '_blank', 'noopener'));
                 if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
             }, () => {});
             // a list that asks for a message has one question, with that message in it
@@ -2721,7 +2727,7 @@ module.exports = {
                 key('g t', t('Go to Sent'), () => { this.openView({ view: 'sent' }); return true; }),
                 key('g d', t('Go to Drafts'), () => { this.openView({ view: 'drafts' }); return true; }),
                 key('g a', t('Go to All mail'), () => { this.openView({ view: 'all' }); return true; }),
-                key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }),
+                { ...key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }), when: () => this.hasInternal },
                 key('g l', t('Go to a folder, label or mailbox'), () => { this.goto = { open: true, filter: '' }; return true; }),
                 key('Ctrl+Left', t('Focus the folders'), () => { if (this.inField()) return false; const el = this.$el.querySelector('.q-item'); if (el) el.focus(); return true; }),
                 key('Ctrl+Right', t('Focus the reading pane'), () => { if (this.inField() || !this.$refs.pane) return false; this.$refs.pane.setAttribute('tabindex', '-1'); this.$refs.pane.focus(); return true; })

@@ -86,18 +86,15 @@
         ec.web.sendResourceResponse(location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image',filename)
     ]]></script></actions><default-response type="none"/></transition>
     <transition name="notesBoards" method="get" read-only="true"><actions><script><![CDATA[
-        const id = 'NOTES_' + ec.user.userId
-        // asked for with a file to add: the boards of others the user changed lately too
-        const changed = withChanged === 'true' ?
+        // asked for with a file to add, or always by the word boardsChanged of the app that mounts it (ScreenMount.js): the boards of others
+        // the user changed lately too
+        const {words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+        const changed = withChanged === 'true' || words.boardsChanged ?
             ec.service.sync().name('org.moqui.comms.BoardServices.find#ChangedBoards').disableAuthz().call()?.boardList || [] : []
         ec.message.clearErrors()
-        const space = ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId',id).disableAuthz().one()
-        if (!space) { ec.web.sendJsonResponse({boards:[],changed}); return }
-        const out = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiSpacePages')
-            .parameters({wikiSpaceId:id,includeDetail:true}).disableAuthz().call()
+        const boards = ec.service.sync().name('org.moqui.comms.BoardServices.find#OwnBoards').disableAuthz().call()?.boardList || []
         if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse({changed,boards:(out.allChildFileFlatList || []).filter(p => p.wikiPageId && p.location.endsWith('.excalidraw'))
-            .map(p => ({wikiPageId:p.wikiPageId,title:p.name}))})
+        else ec.web.sendJsonResponse({changed,boards,...(words.boardsChanged ? {changedTitle:words.boardsChanged} : {})})
     ]]></script></actions><default-response type="none"/></transition>
     <!-- what Assist does on a board (docs/ai/Assist.md "Whiteboards"), on the scene as it is now and never by the page -->
     <agent-skill skill="board-drawing"><![CDATA[

@@ -1206,6 +1206,8 @@ function supportSummary(p) {
 const operations = {readiness, requestRefresh, overview, healthCards, settings, instanceSetup, supportSummary}
 ;({
     telemetryCheck,
+    // whether outgoing mail has a server, as the server itself asks it (ServiceStatus.js), with no caller check
+    mailServerSet: () => instanceChecks["admin.mailServer"]().every(row => row.state === "ready"),
     execute: (op, parameters) => {
         if (!operations[op]) throw new Error("Unknown readiness operation " + op)
         return operations[op](parameters)

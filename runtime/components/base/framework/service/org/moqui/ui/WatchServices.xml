@@ -50,7 +50,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What the current user is told others are called where they edit a document together: the names of get#People, for
             users the server found in the document. The full name for one of the same organization, else the username, and none when
             that is an email address, or for one who is invisible in chat. An external user is told usernames only. Adds no
-            error. The people of a room of the notification socket are named by it too.</description>
+            error. The people of a room of the notification socket are named by it too, but for those from outside, and to a user from
+            outside only those they may start a chat with.</description>
         <in-parameters>
             <parameter name="userIdList" type="List" required="true"><description>200 at most</description></parameter>
             <parameter name="chat" type="Boolean" default="false"><description>Also ask whom the user may start a chat

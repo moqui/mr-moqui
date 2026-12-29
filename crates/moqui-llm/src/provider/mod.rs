@@ -603,25 +603,30 @@ fn open_http(call: &HttpCall, target: &Target, timeout: Duration, abort: &pump::
         bytes::Bytes::from(body),
         timeout,
     );
-    open_endpoint(request, target.endpoint.helper_certificate.as_deref(), abort)
+    let certificate = target.endpoint.helper_certificate.as_deref();
+    open_endpoint(request, certificate, target.endpoint.direct, abort)
 }
 
+/// Open `request` with this server's outbound client; one of a managed helper (`certificate`) or with `direct`
+/// ([`EndpointConf::direct`]) with a client that uses no proxy, follows no redirect and reaches no link-local address.
 fn open_endpoint(
     request: moqui_core::outbound::OpenRequest,
     certificate: Option<&str>,
+    direct: bool,
     abort: &pump::Abort,
 ) -> Result<OpenResponse, Error> {
-    let Some(cert) = certificate else {
+    if certificate.is_none() && !direct {
         return moqui_core::outbound::open_with_abort(request, Some(abort));
-    };
+    }
     use moqui_lib::http;
-    let client = http::RestClient::new()
+    let mut client = http::RestClient::new()
         .no_proxy(true)
-        .https_only(true)
         .deny_link_local_addresses(true)
         .redirects(0, false)
-        .only_root_certificates_pem(cert.as_bytes())
         .connect_timeout(request.connect_timeout.unwrap_or(Duration::from_secs(10)));
+    if let Some(cert) = certificate {
+        client = client.https_only(true).only_root_certificates_pem(cert.as_bytes());
+    }
     let response = client.open_abortable(
         http::OpenRequest {
             method: http::Method::Post,
@@ -1387,6 +1392,14 @@ pub(crate) fn outside_transaction<T>(
     }
 }
 
+/// The pool member `endpoint` as a call to `target` takes it: directly, where the target is to be called so.
+pub(crate) fn taken(target: &Target, endpoint: &EndpointConf) -> EndpointConf {
+    EndpointConf {
+        direct: endpoint.direct || target.endpoint.direct,
+        ..endpoint.clone()
+    }
+}
+
 fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallOptions<'_>) -> Reply {
     let protocol = protocol(target.endpoint.protocol);
     let mut request = Cow::Borrowed(request);
@@ -1401,7 +1414,7 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
     loop {
         attempts += 1;
         if let Some(endpoint) = members.get(member) {
-            routed.to_mut().endpoint = endpoint.clone();
+            routed.to_mut().endpoint = taken(target, endpoint);
         }
         let target = routed.as_ref();
         if attempts > 1 && crate::tools::documents::private(&request) {
@@ -1854,7 +1867,8 @@ fn exchange(
     record.finish = Some(reply.finish.as_str().to_string());
     if let Some(error) = reply.finish.error() {
         record.error_class = Some(error.class.as_str().to_string());
-        record.error_text = Some(error.to_string());
+        // a provider's error may quote the request, so it is content; the class says what went wrong without it
+        record.error_text = options.log_content.then(|| error.to_string());
     }
     record.usage = reply.usage;
     record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
@@ -2113,10 +2127,11 @@ pub(crate) fn open_body(
     });
     let request = post_request(&target.endpoint, url.to_string(), headers, body, limit);
     let certificate = target.endpoint.helper_certificate.clone();
+    let direct = target.endpoint.direct;
     let sent = limits.sent.clone();
     sent.set(true);
     let opener: pump::Opener = Box::new(move |abort| {
-        open_endpoint(request, certificate.as_deref(), &abort)
+        open_endpoint(request, certificate.as_deref(), direct, &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
             .map_err(|error| {
                 if moqui_lib::http::never_sent(&error) {
@@ -2256,10 +2271,7 @@ pub(crate) fn check_address(target: &Target) -> Result<(), String> {
         None => resolved(&endpoint.url),
     };
     let refused = |address: &std::net::IpAddr| {
-        let address = match address {
-            std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(*address, std::net::IpAddr::V4),
-            _ => *address,
-        };
+        let address = unmapped(*address);
         moqui_lib::net::internal_address(address) && !address.is_loopback()
     };
     if let Some(address) = addresses.iter().find(|address| refused(address)) {
@@ -2269,6 +2281,44 @@ pub(crate) fn check_address(target: &Target) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The IPv4 address an IPv4-mapped IPv6 one is.
+fn unmapped(address: std::net::IpAddr) -> std::net::IpAddr {
+    match address {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, std::net::IpAddr::V4),
+        std::net::IpAddr::V4(_) => address,
+    }
+}
+
+/// Whether a call to `target` stays inside this organization's network as far as its address tells: each endpoint it may
+/// go to (its own, or those of its pool) is in this process, or is marked local and has an address that resolves only to
+/// loopback and internal addresses. A name that does not resolve is not inside. What a program at such an address does with
+/// the words is not known here, and the name is looked up again for the call ([`EndpointConf::direct`]).
+pub(crate) fn inside_only(target: &Target) -> bool {
+    let inside = |endpoint: &EndpointConf| {
+        if endpoint.protocol.in_process() {
+            return true;
+        }
+        let url = endpoint.request_url();
+        let addresses = match moqui_lib::http::host_address(&url) {
+            Some(address) => vec![address],
+            None => resolved(&url),
+        };
+        endpoint.local
+            && !addresses.is_empty()
+            && addresses
+                .iter()
+                .all(|address| moqui_lib::net::internal_address(unmapped(*address)))
+    };
+    goes_to(target).all(inside)
+}
+
+/// The endpoints a call to `target` may go to: the members of its pool, or its own where it has none.
+pub(crate) fn goes_to(target: &Target) -> impl Iterator<Item = &EndpointConf> {
+    let own = target.endpoint.members.is_empty().then_some(&target.endpoint);
+    own.into_iter()
+        .chain(target.endpoint.members.iter().map(|member| &member.endpoint))
 }
 
 /// The addresses the host name of `url` resolves to; none when it has no name or does not resolve.

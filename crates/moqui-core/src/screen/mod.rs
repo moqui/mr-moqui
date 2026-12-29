@@ -22,6 +22,7 @@ pub mod agent_tools;
 pub mod agent_words;
 pub(crate) mod aggregate;
 mod cache;
+pub(crate) mod comms_roots;
 pub(crate) mod custom_fields;
 mod custom_fields_widget;
 pub(crate) mod db_form;

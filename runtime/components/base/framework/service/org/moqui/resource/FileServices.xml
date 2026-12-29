@@ -2500,7 +2500,8 @@ along with this software (see the LICENSE.md file). If not, see
             (linkToken, and linkPath /s/token for the public page); only its hash is kept. A share works while its maker may
             edit the item, and nobody shares with themselves. Edit permission; a link, a share with
             every user (ALL_USERS), with a group the sharer is not in or with a group of external users (EXTERNAL_USER) need
-            manage permission, the drive's owner's or a manager's (SEC-BOS-106).</description>
+            manage permission, the drive's owner's or a manager's (SEC-BOS-106). A guarded account makes a link only where its
+            policy allows it (docs/ai/Guarded-Accounts.md).</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -2542,6 +2543,7 @@ along with this software (see the LICENSE.md file). If not, see
             // a public link and a share with every user (ALL_USERS) are the drive's owner's and its managers' (SEC-BOS-106): an
             // editor, by membership or by a share of the path, shares with people and groups only
             if (access.level < 3 && link) { ec.message.addError(ec.l10n.localize('Only a manager of the drive makes a link')); return }
+            if (link && ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').refuses('allowLinks')) return
             if (access.level < 3 && sharedWithUserGroupId === 'ALL_USERS') {
                 ec.message.addError(ec.l10n.localize('Only a manager of the drive shares with every user')); return }
             // below the manage level a group only of the sharer's own, and never one of external users (EXTERNAL_USER: an app's
@@ -2614,10 +2616,12 @@ along with this software (see the LICENSE.md file). If not, see
             group or a party is each member's to answer). Each row's state is works, or why it gives nothing now: inTrash (its
             item is), makerMayNotEdit (who made the share may no longer edit the item), makerNotManager (who made the link no
             longer manages the drive) or ended. With driveId and path, only the
-            shares of that item. Revoked and expired shares are left out unless includeEnded.</description>
+            shares of that item. With ownOnly, only those that the user made and those of the drives they own, and not those of
+            others' drives that they manage. Revoked and expired shares are left out unless includeEnded.</description>
         <in-parameters>
             <parameter name="driveId"/>
             <parameter name="path"/>
+            <parameter name="ownOnly" type="Boolean" default="false"/>
             <parameter name="includeEnded" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
@@ -2656,6 +2660,12 @@ along with this software (see the LICENSE.md file). If not, see
             }
             let find = ec.entity.find('moqui.resource.ResourceShare')
             if (driveId) find = find.condition('driveId', driveId)
+            if (ownOnly) {
+                const cf = ec.entity.conditionFactory
+                const drives = ec.entity.find('moqui.resource.ResourceDrive').condition('ownerUserId', userId).selectField('driveId').list()
+                find = find.condition(cf.makeCondition([cf.makeCondition('createdByUserId', 'equals', userId),
+                    cf.makeCondition('driveId', 'in', Array.from(drives, (drive) => drive.driveId))], 'or'))
+            }
             const onlyPath = driveId && path != null ? clean(path) : null
             for (const share of find.orderBy('-createdDate').list()) {
                 if (onlyPath != null && (clean(share.path) !== onlyPath || share.trashId)) continue

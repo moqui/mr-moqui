@@ -75,7 +75,6 @@ along with this software (see the LICENSE.md file). If not, see
             const rich = title ? {kind: 'card', cards: [{title, description: words || null, suggestions: buttons}]}
                     : {kind: 'text', text: words, suggestions: buttons}
             ec.service.sync().name('org.moqui.chat.ChatRichServices.send#Rich').parameters({chatRoomId: chatRoomId || '', rich,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || ''),
                 rcsOnly: String(rcsOnly || '') === 'true' ? true : String(rcsOnly || '') === 'false' ? false : null}).call()
         ]]></script></actions>
         <default-response url="../Chat"><parameter name="chatRoomId"/></default-response>

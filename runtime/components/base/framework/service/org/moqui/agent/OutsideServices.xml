@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/service-definition-3.xsd">
+    <!-- Answers from published articles for people from outside the organization (docs/ai/Outside-Answers.md), the one way to a
+        model for an account that every other way refuses. Off until the llm-facade outside-answers element is set. -->
+
+    <service verb="ask" noun="Question" type="rust" location="moqui_llm::outside::ask_question" transaction="ignore"
+            allow-remote="false" no-remember-parameters="true">
+        <description>Answer a question of the current user, an account from outside (EXTERNAL_USER) that holds AgentAskOutside,
+            from the articles the conf's sources-service finds for it, with one call of the model bound to the feature
+            outside-answer. Anyone else is refused (403). It counts and keeps the question, for 14 days, before a model is
+            asked. An error when a transaction is open: a transition that calls it needs begin-transaction="false".</description>
+        <in-parameters>
+            <parameter name="question" allow-html="any"><description>At most 300 characters</description></parameter>
+            <parameter name="shownHost"><description>The host in the notice the person saw, or empty: where that is not where
+                the question would be sent, it is not sent</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="state"><description>answered; notFound (the articles do not answer it); noArticle (none was found,
+                and no model was asked); invalid (empty or too long); notice (show host in the notice, and let them ask
+                again); tooMany (the person's limit); busy (the site's limit, or one of theirs in progress); unavailable</description></parameter>
+            <parameter name="answer"><description>Plain text, to be shown as text; only when answered</description></parameter>
+            <parameter name="links" type="List"><description>Only when answered: the articles and pages it goes with, their titles
+                and addresses as the source service gave them</description>
+                <parameter name="link" type="Map"><parameter name="title"/><parameter name="url"/></parameter></parameter>
+            <parameter name="host"><description>With the state notice: the host outside this organization the question would
+                be sent to</description></parameter>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="Question" type="rust" location="moqui_llm::outside::get_question" allow-remote="false"
+            no-remember-parameters="true">
+        <description>The words of one question of a person from outside and of its answer, for staff with AgentAudit. Each
+            reading is written to AgentAuditLog, with the question's id in its reason. Refused to an agent, whoever it works
+            for. One older than 14 days is not found.</description>
+        <in-parameters><parameter name="questionId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="userId"/>
+            <parameter name="askedDate" type="Timestamp"/>
+            <parameter name="statusCode"/>
+            <parameter name="question"/>
+            <parameter name="answer"/>
+            <parameter name="sources"><description>JSON: the id and title of each article that was found</description></parameter>
+            <parameter name="modelId"/>
+        </out-parameters>
+    </service>
+
+    <service verb="find" noun="Sources" type="interface" no-remember-parameters="true">
+        <description>What the service named by the llm-facade outside-answers sources-service implements: the published articles
+            that may answer a question, as the current user, a person from outside, may read them. It runs with their
+            permissions, with no transaction open, and an error it leaves means that nothing is answered. An error may be
+            logged, so put no word of the question in one.</description>
+        <in-parameters>
+            <parameter name="question" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="articles" type="List"><description>The best first; the first five are used, each to 4,000 characters,
+                and one without an id, a title, a text or an address (a path, or http or https) is left out. None: no model is
+                asked</description>
+                <parameter name="article" type="Map">
+                    <parameter name="id"><description>The article's own id, kept with the question for staff; no model gets it</description></parameter>
+                    <parameter name="title"/>
+                    <parameter name="text"><description>Plain text</description></parameter>
+                    <parameter name="url"/>
+                </parameter></parameter>
+            <parameter name="links" type="List"><description>Other pages an answer may point to, such as the way to a person</description>
+                <parameter name="link" type="Map"><parameter name="id"><description>A short word for the model to choose it by
+                    (support): letters, digits, dash and underscore, and not a letter a with a number, which an article
+                    gets</description></parameter><parameter name="title"/><parameter name="url"/></parameter></parameter>
+        </out-parameters>
+    </service>
+</services>

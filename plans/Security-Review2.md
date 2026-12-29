@@ -870,6 +870,15 @@ left:
   - mr-three `22b5229`, `76c4454`: a broken file or script of a mod costs its own part alone.
   - mr-marble `cd647f94`, mr-moqui `da910f697`: the sources of the coach house and of the example, each behind its screen, and `/exampleyardstatic`,
     which answers anybody.
+- **And visitors from outside in the town**, and what an account from outside reaches at all (each read once by reviewers who had not built it, but the
+  last two):
+  - mr-moqui `dc21aa071`, `17c257a02`: a person from outside in a room of the socket: their name, the zones they are seen from and told nothing of, and the
+    list of their words (`notws/room.rs`, `room/rights.rs`, `room/cluster.rs`).
+  - mr-three `941e00b`, `a6a85aa`: who visits (`mayVisit`), and what is open to them (`VISITS` in `script/Entry.js`, the rows of `THREE_WORLD_VISIT`).
+  - mr-mantle `7c2a6563f`, mr-three `6c3ebe3`: what waits at a counter, by the filter of the list it leads to; mr-mantle `ca16e3cb9`: `SITE_CUSTOMER`.
+  - mr-pass `59c9e32`: the six pages that an origin of `pass@frame-origins` may frame.
+  - mr-moqui `69c02cd2c`: the wiki's rules for an account from outside (`WikiAccess.js`), a hole that was older than the village.
+  - mr-moqui `c7e772bcd`: outside answers, off as shipped, **not reviewed yet** (`crates/moqui-llm/src/outside.rs`).
 - **And two faults of the framework found on the way:** an approved save that the screen refused was told as saved (mr-moqui `9eaa90858`), and a refusal looked
   up in the user's language while the messages were held ended the request's worker (`3ff8a98b1`).
 - **The final pin**, and the check of every entry here at those commits, just before the release.

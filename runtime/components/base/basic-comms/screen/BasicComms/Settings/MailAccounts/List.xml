@@ -68,7 +68,8 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no mail account yet: what this does, and the way in -->
         <section name="Welcome" condition="!hasMailAccounts"><widgets>
             <container-box type="info"><box-header title="Read and send your email here"/><box-body>
-                <label type="p" text="Add your email account and your mail is in the Inbox next to your internal messages: Gmail, Outlook.com, Yahoo, iCloud, Fastmail, your own domain, or any provider with IMAP or POP and SMTP."/>
+                <label type="p" condition="!internalAccount" text="Add your email account and your mail is in the Inbox: Gmail, Outlook.com, Yahoo, iCloud, Fastmail, your own domain, or any provider with IMAP or POP and SMTP."/>
+                <label type="p" condition="internalAccount" text="Add your email account and your mail is in the Inbox next to your internal messages: Gmail, Outlook.com, Yahoo, iCloud, Fastmail, your own domain, or any provider with IMAP or POP and SMTP."/>
                 <label type="p" text="You need your email address and its password. Gmail and Outlook.com sign in with Google or Microsoft where this server is set up for it; otherwise they, Yahoo, iCloud and Fastmail ask for an app password, which takes a minute to make: the wizard says where." style="m-muted"/>
                 <link url="../Add" text="Add your email account" icon="sym_o_mail" btn-type="primary" parameter-map="{fresh:'Y'}"/>
             </box-body></container-box>

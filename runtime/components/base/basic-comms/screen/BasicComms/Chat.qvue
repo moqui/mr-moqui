@@ -334,7 +334,7 @@ along with this software (see the LICENSE.md file). If not, see
     </m-dialog>
     <!-- NewRoom: name, topic, private or public, members -->
     <m-dialog v-model="newRoom.open" :title="t('New room')" width="560">
-        <q-btn-toggle v-if="!mount.hide.publicRooms" v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
+        <q-btn-toggle v-if="loaded && !mount.hide.publicRooms" v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
                 :options="[{label: t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: t('Public'), value: 'public', icon: 'sym_o_tag'}]"></q-btn-toggle>
         <div class="text-caption m-muted q-mb-sm">{{newRoom.type === 'public' ? t('Anyone can find this room, read it and join.') : t('Only the people in it see it; members add others.')}}</div>
         <template v-if="newRoom.type !== 'public'">
@@ -625,7 +625,7 @@ const messageTemplate = `
             <chat-edit v-if="room.isEditing(item)" :room="room" :item="item"></chat-edit>
             <chat-rich v-else-if="item.event.rich" :item="item" :room="room"></chat-rich>
             <div v-else-if="item.bodyHtml && !item.poll && !item.event.calEvent && !item.event.sticker && !item.event.location" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                    v-html="item.bodyHtml" @click="room.bodyClick($event)"></div>
+                    v-html="item.bodyHtml" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
             <!-- an answer to a button (content.postback: tapped here, or an RCS reply) -->
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
@@ -638,7 +638,7 @@ const messageTemplate = `
                 <div class="q-pl-sm" style="min-width:0">
                     <div class="text-caption m-muted"><q-icon name="sym_o_forward" size="14px" class="q-mr-xs"></q-icon>{{room.forwardedText(item.forwardOf)}}</div>
                     <div v-if="item.forwardOf.body" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                            v-html="item.forwardOf.body" @click="room.bodyClick($event)"></div>
+                            v-html="item.forwardOf.body" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
                 </div>
             </div>
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
@@ -732,7 +732,7 @@ const messageTemplate = `
                         <q-tooltip>{{room.isVideo(file) ? room.t('Play') : room.t('Download')}} {{file.fileName}}</q-tooltip></q-chip>
                 </template>
             </div>
-            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px">
+            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-card v-for="preview in item.linkPreviews" :key="preview.url" flat bordered class="row no-wrap q-pa-sm q-mb-xs m-chat-link-preview">
                     <div class="self-stretch bg-primary q-mr-sm" style="width:3px;border-radius:2px"></div>
                     <div class="col" style="min-width:0">
@@ -924,7 +924,7 @@ const calCardTemplate = `
             <div class="text-weight-medium m-chat-cal-title" :class="{ 'text-strike': cal.cancelled }" style="overflow-wrap:anywhere">{{cal.title}}</div>
             <div class="text-body2 m-chat-cal-when">{{when}}</div>
             <div v-if="zoneNote" class="text-caption m-muted m-chat-cal-zone">{{zoneNote}}</div>
-            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place">
+            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-icon name="sym_o_location_on" size="16px" class="q-mr-xs"></q-icon>
                 <a :href="placeUrl" target="_blank" rel="noopener noreferrer" class="ellipsis" :title="room.t('Find it on the map')" @click.stop>{{cal.place}}</a></div>
         </div>
@@ -1028,7 +1028,7 @@ const chatCalCard = {
             this.busy = true;
             this.room.answerCalEvent(this.item, params).then((json) => {
                 this.busy = false;
-                if (json && json.eventUrl) this.eventUrl = json.eventUrl;
+                if (json && json.eventUrl) this.eventUrl = moqui.withPageParameters(json.eventUrl);
             }, () => { this.busy = false; });
         }
     },
@@ -1225,7 +1225,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div v-if="state === 'live'" class="row q-mt-xs" style="gap:4px">
-        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(position)"></q-btn>
+        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(position)"></q-btn>
         <q-btn v-if="position" flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(position)"></q-btn>
         <template v-if="view.owner">
             <q-btn v-if="!sentFrom" flat dense no-caps size="sm" color="primary" class="m-chat-live-here" :label="nativeApp ? room.t('Send from this device') : room.t('Send from here')" @click.stop="sendHere"></q-btn>
@@ -1244,7 +1244,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div class="row q-mt-xs" style="gap:4px">
-        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(place)"></q-btn>
+        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(place)"></q-btn>
         <q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(place)"></q-btn>
     </div>
 </q-card>`;
@@ -2628,7 +2628,7 @@ const roomTemplate = `
             <div v-else-if="side === 'links'" class="col scroll m-chat-tab" style="min-height:0" data-pane="links" @scroll="onTabScroll">
                 <div v-if="sealed" class="q-pa-sm m-muted text-caption m-chat-links-sealed" role="note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('The server cannot read the links of an encrypted room: these are the links of the messages opened on this device.')}}</div>
                 <q-linear-progress v-if="tabs.links.loading" indeterminate color="primary"></q-linear-progress>
-                <q-list dense separator>
+                <q-list dense separator :data-links-off="filtered === 'spam' || undefined">
                     <q-item v-for="link in tabs.links.list" :key="link.eventSeq + ':' + link.url" class="m-chat-link" :data-seq="link.eventSeq">
                         <q-item-section avatar><q-avatar size="40px" rounded class="m-tonal text-primary" icon="sym_o_link"></q-avatar></q-item-section>
                         <q-item-section style="min-width:0">
@@ -2703,6 +2703,8 @@ const roomTemplate = `
                     <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
+                <!-- a guest whom the app that mounts Chat can invite to the room (inviteOutside of its root) -->
+                <q-btn v-if="outsideOffered" flat no-caps icon="sym_o_group_add" class="q-ml-sm m-chat-invite-outside" :label="inviteOutside.text" @click="goInviteOutside"></q-btn>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>
                 <q-list dense>
                     <q-item v-for="person in members.filter((one) => !one.textMember)" :key="person.userId || person.chatActorId">
@@ -2808,7 +2810,7 @@ const roomTemplate = `
             <span class="col">{{t('RCS only')}}: {{rcsOnlyLabel}}</span>
             <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openRcsOnly"></q-btn></div>
         <template v-if="isOwner">
-            <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
+            <m-drop-down v-if="visibilityOptions.length > 1" v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
         <!-- XMPP federation (plans/archive/JMP-Chat.md J2d): users of other servers may join, while this server federates -->
         <template v-if="isOwner && me && me.xmppFederation && !sealed && !isDirect && room && room.roomTypeEnumId !== 'CrtExternal'">
@@ -3214,7 +3216,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', hide: {}, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, inviteOutside: null, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -3285,7 +3287,7 @@ const chatRoom = {
         // Android's FLAG_SECURE while this room is shown (phase 21): the setting, or the member's own switch here
         screenWanted() { return this.state === 'ready' && moqui.chat.screen.wanted((this.prefs || {}).screenSecurity || 'off', this.room, this.member); },
         screenAvailable() { return moqui.chat.screen.available(); },
-        stickerManageUrl() { return String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'; },
+        stickerManageUrl() { return moqui.withPageParameters(String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'); },
         timerNote() { return this.timerSeconds ? fill(t('This room\'s messages disappear after {time}: the event\'s card goes too'), { time: this.timerLabel }) : ''; },
         timerShort() { return moqui.chat.expiry.short(this.timerSeconds, t); },
         timerBlocked() {
@@ -3338,8 +3340,11 @@ const chatRoom = {
         // invite links (Comms-Messaging §18.3 phase 17): a private room's moderators, a public room's members
         inviteOffered() {
             const type = this.room && this.room.roomTypeEnumId;
-            if (!this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
+            if (this.hide.outsideLinks || !this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
+        },
+        outsideOffered() {
+            return !!this.inviteOutside && this.canModerate && !this.access.isArchived && this.room.roomTypeEnumId === 'CrtPrivate';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
         // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
@@ -3602,8 +3607,10 @@ const chatRoom = {
         waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // the address of what the browser fetches by itself: it says what the page is of, as no header does (moqui.withPageParameters)
+        fetchedUrl(name, query) { return moqui.withPageParameters(this.url(name) + '?' + query); },
         // a video's poster (make#AttachmentMedia, Media §2.5)
-        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
+        posterUrl(file) { return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'); },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -3857,6 +3864,9 @@ const chatRoom = {
             if (moqui.call) moqui.call.startCall(Object.assign({ chatRoomId: this.roomId, video: video !== false }, this.sealed ? { requireE2ee: true } : {}));
         },
         go(target) { if (target) this.$root.setUrl(target); },
+        goInviteOutside() {
+            moqui.request(this.inviteOutside.url, { params: { thing: 'room:' + this.roomId } }).then((result) => this.go((result.json || {}).screenUrl), moqui.handleAjaxError);
+        },
         // Sign out (the single-room mode): the client's shell signs the account out itself (its confirm, what waits unsent);
         // the web page follows the logout link, through m-qapps-root's logoutClick (the push, crypto and screens' hooks first)
         signOut(event) {
@@ -3971,6 +3981,7 @@ const chatRoom = {
                 if (!json.room) { this.state = 'missing'; return; }
                 // what the app that mounts Chat leaves out of a room
                 this.hide = json.hide || {};
+                this.inviteOutside = json.inviteOutside || null;
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);
@@ -5178,7 +5189,7 @@ const chatRoom = {
             if (!link) return;
             const href = link.getAttribute('href') || '';
             event.preventDefault();
-            // a room in Spam: its links do not open (Not spam first)
+            // a room in Spam: its links do not open (Not spam first), here and, by data-links-off, wherever else a message has one
             if (this.filtered === 'spam') return;
             const origin = window.location.origin;
             const local = href.indexOf(origin + '/qapps') === 0 ? href.slice(origin.length) : href;
@@ -5187,7 +5198,7 @@ const chatRoom = {
         },
         fileUrl(file, inline) {
             if (file && file.sealed) return file.blobUrl || '';
-            return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : '');
+            return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : ''));
         },
         // an encrypted room's file is fetched as ciphertext and decrypted here
         sealedUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId); },
@@ -5307,7 +5318,7 @@ const chatRoom = {
 
         // ---- the side pane ----
         boardPreview(id) {
-            return moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg';
+            return moqui.withPageParameters(moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg');
         },
         openBoard(id) { this.$root.setUrl(moqui.call.appRoot() + '/Boards/Board?wikiPageId=' + encodeURIComponent(id)); },
         async loadBoards() {
@@ -5562,7 +5573,8 @@ const chatRoom = {
             return !item.mine && this.canPost && !this.roomBridges.some((bridge) => bridge.outbound !== false) && !(this.room && this.room.roomTypeEnumId === 'CrtExternal');
         },
         tapSuggestion(item, one, index, cardIndex) {
-            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) window.open(one.url, '_blank', 'noopener,noreferrer'); return; }
+            if (this.filtered === 'spam' && (one.type === 'url' || one.type === 'dial')) return;
+            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) moqui.askOutside(one.url, () => window.open(one.url, '_blank', 'noopener,noreferrer')); return; }
             if (one.type === 'dial') { if (/^\+[1-9]\d{3,14}$/.test(one.phone || '')) window.open('tel:' + one.phone, '_self'); return; }
             if (!this.canTap(item, one)) return;
             this.post('replySuggestion', { chatRoomId: this.roomId, eventSeq: item.eventSeq, index, cardIndex: cardIndex == null ? '' : cardIndex,
@@ -5698,7 +5710,7 @@ const chatRoom = {
                 }, () => {});
             });
         },
-        calIcsUrl(item) { return this.url('calEventIcs') + '?chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq); },
+        calIcsUrl(item) { return this.fetchedUrl('calEventIcs', 'chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq)); },
         downloadCalEvent(item) {
             const link = document.createElement('a');
             link.href = this.calIcsUrl(item);
@@ -5757,7 +5769,7 @@ const chatRoom = {
             this.post('keepCode', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then(() => this.applyFields(item.eventSeq, { expireDate: null }), () => {});
         },
         // ---- stickers and locations (Comms-Messaging §18.3 phase 20) ----
-        stickerUrl(chatStickerId, thumb) { return this.url('stickerImage') + '?chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : ''); },
+        stickerUrl(chatStickerId, thumb) { return this.fetchedUrl('stickerImage', 'chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : '')); },
         loadStickers() {
             if (this.stickerPacksLoaded) return;
             this.get('stickerPacks', {}).then((json) => {
@@ -5907,8 +5919,10 @@ const chatRoom = {
         openPlace(place) {
             const desktop = window.moquiDesktop;
             const phone = !!(desktop && typeof desktop.dialAccount === 'function' && typeof desktop.openExternal === 'function');
-            if (phone) { Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(() => window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener')); return; }
-            window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener');
+            const map = moqui.chat.place.osmUrl(place);
+            const openMap = () => moqui.askOutside(map, () => window.open(map, '_blank', 'noopener'));
+            if (phone) Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(openMap);
+            else openMap();
         },
         copyPlace(place) {
             const text = place.latitude != null ? moqui.chat.place.coordinatesText(Object.assign({}, place, { accuracy: null })) : place.address || '';

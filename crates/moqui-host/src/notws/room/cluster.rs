@@ -17,7 +17,8 @@
 //! was not sent yet ([`moqui_core::cluster::send_latest`]), and never through the database.
 //!
 //! Each member decides itself what its own pages are sent, by the answers it has for them. Of the others it believes who is
-//! where, in which zone, which zones they see, how they look, and that they are shown.
+//! where, in which zone, whose people of which zones may be told of them, how they look, whether their account is one from outside
+//! and what they are called then, and that they are shown.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +31,7 @@ use serde_json::{json, Value as Json};
 
 use super::page::valid_tab;
 use super::rights::{Look, ZONES};
-use super::{figures, valid_place, Held, Limits, Person, Place, Said, Spot, Todo};
+use super::{figures, plain, valid_place, Held, Limits, Person, Place, Said, Spot, Todo};
 
 /// How often a member says where it has people, and how long that holds.
 const SAY_EVERY: Duration = Duration::from_secs(10);
@@ -229,6 +230,7 @@ fn person_json(person: &Person) -> Option<Json> {
         "id": person.id, "user": &*person.user, "tab": &*person.tab, "zone": &*person.zone, "veil": person.veil,
         "at": [spot.x, spot.z, spot.turn, spot.gait], "figure": person.look.figure, "status": person.look.status,
         "sees": person.sees.iter().map(|zone| &**zone).collect::<Vec<_>>(),
+        "outside": person.look.outside, "publicName": super::told(&person.look.public_name),
     }))
 }
 
@@ -249,9 +251,14 @@ fn person_of(one: &Json, before: Option<&Person>, now: Instant) -> Option<Person
         gait: u8::try_from(whole(3)?).ok()?,
     };
     let figure = one.get("figure").filter(|figure| figure.is_object())?.clone();
+    // one of whom it is not said would be told of as one of us
+    let outside = one.get("outside")?.as_bool()?;
+    let public_name = one.get("publicName").and_then(Json::as_str).filter(|_| outside);
     let look = Look {
         figure,
         status: text("status")?.to_string(),
+        outside,
+        public_name: public_name.map(plain).unwrap_or_default(),
     };
     let (zone, veil) = (text("zone")?, number("veil")?);
     let stayed = before.filter(|before| *before.zone == *zone && before.veil == veil);

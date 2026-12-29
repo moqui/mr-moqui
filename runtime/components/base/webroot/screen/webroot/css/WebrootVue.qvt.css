@@ -1003,6 +1003,11 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-record-card { min-width:0; max-width:420px; }
 .m-record-card-item { min-height:0; padding:6px 10px; }
 .m-record-card-icon { min-width:32px; color:var(--q-primary); }
+/* the whole address of another site, which a guarded account is shown before it opens or in place of it (qvt.onOutsideClick), and no
+   menu of the browser's own on a long press of such a link */
+.m-leave-address { margin-top:8px; max-height:40vh; overflow:auto; overflow-wrap:anywhere; user-select:text; }
+.m-guarded a[href^="http"] { -webkit-touch-callout:none; }
+
 /* m-html-view: an email body in its sandboxed frame, as tall as its content; a designed message keeps a light card in dark mode */
 .m-html-view { width:100%; min-width:0; }
 .m-html-view-frame { display:block; width:100%; border:0; background:transparent; }

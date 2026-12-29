@@ -400,6 +400,15 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="firstUploadedByUserId" related="userId"/></relationship>
         <index name="CHAT_ATTACH_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
+    <view-entity entity-name="ChatAttachmentBytes" package="moqui.chat">
+        <description>The bytes of the files a user put into rooms, in all: the files, their renditions, and the posters and variants of
+            sounds and videos. Find with uploadedByUserId.</description>
+        <member-entity entity-alias="CA" entity-name="moqui.chat.ChatAttachment"/>
+        <alias entity-alias="CA" name="uploadedByUserId"/>
+        <alias entity-alias="CA" name="fileBytes" field="fileSize" function="sum"/>
+        <alias entity-alias="CA" name="renditionBytes" field="renditionSize" function="sum"/>
+        <alias entity-alias="CA" name="mediaBytes" field="mediaSize" function="sum"/>
+    </view-entity>
     <view-entity entity-name="ChatEventDueRoom" package="moqui.chat">
         <description>The rooms with events due (phase 16, expire#DueMessages): find with expireDate up to now, select
             chatRoomId and firstDue (grouped by room), so a round takes rooms, not one room's rows.</description>

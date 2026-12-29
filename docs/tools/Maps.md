@@ -43,6 +43,9 @@ Three artifact groups in `tools/data/MapsSecurityData.xml`:
   saved-view, overlay and place services, each acting on the signed-in user's own (a shared overlay is read through its
   file's drive access), the offline package services (`estimate#`, `create#`, `update#`, `cancel#`, `delete#Package`,
   `find#Packages`, `get#PackageAccess`: the user's own packages only), and the address and place search (`find#Places`).
+  A search at a service outside this server asks for the permission `MAPS_OUTSIDE_SEARCH` besides, which `MAPS_USERS` has not: the
+  framework grants it to `ADMIN`, mr-boss to `BOSS_USERS`, and an installation to the groups of its other Maps users
+  who are to have it ([Address and place search](#address-and-place-search)).
 - `MAPS_DIALOG`: LocalMap and its transitions, the effective configuration, the user's own preferences
   (`get#Preferences`), the postal lookup (`get#PostalLocation`, public reference data only), the map-source check (`MapSourceServices.get#SourceAccess`, [Archives](#archives)) and the adapter registry, for every signed-in user (`ALL_USERS`, always-allow, not inherited). Opening a record's map needs neither the Maps app, System
   nor any app's access.
@@ -66,6 +69,11 @@ outline profile (`OUTLINE`, the default) and the OpenFreeMap provider and profil
 provider under Configuration, run its test (which enables it when it passes), enable the OpenFreeMap profile and make
 it the default. A provider is enabled only by a passing test of its configuration as it is; a profile drawn from a
 provider that has not passed is not drawn, whatever its own state, and Configuration says why.
+
+**An application's profile.** A profile with no basemap (`basemapLayerId` empty) is drawn over the installation's default
+profile: its basemap and projection, and its view unless the profile has one, while the layers and overrides are the
+profile's own. An application that opens Maps with layers of its own (`profileId`, as IronStone HOME's `HOME`) so follows the
+default an administrator chooses. While that cannot be drawn it is drawn over the outline.
 
 The installation-wide switches are attributes of the `maps` conf element (`MoquiDefaultConf.xml`), set in a conf file
 or the environment (`moqui_conf__maps__external_requests`) and shown read-only under Configuration:
@@ -516,7 +524,8 @@ is. While `maps@external-requests` is false nothing is sent. The test and the re
 
 `MapServices.find#Places` (`MapGeocoders.js`) asks one provider, the enabled, tested geocoder first by `sequenceNum` that may
 be asked now (an outside one while outside requests are on, the local one while a region's addresses are active), for a
-text. The local geocoder answers from this server's rows ([Overture addresses](#overture-addresses)); an outside one is asked by
+text. An outside one is asked only for a user who has `MAPS_OUTSIDE_SEARCH`; anybody else has the local one, and with none is
+told that outside search is not turned on for them (`SEARCH_NOT_PERMITTED`), with nothing sent. The local geocoder answers from this server's rows ([Overture addresses](#overture-addresses)); an outside one is asked by
 one GET with no credentials, following no redirect, ten seconds, reading at most 1 MiB of the answer whether or
 not it says its length (`text(maxBytes)` of the RestClient), to no internal address unless the provider is allowed the
 private network, and only when its allowed operations are empty or name geocode or search. Each candidate has its label, point, match kind (address, street, postal,
@@ -549,7 +558,9 @@ plain `longitude`, `latitude` and `label` (with `pick=true` to let the user choo
 `countryGeoId` (an address with no point), and `dialogId` when the dialog's id is not `LocalMapDialog` (a list with one
 per row). Optional for any of them: `profileId`, a consumer's map profile (HOME's), which the effective configuration's
 precedence weighs as any consumer's (a profile the user may not be offered falls back), and `routeApp`, the host app
-whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse.
+whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse. With `passRecord` false
+Open in Maps carries the place and not the record (its point, or an approximate one's area): for a wrapper whose
+records are read only under its app's own root, which Browse is not.
 
 - **A record.** LocalMap reads the record's place in its actions through `get#EffectiveConfig`, which calls the
   registered adapter's `get#RecordMapContext` as the user; the adapter checks access first (no record layer's adapter
@@ -605,7 +616,7 @@ never `component://tools/screen/Maps/LocalMap.xml`:
 ```
 
 Leave `storeLocation` out where the app offers no Choose location. An app whose routes the record's links should resolve to
-sets `routeApp` (a field of its wrapper before the include, or a parameter of its View map). The app's mount narrows what is shown; it never grants
+sets `routeApp` (a field of its wrapper before the include, or a parameter of its View map), as it sets `profileId` and `passRecord`. The app's mount narrows what is shown; it never grants
 authority, and the dialog does not need the app's other grants or System's.
 
 ### Record adapters
@@ -620,8 +631,8 @@ only the key. The framework's test adapter (`framework/test/service/org/moqui/ma
 
 ### Record links
 
-An adapter names its record's links by route key (`{label, route, parameters}`: Mantle's `partyDetail`, `facilityDetail`,
-`assetDetail`), never a URL. A component registers where a key goes in its app as a `moqui.maps.MapRoute` seed row:
+An adapter names its record's links by route key (`{label, route, parameters}`: Mantle's `partyDetail`, `eventDetail`,
+`facilityDetail`, `assetDetail`), never a URL. A component registers where a key goes in its app as a `moqui.maps.MapRoute` seed row:
 `routeKey`, `routeApp` (the app whose maps it is for, empty for every app's), `urlTemplate` (a path of this site with
 `{name}` placeholders of the link's parameters, each URL-encoded: `/apps/myapp/Party/PartyDetail?partyId={partyId}`),
 `screenLocation` (the screen whose grant opens it), `priority` (lower first) and `componentName`:
@@ -1041,7 +1052,8 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   once.
 - **Who a share is for.** A user the owner may message (the chat directory's rule, `ChatServices.get#RefusedUsers`: a
   user it refuses, or one who blocked the owner, answers as one that does not exist, and so does an account that cannot
-  sign in); a group the owner is in now (never `ALL_USERS` or a group of external users); a contact of the owner's XMPP
+  sign in); a group `find#ShareGroups` offers them, which is one they are in now (never `ALL_USERS` or a group of external users;
+  [Groups of an application](#groups-of-an-application)); a contact of the owner's XMPP
   roster (`username@xmpp-server@domain`, a person of one of the owner's direct rooms, a user of this server, since XMPP
   has no federation); or one guest link a share, whose token is answered once by the call that makes it and kept only
   as its digest (as `ResourceShare`'s link). Each person added is told who shares with them and until when (the
@@ -1087,6 +1099,20 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   and see pushes in transit; and the database, its backups and its own logs hold what the tables hold. Who shared with
   whom and until when (never a position) stays in the entity audit log and in the `LocationShared` notification rows of
   the people told, under their own retention.
+
+### Groups of an application
+
+`LocationServices.find#ShareGroups` answers the groups the user may share with, by name, and with `userGroupIdList` the names of
+those groups for a list of whom a share is with. Browse's choices, the lists of a share's audience, the reminder's mail and the refusal
+`GROUP_NOT_ALLOWED` all ask it. A component whose user groups people know by another name, or whose groups are no circle of
+people, changes `groupList` in a service ECA after it (`when="post-service"`), as Mantle does for a household (`MapsHousehold.secas.xml`).
+
+A group in a share is told to its owner with the people it reaches and as of when, `peopleText` of its entry ("4 people, as of
+Tuesday"): the members of the snapshot who are still in the group, and the last time the owner added it.
+
+When a person's place in an application ends that let others share with them, `end#SharesWithUser` (not remote) ends what the
+people it is given, or the members a group has now, share with that person: their entry is revoked, and a share left with nobody
+ends. What they see by a group or a room ends with their membership (`end#GroupShares`, `end#RoomShares`).
 
 ### The owner's acts
 
@@ -1410,7 +1436,8 @@ effective configuration's `locationShares` and a share's device (another device 
 and Send from this device, the app's `reportClientLocation` and `stopClientLocation`, a renewed key, and over XMPP an
 XMPP position taken by the share with XMPP contacts only and each report pushed to those contacts alone),
 `framework/test/LocationShares.spec.js` (with the XMPP opt-in: none refused, the contacts alone reached, the version
-raised), with the XMPP session's side in `moqui-xmpp` (`session::tests`, user location); a mesh radio's advert taken
+raised), the groups of an application, what a share says of a group's people and the end of what is shared with one person in
+`framework/test/LocationShareGroups.spec.js`, with the XMPP session's side in `moqui-xmpp` (`session::tests`, user location); a mesh radio's advert taken
 by a share that takes it and not by one that does not, and the Mesh radios layer for a bridge administrator only,
 `moqui-channels` `mesh::tests::care`; the phone's sending, `moqui-client` `location_tests.rs` (`report_location`: the
 newest point only, 429, stale, the clock, a 410, 404, another device or a sign-out stopping it), `moqui-mobile`

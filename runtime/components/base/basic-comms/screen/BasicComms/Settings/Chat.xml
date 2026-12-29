@@ -359,7 +359,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="enterSends"><default-field title="Enter key">
                             <radio><option key="Y" text="Enter sends, Shift+Enter is a new line"/><option key="N" text="Enter is a new line, Ctrl+Enter sends"/></radio></default-field></field>
                         <field name="readReceipts"><default-field title="Read receipts"><check><option key="Y" text="Show who has read a message, and let others see what I have read"/></check></default-field></field>
-                        <field name="rcsReadReceipts"><default-field title="Read receipts to RCS"><check><option key="Y" text="Let people who text a business RCS number see that I have read their message, where the provider allows it"/></check></default-field></field>
+                        <field name="rcsReadReceipts"><default-field title="Read receipts to RCS"><check><option key="Y" text="Let people who text me by RCS see that I have read their message, where the provider allows it"/></check></default-field></field>
                         <field name="typing"><default-field title="Typing"><check><option key="Y" text="Show when others are typing, and tell them when I am"/></check></default-field></field>
                         <field name="linkPreviews"><default-field title="Link previews"><check><option key="Y" text="Show a preview of the links I send: the page's title and summary, no pictures"/></check></default-field></field>
                         <field name="autoAwayMinutes"><default-field title="Show me as away after">

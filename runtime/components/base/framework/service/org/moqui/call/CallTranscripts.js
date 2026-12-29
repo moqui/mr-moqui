@@ -819,7 +819,7 @@ function getDocument(p) {
   const provider = summaryProvider()
   if (!provider.available) return refuse('noSummary', 'No model is set up to summarize')
   if (!provider.local && !(p.summaryNoticeSeen === true || p.summaryNoticeSeen === 'true')) {
-    return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this organization's own servers: confirm to send the transcript there`)
+    return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this server: confirm to send the transcript there`)
   }
   const made = summarize(got.doc.turns.map((turn) => `${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`).join('\n'))
   if (made.error) return Object.assign(out, { summaryError: made.error })
@@ -880,7 +880,7 @@ function save(p) {
     const provider = summaryProvider()
     if (!provider.available) return refuse('noSummary', 'No model is set up to summarize')
     if (!provider.local && !(p.summaryNoticeSeen === true || p.summaryNoticeSeen === 'true')) {
-      return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this organization's own servers: confirm to send the transcript there`)
+      return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this server: confirm to send the transcript there`)
     }
     // a file's document: its turns are the lines that start with a time
     const transcript = doc.turns ? doc.turns.map((turn) => `${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`).join('\n')

@@ -10,7 +10,7 @@ if command -v podman >/dev/null 2>&1; then engine=podman; else engine=docker; fi
 "$engine" run --rm -i --pull=never --network none --add-host check.localhost:127.0.0.1 --user 1000:1000 \
     --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges \
     --security-opt "seccomp=$root/podman/chromium-seccomp.json" \
-    -e HOME=/workspace/home -e CARGO_HOME=/workspace/cargo-home -e CARGO_BUILD_JOBS=4 \
+    -e HOME=/workspace/home -e CARGO_HOME=/workspace/cargo-home \
     -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 -e CARGO_INCREMENTAL=0 \
     -e "MOQUI_CI_COMMIT=${MOQUI_CI_COMMIT:-}" --entrypoint /bin/bash "${MOQUI_BUILD_IMAGE:-localhost/moqui-build:latest}" -ec '
         unset MOQUI_HOME

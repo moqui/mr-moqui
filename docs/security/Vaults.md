@@ -5,7 +5,8 @@ the design). It covers the crypto every client and the server share, what the se
 keys, key checks, vaults of both locks, items, members, deliveries and events, with the `moqui vault` command;
 operational vaults (V2): the deposit key, leases, machine access and reveal, with System › Vaults and the lease dialog;
 organization recovery split k of n (V4); the browser module and the vault screens' policy; and the vault in the
-desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these services.
+desktop and mobile apps (V5). Commons › Vault (V3) is mr-boss's, on these services; mr-home shows the same page in a
+household's Commons.
 
 ## What V1 offers
 
@@ -634,8 +635,8 @@ The page is told whether it was served that way (`qvtConfig.vaultDocument`, from
 `moqui.vault.document`), and the shell's client (`WebrootVue.qvt.js`, `setUrl`) loads a vault screen as a new page
 unless it was, keeping a navigation's body parameters for that page and calling its `onComplete` first. Leaving a vault
 screen keeps the page; Commons › Vault locks its keys when the page goes anywhere but the vault screens and Commons ›
-Contacts, whose `VaultContacts` container reads the open vault and starts no worker, as the apps lock when their page
-leaves the vault screens. Both settings are read at each response; an empty `screen-policy` leaves the site's policy.
+Contacts of the same app, whose `VaultContacts` container reads the open vault and starts no worker, as the apps lock
+when their page leaves the vault screens; going between a business's vault page and a household's locks too. Both settings are read at each response; an empty `screen-policy` leaves the site's policy.
 A response that sets its own policy keeps it: only the screen builder's preview of proposed screen text and dev-aide's
 preview overlay do (`frame-ancestors 'self'`, so the dev tools can frame it), and only on a dev instance.
 

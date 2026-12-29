@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Whether what people use on this server works, for anybody who is signed in (ServiceStatus.js): a small answer beside
+    ReadinessServices, which is an administrator's. get#ServiceStatus is granted to ALL_USERS (data/AdminConfigurationData.xml
+    AdminServiceStatus), and gives no reason, host, path, count or name, also not in an error. No dependency on Mantle or an app. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="ServiceStatus" allow-remote="false" read-only="true">
+        <description>Whether the services of this server that people use work, for any signed-in user: serviceList, always the same
+            services in the same order, each {serviceKey, state, isSetUp, checkedDate, lastSuccessDate}. serviceKey: pages (signing in and
+            the pages), sync (calendars, contacts and files on devices), mailOut (outgoing mail), comms (messages and calls), media
+            (photos and videos being prepared), maps (maps and address search) and backup. state: working, notWorking, notSetUp or
+            notKnown. Outgoing mail is never working: with a server for it the state is notKnown and isSetUp true. lastSuccessDate is
+            backup's alone, when the last good one ended. What could not be read is notKnown, and logged. The server asks its readiness
+            checks and get#Coverage for itself and gives no reason, host, path, count or name of them. An answer is kept for a minute.</description>
+        <out-parameters><parameter name="serviceList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/ServiceStatus.js').execute('status', context))</script></actions>
+    </service>
+    <!-- One line of get#ServiceStatus, in a transaction of its own, so that one that fails leaves the others. The server's alone: no group is
+        authorized to call it, and it refuses a call that has a user. -->
+    <service verb="read" noun="ServiceLine" allow-remote="false">
+        <in-parameters><parameter name="serviceKey" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="state"/>
+            <parameter name="isSetUp" type="Boolean"/>
+            <parameter name="lastSuccessMillis" type="Long"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/ServiceStatus.js').execute('readLine', context))</script></actions>
+    </service>
+</services>
