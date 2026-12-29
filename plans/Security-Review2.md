@@ -860,6 +860,18 @@ left:
     too, so a post made by hand keeps the `service.name` and the span kind it claims.
 - **And what a count or a sign told of others' records:** Support's account card counts the cases that the person may list (mr-mantle `2e57a6d36`,
   `c77eec7e2`: `accountCard` in `SupportPortal.js`), and the town's day leaves out the events of a household (mr-three `e032e77`: `TodaysEvents.js`).
+- **And the mods of the town**, by which a component adds a house, a room, readings, an agent, a script of the page and a look (mr-three, in
+  [Mods](https://github.com/moqui/mr-three/blob/master/docs/Mods.md) and the component's attack surface; all of it off until an administrator turns it on):
+  - mr-three `98bbb5d`, `742378a`, `2ed479d`: what is found and checked of a `mod.json` (`script/Mods.js`, `ModCheck.js`), who turns it on and what is kept
+    (`ModAdmin.js`, `ModState.js`), and what a script of a mod gets in the page (`js/mods.mjs`: it runs with all that the person may do).
+  - mr-three `c6a4a33`: a text of a look goes into the page and into sentences of the server, and none is run (`Words.fill`, `ThemeCheck.js`).
+  - mr-three `bdddc00`, `59d6b0f`: whoever an app is hidden from gets the answers of a server without the mod; one place says which houses and rooms there are.
+  - mr-three `192a67f`: what a mod keeps, for whom, and that `world` is an administrator's.
+  - mr-three `22b5229`, `76c4454`: a broken file or script of a mod costs its own part alone.
+  - mr-marble `cd647f94`, mr-moqui `da910f697`: the sources of the coach house and of the example, each behind its screen, and `/exampleyardstatic`,
+    which answers anybody.
+- **And two faults of the framework found on the way:** an approved save that the screen refused was told as saved (mr-moqui `9eaa90858`), and a refusal looked
+  up in the user's language while the messages were held ended the request's worker (`3ff8a98b1`).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).
