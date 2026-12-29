@@ -187,7 +187,7 @@ moqui-helper = { path = "crates/moqui-helper", default-features = false }
 moqui-media = { path = "crates/moqui-media", default-features = false }
 # A media helper's resident memory, read where the system does not hold the helper to its limit (moqui-host's media
 # feature): the process figures alone (system), MIT.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # The names and cards a composed call recording shows (moqui-host src/media/cards.rs): glyphs drawn from a TTF.
 ab_glyph = "0.2"
 # The DAV server, the VCard and ICalendar tools and the elFinder connector, on moqui-core
@@ -214,12 +214,12 @@ example = { path = "runtime/components/dev/example" }
 moqui-tui = { path = "crates/moqui-tui", default-features = false }
 # Exact pin. default-features off so `async` (tokio) and `config` stay out.
 # moqui-tui turns on `markdown` only. Rust 1.95. Not a dependency of `moqui`.
-revue = { version = "=3.17.0", default-features = false }
+revue = { version = "=3.19.0", default-features = false }
 
 # --- moqui-lib ---
 # QR Model 2 and Data Matrix ECC 200, emitted as inline SVG by the print helpers.
 qrcodegen = "1.8.0"
-datamatrix = { version = "0.3.3", default-features = false }
+datamatrix = { version = "0.4.1", default-features = false }
 # Dates, times and zones everywhere. 1.0: gix, russh-sftp, revue and huskarl are on it too, so the graph has one jiff.
 jiff = "1"
 regex = "1"
@@ -248,15 +248,14 @@ seccompiler = { version = "0.5", default-features = false }
 # brings vte, unicode-width and itoa, of which unicode-width and itoa are in the tree already.
 vt100 = { version = "0.18.1", default-features = false, features = ["std"] }
 # The binaries' global allocator (crates/moqui, and the binary ./moq build generates); not on MSVC.
-tikv-jemallocator = "0.7"
+tikv-jemallocator = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 # Signer stand-ins. Stay in RustCrypto (or aws-lc). No OpenSSL.
 hmac = "0.13"
 # Ed25519 webhook signatures (moqui-channels): the aws-lc-rs that rustls, rcgen and str0m already link, with the default
-# features they turn on. Exact, at the release on the aws-lc-sys that mail-auth names itself (0.16: ^0.47), so AWS-LC
-# is built once; move the two together. deny.toml refuses a second aws-lc-sys.
-aws-lc-rs = "=1.19.0"
+# features they turn on. deny.toml refuses a second aws-lc-sys, so that AWS-LC is built once.
+aws-lc-rs = "1.20"
 sha2 = "0.11"
 # Substring search of multipart bodies (crates/moqui-core/src/web/multipart.rs). Already in the graph.
 memchr = "2.8"
@@ -325,10 +324,9 @@ imap = { version = "=3.0.0-alpha.15", default-features = false }
 # below.
 mail-parser = { version = "1", default-features = false }
 # Mail authentication (moqui-mail `auth`, plans/archive/Edge-Node.md §5.4 E5b): SPF, DKIM, DMARC and ARC verified, DKIM signed,
-# MTA-STS records. aws-lc-rs is its crypto (it names aws-lc-sys itself, ^0.47 in 0.16, for ML-DSA, so aws-lc-rs is held
-# to the release on it above; rust-crypto would add a second rsa instead) and hickory its DNS. It turns on mail-parser's
-# full_encoding.
-mail-auth = { version = "0.16", default-features = false, features = ["aws-lc-rs", "arc"] }
+# MTA-STS records. aws-lc-rs is its crypto (rust-crypto would add a second rsa instead) and hickory its DNS. It turns on
+# mail-parser's full_encoding.
+mail-auth = { version = "0.17.5", default-features = false, features = ["aws-lc-rs", "arc"] }
 # The DNS resolver mail-auth queries through, configured here (moqui-mail `dns`: MX, TXT, A and AAAA, for the MTA and
 # E10's DNS checks), and moqui-sip's SRV lookups of trunk hosts. Its defaults are system-config and the Tokio runtime.
 hickory-resolver = "0.26"
@@ -387,15 +385,15 @@ protox = "0.10"
 getrandom = { version = "0.4", features = ["std"] }
 # The script engine, in safe Rust (plans/archive/Script-Engine-Oxide.md). The moqui fork, by exact revision;
 # local work on the fork patches it to ../quickjs-oxide outside committed files. Declares rust-version 1.99.
-quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "f50791f6ae83492773d0b6934f7802480edc5fce", default-features = false }
+quickjs-oxide = { git = "https://github.com/moqui/quickjs-oxide", rev = "590e6d99d9c7451dee9816b1da268e77de38b13c", default-features = false }
 # 0.159.0 declares rust-version 1.98.0.
-oxc_parser = "0.161"
+oxc_parser = "0.165"
 # The parser's arena, kept per thread and reset after each parse. Already in the tree under oxc_parser.
-oxc_allocator = "0.161"
+oxc_allocator = "0.165"
 # The ESTree JSON of a parsed expression, for the server-static compatibility walk. Already in the tree under oxc_parser.
-oxc_ast = { version = "0.161", features = ["serialize"] }
+oxc_ast = { version = "0.165", features = ["serialize"] }
 # Spans of parsed nodes, for the test harness power-assert rewrite. Already in the tree under oxc_parser.
-oxc_span = "0.161"
+oxc_span = "0.165"
 # HTML cleaning for allow-html="safe" service parameters. MIT OR Apache-2.0. Builder::default() is the
 # conservative maintained allow-list; there is no custom list in this repo.
 ammonia = "4"
@@ -406,13 +404,13 @@ html5ever = "0.40"
 # at a pinned revision: upstream main (get_cells_block, which the sheet rooms need, is after the 0.9.1 release) with our
 # speed and memory work and limits, offered back (plans/archive/IronCalc-DB.md, Engine speed in the fork). `ironcalc`
 # re-exports `ironcalc_base` as `ironcalc::base`. Shares zip and quick-xml with the workspace.
-ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "2360c623c64401d0118dad243276c1d9a65dd88f" }
+ironcalc = { git = "https://github.com/moqui/IronCalc", rev = "f89aca3d4c58abb40425232eb744586fb9edc944" }
 # Test fixtures only (a dev-dependency of the crates whose tests read a workbook another writer made): the xlsx writers
 # are on ironcalc. Defaults are empty; the chrono and jiff features stay off.
-rust_xlsxwriter = { version = "0.105", default-features = false }
+rust_xlsxwriter = { version = "0.107", default-features = false }
 # read#Spreadsheet: xlsx, xlsm, xlsb, xls, and ods. Defaults are empty; chrono (dates) stays off, dates are read as
 # Excel serial numbers. Shares zip with ironcalc.
-calamine = { version = "0.39", default-features = false }
+calamine = { version = "0.41", default-features = false }
 # Zip data files for the entity data loader and writer. The zip and deflate (flate2 on zlib-rs) that calamine and
 # rust_xlsxwriter already build; zip64 is part of the crate.
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
@@ -502,8 +500,19 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["c
 # native-tls and no rustls.
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
-# SSH client and server. ring, des, and dsa stay off. aws-lc-rs matches the other TLS crates.
-russh = { version = "0.65", default-features = false, features = ["aws-lc-rs", "flate2", "rsa"] }
+# SSH client and server. aws-lc-rs matches the other TLS crates. The rest are the algorithms the host offers
+# (crates/moqui-host/src/ssh/algorithms.rs); ring, 3DES, AES-CBC, DSA, NIST key exchanges, SHA-1 MACs and private
+# keys with a passphrase (the host reads none) stay off.
+russh = { version = "0.67", default-features = false, features = [
+    "aws-lc-rs",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "flate2",
+    "kex-dh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-rsa",
+] }
 # SFTP v3 subsystem. No dependency on russh; the host feeds it the channel bytes.
 russh-sftp = "4"
 # huskarl's HTTP request and body types, and the form encoding of the SSO callback. Already in the graph under it.
@@ -553,7 +562,7 @@ if-addrs = "0.14"
 # DNS-SD on the LAN (plans/archive/Chat-Mesh.md §4.8, CM1): the server's `_moqui._tcp` responder (moqui-host `lan`, off by default
 # in production) and the apps' short browse for their paired server (crates/moqui-client lan.rs). Pure Rust with no async
 # runtime of its own (a thread and flume channels); default-features off leaves out its async channel and log.
-mdns-sd = { version = "0.22", default-features = false }
+mdns-sd = { version = "0.23", default-features = false }
 # SFrame (RFC 9605) for the tests of encrypted calls only (W8): moqui-rtc's tests check the RFC's vectors, which the browser's
 # own SFrame (webroot js/WebrootSFrame.js) runs too, against this independent implementation. rust-crypto: the CTR suites
 # as well, on the aes-gcm, hkdf, sha2, ctr and cipher already in the graph; not ring.
@@ -621,7 +630,7 @@ objc2-metal = "0.3.2"
 # --- moqui-browser ---
 # The browser's local database (plans/archive/Wasm.md). bundled compiles the SQLite amalgamation with the
 # target C compiler, which is emcc for wasm32-unknown-emscripten. SQLite is public domain.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # A dependency of a dependency (turn-server-proto's) held at moqui's fork (docs/Build-Test.md Forks). stun-types comes
 # from the same workspace, so both are patched to keep one copy in the graph.

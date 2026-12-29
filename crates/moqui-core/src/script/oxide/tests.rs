@@ -860,8 +860,9 @@ fn the_deadline_does_not_stop_the_runtimes_start() {
 fn a_pattern_that_backtracks_without_end_is_stopped() -> Result<(), Error> {
     clear_context_stack();
     push_context_frame();
+    // the back-reference keeps it from the engine's automaton, which answers `(a+)+$` at once
     let stopped = value(
-        "(() => { try { return /^(a+)+$/.test('a'.repeat(60) + '!') } catch (e) { return e.name + ': ' + e.message } })()",
+        "(() => { try { return /^(a+)+\\1$/.test('a'.repeat(60) + '!') } catch (e) { return e.name + ': ' + e.message } })()",
     )?;
     assert_eq!(
         stopped,

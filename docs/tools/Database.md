@@ -147,8 +147,8 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   or xlsm its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
   typed over them, in a pass of their own, and calculated by the engine, with no styles: an xlsb's where
   calamine decodes them as the file has them (not one it cannot decode, which is passed by and the
-  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an area with
-  relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it puts on the other part), and an ods's
+  rest read, nor one that names another sheet, which calamine 0.38 wrote with another column, nor an area with
+  relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it put on the other part), and an ods's
   OpenFormula (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`, `COM.MICROSOFT.` dropped from a function's
   name; a reference across sheets or to another file is not); a cell whose formula is not taken keeps the file's
   value, as one the engine does not take does (a parse error, or a function or name it does not know, which would be

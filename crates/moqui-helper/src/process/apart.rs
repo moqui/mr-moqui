@@ -287,25 +287,29 @@ fn address_space() -> u64 {
 /// The resident memory of a process.
 struct Memory {
     pid: Option<sysinfo::Pid>,
-    system: sysinfo::System,
+    /// None when the system's process table cannot be read, which is logged.
+    system: Option<sysinfo::System>,
 }
 
 impl Memory {
     fn of(pid: Option<u32>) -> Self {
         Self {
             pid: pid.map(sysinfo::Pid::from_u32),
-            system: sysinfo::System::new(),
+            system: sysinfo::System::new()
+                .map_err(|err| tracing::error!("the memory of a file reader's process cannot be read: {err}"))
+                .ok(),
         }
     }
 
     fn bytes(&mut self) -> Option<u64> {
         let pid = self.pid?;
-        self.system.refresh_processes_specifics(
+        let system = self.system.as_mut()?;
+        system.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::Some(&[pid]),
             true,
             sysinfo::ProcessRefreshKind::nothing().with_memory(),
         );
-        self.system.process(pid).map(sysinfo::Process::memory)
+        system.process(pid).map(sysinfo::Process::memory)
     }
 }
 

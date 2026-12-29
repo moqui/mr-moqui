@@ -81,6 +81,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-host/src/media/variant.rs` | mac | The address of a media file's variant (HMAC-SHA256) |
 | `crates/moqui-host/src/pass_authority/client.rs` | certificate | The TLS client of a PASS node to its authority |
 | `crates/moqui-host/src/rtc/turn_probe.rs` | certificate | The TLS client of the TURN check |
+| `crates/moqui-host/src/ssh/algorithms.rs` | hash | The names of the SSH key types the host offers: RSA signatures over SHA-512 or SHA-256 |
 | `crates/moqui-host/src/ssh/cluster.rs` | sign, hash, random | The keys of the SSH transport between members (Ed25519, from the cluster's key) |
 | `crates/moqui-host/src/sso.rs` | sign | The keys of a sign-in provider's tokens, and Apple's client secret (ES256) |
 | `crates/moqui-host/src/term/token.rs` | mac, hash | The token of a program inside a terminal session (HMAC-SHA256) |

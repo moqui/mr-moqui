@@ -84,7 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/andrewhickman/fs-err" for="fs-err"/>
         <repository url="https://github.com/andrewhickman/prost-reflect" for="prost-reflect"/>
         <repository url="https://github.com/andrewhickman/protox" for="protox,protox-parse"/>
-        <repository url="https://github.com/apache/arrow-rs" for="parquet"/>
+        <repository url="https://github.com/apache/arrow-rs" for="arrow-bit-utils,parquet"/>
         <repository url="https://github.com/ardaku/whoami" for="whoami"/>
         <repository url="https://github.com/as1100k/pastey" for="pastey"/>
         <repository url="https://github.com/ash-rs/ash" for="ash"/>
@@ -519,9 +519,9 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/RustCrypto/MACs" for="hmac"/>
         <repository url="https://github.com/RustCrypto/password-hashes" for="argon2,bcrypt-pbkdf,pbkdf2,scrypt"/>
         <repository url="https://github.com/RustCrypto/RSA" for="rsa"/>
-        <repository url="https://github.com/RustCrypto/signatures" for="ecdsa,ed25519,rfc6979"/>
+        <repository url="https://github.com/RustCrypto/signatures" for="ecdsa,ed25519,ml-dsa,rfc6979"/>
         <repository url="https://github.com/RustCrypto/sponges" for="keccak"/>
-        <repository url="https://github.com/RustCrypto/SSH" for="ssh-cipher,ssh-encoding,ssh-key"/>
+        <repository url="https://github.com/RustCrypto/SSH" for="ssh-cipher,ssh-derive,ssh-encoding,ssh-key"/>
         <repository url="https://github.com/RustCrypto/stream-ciphers" for="chacha20,salsa20"/>
         <repository url="https://github.com/RustCrypto/traits" for="aead,cipher,crypto-common,digest,elliptic-curve,kem,password-hash,signature,universal-hash"/>
         <repository url="https://github.com/RustCrypto/universal-hashes" for="ghash,poly1305,polyval"/>
@@ -607,8 +607,10 @@ along with this software (see the LICENSE.md file). If not, see
         <repository url="https://github.com/SoftbearStudios/bitcode" for="bitcode,bitcode_derive"/>
         <repository url="https://github.com/someguynamedjosh/ouroboros" for="ouroboros,ouroboros_macro"/>
         <repository url="https://github.com/Spxg/sqlite-wasm-rs" for="rsqlite-vfs,sqlite-wasm-rs"/>
+        <repository url="https://github.com/srijs/adler32furious" for="adler32furious"/>
         <repository url="https://github.com/srijs/rust-crc32fast" for="crc32fast"/>
         <repository url="https://github.com/srijs/sha1dc" for="sha1dc"/>
+        <repository url="https://github.com/srijs/sirocco" for="sirocco"/>
         <repository url="https://github.com/stainless-steel/md5" for="md5"/>
         <repository url="https://github.com/staktrace/quoted-printable" for="quoted_printable"/>
         <repository url="https://github.com/stalwartlabs/encodify" for="encodify"/>
