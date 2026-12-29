@@ -69,6 +69,9 @@ spec({
                 row.create()
             }
             make("moqui.security.UserAccount", {userId, username: "spec.wf.user", userFullName: "Spec Wiki Folder"})
+            // of the organization: an account in no group is one from outside (WikiOutsideAccounts)
+            make("moqui.security.UserGroup", {userGroupId: "SPEC_WF_STAFF", description: "Spec staff"})
+            make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WF_STAFF", userId, fromDate: 0})
             make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: SPACE, description: "Spec folder space", rootPageLocation: ROOT})
             make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: GONE, description: "Spec folder not there",
                 rootPageLocation: "runtime://tmp/spec-wiki-folder-not-there"})

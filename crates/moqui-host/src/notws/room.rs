@@ -18,11 +18,12 @@
 //!
 //! Who may be in a place, where in it, how the others see them and what they see is the answer of a component's service
 //! ([`moqui_core::screen::shell::ask_room`]), asked as the socket's user when they join and again within each minute. A frame
-//! never says who somebody is, only where they are, and that is checked. One who is not shown is sent to nobody and is sent
-//! nobody, and nobody is told of one who may not know that they are there ([`Member::is_told_of`]). In a zone that one sees
-//! veiled the others are marks with no name, no look and an id that is no person's ([`Person::veil`]). Each tab of a user is a
-//! person of its own, to the others and to the user's other tabs ([`figures`]), and where somebody is told of two of them they
-//! are told apart by the first letters of their tabs' ids.
+//! never says who somebody is, only where they are, and that is checked. Whether their account is one from outside the
+//! framework finds itself: everybody is told so, and of such a person a name only that they chose ([`Member::name_of`]). One
+//! who is not shown is sent to nobody and is sent nobody, and nobody is told of one who may not know that they are there
+//! ([`Member::is_told_of`]). In a zone that one sees veiled the others are marks with no name, no look and an id that is no
+//! person's ([`Person::veil`]). Each tab of a user is a person of its own, to the others and to the user's other tabs
+//! ([`figures`]), and where somebody is told of two of them they are told apart by the first letters of their tabs' ids.
 //!
 //! What a page is to see is kept beside its socket's queue ([`Latest`]), the newest in place of what was not sent yet, so
 //! positions never fill the queue its notifications and calls share. What it says is taken without waiting for the lock of
@@ -119,7 +120,7 @@ struct Person {
     moved: Instant,
     /// When they last did something on this page: came, moved or said a word.
     used: Instant,
-    /// The zones they see in full or veiled.
+    /// The zones whose people may be told of them ([`Rights::seen`]).
     sees: Arc<[Arc<str>]>,
     /// They have a line for their voice; none of those on another member.
     #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
@@ -156,19 +157,32 @@ fn figures<'a>(people: impl Iterator<Item = &'a Person>) -> Vec<&'a Person> {
     last.into_values().collect()
 }
 
-/// A name as others are told it: its first letters, and nothing that turns the text around it or cannot be seen.
+/// A name as others are told it: its first letters, one space for each gap, and nothing that turns the text around it or
+/// cannot be seen.
 fn plain(name: &str) -> String {
     let odd = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
     };
-    let mut letters = name.trim().chars().filter(|c| !odd(*c));
+    let words: String = name
+        .chars()
+        .filter(|c| !odd(*c) || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut letters = words.chars();
     let mut plain: String = letters.by_ref().take(NAME).collect();
     if letters.next().is_some() {
         plain.push('…');
     }
     plain
+}
+
+/// A name as it is in a frame: null for none.
+fn told(name: &str) -> Option<&str> {
+    Some(name).filter(|name| !name.is_empty())
 }
 
 /// What a viewer was last told of a person, and what it was made of.
@@ -228,7 +242,7 @@ impl Member {
     }
 
     /// Whether they may be told of somebody at all: only of one who sees the zone they are in, if only veiled, so that nobody
-    /// watches unseen.
+    /// watches unseen; or of one whose answer says that those in it see them, which the service has to tell them.
     fn is_told_of(&self, person: &Person) -> bool {
         self.rights.sees_unshown || person.sees.contains(&self.person.zone)
     }
@@ -280,6 +294,10 @@ impl Member {
         });
         if !self.person.label().is_empty() {
             frame["tab"] = json!(self.person.label());
+        }
+        if self.rights.outside {
+            frame["outside"] = json!(true);
+            frame["name"] = json!(told(&self.rights.look.public_name));
         }
         self.slot.latest.joined(frame);
     }
@@ -681,13 +699,14 @@ impl Held {
             return;
         };
         let what = message.get("what").and_then(Json::as_str).unwrap_or_default();
-        let rule = member.rights.says.get(what);
-        if rule.is_none() && !WORDS.contains(&what) {
+        let Some(rule) = member.rights.rule(what) else {
             return;
-        }
-        let rule = rule.cloned().unwrap_or_default();
+        };
         let given = |name: &str| message.get(name).filter(|value| !value.is_null());
         // only to one they are told of
+        if rule.undirected && given("to").is_some() {
+            return;
+        }
         let to = given("to").map(|to| to.as_u64().and_then(|to| u32::try_from(to).ok()));
         let to = match to {
             Some(Some(id)) if member.near.contains(&id) => Some(id),
@@ -699,6 +718,14 @@ impl Held {
             Some(_) => return,
             None => None,
         };
+        // of a word at nobody in particular a place counts only where they may be themselves
+        let at = at.filter(|_| {
+            !rule.undirected
+                || given("at")
+                    .and_then(point)
+                    .and_then(|(x, z)| member.rights.zone_at(x, z))
+                    .is_some_and(|zone| zone.enters)
+        });
         let text = match given("text").map(Json::as_str) {
             Some(Some(text)) if text.chars().count() <= TEXT => {
                 let text: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -947,10 +974,13 @@ impl Member {
         }
         let seen = |rights: &Rights| {
             let (full, veiled) = (rights.zones(Sees::Full), rights.zones(Sees::Veiled));
-            json!([full, veiled, rights.shown, rights.sees_unshown])
+            let Look {
+                outside, public_name, ..
+            } = &*rights.look;
+            json!([full, veiled, rights.shown, rights.sees_unshown, outside, public_name])
         };
         let sees = seen(&self.rights) != seen(&rights);
-        let told = |rights: &Rights| (rights.user_ids, rights.member_ids, rights.statuses);
+        let told = |rights: &Rights| (rights.user_ids, rights.member_ids, rights.outside);
         if told(&self.rights) != told(&rights) {
             self.cards.clear();
         }
@@ -989,7 +1019,7 @@ struct Said {
 impl Place {
     /// Tell those here who may hear it. It goes as a position does: with who said it to those who see their zone in full; of one
     /// that crosses, those who see it veiled are told that it was said. A page is sent it only as it knows, or does not know,
-    /// those whom it is of ([`Latest`]).
+    /// those whom it is of ([`Latest`]). One whose words are a whole list is told no other.
     fn hear_say(&self, said: &Said) {
         let Some(speaker) = self.people().find(|person| person.id == said.id) else {
             return;
@@ -997,6 +1027,10 @@ impl Place {
         for viewer in &self.members {
             let is_own = speaker.is_same(&viewer.person.user, &viewer.person.tab);
             if !viewer.sees_anyone() || is_own || !viewer.is_told_of(speaker) {
+                continue;
+            }
+            let (hears, with_text) = viewer.rights.hears(&said.what);
+            if !hears {
                 continue;
             }
             let say = match viewer.rights.sees(&said.zone) {
@@ -1010,7 +1044,7 @@ impl Place {
                     text: said
                         .text
                         .clone()
-                        .filter(|_| said.to.is_none_or(|to| to == viewer.person.id)),
+                        .filter(|_| with_text && said.to.is_none_or(|to| to == viewer.person.id)),
                 },
                 Sees::Veiled if said.crosses => Say {
                     from: None,
@@ -1194,14 +1228,29 @@ impl Member {
             .collect()
     }
 
+    /// What this viewer is told that `person` is called, empty for nothing. One from outside is called what they chose, by
+    /// everybody, whoever else knows them; and is told only the names of those they may write to, as who shares a chat with them.
+    fn name_of(&self, person: &Person) -> String {
+        if person.user == self.person.user {
+            return String::new();
+        }
+        if person.look.outside {
+            return person.look.public_name.clone();
+        }
+        let known = self.names.get(&person.user);
+        let known = known.filter(|known| !self.rights.outside || known.may_chat);
+        known.map(|known| plain(&known.name)).unwrap_or_default()
+    }
+
     /// Of whom the viewer may be told which tab it is, should it be told of more than one of that user's: their own other
-    /// tabs, and those of a user they are told the name of, or who each is.
+    /// tabs, and those of a user they are told the name of, or who each is; never those of somebody else from outside.
     fn near_tabs(&self, near: &[(f64, &Person, Spot)]) -> Vec<Tab> {
-        let is_named = |user: &Arc<str>| self.names.get(user).is_some_and(|known| !plain(&known.name).is_empty());
+        let is_known =
+            |person: &Person| !person.look.outside && (self.rights.member_ids || !self.name_of(person).is_empty());
         near.iter()
             .map(|(_, person, _)| *person)
             .filter(|person| !person.label().is_empty())
-            .filter(|person| self.rights.member_ids || person.user == self.person.user || is_named(&person.user))
+            .filter(|person| person.user == self.person.user || is_known(person))
             .map(|person| Tab {
                 id: person.id,
                 user: Arc::clone(&person.user),
@@ -1215,8 +1264,8 @@ impl Member {
         let known = self.names.get(&person.user).cloned().unwrap_or_default();
         let is_own = person.user == self.person.user;
         let mut card = json!({
-            "id": person.id, "name": Some(plain(&known.name)).filter(|name| !name.is_empty()),
-            "figure": person.look.figure, "status": (is_own || self.rights.statuses).then_some(&person.look.status),
+            "id": person.id, "name": told(&self.name_of(person)),
+            "figure": person.look.figure, "status": (is_own || !self.rights.outside).then_some(&person.look.status),
         });
         if is_own {
             card["own"] = json!(true);
@@ -1224,6 +1273,11 @@ impl Member {
         let (hears, speaks) = self.hears_of(person);
         for (name, _) in [("hears", hears), ("speaks", speaks)].into_iter().filter(|(_, is)| *is) {
             card[name] = json!(true);
+        }
+        // and nothing more, whatever the viewer knows of them elsewhere and whatever the service says
+        if person.look.outside {
+            card["outside"] = json!(true);
+            return Arc::from(card.to_string());
         }
         // only where they may start a chat with them, whose people search gives it to them as well
         if self.rights.user_ids && known.may_chat {

@@ -822,6 +822,7 @@ LLM tasks, agent runs, approvals, triggers, skills and the administration of mod
 | `AiTaskServices.run#Generate` | `instructions*`, `text` → `generatedText` |
 | `AiTaskServices.run#AiTask` | `taskType*`, `input`, `modelId` → `output`, `modelId`: a task of the registry (`list#AiTaskTypes`) |
 | `AiTaskServices.propose#AiFieldValue` | `entityName*`, `fieldName*`, `pk` or `recordId`, `instructions` → `proposedValue`, `currentValue`, `reason` |
+| `OutsideServices.ask#Question` | `question`, `shownHost` → `state`, `answer`, `links` (`title`, `url`), `host`: for an account from outside with `AgentAskOutside`, with no transaction open ([Outside answers](../ai/Outside-Answers.md)). `OutsideServices.find#Sources` is the interface of the service that finds the articles |
 | `AgentServices.start#AgentRun` | `messageText*`, `agentId`, `conversationId`, `surface` → `runId`, `conversationId`, `statusId`, `queued` |
 | `AgentServices.cancel#AgentRun`, `submit#AgentInput`, `get#AgentRunEvents` | `runId*`, `messageText`, `afterSeq` → `statusId`, `eventList` |
 | `AgentServices.decide#AgentApproval` | `approvalId*`, `decision*`, `feedback`, `arguments` → `statusId` |

@@ -15511,7 +15511,12 @@
         "                    <q-item-section avatar><m-menu-icon :name=\"item.icon || 'sym_o_chevron_right'\"></m-menu-icon></q-item-section>\n" +
         "                    <q-item-section>{{item.label}}</q-item-section>\n" +
         "                </q-item>\n" +
-        "                <q-separator v-if=\"accountMenuItems.length\"></q-separator>\n" +
+        // the account of somebody from outside, on the public site whose customer they are: another address, so a tab of its own
+        "                <q-item v-if=\"accountUrl\" id=\"m-account-site\" tag=\"a\" :href=\"accountUrl\" target=\"_blank\" rel=\"noopener\" clickable v-close-popup>\n" +
+        "                    <q-item-section avatar><q-icon name=\"account_circle\"></q-icon></q-item-section>\n" +
+        "                    <q-item-section>{{labels.account}}</q-item-section>\n" +
+        "                </q-item>\n" +
+        "                <q-separator v-if=\"accountMenuItems.length || accountUrl\"></q-separator>\n" +
         "                <q-item v-for=\"(accountPlugin, accountIndex) in accountPlugins\" :key=\"accountIndex\" class=\"m-account-plugin\"><q-item-section><component :is=\"accountPlugin\"></component></q-item-section></q-item>\n" +
         // the browser terminal (apps/Terminal.xml), when the server serves /termws
         "                <q-item v-if=\"terminalUrl\" id=\"m-account-terminal\" clickable v-close-popup @click=\"setUrl(terminalUrl)\">\n" +
@@ -15673,7 +15678,7 @@
                 moquiSessionToken: config.sessionToken || "", appHost: config.appHost || "", appRootPath: config.appRootPath || "", userId: config.userId || "",
                 username: config.username || "", locale: config.locale || "en", userFullName: config.userFullName || "",
                 desktopPrinting: config.userId && root.moquiDesktop?.printing ? locText("Desktop printers…") : "",
-                terminalUrl: config.terminalUrl || "", reportsUrl: config.reportsUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
+                terminalUrl: config.terminalUrl || "", reportsUrl: config.reportsUrl || "", accountUrl: config.accountUrl || "", pushOn: !!(config.userId && moqui.push && !root.moquiDesktop),
                 reLoginShow: false, reLoginPassword: null, reLoginMfaData: null, reLoginOtp: null,
                 // the sign-out under way (signOutNow)
                 signingOut: null,

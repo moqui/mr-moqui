@@ -462,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="exists" from="null"/><set field="folderPage" from="null"/>
             <if condition="wikiPageId">
                 <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="wikiPage" cache="true"/>
+                <if condition="wikiPage == null"><return error="true" message="Page not found"/></if>
                 <set field="wikiSpaceId" from="wikiPage.wikiSpaceId"/>
                 <set field="pagePath" from="wikiPage.pagePath"/>
             </if>
@@ -2661,12 +2662,17 @@ along with this software (see the LICENSE.md file). If not, see
         likewise for writes, which a space's administrators may make to what they may view. A chat room's space follows the
         room's rights, and a page's own restriction there too. The ADMIN group sees and
         writes everything, a mirror takes no writes, and internal work with no user and authorization disabled sees and
-        writes everything else. -->
+        writes everything else.
+        A space with no restriction is open to everybody of the organization, and not to an account from outside (WikiAccess.js
+        outside: one that holds EXTERNAL_USER or is in no group): for it every space counts as restricted both ways, so it has
+        what its own rows give, a WikiSpaceUser row the space and a WikiPageUser row that one page of a space with no
+        restriction, and a chat room's pages by the room's rights. A page it may not see is answered as one that is not there.
+        What a public site shows of a page is the site's to say (get#PublishedWikiPageText). -->
 
     <service verb="get" noun="WikiPageAccess">
         <description>What a user may do with a space, or a page of it, by the wiki's rules: canView (restrictView through
             the user's WikiSpaceUser row with allowView or allowAdmin, and a page's through a WikiPageUser row with
-            allowView; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, nor
+            allowView; an account from outside only by such rows of its own; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, nor
             on a production instance a component's folder; and restrictUpdate through allowUpdate rows, or canAdmin),
             canAdmin (allowAdmin Y on the space, or the ADMIN group), and the space's storage. A space or page that is not there is no access. With no user and
             authorization disabled (internal work) everything but writing to a mirror.</description>
@@ -2751,12 +2757,15 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 const spaceUser = userId ? ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition({wikiSpaceId: wikiSpaceId, userId: userId}).one() : null
-                canView = adminGroup || ((space.restrictView !== 'Y' || spaceUser?.allowView === 'Y' || spaceUser?.allowAdmin === 'Y') &&
+                const outside = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js').outside(userId)
+                // open without a row of the space: to all but an account from outside, which a row of the page itself lets in
+                const open = (restricted, allowed) => restricted !== 'Y' && (!outside || allowed === 'Y')
+                canView = adminGroup || ((open(space.restrictView, pageUser?.allowView) || spaceUser?.allowView === 'Y' || spaceUser?.allowAdmin === 'Y') &&
                         (!page || page.restrictView !== 'Y' || pageUser?.allowView === 'Y'))
                 canAdmin = spaceUser?.allowAdmin === 'Y' || adminGroup
                 // an administrator of the space (who may give themselves update anyway) or the ADMIN group updates what
                 // they may view; others through restrictUpdate's rows
-                canUpdate = canView && !readOnly && !installed && (canAdmin || ((space.restrictUpdate !== 'Y' || spaceUser?.allowUpdate === 'Y') &&
+                canUpdate = canView && !readOnly && !installed && (canAdmin || ((open(space.restrictUpdate, pageUser?.allowUpdate) || spaceUser?.allowUpdate === 'Y') &&
                         (!page || page.restrictUpdate !== 'Y' || pageUser?.allowUpdate === 'Y')))
             } finally {
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
@@ -2779,7 +2788,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What a user may view by the wiki's rules, for a query over many pages (search, reviews, backlinks, a
             space's page list): viewSpaceIdList, the spaces without restrictView Y or with a WikiSpaceUser row of the user
             with allowView or allowAdmin Y, and hiddenPageIdList, the pages with restrictView Y the user has no WikiPageUser
-            row with allowView Y for. With authorization disabled every space, and no page hidden.</description>
+            row with allowView Y for. For an account from outside the spaces its rows let it into, and a space with no
+            restriction that has a page one of its WikiPageUser rows opens, with every other page of it hidden. With no user
+            and authorization disabled every space, and no page hidden.</description>
         <in-parameters><parameter name="userId"><description>Default the current user</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="viewSpaceIdList" type="List"><parameter name="wikiSpaceId"/></parameter>
@@ -2801,24 +2812,33 @@ along with this software (see the LICENSE.md file). If not, see
                     viewSpaceIdList = spaces.map((space) => space.wikiSpaceId)
                     return
                 }
-                const memberSpaces = new Set(userId ? Array.from(ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition('userId', userId).list())
-                        .filter((row) => row.allowView === 'Y' || row.allowAdmin === 'Y').map((row) => row.wikiSpaceId) : [])
+                const wikiAccess = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js')
+                const memberSpaces = wikiAccess.memberSpaceIds(userId)
+                const outside = wikiAccess.outside(userId)
+                const viewPages = new Set(userId ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageUser')
+                        .condition({userId: userId, allowView: 'Y'}).list()).map((row) => row.wikiPageId) : [])
+                // the spaces an account from outside has single pages of
+                const pageSpaces = new Set(outside && viewPages.size ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPage')
+                        .condition('wikiPageId', 'in', Array.from(viewPages)).selectField('wikiSpaceId').list()).map((row) => row.wikiSpaceId) : [])
                 const roomSpaces = new Map(Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('wikiSpaceId','is-not-null',null)
                     .selectField('chatRoomId').selectField('wikiSpaceId').list(), r => [r.wikiSpaceId,r.chatRoomId]))
                 const memberships = new Set(userId ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition({userId,leftDate:null})
                     .selectField('chatRoomId').list(),r => r.chatRoomId) : [])
                 viewSpaceIdList = spaces.filter(space => {
                     const roomId = roomSpaces.get(space.wikiSpaceId)
-                    if (!roomId) return adminGroup || space.restrictView !== 'Y' || memberSpaces.has(space.wikiSpaceId)
+                    if (!roomId) return adminGroup || memberSpaces.has(space.wikiSpaceId) ||
+                            (space.restrictView !== 'Y' && (!outside || pageSpaces.has(space.wikiSpaceId)))
                     return memberships.has(roomId) && ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
                         .parameters({chatRoomId:roomId,userId}).call().isMember
                 })
                         .map((space) => space.wikiSpaceId)
                 if (adminGroup) return
-                const viewPages = new Set(userId ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageUser')
-                        .condition({userId: userId, allowView: 'Y'}).list()).map((row) => row.wikiPageId) : [])
                 hiddenPageIdList = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('restrictView', 'Y')
                         .selectField('wikiPageId').list()).map((row) => row.wikiPageId).filter((id) => !viewPages.has(id))
+                const partSpaces = viewSpaceIdList.filter((id) => pageSpaces.has(id) && !memberSpaces.has(id) && !roomSpaces.has(id))
+                if (partSpaces.length) hiddenPageIdList = Array.from(new Set(hiddenPageIdList.concat(Array.from(ec.entity
+                        .find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', 'in', partSpaces).selectField('wikiPageId').list())
+                        .map((row) => row.wikiPageId).filter((id) => !viewPages.has(id)))))
             } finally {
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
             }
@@ -4142,7 +4162,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="UserWikiSpaces">
         <description>The wiki spaces the user may view, each once, by wikiSpaceId: one not restricted, or restricted with the
-            user's own WikiSpaceUser allowing admin or view. A space's map has its fields and, from the user's own
+            user's own WikiSpaceUser allowing admin or view; for an account from outside only the latter. A space's map has its fields and, from the user's own
             WikiSpaceUser, userId, receiveNotifications, allowAdmin, allowView and allowUpdate (null without one: another user's
             row says nothing of this user), and pageCount, the pages of the space the user may view as get#UserSpaceWikiPages
             lists them.</description>
@@ -4169,6 +4189,12 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 // a space is joined to every WikiSpaceUser row it has: keep it once, with the user's own row when there is one
                 const userFields = ['userId', 'receiveNotifications', 'allowAdmin', 'allowView', 'allowUpdate']
+                const wikiAccess = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js')
+                const who = userId || ec.user.userId
+                if (wikiAccess.outside(who)) {
+                    const memberSpaces = wikiAccess.memberSpaceIds(who)
+                    wikiSpaceRowList = Array.from(wikiSpaceRowList).filter((row) => memberSpaces.has(row.wikiSpaceId))
+                }
                 const own = (row) => userId != null && userId !== '' && row.userId === userId
                 const bySpace = new Map()
                 for (const row of wikiSpaceRowList) {
@@ -4218,6 +4244,15 @@ along with this software (see the LICENSE.md file). If not, see
                     </econditions>
                 </econditions>
             </entity-find>
+            <script><![CDATA[
+                // an account from outside: the pages its rows open (get#WikiViewScope)
+                const who = userId || ec.user.userId
+                if (ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js').outside(who)) {
+                    const scope = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiViewScope').parameters({userId: who}).call()
+                    const spaces = new Set(Array.from(scope.viewSpaceIdList || [])), hidden = new Set(Array.from(scope.hiddenPageIdList || []))
+                    wikiPageAndUserList = Array.from(wikiPageAndUserList).filter((row) => spaces.has(row.wikiSpaceId) && !hidden.has(row.wikiPageId))
+                }
+            ]]></script>
         </actions>
     </service>
     <service verb="get" noun="UserSpaceWikiPageSimpleList">

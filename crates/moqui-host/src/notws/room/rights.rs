@@ -21,7 +21,7 @@ use std::time::Duration;
 use moqui_lib::object::{to_plain_string, Value, ValueMap};
 use serde_json::{json, Value as Json};
 
-use super::FAR;
+use super::{plain, FAR, WORDS};
 
 /// The parts of an answer, more of which make it no answer.
 pub(super) const ZONES: usize = 100;
@@ -37,6 +37,10 @@ const FIGURE: usize = 1024;
 pub(super) struct Look {
     pub(super) figure: Json,
     pub(super) status: String,
+    /// Their account is one from outside: everybody is told so, and never who they are but by [`Look::public_name`].
+    pub(super) outside: bool,
+    /// What everybody is told that one from outside is called, [`plain`]; empty for nothing, and for anybody else.
+    pub(super) public_name: String,
 }
 
 /// How one sees those in a zone.
@@ -52,6 +56,8 @@ pub(super) struct Zone {
     pub(super) id: Arc<str>,
     boxes: Vec<[f64; 4]>,
     sees: Sees,
+    /// Those in it may be told of them, who see nothing of it.
+    seen: bool,
     pub(super) enters: bool,
     /// The zones with the same one are one space, whose people may hear each other.
     sound: Option<Arc<str>>,
@@ -65,6 +71,8 @@ pub(super) struct Rule {
     pub(super) text: bool,
     /// The least time between two of one person.
     pub(super) every: Option<Duration>,
+    /// It may not be said to one person.
+    pub(super) undirected: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -75,12 +83,15 @@ pub(super) struct Rights {
     pub(super) look: Arc<Look>,
     bounds: [f64; 4],
     zones: Vec<Zone>,
-    pub(super) says: HashMap<String, Rule>,
+    says: HashMap<String, Rule>,
+    /// `says` is all they may say and all they are told, none of [`WORDS`] besides.
+    says_only: bool,
     pub(super) user_ids: bool,
     /// They know everybody in this place already, as those in one call do: they are told who each is (`memberIds`).
     pub(super) member_ids: bool,
-    /// They are told whether the others are away, busy or in a call: not one from outside, whom the chat tells of nobody.
-    pub(super) statuses: bool,
+    /// Their account is one from outside: they are not told whether the others are away, busy or in a call, as the chat tells them
+    /// of nobody, nor the name of one they may not write to, nor anybody's user id to write to.
+    pub(super) outside: bool,
 }
 
 fn is_true(value: Option<&Value>) -> bool {
@@ -123,6 +134,7 @@ impl Zone {
                 "veiled" => Sees::Veiled,
                 _ => Sees::Nothing,
             },
+            seen: is_true(map.get("seen")),
             enters: is_true(map.get("enters")),
             sound: match map.get("sound") {
                 Some(Value::String(sound)) if (1..=SOUND).contains(&sound.chars().count()) => Some(Arc::from(&**sound)),
@@ -133,7 +145,7 @@ impl Zone {
 }
 
 impl Rights {
-    /// The answer, none when it refuses. `is_outside`: its user is an external one.
+    /// The answer, none when it refuses. `is_outside`: its user's account is one from outside, which the service is not asked.
     ///
     /// # Errors
     ///
@@ -166,6 +178,10 @@ impl Rights {
             Some(Value::Null) | None => HashMap::new(),
             Some(_) => return Err("its says is not a small map".to_string()),
         };
+        let public_name = match answer.get("publicName") {
+            Some(Value::String(name)) if is_outside => plain(name),
+            _ => String::new(),
+        };
         Ok(Some(Self {
             shown: is_true(answer.get("shown")),
             sees_unshown: answer.get("sees").map(to_plain_string).as_deref() == Some("all"),
@@ -174,13 +190,16 @@ impl Rights {
                 status: Some(status)
                     .filter(|status| matches!(status.as_str(), "away" | "busy" | "call"))
                     .unwrap_or_else(|| "available".to_string()),
+                outside: is_outside,
+                public_name,
             }),
             bounds,
             zones,
             says,
-            user_ids: is_true(answer.get("userIds")),
+            says_only: is_true(answer.get("saysOnly")),
+            user_ids: is_true(answer.get("userIds")) && !is_outside,
             member_ids: is_true(answer.get("memberIds")),
-            statuses: !is_outside,
+            outside: is_outside,
         }))
     }
 
@@ -208,9 +227,23 @@ impl Rights {
         zone.sound.clone().filter(|_| zone.enters && zone.sees == Sees::Full)
     }
 
-    /// The zones they see in full or veiled.
+    /// What a word may do that they say; none for one they may not say.
+    pub(super) fn rule(&self, what: &str) -> Option<Rule> {
+        let given = self.says.get(what).cloned();
+        given.or_else(|| (!self.says_only && WORDS.contains(&what)).then(Rule::default))
+    }
+
+    /// Whether they are told a word of the others at all, and its text.
+    pub(super) fn hears(&self, what: &str) -> (bool, bool) {
+        if !self.says_only {
+            return (true, true);
+        }
+        self.says.get(what).map_or((false, false), |rule| (true, rule.text))
+    }
+
+    /// The zones whose people may be told of them: those they see in full or veiled, and those that are `seen`.
     pub(super) fn seen(&self) -> Arc<[Arc<str>]> {
-        let zones = self.zones.iter().filter(|zone| zone.sees != Sees::Nothing);
+        let zones = self.zones.iter().filter(|zone| zone.sees != Sees::Nothing || zone.seen);
         zones.map(|zone| Arc::clone(&zone.id)).collect()
     }
 
@@ -231,6 +264,7 @@ impl Rule {
         Self {
             crosses: is_true(rule.get("crosses")),
             text: is_true(rule.get("text")),
+            undirected: matches!(rule.get("to"), Some(Value::Bool(false))),
             every: seconds
                 .filter(|seconds| *seconds > 0.0)
                 .map(|seconds| Duration::from_secs_f64(seconds.min(3600.0))),

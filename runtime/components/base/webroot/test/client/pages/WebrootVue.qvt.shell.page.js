@@ -897,6 +897,10 @@ test("the root's shell: the current app and its title, the + menu, the account m
     vm.reportsUrl = "/qapps/ReportsOfUse";
     assert.deepEqual(vm.accountMenuItems.map((item) => item.label), ["Preferences again", "Reports of errors and use"]);
     vm.reportsUrl = "";
+    // and a link of its own to the account of somebody from outside, on their site: no screen of this server
+    const site = "https://club.example.test/account/Settings";
+    assert.deepEqual([vm.accountUrl, makeRoot({ accountUrl: site }).accountUrl], ["", site]);
+    assert.match(qvt.components["m-qapps-root"].template, /<q-item v-if="accountUrl" id="m-account-site" tag="a" :href="accountUrl" target="_blank" rel="noopener"/);
     assert.deepEqual(vm.paletteSources.map((source) => source.group), ["Records", "People", "GalleryEnumerations"]);
     // the palette's actions, then the + menu's kinds as Create (Big-Reviews1 6.3, A1-2), each opening its quick-create dialog
     assert.deepEqual(vm.paletteActions.map((action) => action.title), ["Open the widget gallery", "New event", "Create: Gallery note",

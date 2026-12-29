@@ -24,6 +24,9 @@ What reads the mark and the policy is one file, `crates/moqui-core/src/user/mode
   for them;
 - they decide no agent's request in a chat room, and `!assist` in chat does nothing for them.
 
+An external user may be allowed one thing, a question answered from published articles ([Outside answers](Outside-Answers.md),
+`outside_answer_allowed`). A guarded account never is, whatever a group grants.
+
 ## Around the account
 
 `agents_kept_from(user)` is asked of the others' agents, and answers no for an account whose policy has `allowAgentsAround` on.
