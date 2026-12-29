@@ -56,8 +56,8 @@ along with this software (see the LICENSE.md file). If not, see
     A mention (<span data-mention-id="userId"> in a message, the m-rich-text mention) of a member, of any user in a
     public room, or of a user who may see the record of a record room, is counted (ChatEventMention) and notified on the
     topic ChatMention (framework/data/ChatSetupData.xml seeds it; an app may seed it again), with roomName, chatRoomId,
-    eventSeq, authorUserId, authorName and summary in the message, the room as its record, and roomUrl, when the caller
-    gives one, as its link (notify#Mention). A member whose notification level is CnlNone is counted but not notified. A
+    eventSeq, authorUserId, authorName and summary in the message, the room as its record, and as its link the room in
+    the Comms app that each may open (notify#Mention). A member whose notification level is CnlNone is counted but not notified. A
     user whose preference CHAT_NOTIFY_PREVIEW is N gets no summary (no message text in the notification). A
     ChatMention notification is stored and on the socket; it is not pushed (the push path below pushes the mention).
 
@@ -2057,7 +2057,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="notify" noun="Mention" allow-remote="false">
         <description>Internal: after send#Message or edit#Message commits, the ChatMention notification to the users it mentions:
-            reason mention, the room as its record, the room's link, and the message's first 120 characters as summary, which a
+            reason mention, the room as its record, the room in each one's Comms app as its link, and the message's first 120 characters as summary, which a
             user whose CHAT_NOTIFY_PREVIEW is N does not get (their notification's title is who mentioned them where, without
             the text). An encrypted or disappearing message gives nobody a summary. Failure tolerant: a notification that cannot be sent is logged.</description>
         <in-parameters>
@@ -2068,13 +2068,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="authorUserId"/>
             <parameter name="authorName" allow-html="any"/>
             <parameter name="bodyText" allow-html="any"/>
-            <parameter name="roomUrl"/>
             <parameter name="encrypted" type="Boolean" default="false"/>
         </in-parameters>
         <actions><script><![CDATA[
             const groups = ec.service.sync().name('org.moqui.chat.ChatServices.get#NotifyPreviewUsers').parameter('userIdList', userIdList).call()
             const text = String(bodyText || '')
             const summary = text.length > 120 ? text.slice(0, 119) + '…' : text
+            const links = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').roomLinks(chatRoomId)
             const send = (users, withText) => {
                 if (!users || !users.length) return
                 try {
@@ -2084,8 +2084,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const nm = ec.makeNotificationMessage().topic('ChatMention').userIds(users).directOnly().message(message).reason('mention')
                         .record('moqui.chat.ChatRoom', chatRoomId).actorUserId(authorUserId)
                     if (!withText) nm.title(ec.l10n.localize('${authorName} mentioned you in ${roomName}'))
-                    if (roomUrl) nm.link(roomUrl)
-                    nm.send()
+                    nm.link(links).send()
                 } catch (err) {
                     ec.logger.error(`Could not notify the mentions of chat message ${chatRoomId}::${eventSeq}: ${err && err.message ? err.message : err}`)
                 }
@@ -2877,7 +2876,7 @@ along with this software (see the LICENSE.md file). If not, see
             (chatAttachmentIdList, files the sender uploaded to this room with upload#Attachment and not yet sent).
             replyToEventSeq quotes a message of the room; threadRootEventSeq puts it in a thread (a reply's root is its own
             root). recordList [{entity, id}] names records the message is about (record cards). Mentions are counted and
-            notified (see the file's notes); roomUrl is the notification's link. In a direct room the members who left
+            notified (see the file's notes). In a direct room the members who left
             are back. The message is indexed for search; the sender has read it; the counts of the members it counts for
             are published; agent members get it (deliver#AgentMessage). senderUserId sends as another user (an agent's
             reply), only with authorization disabled.
@@ -2923,7 +2922,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="chatAttachmentIdList" type="List"/>
             <parameter name="recordList" type="List"/>
-            <parameter name="roomUrl"/>
             <parameter name="senderUserId"/>
             <parameter name="clientRef"/>
             <parameter name="forwardOfChatRoomId"/>
@@ -3333,7 +3331,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const notify = mentionIds.filter((id) => !memberOf[id] || (memberOf[id].notificationLevelEnumId || 'CnlAll') !== 'CnlNone')
                 if (notify.length && !quiet) ec.service.special().name('org.moqui.chat.ChatServices.notify#Mention').parameters({userIdList: notify,
                     chatRoomId: chatRoomId, eventSeq: eventSeq, roomName: room.roomName || event.senderName || chatRoomId, authorUserId: sender,
-                    authorName: event.senderName || sender, bodyText: ciphertext || expiring ? null : bodyText, roomUrl: roomUrl || null, encrypted: !!ciphertext}).registerOnCommit()
+                    authorName: event.senderName || sender, bodyText: ciphertext || expiring ? null : bodyText, encrypted: !!ciphertext}).registerOnCommit()
             }
             // the records it names, as rows (ChatEventRecord) so a record's messages are a query; none for an encrypted one
             if (!ciphertext) records.forEach((record, index) => {
@@ -3400,7 +3398,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
             <parameter name="body" allow-html="app"/>
-            <parameter name="roomUrl"/>
             <parameter name="senderActorId"/>
             <parameter name="sourceChatBridgeId"/>
             <parameter name="ownerEcho" type="Boolean" default="false"/>
@@ -3568,7 +3565,7 @@ along with this software (see the LICENSE.md file). If not, see
             const notify = added.filter((id) => !memberOf[id] || (memberOf[id].notificationLevelEnumId || 'CnlAll') !== 'CnlNone')
             if (notify.length) ec.service.special().name('org.moqui.chat.ChatServices.notify#Mention').parameters({userIdList: notify,
                 chatRoomId: chatRoomId, eventSeq: eventSeq, roomName: room.roomName || event.senderName || chatRoomId, authorUserId: me,
-                authorName: event.senderName || me, bodyText: ciphertext || original.expireDate != null ? null : bodyText, roomUrl: roomUrl || null, encrypted: !!ciphertext}).registerOnCommit()
+                authorName: event.senderName || me, bodyText: ciphertext || original.expireDate != null ? null : bodyText, encrypted: !!ciphertext}).registerOnCommit()
             // indexed once the transaction commits: the document is read through a view of rows this one may hold to
             // its commit (plans/archive/TX-Cache.md D5), and a message that rolls back is not indexed
             if (!ciphertext) ec.service.special().name('org.moqui.chat.ChatServices.index#ChatEvent').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).registerOnCommit()
@@ -5277,7 +5274,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="closesDate" type="Timestamp"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -5307,7 +5303,7 @@ along with this software (see the LICENSE.md file). If not, see
             const closes = closesDate != null ? Number(closesDate) : null
             if (closes != null && closes <= Number(ec.user.nowTimestamp)) { ec.message.addError(ec.l10n.localize('A poll closes later than now')); return }
             const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
-                body: '<p>' + escape(asked) + '</p>', threadRootEventSeq: threadRootEventSeq ?? null, clientRef: clientRef || null, roomUrl: roomUrl || null}).call()
+                body: '<p>' + escape(asked) + '</p>', threadRootEventSeq: threadRootEventSeq ?? null, clientRef: clientRef || null}).call()
             if (ec.message.hasError()) return
             eventSeq = sent.eventSeq
             event = sent.event

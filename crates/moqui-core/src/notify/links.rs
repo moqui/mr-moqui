@@ -18,7 +18,8 @@
 //! The links the message gives are its only ones. Otherwise the topic's `linkTemplate` is the first and its
 //! `NotificationTopicLink` rows follow, which a component adds for its own page of the record without replacing
 //! another's. With one link nothing is asked. With more, each recipient gets the first they may open, asked as them in a
-//! context of its own, for the recipients in the same user groups once; one who may open none gets the first.
+//! context of its own, for the recipients in the same user groups once; one who may open none gets the first. The pushes that are
+//! no notification's (a call's ring, a chat message) address theirs by it too ([`for_recipients`]).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -32,9 +33,9 @@ const TOPIC_LINK: &str = "moqui.security.user.NotificationTopicLink";
 
 /// A link and the recipients who get it.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Addressed {
-    pub(super) link: String,
-    pub(super) users: Vec<String>,
+pub(crate) struct Addressed {
+    pub(crate) link: String,
+    pub(crate) users: Vec<String>,
 }
 
 /// The links a message gives, in their order, each once: those that may be followed.
@@ -98,7 +99,7 @@ fn followed(topic_name: &str, link: &str) -> Option<String> {
 
 /// `users` by the link each gets, in the order of `links`. With one link, or none, they are all in one group and nothing
 /// is asked. A decision that cannot be made is logged, and everyone gets the first link.
-pub(super) fn for_recipients(facade: &EntityFacade, links: Vec<String>, users: &[String]) -> Vec<Addressed> {
+pub(crate) fn for_recipients(facade: &EntityFacade, links: Vec<String>, users: &[String]) -> Vec<Addressed> {
     if links.len() < 2 || users.is_empty() {
         return vec![Addressed {
             link: links.into_iter().next().unwrap_or_default(),
@@ -125,6 +126,8 @@ pub(super) fn for_recipients(facade: &EntityFacade, links: Vec<String>, users: &
 
 /// For each of `users`, the index of the link they get.
 fn choose(facade: &EntityFacade, links: &[String], users: &[String]) -> Result<Vec<usize>, Error> {
+    // the groups are read for the server; what a user may open is asked as them, below
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let factory = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .ok_or_else(|| Error::new("no execution context is entered"))?;
     let groups = user_groups(facade, users)?;
@@ -172,7 +175,7 @@ fn user_groups(facade: &EntityFacade, users: &[String]) -> Result<HashMap<String
 /// visit or history is made and no refusal recorded, and nothing of the sender's rights or narrowing counts.
 fn first_open(factory: &ExecutionContextFactory, user_id: &str, links: &[String]) -> Result<(usize, bool), Error> {
     crate::user::as_user_whole(user_id, || {
-        let index = links.iter().position(|link| opens(factory, link)).unwrap_or(0);
+        let index = links.iter().position(|link| opens_link(factory, link)).unwrap_or(0);
         Ok((index, !crate::user::authz_service_decides_screens()?))
     })
     // no account, or a closed one, which opens none
@@ -180,7 +183,7 @@ fn first_open(factory: &ExecutionContextFactory, user_id: &str, links: &[String]
 }
 
 /// Whether the current user may open `link`: another site's address always, a path of this one when its screens let them.
-fn opens(factory: &ExecutionContextFactory, link: &str) -> bool {
+pub(crate) fn opens_link(factory: &ExecutionContextFactory, link: &str) -> bool {
     // a scheme, or `//host/path`
     let elsewhere = link.starts_with("//")
         || link

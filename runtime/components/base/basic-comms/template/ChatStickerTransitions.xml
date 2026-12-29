@@ -41,8 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatStickerServices.send#Sticker').parameters({chatRoomId: chatRoomId || '',
                 chatStickerId: chatStickerId || '', replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call() || {}
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
@@ -53,8 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
             try { place = JSON.parse(locationJson || '{}') } catch (err) { place = {} }
             const out = ec.service.sync().name('org.moqui.chat.ChatLocationServices.send#Location').parameters({chatRoomId: chatRoomId || '',
                 location: place && typeof place === 'object' ? place : {}, replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call() || {}
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
@@ -73,8 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ec.service.sync().name('org.moqui.chat.ChatLocationServices.send#LiveLocation').parameters({chatRoomId: chatRoomId || '',
                 thruDate: Number.isFinite(thru) ? new Date(thru) : null, precisionEnumId: precisionEnumId === 'LspApproximate' ? 'LspApproximate' : 'LspExact',
                 label: label || null, replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call() || {}
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, shareId: out.shareId,
                 thruDate: out.thruDate, intervalSeconds: out.intervalSeconds, duplicate: !!out.duplicate, clientRef: clientRef || null})
         ]]></script></actions>

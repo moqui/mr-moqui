@@ -269,6 +269,8 @@ pub struct ProviderDecl {
 pub struct ShellProviders {
     /// The suite the app is of, empty for one of every suite (`suites.rs`).
     pub suite: String,
+    /// The app is a Comms app: it mounts the BasicComms screens under their own names (`comms_roots.rs`).
+    pub comms: bool,
     /// The shell of that suite, on the one root that declares it.
     pub shell_suite: Option<ShellSuite>,
     /// The service called before each provider of this root, which sets what the provider is of ([`run_in_app`]); empty for none.
@@ -343,6 +345,7 @@ impl ShellProviders {
         let element = screen.first_named("shell-providers")?;
         let mut out = Self {
             suite: attr(&element, "suite"),
+            comms: attr(&element, "comms") == "true",
             context_service: attr(&element, "context-service"),
             ..Self::default()
         };
@@ -621,9 +624,9 @@ fn provider_key(child: &MNode) -> Option<String> {
 
 /// Merge the `shell-providers` of a screen-extend (`over`) into the screen's (`base`), by [`provider_key`]: an equal
 /// key is replaced where it was, so its order holds; a new one goes at the end. A `keymap` of the same scope merges its
-/// `key` children by `keys`. A `suite` or `context-service` the extension says is the screen's from then on.
+/// `key` children by `keys`. A `suite`, `comms` or `context-service` the extension says is the screen's from then on.
 pub(super) fn merge_extend(base: &MNode, over: &MNode) {
-    for name in ["suite", "context-service"] {
+    for name in ["suite", "comms", "context-service"] {
         if let Some(text) = over.attribute(name).filter(|text| !text.trim().is_empty()) {
             base.set_attribute(name, text);
         }
@@ -687,6 +690,19 @@ fn mounted_under(
     root: &str,
     apps_names: &[String],
 ) -> Vec<App> {
+    mounted_where(factory, facade, root, apps_names, |parent, item| {
+        item.is_valid_in_current_context() && menu::included(parent, item)
+    })
+}
+
+/// The app roots under the apps root `apps_names` of `root` whose item, below the screen at the location given with it, is `wanted`.
+fn mounted_where(
+    factory: &Arc<crate::context::ExecutionContextFactory>,
+    facade: &super::ScreenFacade,
+    root: &str,
+    apps_names: &[String],
+    wanted: impl Fn(&str, &SubscreensItem) -> bool,
+) -> Vec<App> {
     let parents = match ScreenUrlInfo::resolve(factory, root, apps_names, 0) {
         Ok(info) if info.path_defs.len() > apps_names.len() => info.path_defs[..=apps_names.len()].to_vec(),
         Ok(_) => {
@@ -701,7 +717,7 @@ fn mounted_under(
     let apps_def = Arc::clone(&parents[parents.len() - 1]);
     let mut out = Vec::new();
     for item in apps_def.subscreens.sorted() {
-        if !item.is_valid_in_current_context() || !menu::included(&apps_def.location, item) {
+        if !wanted(&apps_def.location, item) {
             continue;
         }
         match facade.screen_def(factory, &item.location) {
@@ -829,6 +845,30 @@ pub(super) fn mounted(factory: &Arc<crate::context::ExecutionContextFactory>) ->
     root_with_apps(factory, &facade)
         .map(|root| mounted_under(factory, &facade, &root, &[APPS_PATH.to_string()]))
         .unwrap_or_default()
+}
+
+/// The app roots that say they are a Comms app (`comms`), each its name and its suite, whoever may open them: also those the launcher
+/// hides, whose pages open all the same, after the ones it offers.
+pub(super) fn comms_apps(factory: &Arc<crate::context::ExecutionContextFactory>) -> Vec<(String, String)> {
+    let facade = super::ScreenFacade::of(factory);
+    let Some(root) = root_with_apps(factory, &facade) else {
+        return Vec::new();
+    };
+    let apps_names = [APPS_PATH.to_string()];
+    let mut apps = mounted_under(factory, &facade, &root, &apps_names);
+    let hidden = mounted_where(factory, &facade, &root, &apps_names, |_, _| true);
+    apps.extend(hidden);
+    let mut seen = std::collections::HashSet::new();
+    apps.retain(|app| seen.insert(app.item.name.clone()));
+    apps.iter()
+        .filter(|app| {
+            app.def
+                .shell_providers
+                .as_ref()
+                .is_some_and(|providers| providers.comms)
+        })
+        .map(|app| (app.item.name.clone(), suites::suite_of(&app.def).to_string()))
+        .collect()
 }
 
 /// The providers of `hook` that the app roots the current user may open declare ([`root_with_apps`]), in `sequence` order (ties in

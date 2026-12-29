@@ -24,6 +24,7 @@ pub(crate) mod push_crypto;
 pub(crate) mod push_crypto;
 mod topic;
 
+pub(crate) use links::{for_recipients, opens_link};
 pub(crate) use message::service_job_error;
 pub use message::{mark_sent, mark_viewed, NotificationMessage, ROUTE_USER_IDS};
 pub use topic::{

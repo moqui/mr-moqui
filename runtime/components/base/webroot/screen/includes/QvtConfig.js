@@ -12,6 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+// calls of the settings: appRoot, the Comms app for this page, and appRoots, all the user may open
+function commsRoots(ec) {
+    const comms = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
+    const appRoots = comms.appRoots()
+    return { appRoot: appRoots.length ? appRoots[0].path : comms.appRoot(), appRoots: appRoots }
+}
+
 // The settings of the qvt client (docs/ui/Qvt-Client.md): the /qapps page writes them as one JSON block in the shell
 // (qapps.xml, WebrootVue.qvt.html.fancy) and the desktop client gets them from its clientConfig transition, so both agree.
 // No session token here: the page adds its own; the desktop client signs in by key and needs none.
@@ -94,8 +101,9 @@ function build(ec, sri, options) {
         // Entity Watch (js/WebrootWatch.js): whether this server has it on, and whether the user (or a group of theirs) left it on
         entityWatchOffered: watchOffered, entityWatch: watchOffered && ec.user.getPreference('ENTITY_WATCH') !== 'false',
         notificationEndpoint: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) || '',
-        // calls (js/WebrootCall.js): the Comms app the call links and transitions are under, for a signed-in user with the socket
-        calls: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) ? { appRoot: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') } : null,
+        // calls (js/WebrootCall.js): the Comms app the call links and transitions are under, for a signed-in user with the socket;
+        // appRoots, all they may open ({path, suite}), as a page goes on from one suite to another without a load
+        calls: (ec.user.userId && System.getProperty('webapp_notification_endpoint')) ? commsRoots(ec) : null,
         // the account menu's Terminal, when the host serves the browser terminal (the /termws endpoint)
         terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) ? '/qapps/Terminal' : '',
         // the account menu's page of what one's pages report, while the server offers a choice (apps/ReportsOfUse.xml)

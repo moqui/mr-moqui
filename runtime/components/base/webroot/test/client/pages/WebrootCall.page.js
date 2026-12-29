@@ -37,6 +37,29 @@ test("DTX applies to Opus in every bundled audio section", () => {
     assert.equal(call.withDtx(audio(0, 111, params + ";usedtx=0")), audio(0, 111, params + ";usedtx=0"));
 });
 
+test("a call's links go to the Comms app of the page's suite, else of none, else to the one of the page's settings", () => {
+    const { config, pageSuite } = moqui;
+    const roots = [["/qapps/Comms", "work"], ["/qapps/HomeComms", "home"], ["/qapps/BasicComms", ""]].map(([path, suite]) => ({ path, suite }));
+    const on = (suite, appRoots) => {
+        moqui.pageSuite = suite;
+        moqui.config = { calls: { appRoot: "/qapps/Comms", appRoots } };
+        return call.appRoot();
+    };
+    try {
+        assert.equal(on("home", roots), "/qapps/HomeComms");
+        assert.equal(call.callUrl("C1"), "/qapps/HomeComms/Calls/Call?callSessionId=C1");
+        assert.deepEqual(call.appPaths().slice(0, 2), ["/apps/HomeComms", "/apps/Comms"]);
+        assert.equal(on("work", roots), "/qapps/Comms");
+        assert.equal(on("other", roots), "/qapps/BasicComms");
+        assert.equal(on("", roots), "/qapps/Comms");
+        assert.equal(on("home", roots.slice(0, 1)), "/qapps/Comms");
+        // a server that names one alone
+        assert.equal(on("home", undefined), "/qapps/Comms");
+    } finally {
+        Object.assign(moqui, { config, pageSuite });
+    }
+});
+
 test("the other person's video coming or going in a call of two is a prompt, not a new call; not on first sight, not their hold, not in a group", async () => {
     const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
     const timing = call.timing;

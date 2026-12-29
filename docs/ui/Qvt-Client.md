@@ -698,7 +698,7 @@ last), else the user's only one. The tray, the header's buttons and `shellCounts
 `+` and account menus, the go-to keys, the notification topics, the openers of a file and the palette take the providers of `suiteApps`. A tray tab open while the suite
 changes shows the other suite's screen, and so does a tab in a window of its own. What was opened in the tray of the suite left stays mounted, out of sight, and the
 windows of tabs the other has not are hidden (`trayScreens`, `changeTrayShell`): back there each is where it was, with what was typed in it, and is
-refreshed. The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
+refreshed. `moqui.call.appRoot()` is the Comms app of the suite, of those in the page's settings (`calls.appRoots`; [Links to Comms](../tools/Comms.md#links-to-comms)). The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
 its Comms app.
 
 ### The shell in the client

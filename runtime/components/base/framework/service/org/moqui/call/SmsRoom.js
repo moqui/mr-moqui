@@ -378,8 +378,8 @@ function noteAdderProblem(p) {
     try {
       ec.makeNotificationMessage().topic('ChatTextMember').userIds([userId]).reason('system')
         .message({ roomName, chatRoomId: mapping.chatRoomId, memberName, reason: String(p.message || '') })
-        .record('moqui.chat.ChatRoom', mapping.chatRoomId).link((ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId='
-          + encodeURIComponent(mapping.chatRoomId)).send()
+        .record('moqui.chat.ChatRoom', mapping.chatRoomId)
+        .link(ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').roomLinks(mapping.chatRoomId)).send()
       told++
     } catch (err) {
       ec.logger.error(`Moderator ${userId} of room ${mapping.chatRoomId} was not told that ${memberName}'s texts stopped: ${message(err)}`)

@@ -61,7 +61,8 @@ function refuse(reasonCode, text) {
   return { reasonCode }
 }
 
-const roomUrl = (chatRoomId) => (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId)
+// roomLink the room for the person who asks, roomLinks for a notice to others
+const { roomLink, roomLinks } = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
 
 function access(chatRoomId) {
   return ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess').parameter('chatRoomId', chatRoomId).call() || {}
@@ -320,7 +321,7 @@ function notifyModerators(room, request) {
       ec.makeNotificationMessage().topic('ChatJoinRequest').userIds([userId]).reason('approval')
         .message({ roomName: room.roomName || room.chatRoomId, chatRoomId: room.chatRoomId, chatJoinRequestId: request.chatJoinRequestId,
           requesterName: name, note: request.comments || null })
-        .record('moqui.chat.ChatRoom', room.chatRoomId).actorUserId(request.userId).link(roomUrl(room.chatRoomId)).send()
+        .record('moqui.chat.ChatRoom', room.chatRoomId).actorUserId(request.userId).link(roomLinks(room.chatRoomId)).send()
     } catch (err) {
       ec.logger.error(`Moderator ${userId} was not told of join request ${request.chatJoinRequestId}: ${message(err)}`)
     }
@@ -412,7 +413,7 @@ function checkToken(p) {
     context.pending = !context.member && find(REQUEST).condition({ chatRoomId: room.chatRoomId, userId: me, statusId: 'CjrPending' })
       .condition('requestedDate', '>=', new Date(nowMs() - REQUEST_DAYS * DAY)).count() > 0
     context.makerName = userNames([link.createdByUserId])[link.createdByUserId] || null
-    if (context.member) context.roomUrl = roomUrl(room.chatRoomId)
+    if (context.member) context.roomUrl = roomLink(room.chatRoomId)
   }
   return { valid: true, routeContext: context }
 }
@@ -434,7 +435,7 @@ function joinByInvite(p) {
   // room's link: answered as not found (SEC-COM-01)
   if (refusedBy(link, room, me)) return notFound()
   const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId: me })
-  if (member && !member.leftDate) return { outcome: 'member', chatRoomId: room.chatRoomId, roomUrl: roomUrl(room.chatRoomId) }
+  if (member && !member.leftDate) return { outcome: 'member', chatRoomId: room.chatRoomId, roomUrl: roomLink(room.chatRoomId) }
   if (rateLimited(me)) return refuse('rateLimited', 'Too many joins in an hour; try again later')
   const removed = kind === 'private' && !!member && !blank(member.removedByUserId) && member.removedByUserId !== me
   const now = ec.user.nowTimestamp
@@ -451,7 +452,7 @@ function joinByInvite(p) {
   if (ec.message.hasError()) return {}
   link.setFields({ useCount: Number(link.useCount || 0) + 1, lastUsedDate: now }, true, null, null)
   link.update()
-  return { outcome: 'joined', chatRoomId: room.chatRoomId, roomUrl: roomUrl(room.chatRoomId) }
+  return { outcome: 'joined', chatRoomId: room.chatRoomId, roomUrl: roomLink(room.chatRoomId) }
 }
 
 /** Ask to join a private room its owner listed in Browse. */
@@ -525,7 +526,7 @@ function decideOne(chatJoinRequestId, decision) {
       .message({ roomName, chatRoomId: room.chatRoomId, approved: decision === 'approve' }).record('moqui.chat.ChatRoom', room.chatRoomId)
       // a title is a template, filled from the message when it is sent
       .title(ec.l10n.localize(decision === 'approve' ? 'You are in ${roomName}' : 'Your request to join ${roomName} was declined'))
-    if (decision === 'approve') nm.link(roomUrl(room.chatRoomId))
+    if (decision === 'approve') nm.link(roomLinks(room.chatRoomId))
     nm.send()
   } catch (err) {
     ec.logger.error(`The person of join request ${request.chatJoinRequestId} was not told: ${message(err)}`)
@@ -708,7 +709,7 @@ function acceptInvite(p) {
       ec.message.popErrors()
     }
   }
-  return { chatRoomId: room.chatRoomId, roomUrl: roomUrl(room.chatRoomId) }
+  return { chatRoomId: room.chatRoomId, roomUrl: roomLink(room.chatRoomId) }
 }
 
 function declineInvite(p) {

@@ -14,9 +14,8 @@ const {checkedCall: call, checkedOne: sourceRow, bytesText} = ec.resource.script
 const id = s => typeof s === "string" && s.length > 0 && s.length <= 255 && !/[\x00-\x1f#\\/]/.test(s)
 const pathOk = path => typeof path === "string" && path.length <= 2048 &&
     path.split("/").every(part => id(part) && part !== "." && part !== ".." && part.toLowerCase() !== ".trash")
-const permitted = root => ec.artifactExecution.isPermittedOwn(root, "AT_XML_SCREEN", "AUTHZA_VIEW")
-const comms = () => permitted("component://basic-comms/screen/BasicComms.xml") ||
-    permitted("component://mr-boss/screen/Comms.xml")
+// whether the caller may open a Comms app, whichever
+const comms = () => ec.resource.script("component://framework/service/org/moqui/ui/CommsLinks.js").appRoots().length > 0
 const named = (fileName, contentType) => ({fileName, contentType: contentType || ec.resource.contentTypeOf(fileName) || "application/octet-stream"})
 
 function bytesOf(ref, fileName, contentType, asText = false, max = MAX) {

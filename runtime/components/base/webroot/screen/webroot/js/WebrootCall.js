@@ -213,9 +213,18 @@
         asked: {},
 
         // ---- the call transitions: the Comms app's, or for one call those of the screen it was joined through ----
+        // The Comms app for the page the user is on: of its suite, else of no suite, else calls.appRoot
         appRoot() {
-            const config = moqui.config || {};
-            return (config.calls && config.calls.appRoot) || "/qapps/BasicComms";
+            const calls = (moqui.config && moqui.config.calls) || {};
+            const roots = calls.appRoots || [];
+            const of = (suite) => roots.find((root) => (root.suite || "") === suite);
+            const own = moqui.pageSuite && (of(moqui.pageSuite) || of(""));
+            return own ? own.path : calls.appRoot || "/qapps/BasicComms";
+        },
+        // Every Comms app the user may open, by the paths of their transitions
+        appPaths() {
+            const roots = ((moqui.config && moqui.config.calls && moqui.config.calls.appRoots) || []).map((root) => root.path);
+            return [call.appRoot(), ...roots, "/qapps/BasicComms"].map((path) => path.replace(/^\/qapps\//, "/apps/"));
         },
         base(callSessionId) {
             return (callSessionId && call.paths[callSessionId]) || "/apps" + call.appRoot().replace(/^\/qapps/, "") + "/Calls";
@@ -2336,8 +2345,7 @@
                 const path=target.path.replace(/^\/qapps\//,"/apps/");
                 // A follower's own authenticated request must succeed before data or identifiers can enter the shell.
                 const reads=[path+".qvt"+suffix];
-                const commsPath=call.appRoot().replace(/^\/qapps\//,"/apps/");
-                const app=[commsPath,"/apps/BasicComms"].find(prefix=>path.startsWith(prefix+"/"));
+                const app=call.appPaths().find(prefix=>path.startsWith(prefix+"/"));
                 const screen=app && path.slice(app.length);
                 const board=screen==="/Boards/Board" && filtered.params.wikiPageId;
                 const room=screen==="/Chat" && filtered.params.chatRoomId;

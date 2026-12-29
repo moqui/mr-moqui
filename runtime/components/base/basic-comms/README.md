@@ -24,6 +24,7 @@ An app adds to these screens without copying them: it mounts them under its own 
 `ext-action` and `ext-panel` items ([docs/ui/Qvt-Client.md](../../../../docs/ui/Qvt-Client.md#declared-actions-and-panels)). Its root
 may leave parts of them out and use words of its own ([mountPolicy](../../../../docs/ui/Qvt-Client.md#parts-and-words-of-a-mounted-screen)).
 IronStone BOSS does this for its Comms; it hides BasicComms from the launcher and sets `comms@app-root` to `/qapps/Comms`.
+A root that mounts them says `comms="true"` on its `shell-providers`, so links go to it for who may open it ([Links to Comms](../../../../docs/tools/Comms.md#links-to-comms)).
 
 The desktop client bundles the chat panel, Chat, Inbox (Mail), Compose, Calls/Call, Calls/Dialer and Settings/Devices
 (My devices) in its shell,

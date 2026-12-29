@@ -42,6 +42,8 @@ pub(in crate::service) fn register(
     rust_service!(map, get_shell_counts)?;
     rust_service!(map, get_other_suite_topics)?;
     rust_service!(map, get_other_suite_apps)?;
+    rust_service!(map, get_comms_root)?;
+    rust_service!(map, get_comms_links)?;
     rust_service!(map, publish_shell_counts)?;
     rust_service!(map, call_providers)?;
     rust_service!(map, get_providers)?;
@@ -551,6 +553,69 @@ fn get_other_suite_apps(
     let names = crate::screen::suites::apps_of_others(&factory_now()?);
     let names = names.into_iter().map(Value::String).collect();
     Ok(BTreeMap::from([("appNameList".to_string(), Value::List(names))]))
+}
+
+// ---- the Comms apps ----
+
+/// `get#CommsRoot`: the Comms app for links the current user follows ([`crate::screen::comms_roots::own`]). Out: `appRoot`, its path,
+/// and `appRootList`, those they may open, each its `path` and `suite`, in the order for the page. In: `userId`, another user whose
+/// `appRoot` alone is answered, only with authorization disabled.
+fn get_comms_root(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    use crate::screen::comms_roots;
+    let factory = factory_now()?;
+    let current = crate::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let other = text(parameters, "userId").filter(|asked| current.as_deref() != Some(asked.as_str()));
+    if let Some(user_id) = other {
+        if !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+            return Err(LibError::new(
+                "get#CommsRoot answers for another user only with authorization disabled",
+            ));
+        }
+        return Ok(BTreeMap::from([(
+            "appRoot".to_string(),
+            Value::String(comms_roots::root_of(&factory, &user_id)),
+        )]));
+    }
+    let (first, roots) = comms_roots::own(&factory);
+    let list = roots
+        .into_iter()
+        .map(|root| {
+            let mut entry = moqui_lib::object::ValueMap::default();
+            entry.insert("path".to_string(), Value::String(root.path));
+            entry.insert("suite".to_string(), Value::String(root.suite));
+            Value::Map(entry)
+        })
+        .collect();
+    Ok(BTreeMap::from([
+        ("appRoot".to_string(), Value::String(first)),
+        ("appRootList".to_string(), Value::List(list)),
+    ]))
+}
+
+/// `get#CommsLinks`: the links of `path` under each Comms app, for a notice or push to others
+/// ([`crate::screen::comms_roots::links`]). In: `path`, `chatRoomId` (the room it is about, whose suite's app goes first), `userIdList`
+/// (then only the links that every one of them may open). Out: `linkList`.
+fn get_comms_links(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    use crate::screen::comms_roots;
+    let factory = factory_now()?;
+    let path = text(parameters, "path").unwrap_or_default();
+    let room_id = text(parameters, "chatRoomId").unwrap_or_default();
+    let mut links = comms_roots::room_links(&factory, &path, &room_id);
+    let readers = user_ids(parameters.get("userIdList"));
+    if !readers.is_empty() {
+        links = comms_roots::for_all(&factory, links, &readers);
+    }
+    let links = links.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("linkList".to_string(), Value::List(links))]))
 }
 
 // ---- the appearance ----

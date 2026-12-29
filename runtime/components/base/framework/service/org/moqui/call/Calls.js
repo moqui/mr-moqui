@@ -70,6 +70,7 @@ const LINK_HOURS = 24 * 7
 const LINK_MAX_HOURS = 24 * 90
 
 const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const comms = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
 const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 const accountPolicy = ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js')
 /** A desk or soft phone's leg (V4), which the SIP engine rings and answers; a user's own legs in the browser are the others. */
@@ -146,12 +147,14 @@ function isExternal(userId) {
   return out?.anyExternal !== false
 }
 
-function appRoot() {
-  return (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '')
-}
+const callPath = (callSessionId) => '/Calls/Call?callSessionId=' + encodeURIComponent(callSessionId)
 
-function callLink(callSessionId) {
-  return appRoot() + '/Calls/Call?callSessionId=' + encodeURIComponent(callSessionId)
+/** A call's page in the Comms app of a user: each user's asked once here, as a list of calls and the views of one ask for many. */
+const appRoots = new Map()
+function callLink(callSessionId, userId) {
+  const key = userId || ''
+  if (!appRoots.has(key)) appRoots.set(key, comms.appRoot(userId))
+  return appRoots.get(key) + callPath(callSessionId)
 }
 
 /**
@@ -454,7 +457,7 @@ function view(session, forUserId) {
     transfer: transfer ? { callTransferId: transfer.callTransferId, kind: transfer.kindEnumId === 'CtkAttended' ? 'attended' : 'blind',
       status: TRANSFER_CODES[transfer.statusId] || null, fromUserId: transfer.fromUserId || null,
       mine: !!forUserId && transfer.fromUserId === forUserId, targetName: transfer.reasonText || transfer.targetId || null } : null,
-    url: callLink(session.callSessionId),
+    url: callLink(session.callSessionId, forUserId),
   }
 }
 
@@ -1562,7 +1565,7 @@ function ring(session, userIds, fromUserId, fromName, fromNumber) {
     ec.message.popErrors()
   }
   if (devices.length) ec.service.special().name('org.moqui.ui.NotificationServices.send#WebPush').parameters({
-    userIdList: devices, title: ec.l10n.localize('Call from') + ' ' + from.name, link: callLink(session.callSessionId),
+    userIdList: devices, title: ec.l10n.localize('Call from') + ' ' + from.name, linkList: comms.links(callPath(session.callSessionId), session.chatRoomId),
     topic: 'IncomingCall', tag: 'call-' + session.callSessionId, ttlSeconds: ringSeconds(), urgency: 'high',
     callSessionId: session.callSessionId, chatRoomId: session.chatRoomId || null, fromName: from.name,
     video: session.video === 'Y', expiresAt: ms(session.ringExpireDate),
@@ -3039,7 +3042,7 @@ function history(p) {
       otherNumberList,
       // the live transcript kept in it, which the user may save (History's Transcript opens the call's page)
       transcriptSavable: kept.has(log.callSessionId) && transcriptSavable(sessions.get(log.callSessionId), me),
-      url: callLink(log.callSessionId),
+      url: callLink(log.callSessionId, me),
     }
   })
   return { callList, callListCount }

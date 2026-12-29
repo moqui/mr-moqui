@@ -332,7 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
             const mentionList = mentionUserIds ? String(mentionUserIds).split(',').map((id) => id.trim()).filter((id) => id) : null
             const ran = ec.service.sync().name('org.moqui.edge.ClientSyncServices.call#ClientRequest').parameters({serviceName: 'org.moqui.chat.ChatServices.edit#Message',
                 clientRef: clientRef || null, parameters: {chatRoomId: chatRoomId || '',
-                eventSeq: Number(eventSeq || 0), body: body || null, encrypted: sealed, mentionUserIdList: mentionList, roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}}).call()
+                eventSeq: Number(eventSeq || 0), body: body || null, encrypted: sealed, mentionUserIdList: mentionList}}).call()
             const out = (ran && ran.result) || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {editEventSeq: out.editEventSeq, event: out.event, duplicate: ran.duplicate === true})
         ]]></script></actions>
@@ -389,7 +389,6 @@ along with this software (see the LICENSE.md file). If not, see
                 optionList: Array.isArray(options) ? options.map((option) => String(option ?? '')) : [], anonymous: String(anonymous) === 'true',
                 multiple: String(multiple) === 'true', closesDate: closesDate ? Number(closesDate) : null,
                 threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || ''),
                 rcsOnly: String(rcsOnly) === 'true' ? true : String(rcsOnly) === 'false' ? false : null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
@@ -421,8 +420,7 @@ along with this software (see the LICENSE.md file). If not, see
             try { rich = JSON.parse(richJson || 'null') } catch (err) { rich = null }
             const out = ec.service.sync().name('org.moqui.chat.ChatRichServices.send#Rich').parameters({chatRoomId: chatRoomId || '',
                 rich: rich && typeof rich === 'object' ? rich : {}, chatAttachmentIdList: attachmentIds ? String(attachmentIds).split(',').map((id) => id.trim()).filter((id) => id) : [],
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call()
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
@@ -432,8 +430,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatRichServices.reply#Suggestion').parameters({chatRoomId: chatRoomId || '',
                 eventSeq: Number(eventSeq || 0), index: Number(index || 0), cardIndex: cardIndex !== null && cardIndex !== undefined && cardIndex !== '' ? Number(cardIndex) : null,
-                clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call()
+                clientRef: clientRef || null}).call()
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>

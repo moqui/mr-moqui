@@ -13,7 +13,7 @@
                         const user = ec.entity.find('moqui.security.UserAccount').condition('userId', id).disableAuthz().one()
                         return user?.userFullName || user?.username || id
                     }).join(', ')
-                    boardUrl = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') +
+                    boardUrl = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() +
                         '/Boards/Board?wikiPageId=' + encodeURIComponent(wikiPageId)
                 ]]></script>
             </if>

@@ -129,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A sticker the caller may use, to a plain room they may post in: its picture copied as the room's file
             (ChatAttachment stickerOf, in the day's file bytes), send#Message with its words ("Sticker 👍") and that file,
             then content.sticker {chatStickerId, packName, emoji, altText, width, height} and the update pushed.
-            replyToEventSeq, threadRootEventSeq, clientRef and roomUrl as send#Message. Refused: notFound, notMember,
+            replyToEventSeq, threadRootEventSeq and clientRef as send#Message. Refused: notFound, notMember,
             archived, encryptedRoom (the browser seals and sends it there), tooMany (the day's file bytes). Out: eventSeq,
             event (with sticker), duplicate, reasonCode.</description>
         <in-parameters>
@@ -138,7 +138,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="replyToEventSeq" type="Integer"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>

@@ -862,8 +862,8 @@ A screen that shows a call in its own way uses `moqui.call`
 ```
 
 To keep one Comms in the launcher, the app's `MoquiConf.xml` hides BasicComms
-(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works) and sets
-`comms@app-root` to its own root, for the links in notifications and mail. A screen's own links are relative to the
+(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works). Its root says that
+it is a Comms app, and `comms@app-root` names it ([Links to Comms](#links-to-comms)). A screen's own links are relative to the
 mount (the `appRoot` its root sets, `mScreen.path`).
 
 **screen-extend.** A file at `<app>/screen-extend/basic-comms/screen/BasicComms/<path>.xml` adds transitions,
@@ -978,6 +978,40 @@ To show a link only for a time, the app sets the list again without it.
 
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
+
+### Links to Comms
+
+A server may have several Comms apps, such as one for each [suite](../ui/Qvt-Client.md#suites), and not everyone may open each. An app
+root that mounts the BasicComms screens under their own names (Home, Inbox, Chat, Calls, Panel, Boards, Settings) says so:
+
+```xml
+<shell-providers suite="business" comms="true">
+```
+
+A link to a room, a call, a mail or a board goes to the Comms app of the person who follows it:
+
+- **Their own** (a page, a menu, the palette, a call on the page): the one of the page's suite, else one of no suite, else another they
+  may open.
+- **To others** (a notification, a push): the same page under every Comms app, and each recipient gets the first they may open. The app
+  of the room's suite goes first, where `comms@room-suite-service` knows it: a service of an app with a suite, given `chatRoomId`, that
+  answers `suite`, or nothing for a room it does not know.
+- **A text that all of a room read** (a live location's message): of an app that every one of them may open, else without a link.
+
+Where no suite decides, the app that `comms@app-root` names goes first, then the others in menu order, and last those the launcher hides.
+Who may open none gets the setting's. A Comms app that does not say `comms` is known by the setting alone.
+
+Never read the setting for a link. A script asks `CommsLinks.js`:
+
+```js
+const comms = ec.resource.script("component://framework/service/org/moqui/ui/CommsLinks.js")
+comms.appRoot()                                    // "/qapps/Comms": the current user's, for this page
+comms.appRoot(userId)                              // another user's, as for a mail to them
+ec.makeNotificationMessage().link(comms.roomLinks(chatRoomId, eventSeq))
+comms.links("/Calls/Voicemail?voicemailId=" + id)  // link([...]), or linkList of send#WebPush
+comms.linkForAll(comms.roomPath(chatRoomId), chatRoomId, userIds)
+```
+
+Rust code has `screen/comms_roots.rs`, and a page `moqui.call.appRoot()`.
 
 ### Rooms
 

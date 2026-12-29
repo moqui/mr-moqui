@@ -102,7 +102,7 @@ module.exports = {
         },
         base() {
             const path=this.mScreen?.path;
-            return path?.endsWith('/Boards/Board') ? path : (moqui.config?.calls?.appRoot || '/apps/BasicComms').replace(/^\/qapps\//,'/apps/') + '/Boards/Board';
+            return path?.endsWith('/Boards/Board') ? path : (moqui.call?.appRoot?.() || '/apps/BasicComms').replace(/^\/qapps\//,'/apps/') + '/Boards/Board';
         },
         fileBase() { return this.url('image') + '?wikiPageId=' + encodeURIComponent(this.pageId) + '&filename='; },
         preview() { return this.board.previewName ? this.fileBase + encodeURIComponent(this.board.previewName) : ''; },
