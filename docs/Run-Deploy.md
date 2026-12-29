@@ -1258,7 +1258,7 @@ the address people use; Admin's Readiness says when they cannot be sent. The att
 | `address-mails-per-day` | 8 | The most of these mails in a day to one address: over all accounts for one an account was given in the last 30 days, else from the account itself; no limit for an address its owner verified or proved as a second factor |
 | `lock-mails-per-hour` | 500 | The most mails of locked accounts the server sends in an hour; more go out as the hour has room, and are told in the application at once. `0` sends none |
 | `reminder-days` | `30,7,1` | How many days before a password, printed code, access token, SSH key or program's key ends its owner is reminded; empty for never |
-| `site-service` | | A component's service that answers the site of a customer's account (Mantle's, for PASS) |
+| `site-service` | | A component's service that answers the site of a customer's account (Mantle's, for PASS), for the mails and for *Account* in the account menu of an account from outside |
 
 Two jobs belong to it: `account_notices` (every 5 minutes: what waited, and failed mails again) and `account_expiry_reminders`
 (daily). Attempts are read from the sign-in history (`login@history-store`).

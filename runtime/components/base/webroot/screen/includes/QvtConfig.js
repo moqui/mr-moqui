@@ -98,6 +98,8 @@ function build(ec, sri, options) {
         terminalUrl: (ec.user.userId && System.getProperty('webapp_terminal_endpoint') && !ec.user.isOutsideAccount()) ? '/qapps/Terminal' : '',
         // the account menu's page of what one's pages report, while the server offers a choice (apps/ReportsOfUse.xml)
         reportsUrl: options.reportsOffered ? '/qapps/ReportsOfUse' : '',
+        // the account menu's Account of somebody from outside: their page on the public site whose customer they are, another address
+        accountUrl: accountUrlOf(ec),
         navPlugins: sri.getThemeValues('STRT_HEADER_NAVBAR_COMP'), accountPlugins: sri.getThemeValues('STRT_HEADER_ACCOUNT_COMP'),
         // Assist (js/WebrootAssist.js): the agents are built and on, and the user may use them (AgentUse); else the drawer makes no request
         assist: !!(ec.user.userId && ec.llm && ec.llm.isEnabled() && ec.user.hasPermission('AgentUse')),
@@ -183,6 +185,27 @@ function build(ec, sri, options) {
             // Assist (js/WebrootAssist.js; its other texts are moqui.assist.labels); {name} is the agent's name as the user
             // knows it (their own name for Assist), filled in the page
             assist: ec.l10n.localize('Assist'), askAssist: ec.l10n.localize('Ask {name}') }
+    }
+}
+
+// The account page of the public site whose customer the user is, for an account from outside alone; '' for any other, for one of no site
+// and where it cannot be read. The component that has the sites answers it (user-facade/account-notices@site-service).
+function accountUrlOf(ec) {
+    // where authorization may not be disabled (a preview, SEC-AI-102) the service cannot be asked
+    if (!ec.user.userId || ec.artifactExecution.authzLocked() || !ec.user.isOutsideAccount()) return ''
+    const service = ec.factory.getConfValue('user-facade/account-notices@site-service')
+    if (!service) return ''
+    ec.message.pushErrors()
+    try {
+        const found = ec.service.sync().throwOnError(true).name(service).parameters({ userId: ec.user.userId }).disableAuthz().call()
+        const url = String((found && found.accountUrl) || '')
+        return url.startsWith('https://') ? url : ''
+    } catch (e) {
+        ec.logger.error('The account page of user ' + ec.user.userId + ' on their site could not be read (' + service + '): ' + e)
+        return ''
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
     }
 }
 
