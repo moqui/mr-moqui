@@ -2896,6 +2896,22 @@ along with this software (see the LICENSE.md file). If not, see
                             default.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="books">
+                    <xs:annotation><xs:documentation>What an e-book (EPUB) may be for a reader (MediaServices.read#BookPackage,
+                        get#BookMember and search#Book; docs/interfaces/Books.md). Read at each call; an empty value or 0 is the
+                        default. Apart from resource-facade/document-reader, which reads a book's text for search and Assist.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="2147483648"><xs:annotation><xs:documentation>The largest file, in bytes. It is read by range, never whole.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-members" type="non-neg-int-expandable" default="20000"><xs:annotation><xs:documentation>The most files in a book.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-text-bytes" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>The largest page, style sheet or list of the package, unpacked.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-file-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>The largest picture or font, unpacked.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-ratio" type="non-neg-int-expandable" default="200"><xs:annotation><xs:documentation>How many times its packed size a member of over 1 MB may unpack to.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-search-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>What one call of the search unpacks; it answers where the next goes on.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The longest that a call reads, at most 300.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-concurrent" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>The calls at work at a time on this server.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-per-user" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>Those of one user. A few more wait up to ten seconds.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="preset"/>
             </xs:sequence>
             <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether

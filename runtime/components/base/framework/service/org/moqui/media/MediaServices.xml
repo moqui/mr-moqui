@@ -480,4 +480,129 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="message"/>
         </out-parameters>
     </service>
+
+    <!-- E-books (HM-EPUB of IronStone HOME's Media; docs/interfaces/Books.md), in moqui-core (src/service/book) and so in every
+        package. The source and the refusals are as above; a book that cannot be read answers reasonCode and message with no error:
+        unsupported (no EPUB, or a member of a kind that is not given), encrypted (its zip has a password), protected (copy
+        protection), badInput (damaged), refused (past a limit of media/books), busy (others are being read; ask again in a second
+        or two), notAvailable, failed. Those that are the book's own are answered again for six hours without another try. -->
+    <service verb="read" noun="BookPackage" type="rust" location="moqui_core::service::book::read_book_package" transaction="ignore">
+        <description>What an EPUB says of itself, for its page and for a reader. Read by range, so a book of any size up to the limit
+            costs its lists alone, and once: it is kept in the store of derived pictures. Every text is a stranger's, plain and
+            of limited length; escape it as any other. A member is named by its path in the zip, and by an href
+            book:&lt;path&gt;#&lt;fragment&gt;, each part percent-encoded, the form that get#BookMember writes too. What is not known is left
+            out.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"><description>Only from a caller with authorization disabled</description></parameter>
+            <parameter name="versionName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="version"><description>Of EPUB: 2.0, 3.0</description></parameter>
+            <parameter name="title"/>
+            <parameter name="subtitle"/>
+            <parameter name="sortTitle"/>
+            <parameter name="creatorList" type="List"><description>Maps of name, role (a relator code of MARC: aut, ill, trl, nrt, edt; ctb
+                for a contributor with none) and sortName, the creators first</description></parameter>
+            <parameter name="language"><description>The first of languageList</description></parameter>
+            <parameter name="languageList" type="List"/>
+            <parameter name="publisher"/>
+            <parameter name="publishedDate"><description>2019-05-03, 2019-05 or 2019, a text</description></parameter>
+            <parameter name="identifierList" type="List"><description>Maps of scheme (isbn, uuid, doi or the book's own word, if any) and value</description></parameter>
+            <parameter name="isbn"><description>The first ISBN, digits only</description></parameter>
+            <parameter name="description"><description>Plain text, a line for each paragraph, at most 20,000 characters</description></parameter>
+            <parameter name="subjectList" type="List"/>
+            <parameter name="seriesName"/>
+            <parameter name="seriesPosition"><description>2 or 2.5, a text</description></parameter>
+            <parameter name="coverMemberId"><description>The cover's picture, for get#BookMember</description></parameter>
+            <parameter name="coverPath"/>
+            <parameter name="layout"><description>reflowable or fixed</description></parameter>
+            <parameter name="viewportWidth" type="Integer"><description>The size of a page of a fixed layout: the package's, else the first
+                page's. get#BookMember has each page's own.</description></parameter>
+            <parameter name="viewportHeight" type="Integer"/>
+            <parameter name="spread"><description>Whether two pages are shown side by side: none, landscape, both or auto</description></parameter>
+            <parameter name="orientation"><description>landscape, portrait or auto</description></parameter>
+            <parameter name="flow"><description>paginated, scrolled-continuous, scrolled-doc or auto</description></parameter>
+            <parameter name="direction"><description>In which the pages follow: ltr or rtl</description></parameter>
+            <parameter name="spineList" type="List"><description>The pages in the order they are read, Maps of spineIndex, memberId, path,
+                href, size (bytes, unpacked), linear (false for one beside the text), layout (where it differs from the book's),
+                pageSpread (left, right or center), propertyList, mediaOverlay (the path of its spoken text, which is not read)
+                and cfi, its part of a position: epubcfi(cfi!place in the page). One that is not in the book has no path, and keeps its
+                index.</description></parameter>
+            <parameter name="contentsList" type="List"><description>The table of contents, Maps of label, href, path, fragment, spineIndex
+                and children, a List of the same. A heading that leads nowhere has no href.</description></parameter>
+            <parameter name="pageList" type="List"><description>The pages of the printed book, as contentsList</description></parameter>
+            <parameter name="landmarkList" type="List"><description>As contentsList, with type: bodymatter or text (where the reading begins),
+                toc, cover</description></parameter>
+            <parameter name="memberCount" type="Integer"/>
+            <parameter name="structureTag"><description>A hash of what a saved place depends on: the pages of the spine in their order, each
+                by its path, size and checksum. Another title, cover or style leaves it as it is.</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="BookMember" type="rust" location="moqui_core::service::book::get_book_member" transaction="ignore">
+        <description>One member of an EPUB, cleaned, for a reader's frame: a page (XHTML or SVG), a style sheet, a picture (JPEG, PNG,
+            GIF, WebP) or a font (TrueType, OpenType, WOFF, WOFF2), these two by their first bytes. Any other is unsupported.
+
+            A page is always well-formed XML, to be parsed as application/xhtml+xml and never as text/html: then each element has the
+            step that EPUB's positions (CFI) count for it in the book's own page, and each text its characters. A refused element
+            is there, empty: x-removed, in SVG g and in MathML mrow, with its name in data-moqui-was. One that only holds others
+            (form, noscript, video) is x-part with what is in it. An address of a member is book:&lt;path&gt;#&lt;fragment&gt;, of which the
+            caller makes one that loads; a place in the same page stays #&lt;id&gt;; an address out of the book is in data-moqui-href,
+            with no href, for the reader to ask about. All others are gone.
+
+            noMember is a name that the manifest does not have, and changed a structureTag that is no longer the book's: read the
+            package anew.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="memberId"><description>Its id in the manifest, or</description></parameter>
+            <parameter name="memberPath"><description>its path in the zip, of an address book:&lt;path&gt; decoded</description></parameter>
+            <parameter name="structureTag"><description>Of the book that the caller has open</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="memberId"/>
+            <parameter name="memberPath"/>
+            <parameter name="kind"><description>page, drawing (an SVG), style, picture or font</description></parameter>
+            <parameter name="contentType"><description>What it is, whatever the manifest says</description></parameter>
+            <parameter name="text"><description>Of a page, a drawing or a style</description></parameter>
+            <parameter name="contentBytes" type="byte[]"><description>Of a picture or a font</description></parameter>
+            <parameter name="contentTag"><description>Changes with the file and with the cleaning, for an ETag; none where the storage
+                does not say when a file changes</description></parameter>
+            <parameter name="viewportWidth" type="Integer"><description>The size that a page of a fixed layout or a drawing says</description></parameter>
+            <parameter name="viewportHeight" type="Integer"/>
+            <parameter name="structureTag"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="search" noun="Book" type="rust" location="moqui_core::service::book::search_book" transaction="ignore">
+        <description>The places of an EPUB that have some words, in the order of its spine, from the same cleaned pages as
+            get#BookMember. Capitals, accents, the shape of quotes, soft hyphens and the number of blanks make no difference; words of two
+            paragraphs are not found as one. A call ends at limit, at media/books@max-search-bytes or at the time limit, and
+            after says where the next goes on; without it the whole book was looked in.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="query" required="true"><description>At most 200 characters</description></parameter>
+            <parameter name="after"><description>The after of the answer before</description></parameter>
+            <parameter name="limit" type="Integer" default="50"><description>1 to 200</description></parameter>
+            <parameter name="structureTag"><description>As of get#BookMember</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="matchList" type="List"><description>Maps of spineIndex, memberId, path, cfi (the range of the words,
+                epubcfi(...)), label (of the contents there), before, words and after, plain text</description></parameter>
+            <parameter name="after"/>
+            <parameter name="unreadCount" type="Integer"><description>The pages that could not be looked in</description></parameter>
+            <parameter name="structureTag"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
 </services>
