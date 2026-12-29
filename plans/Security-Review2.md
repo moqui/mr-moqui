@@ -835,7 +835,9 @@ left:
     has no check of its own but `McpServerUse`.
   - mr-moqui `f0d4b6520`, `8c454b141`: no terminal, at `/termws`, in the terminal's services, `apps`, `agent-apps` and the login dialog, and an open one
     ends at the next recheck, but not for a failed read ([SSH](../docs/security/Attack-Surface-SSH.md)).
-  - mr-three `ebaf02a`: the meetings ask the same rule (`isOutside` in `script/Entry.js`).
+  - mr-moqui `e9341226f`: a window that watches a shared terminal over SSH ends too. mr-moqui `ba704144d`: a run reads the references of its own document
+    though its account is in no group.
+  - mr-three `ebaf02a`, `8d1102f`: the meetings ask the same rule (`isOutside` in `script/Entry.js`), and who hears a knock.
 - **And whom an agent is offered to, and where it may be** ([AI](../docs/security/Attack-Surface-AI.md)):
   - mr-moqui `7597b5d9b`: `usePermissionId` at each list and start of an agent (`offered_to` in `run/context.rs`; `start_run` is the guard that
     counts, `lost_standing` ends a run), which runs are exempt (`offer_asked`: a presenter's, a worker's, a trigger's as a service account), and that the grant is
@@ -844,12 +846,16 @@ left:
     `tools/screen.rs`); `data`, `search` and `run_tool` are not held to it, so the agent's tool policy has to leave them out.
   - mr-moqui `b1e03a447`: `moqui.assist.openAt` fills in a question and sends nothing.
   - mr-moqui `4c1a26b98`: `assistAgent` on a link opens the terminal's pane at an agent the user is offered, and nothing in a session that an agent works.
+  - mr-three `a9a54ac`, `21ecf4d`: the seven agents of the town, their policy rows (read alone) and `screenPaths` (`data/ThreeAgentData.xml`), and who is offered
+    one (`script/Cast.js`, which shows and guards nothing).
 - **And private paths, of which nothing is taken from a browser** ([Routes](../docs/security/Attack-Surface-Routes.md)):
   - mr-moqui `3c404d90b`: `min-length` of a `token-path`, for an id in an address that is shorter than a token.
   - mr-moqui `ceb3cd1aa`: `telemetry/private_path.rs`, and what the server drops by it: a browser's records, those of a span's trace, replay
     chunks, attempts and abandoned forms that name no page, and its own events.
   - mr-moqui `6604648a6`: `WebrootRum.js` records nothing there and ends a replay for the rest of the page load.
   - mr-three `c4a149e`: the village, the venues and `/threestatic` are private, and a venue's room id is cut out of traced addresses.
+  - mr-moqui `96ed048d9`, mr-three `01b8ff0`: a replay ends for good where the town is behind a page, and presses on the town count for nothing.
+  - mr-moqui `0aa9c98b4`: a visit keeps the path alone of a private address.
   - Older than these, and open: `scrub` in `telemetry/browser.rs` reads the camelCase names of OTLP alone, while the decoder takes `resource_spans`
     too, so a post made by hand keeps the `service.name` and the span kind it claims.
 - **And what a count or a sign told of others' records:** Support's account card counts the cases that the person may list (mr-mantle `2e57a6d36`,
