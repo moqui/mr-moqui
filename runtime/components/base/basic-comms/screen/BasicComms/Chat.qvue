@@ -2703,6 +2703,8 @@ const roomTemplate = `
                     <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
+                <!-- a guest whom the app that mounts Chat can invite to the room (inviteOutside of its root) -->
+                <q-btn v-if="outsideOffered" flat no-caps icon="sym_o_group_add" class="q-ml-sm m-chat-invite-outside" :label="inviteOutside.text" @click="goInviteOutside"></q-btn>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>
                 <q-list dense>
                     <q-item v-for="person in members.filter((one) => !one.textMember)" :key="person.userId || person.chatActorId">
@@ -3214,7 +3216,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', hide: {}, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, inviteOutside: null, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -3338,8 +3340,11 @@ const chatRoom = {
         // invite links (Comms-Messaging §18.3 phase 17): a private room's moderators, a public room's members
         inviteOffered() {
             const type = this.room && this.room.roomTypeEnumId;
-            if (!this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
+            if (this.hide.outsideLinks || !this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
+        },
+        outsideOffered() {
+            return !!this.inviteOutside && this.canModerate && !this.access.isArchived && this.room.roomTypeEnumId === 'CrtPrivate';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
         // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
@@ -3859,6 +3864,9 @@ const chatRoom = {
             if (moqui.call) moqui.call.startCall(Object.assign({ chatRoomId: this.roomId, video: video !== false }, this.sealed ? { requireE2ee: true } : {}));
         },
         go(target) { if (target) this.$root.setUrl(target); },
+        goInviteOutside() {
+            moqui.request(this.inviteOutside.url, { params: { thing: 'room:' + this.roomId } }).then((result) => this.go((result.json || {}).screenUrl), moqui.handleAjaxError);
+        },
         // Sign out (the single-room mode): the client's shell signs the account out itself (its confirm, what waits unsent);
         // the web page follows the logout link, through m-qapps-root's logoutClick (the push, crypto and screens' hooks first)
         signOut(event) {
@@ -3973,6 +3981,7 @@ const chatRoom = {
                 if (!json.room) { this.state = 'missing'; return; }
                 // what the app that mounts Chat leaves out of a room
                 this.hide = json.hide || {};
+                this.inviteOutside = json.inviteOutside || null;
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);

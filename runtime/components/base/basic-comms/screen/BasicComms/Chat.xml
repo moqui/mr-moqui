@@ -85,10 +85,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.comms.ChatScreenServices.get#RoomView').parameters({chatRoomId: chatRoomId || '',
                 aroundSeq: aroundSeq ? Number(aroundSeq) : null, limit: limit ? Number(limit) : 50}).call()
-            const {mounted, hide} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+            const {mounted, hide, words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {room: out.room, member: out.member, access: out.access, memberList: out.memberList, removedList: out.removedList,
-                // what the app that mounts Chat leaves out (ScreenMount.js), as chatData's
-                timeline: out.timeline, ...(mounted ? {hide} : {})})
+                // what the app that mounts Chat leaves out (ScreenMount.js), as chatData's; and where it invites somebody from outside, for
+                // which its root has the transition inviteOutside
+                timeline: out.timeline, ...(mounted ? {hide} : {}),
+                ...(words.inviteOutside ? {inviteOutside: {text: words.inviteOutside, url: sri.buildUrl('//' + appRoot + '/inviteOutside').getUrl()}} : {})})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
