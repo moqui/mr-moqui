@@ -3210,17 +3210,27 @@
     component("m-tree-top", {
         name: "mTreeTop",
         template: '<ul :id="id" class="tree-list"><m-tree-item v-for="model in itemList" :key="model.id" :model="model" :top="top"></m-tree-item></ul>',
+        inject: { mInPlace: { default: null } },
         props: { id: { type: String, required: true }, items: { type: [String, Array], required: true }, openPath: String, parameters: Object },
         data() { return { urlItems: null, currentPath: null }; },
         computed: {
             top() { return this; },
             itemList() { if (this.urlItems) return this.urlItems; return Array.isArray(this.items) ? this.items : []; }
         },
+        // the page was drawn in place: its nodes are read again, and each reads its own (m-tree-item), so that what is open stays open
+        watch: { "mInPlace.count"() { this.fetchItems(this.currentPath); } },
+        methods: {
+            fetchItems(openPath) {
+                if (!moqui.isString(this.items)) { this.urlItems = null; return; }
+                const asked = this.asked_ = {};
+                const params = Object.assign({ treeNodeId: "#", treeOpenPath: openPath }, this.parameters);
+                moqui.request(this.items, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (this.asked_ === asked) this.urlItems = result.json; }, moqui.handleAjaxError);
+            }
+        },
         mounted() {
             if (!moqui.isString(this.items)) return;
             this.currentPath = this.openPath;
-            const params = Object.assign({ treeNodeId: "#", treeOpenPath: this.openPath }, this.parameters);
-            moqui.request(this.items, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { this.urlItems = result.json; }, moqui.handleAjaxError);
+            this.fetchItems(this.openPath);
         }
     });
 
@@ -3238,6 +3248,7 @@
                 '</span>' +
                 '<ul v-show="open" v-if="hasChildren"><m-tree-item v-for="child in children" :key="child.id" :model="child" :top="top"></m-tree-item></ul>' +
             '</li>',
+        inject: { mInPlace: { default: null } },
         props: { model: Object, top: Object },
         data() { return { open: false, loadedChildren: null }; },
         computed: {
@@ -3248,18 +3259,23 @@
             selected() { return this.top.currentPath === this.model.id; }
         },
         watch: {
-            open(newVal) {
-                if (!newVal) return;
-                const url = this.top.items;
-                if (this.children && moqui.isBoolean(this.children) && moqui.isString(url)) {
-                    const liAttr = this.model.li_attr;
-                    const params = Object.assign({ treeNodeId: this.model.id, treeNodeName: liAttr && liAttr.treeNodeName ? liAttr.treeNodeName : "", treeOpenPath: this.top.currentPath }, this.top.parameters);
-                    // an answer that is not a list leaves the node a folder that fetches again on the next open
-                    moqui.request(url, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (Array.isArray(result.json)) this.loadedChildren = result.json; }, moqui.handleAjaxError);
-                }
+            open(newVal) { if (newVal && this.children && moqui.isBoolean(this.children)) this.fetchChildren(); },
+            // what it loaded may be old: an open one shows that until it has it again, a closed one asks as it is opened
+            "mInPlace.count"() {
+                if (!this.loadedChildren) return;
+                if (this.open) this.fetchChildren(); else this.loadedChildren = null;
             }
         },
         methods: {
+            fetchChildren() {
+                const url = this.top.items;
+                if (!moqui.isString(url)) return;
+                const asked = this.asked_ = {};
+                const liAttr = this.model.li_attr;
+                const params = Object.assign({ treeNodeId: this.model.id, treeNodeName: liAttr && liAttr.treeNodeName ? liAttr.treeNodeName : "", treeOpenPath: this.top.currentPath }, this.top.parameters);
+                // an answer that is not a list leaves the node a folder that fetches again on the next open
+                moqui.request(url, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (this.asked_ === asked && Array.isArray(result.json)) this.loadedChildren = result.json; }, moqui.handleAjaxError);
+            },
             toggle() { if (this.isFolder) this.open = !this.open; },
             setSelected() { this.top.currentPath = this.model.id; this.open = true; }
         },
@@ -4473,9 +4489,16 @@
 
     component("m-form-column-config", {
         name: "mFormColumnConfig",
+        inject: { mInPlace: { default: null } },
         // column entries have id, label and children
         props: { id: String, action: String, columnsInitial: { type: Array, required: true }, formLocation: { type: String, required: true }, findParameters: Object },
         data() { return { columns: moqui.deepCopy(this.columnsInitial) }; },
+        created() { this.taken = JSON.stringify(this.columnsInitial); },
+        // The page was drawn in place: the columns that are stored now, but for what the user arranged and did not save.
+        watch: { "mInPlace.count"() {
+            if (this.$refs.mForm.placedSave || JSON.stringify(this.columns) === this.taken) this.resetColumns();
+            this.taken = JSON.stringify(this.columnsInitial);
+        } },
         template:
             '<m-form ref="mForm" :id="id" :action="action"><p class="m-muted">{{t(\'Choose which fields appear and arrange them within each column.\')}}</p><div class="m-column-config-fields">' +
                 '<q-list v-for="(column, columnIdx) in columns" :key="column.id" bordered dense class="q-mb-sm rounded-borders">' +
@@ -4549,12 +4572,16 @@
             saveColumns() {
                 this.generalFormFields();
                 const fields = this.$refs.mForm.fields;
+                delete fields.ResetColumns;
                 fields.SaveColumns = "SaveColumns";
                 fields.columnsTree = JSON.stringify(this.columns);
                 this.$refs.mForm.submitGo();
             },
             resetToDefault() {
                 this.generalFormFields();
+                // the form stays after a save that draws the page in place
+                delete this.$refs.mForm.fields.SaveColumns;
+                delete this.$refs.mForm.fields.columnsTree;
                 this.$refs.mForm.fields.ResetColumns = "ResetColumns";
                 this.$refs.mForm.submitGo();
             },
@@ -4575,6 +4602,7 @@
     // buttons set the page, and rows can be selected when selection is true: selectedRows() are the selected rows.
     component("m-form-list", {
         name: "mFormList",
+        inject: { mInPlace: { default: null } },
         props: { name: { type: String, required: true }, id: String, rows: { type: [String, Array], required: true }, search: Object, listName: String,
             action: String, multi: Boolean, skipForm: Boolean, skipHeader: Boolean, headerForm: Boolean, headerDialog: Boolean,
             savedFinds: Boolean, selectColumns: Boolean, allButton: Boolean, csvButton: Boolean, textButton: Boolean, pdfButton: Boolean,
@@ -4667,7 +4695,14 @@
                 this.selected = this.rowList.map(() => false);
                 this.paginate = paginate;
             },
-            fetchRows() {
+            // the rows again after the page was drawn in place: those ticked stay so, and what is typed in the rows' forms
+            takeAgain(data) {
+                const keyOf = (row) => JSON.stringify(this.selectionField ? row[this.selectionField] : row);
+                const ticked = new Set(this.selectedRows().map(keyOf));
+                const take = () => { this.takeRows(data); this.selected = this.rowList.map((row) => ticked.has(keyOf(row))); };
+                if (moqui.watch) moqui.watch.redraws(this, take); else take();
+            },
+            fetchRows(again) {
                 if (Array.isArray(this.rows)) { this.takeRows(this.rows); return; }
                 let url = this.rows;
                 if (url.indexOf("/") === -1) url = this.$root.currentPath + "/actions/" + url;
@@ -4675,7 +4710,7 @@
                 moqui.request(url, { params: this.searchObj, load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     const json = result.json;
-                    this.takeRows(json);
+                    if (again) this.takeAgain(json); else this.takeRows(json);
                     const count = Number(result.headers.get("X-Total-Count"));
                     if (!this.paginate && count && !Number.isNaN(count)) {
                         const header = (name) => Number(result.headers.get(name));
@@ -4703,7 +4738,12 @@
             selectedRows() { return this.rowList.filter((row, i) => this.selected[i]); }
         },
         watch: {
-            rows(newRows) { if (Array.isArray(newRows)) this.takeRows(newRows); else this.fetchRows(); },
+            rows(newRows) { if (newRows === this.rowsDrawn) return; if (Array.isArray(newRows)) this.takeRows(newRows); else this.fetchRows(); },
+            // the page was drawn in place, which the rows' watch, run after this one, has nothing to add to
+            "mInPlace.count"() {
+                this.rowsDrawn = this.rows;
+                if (Array.isArray(this.rows)) this.takeAgain(this.rows); else this.fetchRows(true);
+            },
             search() { this.searchObj = Object.assign({}, this.search); this.fetchRows(); }
         },
         mounted() {
@@ -4953,6 +4993,7 @@
 
     component("m-date-period", {
         name: "mDatePeriod",
+        inject: { mForm: { default: null }, mInPlace: { default: null } },
         props: { fields: { type: Object, required: true }, name: { type: String, required: true }, id: String, allowEmpty: Boolean,
             fromThruType: { type: String, default: "date" }, form: String, tooltip: String, label: String },
         data() { return { fromThruMode: false, fieldsOriginal: Object.assign({}, this.fields) }; },
@@ -5032,13 +5073,19 @@
             },
             hideDate() { if (this.$refs.qDateProxy) this.$refs.qDateProxy.hide(); },
             clearAll() { ["_pdate", "_poffset", "_period", "_from", "_thru"].forEach((suffix) => { this.fields[this.name + suffix] = null; }); },
-            changed(name) { return moqui.equalsOrPlaceholder(this.fields[name], this.fieldsOriginal[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1"); }
+            changed(name) {
+                // the first values of its form, which has others once the page is drawn in place
+                const first = this.mForm && this.mForm.fields === this.fields && this.mForm.fieldsOriginal ? this.mForm.fieldsOriginal : this.fieldsOriginal;
+                return moqui.equalsOrPlaceholder(this.fields[name], first[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1");
+            },
+            has(...suffixes) { return suffixes.some((suffix) => { const value = this.fields[this.name + suffix]; return !!value && !!value.length; }); }
         },
-        mounted() {
-            const fromDate = this.fields[this.name + "_from"];
-            const thruDate = this.fields[this.name + "_thru"];
-            if ((fromDate && fromDate.length) || (thruDate && thruDate.length)) this.fromThruMode = true;
-        }
+        // the page was drawn in place, and its form has the values of now: the mode that shows them
+        watch: { "mInPlace.count": { flush: "post", handler() {
+            if (this.has("_from", "_thru")) this.fromThruMode = true;
+            else if (this.has("_period", "_poffset", "_pdate")) this.fromThruMode = false;
+        } } },
+        mounted() { if (this.has("_from", "_thru")) this.fromThruMode = true; }
     });
 
     // A time range of two date math texts (now-7d, now/d, a date): one labeled field named by the range ("Last 7 days", or the two
@@ -13562,6 +13609,7 @@
     moqui.recordCardCache = new moqui.LruMap(100);
     component("m-record-card", {
         name: "mRecordCard",
+        inject: { mInPlace: { default: null } },
         props: { recordEntity: String, recordId: [String, Number], cardUrl: String, cardParameters: Object, card: Object, dense: Boolean },
         data() { return { loaded: null, failed: false }; },
         computed: {
@@ -13589,25 +13637,29 @@
                 '<q-item v-else :dense="dense" class="m-record-card-item"><q-item-section avatar><q-skeleton type="QAvatar" size="24px"></q-skeleton></q-item-section>' +
                     '<q-item-section><q-skeleton type="text" width="60%"></q-skeleton><q-skeleton type="text" width="40%"></q-skeleton></q-item-section></q-item>' +
             '</q-card>',
-        watch: { requestKey: { immediate: true, handler() { this.load(); } } },
+        watch: { requestKey: { immediate: true, handler() { this.load(); } }, "mInPlace.count"() { this.load(); } },
         methods: {
-            // one request per card URL and record for the page (a timeline repeats a record); a failure shows the entity and id
+            // one request per card URL and record for the page (a timeline repeats a record), and again after a save, which may have
+            // changed the record; a failure shows the entity and id
             load() {
                 const key = this.requestKey;
                 if (this.card || !key) return;
-                let pending = moqui.recordCardCache.get(key);
+                const kept = moqui.recordCardCache.get(key);
+                let pending = kept && kept.saves === inPlace.saves ? kept.pending : null;
                 if (!pending) {
                     const params = Object.assign({}, this.cardParameters, { recordEntity: this.recordEntity || "", recordId: String(this.recordId) });
                     pending = moqui.request(this.cardUrl, { params }).then((result) => moqui.recordCard.normalize(result.json, this.recordEntity, this.recordId));
-                    moqui.recordCardCache.put(key, pending);
+                    moqui.recordCardCache.put(key, { saves: inPlace.saves, pending });
                 }
                 this.failed = false;
+                this.asked_ = pending;
                 pending.then((info) => {
-                    if (key !== this.requestKey) return;
+                    if (key !== this.requestKey || this.asked_ !== pending) return;
                     if (info) this.loaded = info; else this.failed = true;
                 }, (err) => {
-                    moqui.recordCardCache.remove(key);
-                    if (key !== this.requestKey) return;
+                    const now = moqui.recordCardCache.get(key);
+                    if (now && now.pending === pending) moqui.recordCardCache.remove(key);
+                    if (key !== this.requestKey || this.asked_ !== pending) return;
                     console.info("m-record-card: " + this.cardUrl + " answered status " + (err && err.status) + " for " + key);
                     this.failed = true;
                 });

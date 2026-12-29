@@ -498,3 +498,67 @@ feature("a save of a parent's dialog draws the parent in place and has a .qvue p
         plain == "/apps/Rec/Order?orderId=O1"
     }
 })
+
+// components that keep a copy of what they are given or loaded: a tree of nodes, the columns of a list, a find by a period, a list whose
+// rows are read at one address, and a record's card
+const COPIES = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-tree-top id="Nodes" items="/nodes"></m-tree-top>'+
+            '<m-form-column-config id="Columns" action="/columns" form-location="/T#T" :columns-initial="'+JSON.stringify(columns).replace(/"/g,'&quot;')+'"></m-form-column-config>'+
+            '<m-form-link id="Find" action="/apps/Order" :fields-initial="{when_period:\\'7d\\',when_from:'+(from?'\\''+from+'\\'':'null')+',when_thru:null}" v-slot="f"><m-date-period id="When" name="when" label="When" :fields="f.fields"></m-date-period></m-form-link>'+
+            '<m-form-list name="Rows" rows="/rows" selection selection-field="id" skip-form><template v-slot:row="r"><div class="td row-name">{{r.fields.name}}</div></template></m-form-list>'+
+            '<m-record-card record-entity="Order" record-id="O1" card-url="/card"></m-record-card>'+'<m-dynamic-container id="Panel"`)
+    .replace("window.asked=[];", `window.asked=[];window.from='';window.columns=[{id:'hidden',label:'Not shown',children:[{id:'b',label:'B'}]},{id:'column_1',label:'Column 1',children:[{id:'a',label:'A'}]}];
+    window.reads={'/nodes':()=>{const id=window.body.get('treeNodeId');return id==='#'?[{id:'N1',text:'Top '+order.name,children:true},{id:'N2',text:'Shut',children:true}]:[{id:id+'a',text:'Under '+id+' '+order.name,children:false}];},
+        '/rows':()=>['x','y'].map((id)=>({id,name:id+' '+order.name})),'/card':()=>({title:'Card '+order.name,id:'O1'})};`)
+    .replace("window.body=init.body instanceof", "if(reads[at.pathname]){window.body=new URLSearchParams(init.body||'');return new Response(JSON.stringify(reads[at.pathname]()),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
+    .replace("const answers={", "const answers={'/columns':()=>{window.sentColumns=Object.fromEntries(window.body.entries());columns=sentColumns.ResetColumns?[columns[0]]:JSON.parse(sentColumns.columnsTree);return '/apps/Order?orderId=O1';},")
+    .replace(/\['m-form','m-text-line'.*?\]\.forEach\(/, "Object.keys(moqui.qvt.components).forEach(")
+const copies = () => {
+    const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+    page.setContent(COPIES)
+    page.waitFor(() => text("PanelText") === "Open" && idle() && !!document.querySelector(".row-name") && document.getElementById("Nodes").innerText.includes("Shut") && document.querySelector(".m-record-card").innerText.includes("First"))
+    page.evaluate(() => { window.shownColumns = () => Array.from(document.querySelectorAll("#Columns .q-list"), (el) => Array.from(el.querySelectorAll("[data-column-field]"), (field) => field.dataset.columnField).join("")).join(); return true })
+    return page
+}
+feature("what a tree of nodes, a client's list and a record's card have loaded is read again as the page is drawn in place, with the open nodes open and the ticked rows ticked", {
+    when() {
+        const page = copies()
+        page.evaluate(() => { document.querySelectorAll("#Nodes li i")[0].click(); document.querySelectorAll("[role=row] .q-checkbox")[2].click(); return true })
+        page.waitFor(() => !!document.getElementById("N1a"))
+        page.evaluate(() => { document.getElementById("Nodes").mine = true; document.getElementById("N1a").mine = true; type("Edit", "Second"); return true })
+        pressed(page, "Save", 3)
+        page.waitFor(() => document.getElementById("N1a").innerText.includes("Second") && document.querySelector(".row-name").textContent.includes("Second") && document.querySelector(".m-record-card").innerText.includes("Second"))
+        return page.evaluate(() => ({ nodes: document.getElementById("Nodes").innerText.split(/\s*\n\s*/).filter((one) => one).join(), same: !!document.getElementById("N1a").mine,
+            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected")).join() }))
+    },
+    then({ nodes, same, rows }) {
+        nodes == "Top Second,Under N1 Second,Shut"
+        same == true
+        rows == "x Second false,y Second true"
+    }
+})
+
+feature("the columns of a list are those stored after its own save, sent once as one thing, and stay as the user arranged them after another save; a period's find shows the dates it has by now", {
+    when() {
+        const page = copies()
+        const seen = [page.evaluate(() => shownColumns())]
+        // arranged, not saved
+        page.evaluate(() => { moqui.screenForms.find((form) => form.$attrs.id === "Columns" || form.id === "Columns").$parent.moveToCol(0, 0, 1); from = "2026-12-01"; type("Edit", "Second"); return true })
+        const dates = [page.evaluate(() => !!document.getElementById("When_from"))]
+        pressed(page, "Save", 3)
+        page.waitFor(() => text("Title") === "Second")
+        seen.push(page.evaluate(() => shownColumns()))
+        dates.push(page.evaluate(() => !!document.getElementById("When_from")))
+        page.evaluate(() => { asked.length = 0; return true })
+        pressed(page, "Save Changes", 3)
+        page.waitFor(() => !!window.sentColumns && idle())
+        page.evaluate(() => { asked.length = 0; return true })
+        pressed(page, "Reset to Default", 3)
+        page.waitFor(() => shownColumns() === "")
+        return { seen, dates, sent: page.evaluate(() => Object.keys(sentColumns).filter((name) => /Columns|Tree/.test(name)).join()) }
+    },
+    then({ seen, dates, sent }) {
+        seen == ["b,a", ",ab"]
+        dates == [false, true]
+        sent == "ResetColumns"
+    }
+})

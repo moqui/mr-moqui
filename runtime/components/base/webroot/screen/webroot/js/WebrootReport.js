@@ -1760,6 +1760,7 @@
         render(){const h=reportElement,fields=this.dashboard.datasetFields || {};return h('details',[h('summary','Dashboard filters ('+report.parsePills(this.form.fields.filtersJson).length+')'),E.control('Filter dataset',this.dataset,value=>{this.dataset=value;},'select',Object.keys(fields)),h(components['m-report-querybar'],{filterOnly:true,fields:fields[this.dataset] || [],datasetId:this.dataset,viewerId:this.dashboard.viewerId}),E.button('Apply dashboard filters',()=>this.$emit('apply',report.parsePills(this.form.fields.filtersJson))),h('p','Filters are enforced by the server for matching datasets and included in inspection and exports.')]);}
     };
     components["m-dashboard"] = {
+        inject: { mInPlace: { default: null } },
         props: { dashboard: { type: Object, default: () => ({ panels: {} }) }, frames: { type: Object, default: () => ({}) } },
         data() { return { syncGroup:"report-dashboard-"+Math.random().toString(36).slice(2), keyPrefix:"", keyAt:0, panelRefs:{}, selectedPanel:"", activeTabs: {}, kiosk: !!(this.dashboard && this.dashboard.kiosk), refreshSeconds: 0, timer: null, shareStatus: "", shareLink: "", livePanels: {} }; },
         mounted() {
@@ -1789,6 +1790,8 @@
             this.onRange=(event)=>{if(event.detail.group!==this.syncGroup)return;const url=new root.URL(root.location.href);url.searchParams.set('from',event.detail.from);url.searchParams.set('thru',event.detail.thru);url.searchParams.delete('cursor');url.searchParams.delete('pageIndex');root.location.assign(url.href);};
             root.document.addEventListener('moqui-report-range',this.onRange);
         },
+        // The page was drawn in place: its panels are newer than those read since the page before (follow).
+        watch: { "mInPlace.count"() { this.livePanels = {}; this.follow(); } },
         beforeUnmount() { root.clearInterval(this.timer); root.clearTimeout(this.liveTimer); for (const room of Object.keys(this.watches || {})) this.unwatch(room); root.document.removeEventListener("keydown", this.onKey);root.document.removeEventListener("moqui-report-range",this.onRange); },
         methods: {
             // A panel whose source says when it changed (a CalcGrid range: the room its frame was read from, whose topic
@@ -1831,12 +1834,14 @@
             },
             // the panel as the server renders it now, through the dashboard screen's inspectPanel transition
             async readPanel(id) {
-                const time = this.dashboard.absoluteTime || {};
+                const time = this.dashboard.absoluteTime || {}, drawn = this.mInPlace && this.mInPlace.count;
                 const parameters = new root.URLSearchParams({ definitionId: this.dashboard.definitionId || "", panelId: id, from: time.from || "now-7d", thru: time.thru || "now",
                     variables: JSON.stringify(this.dashboard.variableValues || {}), filtersJson: JSON.stringify(this.dashboard.filters || []) });
                 try {
                     const response = await root.fetch((this.dashboard.screenUrl || "/apps/dashboards/Dashboard") + "/inspectPanel?" + parameters.toString(), { credentials: "same-origin", headers: Object.assign({ Accept: "application/json" }, moqui.tabHeaders && moqui.tabHeaders()) });
                     const result = response.ok ? await response.json() : null;
+                    // the page has been drawn since, with the panel of a later moment
+                    if ((this.mInPlace && this.mInPlace.count) !== drawn) return;
                     const panel = result && result.dashboard && result.dashboard.panels && result.dashboard.panels[id];
                     // the dashboard itself no longer read (not shared, or gone): the panel says so, with no values
                     const read = panel || { title: (this.livePanels[id] || (this.dashboard.panels || {})[id] || {}).title || id, frames: [], live: [],

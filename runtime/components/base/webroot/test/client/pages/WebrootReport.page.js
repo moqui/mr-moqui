@@ -520,6 +520,19 @@ test("dashboard keyboard prefixes shift exact ranges and inspect the selected pa
     assert.equal(dashboard.kiosk,true);
     app.unmount();target.remove();
 });
+test("a panel read again since the page came shows the page's values once that is drawn in place", async () => {
+    const target=document.createElement('div');document.body.appendChild(target);
+    const frame=value=>[{fields:[{name:'total',type:'number',values:[value]}]}];
+    const drawn=Vue.reactive({count:0}),page=Vue.reactive({frames:{first:frame(11)}});
+    let dashboard=null;
+    const app=Vue.createApp({provide:{mInPlace:drawn},render:()=>Vue.h(moqui.qvtComponents['m-dashboard'],{ref:vm=>{dashboard=vm;},dashboard:{panels:{first:{title:'Totals',visualization:'table'}}},frames:page.frames})});
+    app.mount(target);
+    dashboard.livePanels={first:{title:'Totals',visualization:'table',frames:frame(22)}};await Vue.nextTick();
+    assert.equal(target.textContent.includes('22'),true);
+    page.frames={first:frame(33)};drawn.count++;await Vue.nextTick();
+    assert.deepEqual([target.textContent.includes('22'),target.textContent.includes('33')],[false,true]);
+    app.unmount();target.remove();
+});
 test("retained partial buckets use the typed time axis and exclude metadata series", () => {
     const frame={fields:[{name:'partial',type:'boolean',values:[true,false]},{name:'__level',type:'number',values:[0,0]},{name:'__subtotal',type:'number',values:[1,0]},{name:'time',type:'time',values:[1000,2000]},{name:'requests',type:'number',values:[3,4]},{name:'missing',type:'boolean',values:[true,null]},{name:'other.2',type:'boolean',values:[null,true]}]};
     const config=report.chart(frame,{visualization:'timeSeries'});

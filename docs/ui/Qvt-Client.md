@@ -328,7 +328,10 @@ save adds or removes something before it.
 - **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the
   page in place when it can be, with the dialog around the component closed, else loaded as before. Its own `shellRefresh()` must not call it.
 - **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches
-  `mInPlace.count`, as `m-editable` does, or watches the property.
+  `mInPlace.count`, as `m-editable` does, or watches the property. One that loads what it shows reads it again then: a tree of nodes
+  (`m-tree-top`; what is open stays open), an `m-form-list`, an `m-map` (it stays where the user moved it) and an `m-record-card`, whose
+  card is asked for again after any save. Columns the user arranged and did not save stay. `mInPlace` is null in a container, a dialog
+  or a page level that loads its own screen, unless that one is drawn in place itself.
 - **Not for** a server-static screen, whose template does not have the values.
 
 **Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
