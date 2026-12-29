@@ -71,6 +71,8 @@ export default async function start(api) {
         state.isHere = space === HOUSE
         return read()
     })
+    // back from a page, where one of them may have been completed. An answer is kept for some seconds, so a very quick return may still have the old one
+    api.on("route", ({isTown}) => isTown && read())
     api.hud.slot(
         "map",
         cardOf(state, {
