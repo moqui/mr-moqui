@@ -1,4 +1,4 @@
-// System › LLM shows an administrator with AgentAdmin and no AgentAudit what ran and how it ended, and of another user's content
+// System › LLM shows an administrator whose group had AgentAudit taken away, and has AgentAdmin alone, what ran and how it ended, and of another user's content
 // nothing: a provider's words of an error are shown for the user's own call (get#LlmCallContent), and the search of the
 // conversations takes a condition or an order on the fields it lists only.
 // Run: ./moq test tools --spec LlmContentReaders
@@ -13,6 +13,13 @@ function sys(run) {
     const was = ec.artifactExecution.disableAuthz()
     try { return run() } finally { if (!was) ec.artifactExecution.enableAuthz() }
 }
+/** ADMIN's own grant of AgentAudit, which is there as shipped. */
+const auditOfAdmin = on => sys(() => {
+    const grant = ec.entity.makeValue("moqui.security.UserGroupPermission").setFields(
+        {userGroupPermissionId: "SEED_UGP_1285", userGroupId: "ADMIN", userPermissionId: "AgentAudit", fromDate: 0}, true, null, null)
+    if (on) grant.createOrUpdate()
+    else grant.delete()
+})
 const removeAll = () => sys(() => rows.forEach(([entity, key, ids]) => ec.entity.find(entity).condition(key, "in", ids).deleteAll()))
 function page(path, parameters) {
     const {output, errorMessages} = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("qvt").withStaticData()
@@ -25,6 +32,7 @@ spec({
     setupSpec() {
         login("john.doe")
         removeAll()
+        auditOfAdmin(false)
         sys(() => {
             const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
             for (const [callId, userId] of [[OWN, "EX_JOHN_DOE"], [OTHERS, "SPEC_LCR_USER"]])
@@ -38,6 +46,7 @@ spec({
         ec.message.clearAll()
         login("john.doe")
         removeAll()
+        auditOfAdmin(true)
     }
 })
 

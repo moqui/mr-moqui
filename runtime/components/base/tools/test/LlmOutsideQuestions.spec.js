@@ -1,8 +1,9 @@
-// System › LLM › Outside Questions (docs/ai/Outside-Answers.md): what people from outside asked, for who has AgentAudit. The list has
+// System › LLM › Outside Questions (docs/ai/Outside-Answers.md): what people from outside asked, for who has AgentAudit, as ADMIN has. The list has
 // no word of a question or an answer, one question is read at a time and each reading is a row of AgentAuditLog, and neither shows
 // what is older than 14 days. What get#Question refuses by itself is the framework's own test (crates/moqui-llm outside_tests.rs).
 // Run: ./moq test tools --spec LlmOutsideQuestions
-const GROUP = "SPEC_LOQ_AUDIT"
+/** ADMIN's own grant, as shipped. */
+const GRANT = {userGroupPermissionId: "SEED_UGP_1285", userGroupId: "ADMIN", userPermissionId: "AgentAudit", fromDate: 0}
 const [ANSWERED, MISSED, OLD] = ["SPEC_LOQ_ANSWERED", "SPEC_LOQ_MISSED", "SPEC_LOQ_OLD"]
 const LIST = "Llm/OutsideQuestions/QuestionList", DETAIL = "Llm/OutsideQuestions/QuestionDetail"
 const ASKER = "SPEC_LOQ_ASKER"
@@ -15,10 +16,9 @@ const find = (entity, field, value) => ec.entity.find(entity).condition(field, "
 const removeAll = () => sys(() => {
     find("moqui.agent.AgentOutsideQuestion", "questionId", [ANSWERED, MISSED, OLD]).deleteAll()
     find("moqui.agent.AgentAuditLog", "targetUserId", ASKER).deleteAll()
-    for (const entity of ["UserGroupMember", "UserGroupPermission", "UserGroup"]) find("moqui.security." + entity, "userGroupId", GROUP).deleteAll()
 })
 const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).create()
-const grant = (entity, fields) => ec.entity.makeValue(entity).setFields({userGroupId: GROUP, fromDate: 0, ...fields}, true, null, null).setSequencedIdPrimary().create()
+const grant = () => ec.entity.makeValue("moqui.security.UserGroupPermission").setFields(GRANT, true, null, null)
 const readings = () => sys(() => Array.from(find("moqui.agent.AgentAuditLog", "targetUserId", ASKER).list(), row => `${row.auditorUserId} ${row.reason}`))
 /** The page as john.doe has it, who is of ADMIN; agent: as an agent of theirs has it. */
 function page(path, parameters = {}, {mode = "qvt", agent = false} = {}) {
@@ -31,6 +31,7 @@ const menu = () =>
     JSON.parse(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("menuData/apps/system/Llm/Dashboard", {}, null).output)
         .find(level => level.name === "Llm").subscreens.map(item => item.name)
 const WORDS = /damaged|WORD-/
+let shipped = false
 
 spec({
     setupSpec() {
@@ -44,18 +45,19 @@ spec({
             question(ANSWERED, 0, "answered", ["Returns", "Refunds"])
             question(MISSED, 3, "noArticle", [])
             question(OLD, 14, "answered", ["Older article"])
-            make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Spec: audits agents"})
-            grant("moqui.security.UserGroupPermission", {userPermissionId: "AgentAudit"})
+            shipped = menu().includes("OutsideQuestions")
+            grant().delete()
         })
     },
     cleanupSpec() {
         ec.message.clearAll()
         login("john.doe")
         removeAll()
+        sys(() => grant().createOrUpdate())
     }
 })
 
-feature("without AgentAudit there is no menu item, page or transition, and nothing is read", {
+feature("ADMIN has AgentAudit as shipped, and without it there is no menu item, page or transition, and nothing is read", {
     when() {
         return {
             asked: [LIST, DETAIL, LIST + "/questionDetail"].map(path => page(path, {questionId: ANSWERED})),
@@ -64,6 +66,7 @@ feature("without AgentAudit there is no menu item, page or transition, and nothi
         }
     },
     then({asked, menu, readings}) {
+        shipped == true
         menu.includes("Lessons") && !menu.includes("OutsideQuestions")
         asked.filter(({errors}) => !errors.includes("is not authorized for AT_XML_SCREEN [component://tools/screen/System/Llm/OutsideQuestions.xml]")).length == 0
         asked.filter(({output}) => WORDS.test(output) || output.includes("Refunds")).length == 0
@@ -73,7 +76,7 @@ feature("without AgentAudit there is no menu item, page or transition, and nothi
 
 feature("with it the list has the states and titles of 14 days and no word, one question is read as text and logged, and an agent gets no word", {
     given() {
-        sys(() => grant("moqui.security.UserGroupMember", {userId: ec.user.userId}))
+        sys(() => grant().create())
         login("john.doe")
     },
     when() {

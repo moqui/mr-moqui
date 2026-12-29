@@ -8,10 +8,16 @@ function asAdmin() {
     assert.ok(ec.user.internalLoginUser("john.doe"))
     ec.artifactExecution.disableAuthz()
 }
+function adminAudit(on){const was=ec.artifactExecution.disableAuthz();try{const g=ec.entity.makeValue('moqui.security.UserGroupPermission')
+   .setFields({userGroupPermissionId:'SEED_UGP_1285',userGroupId:'ADMIN',userPermissionId:'AgentAudit',fromDate:0},true,null,null)
+  if(on)g.createOrUpdate();else g.delete()}finally{if(!was)ec.artifactExecution.enableAuthz()}}
 spec({setupSpec(){asAdmin()
+  // ADMIN has AgentAudit as shipped; here john.doe is an administrator without it
+  adminAudit(false)
   call('create#moqui.agent.AgentDefinition',{agentId:'EVAL_T_AGENT',agentName:'Eval test agent',surfaces:'job'})
   call('create#moqui.agent.AgentDataset',{agentDatasetId:'EVAL_T_DS',datasetName:'Eval test',versionNum:0,createdDate:ec.user.nowTimestamp})
   call('create#moqui.security.UserAccount',{userId:'EVAL_T_VIEWER',username:'eval.viewer',userFullName:'Eval viewer',currentPassword:'16ac58bbfa332c1c55bd98b53e60720bfa90d394',passwordHashType:'SHA'})},
+ cleanupSpec(){ec.message.clearErrors();asAdmin();adminAudit(true)},
  cleanup(){ec.message.clearErrors();ec.artifactExecution.enableAuthz()}})
 let firstItem
 feature('items change by version, and an experiment runs the version current when it starts',{

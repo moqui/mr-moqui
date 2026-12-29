@@ -3776,7 +3776,7 @@ A user's own memories, lessons and personal skills are in the drawer's Memory an
 System › LLM › **Conversations**, **Runs** and **Approvals** (`AgentAdmin`, as all of System › LLM). The lists show
 who, which agent and surface, the status, the dates, counts, tokens and cost, never content. A detail screen shows its
 content (a conversation's transcript, a run's tool arguments and results, events and approvals, an approval's
-arguments, changes, edited arguments, preview and outcome) only to its own user or a user with `AgentAudit`, and each
+arguments, changes, edited arguments, preview and outcome) only to its own user or a user with `AgentAudit` (`ADMIN` has it), and each
 such read writes an `AgentAuditLog` row (auditor, target user, conversation, run, reason):
 `org.moqui.agent.AgentAdminServices.get#AgentAuditView`. Run detail has the state box (status, pause, lease, attempts,
 budgets against their caps, tokens, cost, capabilities) with **Cancel**, which stops the run as its own Stop does

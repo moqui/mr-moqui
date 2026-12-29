@@ -65,6 +65,9 @@ On by default:
   where it may, changes. A drive such an account has already is not deleted: its owner reads it and deletes from it, and nothing
   new comes in ([Files](docs/security/Attack-Surface-Files.md#an-account-from-outside)). An account in no group at all counts as one
   from outside, so put your own people in a group.
+- **What people say to the agents** is read by administrators: the group `ADMIN` has the permission `AgentAudit`, which opens other users'
+  conversations and runs and the questions of people from outside. Each reading is logged, and a private conversation opens only for a
+  reason that its user is told. To keep it from them, end that grant.
 - **The embedded database** is used by a role that is no superuser
   ([the database's role](docs/Run-Deploy.md#the-databases-role)).
 - **People in one place.** Where a component has places in which people see each other move ([rooms](docs/tools/Comms.md#rooms)),
