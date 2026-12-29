@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-index="1" update-in-place="false">
-    <!-- not updated in place: new single use codes and a recovery's code are shown once, and asking for the page again loses them -->
+    <!-- not updated in place: new single use codes and a recovery's code are shown once, so the page is loaded whole after a save -->
 
     <parameter name="userId" required="true" from="userId || userId_0"/>
 

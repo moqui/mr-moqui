@@ -38,7 +38,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: tools:outline/EdgeClients -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Clients" default-menu-index="1" update-in-place="false">
-    <!-- not updated in place: a new pairing code is shown once, and asking for the page again loses it -->
+    <!-- not updated in place: a new pairing code is shown once, so the page is loaded whole after a save -->
 
     <transition name="makePairingCode" method="post">
         <service-call name="org.moqui.edge.EdgeServices.create#PairingCode" in-map="{validMinutes:validMinutes, pairedNodeId:pairedNodeId}" out-map="codeOut"/>

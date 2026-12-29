@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: tools:outline/ManagedInstances -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Instance" default-menu-include="false" update-in-place="false">
-    <!-- not updated in place: a new pairing code is shown once, and asking for the page again loses it -->
+    <!-- not updated in place: a new pairing code is shown once, so the page is loaded whole after a save -->
 
     <parameter name="appInstanceId" required="true"/>
 
