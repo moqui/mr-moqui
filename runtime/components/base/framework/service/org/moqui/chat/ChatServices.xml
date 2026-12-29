@@ -230,7 +230,9 @@ along with this software (see the LICENSE.md file). If not, see
             } else {
                 const visibility = row.visibilityEnumId || DEFAULT_VISIBILITY[row.roomTypeEnumId] || 'CrvMembers'
                 if (visibility === 'CrvUsers') {
-                    if (!external) level = 1
+                    // of another user, internal work only, nothing is known of where they are
+                    if (!external && (userId !== currentUserId || ec.service.sync().name('org.moqui.chat.ChatServices.check#PublicRooms')
+                            .parameter('chatRoomId', chatRoomId).disableAuthz().call()?.available === true)) level = 1
                 } else if (visibility === 'CrvRecord' && row.recordEntityName && row.recordId) {
                     // the record's visibility is the app's: asked as the user, with the caller's authorization (another
                     // user, internal work only, is asked for as that user)
@@ -271,6 +273,17 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="check" noun="PublicRooms" allow-remote="false" read-only="true">
+        <description>Whether there are public rooms (CrvUsers, which every user of the server reads and joins) where the current user is
+            now: get#RoomAccess, find#Rooms and search#ChatEvents ask before they show one the user is not in, create#Room and update#Room
+            before one is made. It answers true. An application whose users share the server with others, such as a household beside a
+            business, answers false by a service ECA (mr-mantle CommsHousehold.secas.xml).</description>
+        <in-parameters>
+            <parameter name="chatRoomId"><description>The room asked about, if one</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="available" type="Boolean"/></out-parameters>
+        <actions><set field="available" from="true"/></actions>
+    </service>
     <service verb="check" noun="RecordVisible" authz-action="view" type="rust" location="moqui_core::service::chat::check_record_visible" transaction="ignore">
         <description>Whether the current user may see a record, so they may read and join the room bound to it: the
             service the user's qapps theme names in STRT_RECORD_VISIBLE_SERVICE (found as the shell counts service is) is
@@ -470,9 +483,14 @@ along with this software (see the LICENSE.md file). If not, see
                 (ChatInviteServices.get#RefusedUsersAs, which runs this as an invite link's maker): answer for the current
                 user even with authorization disabled</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="refusedUserIdList" type="List"/></out-parameters>
+        <out-parameters>
+            <parameter name="refusedUserIdList" type="List"/>
+            <parameter name="allowedUserIdList" type="List"><description>Those not refused whom a provider names as somebody the user may
+                reach</description></parameter>
+        </out-parameters>
         <actions><script><![CDATA[
             refusedUserIdList = []
+            allowedUserIdList = []
             const ids = Array.from(new Set(Array.from(userIdList || []).map((id) => String(id || '').trim()).filter((id) => id)))
             if (!ids.length || (ec.artifactExecution.authzDisabled() && !answerWithAuthzOff)) return
             const me = ec.user.userId
@@ -516,6 +534,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             for (const id of reach.guardedRefused(me, asked.filter((id) => !refused.has(id)), allowed)) refused.add(id)
             refusedUserIdList = asked.filter((id) => refused.has(id))
+            allowedUserIdList = Array.from(allowed).map(String).filter((id) => !refused.has(id))
         ]]></script></actions>
     </service>
 
@@ -1619,7 +1638,8 @@ along with this software (see the LICENSE.md file). If not, see
                 rooms = Array.from(find.list())
                 if (external) rooms = rooms.filter((row) => !(row.roomTypeEnumId === 'CrtRecord' || row.visibilityEnumId === 'CrvRecord' || row.recordEntityName))
             }
-            if (includeJoinable && filter !== 'direct' && !external) {
+            if (includeJoinable && filter !== 'direct' && !external
+                    && ec.service.sync().name('org.moqui.chat.ChatServices.check#PublicRooms').disableAuthz().call()?.available === true) {
                 let find = ec.entity.find('moqui.chat.ChatRoom').condition('visibilityEnumId', 'CrvUsers').condition('archivedDate', null)
                 if (roomIds.length) find = find.condition('chatRoomId', 'not-in', roomIds)
                 if (recordEntityName) find = find.condition('recordEntityName', recordEntityName)
@@ -1899,6 +1919,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (custom || type === 'CrtDirect' || type === 'CrtPrivate') visibility = 'CrvMembers'
             else if (type === 'CrtPublic') visibility = 'CrvUsers'
             else if (!['CrvMembers', 'CrvRecord'].includes(visibility)) visibility = 'CrvRecord'
+            if (visibility === 'CrvUsers' && ec.service.sync().name('org.moqui.chat.ChatServices.check#PublicRooms').disableAuthz().call()?.available !== true) {
+                reasonCode = 'publicRoom'
+                ec.message.addError(ec.l10n.localize('A room here is for its members')); return }
             const others = Array.from(new Set((memberUserIdList || []).map((id) => String(id || '').trim()).filter((id) => id && id !== userId)))
             if (others.length) {
                 const found = new Set(Array.from(ec.entity.find('moqui.security.UserAccount').condition('userId', 'in', others)
@@ -2149,6 +2172,9 @@ along with this software (see the LICENSE.md file). If not, see
                     const allowed = room.roomTypeEnumId === 'CrtRecord' ? ['CrvMembers', 'CrvRecord'] : ['CrvMembers', 'CrvUsers']
                     if (room.encrypted === 'Y' && visibility !== 'CrvMembers') { ec.message.addError(ec.l10n.localize('An encrypted room is for its members only')); return }
                     if (!allowed.includes(visibility)) { ec.message.addError(`A room of this type may not have visibility ${visibilityEnumId}`); return }
+                    if (visibility === 'CrvUsers' && room.visibilityEnumId !== visibility && ec.service.sync().name('org.moqui.chat.ChatServices.check#PublicRooms')
+                            .parameter('chatRoomId', chatRoomId).disableAuthz().call()?.available !== true) {
+                        ec.message.addError(ec.l10n.localize('A room here is for its members')); return }
                     room.set('visibilityEnumId', visibility)
                 }
                 if (given(retentionDays)) room.set('retentionDays', retentionDays > 0 ? retentionDays : null)
@@ -5796,7 +5822,7 @@ along with this software (see the LICENSE.md file). If not, see
                 myRooms = myRooms.filter((id) => !hiddenIds.has(id))
             }
             // the rooms that are public now, by id: a document's visibility is of when its message was indexed
-            if (includePublic) {
+            if (includePublic && ec.service.sync().name('org.moqui.chat.ChatServices.check#PublicRooms').disableAuthz().call()?.available === true) {
                 const known = new Set(myRooms)
                 for (const room of ec.entity.find('moqui.chat.ChatRoom').condition('visibilityEnumId', 'CrvUsers').selectField('chatRoomId').list())
                     if (!known.has(room.chatRoomId) && !outOfSight.has(room.chatRoomId)) myRooms.push(room.chatRoomId)

@@ -5,15 +5,17 @@ const accountPolicy = ec.resource.script("component://framework/service/org/moqu
 const ROOM = "moqui.chat.ChatRoom"
 const MEMBER = "moqui.chat.ChatRoomMember"
 
-// Those of userIds who are in a room that userId is in; a direct room counts also once one of its people left it.
-function sharing(userId, userIds) {
+// Those of userIds who are in a room that userId is in; a direct room counts also once one of its people left it. counting, if given, answers
+// which of the rooms (a list of ids) count.
+function sharing(userId, userIds, counting = null) {
     const mine = Array.from(find(MEMBER, {userId}).selectField("chatRoomId").selectField("leftDate").list())
     const roomIds = unique(mine.map(row => row.chatRoomId))
     if (!roomIds.length || !userIds.length) return new Set()
     const directRooms = find(ROOM, {roomTypeEnumId: "CrtDirect"}).condition("chatRoomId", "in", roomIds).selectField("chatRoomId").list()
     const direct = new Set(Array.from(directRooms).map(row => row.chatRoomId))
     const isIn = row => !row.leftDate || direct.has(row.chatRoomId)
-    const current = mine.filter(isIn).map(row => row.chatRoomId)
+    const isInNow = unique(mine.filter(isIn).map(row => row.chatRoomId))
+    const current = counting ? counting(isInNow) : isInNow
     if (!current.length) return new Set()
     const theirs = find(MEMBER)
         .condition("chatRoomId", "in", current)
