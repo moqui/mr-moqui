@@ -614,6 +614,19 @@ mod tests {
         assert_eq!(checked.text, "[[record:x.Y:1|One]] and two");
     }
 
+    #[test]
+    fn a_page_that_was_read_with_words_in_its_address_can_be_linked() {
+        let seen = seen_in(["path /apps/Commons/Search?q=team+calendar+%26+rooms\ntitle Search"]);
+        for link in ["q=team%20calendar%20%26%20rooms", "q=team+calendar+%26+rooms"] {
+            let answer = format!("See [the search](/apps/Commons/Search?{link}).");
+            let checked = check_answer(&answer, &seen);
+            assert_eq!((checked.text, checked.invented), (answer, vec![]));
+        }
+        // other words than those it was read with
+        let other = check_answer("[It](/apps/Commons/Search?q=team%20budget)", &seen);
+        assert_eq!(other.invented, ["/apps/Commons/Search?q=team%20budget"]);
+    }
+
     /// SEC-AI-92: as stored, a bare or `<…>` external link no tool returned is code too, not only a Markdown link
     /// made plain; a link a tool returned stays a link.
     #[test]

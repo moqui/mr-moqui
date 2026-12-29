@@ -21,6 +21,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_lib::string::url_encode;
 use revue::layout::Rect;
 use revue::render::{Buffer, Modifier};
 use revue::widget::{RenderContext, View};
@@ -1963,13 +1964,15 @@ fn collapse_blank(lines: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The page's address as a link to it is written. Each value is encoded: a space or a `&` in one would end it for whoever
+/// reads the line, and an answer that links the page would name an address that was never told.
 fn path_with_query(path: &str, parameters: &BTreeMap<String, String>) -> String {
     if parameters.is_empty() {
         return path.to_string();
     }
     let query: Vec<String> = parameters
         .iter()
-        .map(|(name, value)| format!("{name}={value}"))
+        .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value)))
         .collect();
     format!("{path}?{}", query.join("&"))
 }
