@@ -814,6 +814,34 @@ left:
 - **And after it:** `memberIds` in the answer of a `socket-room` service (`notws/room.rs`, `notws/room/rights.rs`): that a place whose service
   does not say so tells no user id but by `userIds` and the chat's rule, and that a card is made anew when the answer changes
   ([Routes](../docs/security/Attack-Surface-Routes.md)).
+- **And an account from outside** (one that holds `EXTERNAL_USER`, or is in no group besides `ALL_USERS`; a failed read counts as one):
+  - mr-moqui `aada37574`: the rule, `is_outside_account` and `outside_account` in `user/preference.rs`, and `ec.user.isOutsideAccount`. Records, rooms
+    and models go on asking `is_external_user`.
+  - mr-moqui `d6928b7ad`: it is told no other user's presence, in `get#UserStatuses` and in the pushes, and `UserStatuses.js` reads all without a
+    parameter that a request could give.
+  - mr-moqui `6ac0c7910`: the services that give out the Constitution refuse it (`reader` in `constitution/services.rs`); the MCP resource
+    has no check of its own but `McpServerUse`.
+  - mr-moqui `f0d4b6520`, `8c454b141`: no terminal, at `/termws`, in the terminal's services, `apps`, `agent-apps` and the login dialog, and an open one
+    ends at the next recheck, but not for a failed read ([SSH](../docs/security/Attack-Surface-SSH.md)).
+  - mr-three `ebaf02a`: the meetings ask the same rule (`isOutside` in `script/Entry.js`).
+- **And whom an agent is offered to, and where it may be** ([AI](../docs/security/Attack-Surface-AI.md)):
+  - mr-moqui `7597b5d9b`: `usePermissionId` at each list and start of an agent (`offered_to` in `run/context.rs`; `start_run` is the guard that
+    counts, `lost_standing` ends a run), which runs are exempt (`offer_asked`: a presenter's, a worker's, a trigger's as a service account), and that the grant is
+    read whatever the user withheld (`granted_whatever_withheld`).
+  - mr-moqui `d96299b3e`: `screenPaths`, asked before a `go` and of each answer of the screen tool (`is_under` in `screen.rs`, `is_shown` in
+    `tools/screen.rs`); `data`, `search` and `run_tool` are not held to it, so the agent's tool policy has to leave them out.
+  - mr-moqui `b1e03a447`: `moqui.assist.openAt` fills in a question and sends nothing.
+  - mr-moqui `4c1a26b98`: `assistAgent` on a link opens the terminal's pane at an agent the user is offered, and nothing in a session that an agent works.
+- **And private paths, of which nothing is taken from a browser** ([Routes](../docs/security/Attack-Surface-Routes.md)):
+  - mr-moqui `3c404d90b`: `min-length` of a `token-path`, for an id in an address that is shorter than a token.
+  - mr-moqui `ceb3cd1aa`: `telemetry/private_path.rs`, and what the server drops by it: a browser's records, those of a span's trace, replay
+    chunks, attempts and abandoned forms that name no page, and its own events.
+  - mr-moqui `6604648a6`: `WebrootRum.js` records nothing there and ends a replay for the rest of the page load.
+  - mr-three `c4a149e`: the village, the venues and `/threestatic` are private, and a venue's room id is cut out of traced addresses.
+  - Older than these, and open: `scrub` in `telemetry/browser.rs` reads the camelCase names of OTLP alone, while the decoder takes `resource_spans`
+    too, so a post made by hand keeps the `service.name` and the span kind it claims.
+- **And what a count or a sign told of others' records:** Support's account card counts the cases that the person may list (mr-mantle `2e57a6d36`,
+  `c77eec7e2`: `accountCard` in `SupportPortal.js`), and the town's day leaves out the events of a household (mr-three `e032e77`: `TodaysEvents.js`).
 - **The final pin**, and the check of every entry here at those commits, just before the release.
 - **Of the units, still to read:** the MySQL driver's `transmute` of a lifetime (E5), and the four untriaged shapes of
   P5 (unbounded work, git, sign-in entry points, global flags).
