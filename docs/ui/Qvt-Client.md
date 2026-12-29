@@ -328,7 +328,7 @@ save adds or removes something before it.
   posts the versions of now; and the next save's page takes its place. A screen that takes a value from the session as it is drawn has to
   mark it: the header does not tell of `ec.web.sessionAttributes`.
 - **A `.qvue` page** (the page's own screen) with a `shellRefresh()` method reads its data again by that, called once for a save that is
-  answered with the page, and the levels above it are drawn in place. The method takes new data as after the page's own saves: an
+  answered with the page; the levels above it are drawn in place, and the containers in it load again. The method takes new data as after the page's own saves: an
   `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
 - **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the

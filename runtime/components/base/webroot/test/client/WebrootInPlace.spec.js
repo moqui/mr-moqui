@@ -390,12 +390,15 @@ feature("a component that changed something itself has the page drawn in place (
         page.waitFor(() => text("Title") === "Second" && idle() && !document.querySelector(".q-dialog"))
         const drawn = page.evaluate(() => [asked.join(), input("Note").value, went.length].join(" "))
         const loads = page.evaluate(() => { vm.bodyParameters = { find: "x" }; return moqui.inPlace.reload(vm) || went.join() })
-        return { inPlace, drawn, loads }
+        // the root of a page without the shell has no address of its own
+        const bare = page.evaluate(() => moqui.inPlace.reload({ $root: { reloadSubscreens() { went.push("bare") } } }) || went.join())
+        return { inPlace, drawn, loads, bare }
     },
-    then({ inPlace, drawn, loads }) {
+    then({ inPlace, drawn, loads, bare }) {
         inPlace == true
         drawn == "Order.qvt?orderId=O1&tab=lines,Panel.qvt half a note 0"
         loads == "page"
+        bare == "page,bare"
     }
 })
 
@@ -623,7 +626,7 @@ feature("a save in the pane beside a board draws the page and the pane in place,
 const QVUE = NESTED.replace("window.plainParent=false;", "window.plainParent=false;window.refreshed=0;window.withMethod=true;")
     .replace("'</h2><m-subscreens-active>", "'</h2><m-container-dialog id=\"NameDialog\" button-text=\"Rename\"><m-form id=\"Name\" name=\"Name\" action=\"/save\" :fields-initial=\"{name:\\''+order.name+'\\'}\" v-slot=\"f\">'+line('name','Name')+'<q-btn type=\"submit\" label=\"Save name\"></q-btn></m-form></m-container-dialog><m-subscreens-active>")
     .replace("const app=Vue.createApp", `const load=moqui.loadComponent;moqui.loadComponent=(info,done,...more)=>{if(info.path!=='/apps/Rec/Order')return load(info,done,...more);
-        asked.push('Board');done(Vue.markRaw({template:'<p id="PanelText">Open</p><m-form id="Edit" name="Edit" action="/save" :fields-initial="{name:own}" v-slot="f"><m-text-line name="name" label="Name" v-model="f.fields.name"></m-text-line><q-btn type="submit" label="Save"></q-btn></m-form><b id="Own">{{own}}</b><input id="Mine">',
+        asked.push('Board');done(Vue.markRaw({template:'<p id="PanelText">Open</p><m-form id="Edit" name="Edit" action="/save" :fields-initial="{name:own}" v-slot="f"><m-text-line name="name" label="Name" v-model="f.fields.name"></m-text-line><q-btn type="submit" label="Save"></q-btn></m-form><b id="Own">{{own}}</b><input id="Mine"><m-dynamic-container id="Files" url="/apps/Panel"></m-dynamic-container>',
             data:()=>({own:order.name}),methods:withMethod?{shellRefresh(){refreshed++;this.own=order.name;}}:{}}));};const app=Vue.createApp`)
 const qvuePage = (setup) => {
     const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
@@ -634,7 +637,7 @@ const qvuePage = (setup) => {
     page.evaluate(() => { type("Name", "Second"); return true })
     return page
 }
-feature("a save of a parent's dialog draws the parent in place and has a .qvue page read its data once, by its shellRefresh(), and so does a save of its own; a page without that loads", {
+feature("a save of a parent's dialog draws the parent in place and has a .qvue page read its data once, by its shellRefresh(), and the containers in it theirs, and so does a save of its own; a page without that loads", {
     when() {
         const page = qvuePage()
         pressed(page, "Save name", 2)
@@ -650,8 +653,8 @@ feature("a save of a parent's dialog draws the parent in place and has a .qvue p
         return { parent, own, plain: plain.evaluate(() => went.join()) }
     },
     then({ parent, own, plain }) {
-        parent == ["POST /save,Rec.qvt?orderId=O1&tab=lines", 1, "half a text", "Second", 0]
-        own == ["POST /save,Rec.qvt?orderId=O1&tab=lines", 2, "half a text", 0]
+        parent == ["POST /save,Rec.qvt?orderId=O1&tab=lines,Panel.qvt", 1, "half a text", "Second", 0]
+        own == ["POST /save,Rec.qvt?orderId=O1&tab=lines,Panel.qvt", 2, "half a text", 0]
         plain == "/apps/Rec/Order?orderId=O1"
     }
 })
