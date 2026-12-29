@@ -1017,6 +1017,10 @@ fn clean_agent_data(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !internal_or_admin() {
         return Ok(BTreeMap::new());
     }
+    // first, as what follows can fail or use up the time, and the people who asked were told how long their words are kept
+    if let Err(error) = super::outside::clean(facade, now_millis()) {
+        tracing::error!("the old questions of people from outside were not deleted: {error}");
+    }
     let days = |key: &str, conf: u32| {
         text(parameters, key)
             .and_then(|days| days.parse::<u32>().ok())

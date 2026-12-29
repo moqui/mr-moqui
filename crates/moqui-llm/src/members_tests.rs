@@ -2200,6 +2200,8 @@ fn a_model_call_for_an_external_user_or_a_guarded_account_is_refused() {
     let _entered = bed.ctx.enter();
     users(&bed.facade, &["xtpeer", "xtout", "xtsam"]);
     crate::run::test_support::grant(&bed.facade, "xtsam", moqui_core::user::GUARDED_ACCOUNT);
+    // what lets them ask what is answered from published articles opens no other way to a model
+    crate::run::test_support::grant(&bed.facade, "xtout", moqui_core::user::ASK_OUTSIDE);
     row(
         &bed.facade,
         "moqui.security.UserPermission",

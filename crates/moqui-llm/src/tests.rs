@@ -1346,6 +1346,8 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::mcp::oauth::consent::show_authorize",
         "moqui_llm::mcp::oauth::delete_mcp_oauth_client",
         "moqui_llm::mcp::oauth::revoke_mcp_oauth_grant",
+        "moqui_llm::outside::ask_question",
+        "moqui_llm::outside::get_question",
         "moqui_llm::remote::store_mcp_server",
         "moqui_llm::remote::store_mcp_server_tool",
         "moqui_llm::remote::store_remote_agent",

@@ -58,7 +58,7 @@ pub const ML_MODEL_ADMIN: &str = "ML_MODEL_ADMIN";
 pub const AGENT_ADMIN: &str = "AgentAdmin";
 
 /// The features the framework binds, offered by Bind beside those bound already.
-const FEATURES: [&str; 13] = [
+const FEATURES: [&str; 14] = [
     "embed",
     "classify",
     "transcribe",
@@ -72,6 +72,7 @@ const FEATURES: [&str; 13] = [
     "summarize",
     "ai-field",
     "text-action",
+    "outside-answer",
 ];
 
 /// The longest a Load or a Try may take (a first load reads the weights).
@@ -872,7 +873,7 @@ pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
         "speak" => "tts",
         "image" | "image-edit" => "image",
         "video" => "video",
-        "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" => "chat",
+        "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" | "outside-answer" => "chat",
         _ => return None,
     };
     (mode != wanted).then(|| format!("Feature {feature} needs a {wanted} model, but the selected model is {mode}"))
