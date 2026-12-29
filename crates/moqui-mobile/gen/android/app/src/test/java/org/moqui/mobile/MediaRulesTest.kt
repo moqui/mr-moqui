@@ -2,7 +2,9 @@
 
 package org.moqui.mobile
 
+import android.app.Notification
 import android.media.session.PlaybackState
+import android.service.notification.NotificationListenerService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,6 +43,17 @@ class MediaRulesTest {
         assertTrue(has(emptyQueue, PlaybackState.ACTION_PLAY_PAUSE))
         assertEquals(0L, emptyQueue and PlaybackState.ACTION_SKIP_TO_NEXT)
         assertEquals(0L, emptyQueue and PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+    }
+
+    @Test
+    fun theLockScreenNamesWhatPlaysOnlyWhereThePersonLetsIt() {
+        val notChosen = NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
+        assertFalse(MediaRules.hidesOnLockScreen(1, notChosen))
+        assertFalse(MediaRules.hidesOnLockScreen(1, Notification.VISIBILITY_PUBLIC))
+        assertFalse(MediaRules.hidesOnLockScreen(1, null))
+        assertTrue(MediaRules.hidesOnLockScreen(0, notChosen))
+        assertTrue(MediaRules.hidesOnLockScreen(1, Notification.VISIBILITY_PRIVATE))
+        assertTrue(MediaRules.hidesOnLockScreen(1, Notification.VISIBILITY_SECRET))
     }
 
     @Test

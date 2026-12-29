@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -28,6 +29,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -317,7 +319,8 @@ object MediaPlayback {
         if (url != null && url != s.artworkUrl) {
             s.artworkUrl = url
             s.artwork = null
-            loadArtwork(url, currentGeneration)
+            // the server's own comes from Rust, which asks for it with the account's key ([artwork])
+            if (!url.startsWith("/")) loadArtwork(url, currentGeneration)
         }
         if (action == "start" && !active) {
             stopWhenStarted = false
@@ -369,11 +372,24 @@ object MediaPlayback {
                 Log.i(TAG, "No artwork: ${err.message}")
                 null
             }
-            if (bitmap != null) main.post {
-                if (sessionGuard.isCurrent(generation) && state.artworkUrl == url) {
-                    state.artwork = bitmap
-                    service?.refresh()
-                }
+            show(bitmap, url) { sessionGuard.isCurrent(generation) }
+        }
+    }
+
+    /**
+     * The picture at [path] of the account's server, which Rust asked for as the app (src/media.rs). It is held in memory
+     * and handed to the system as a bitmap: no address of it goes out, and no file of it is written.
+     */
+    @JvmStatic
+    fun artwork(path: String, data: ByteArray) {
+        loader.execute { show(try { decode(data) } catch (err: Exception) { null }, path) { true } }
+    }
+
+    private fun show(bitmap: Bitmap?, url: String, isCurrent: () -> Boolean) {
+        if (bitmap != null) main.post {
+            if (isCurrent() && state.artworkUrl == url) {
+                state.artwork = bitmap
+                service?.refresh()
             }
         }
     }
@@ -420,6 +436,22 @@ class MediaPlaybackService : Service() {
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) MediaPlayback.outputLost()
+        }
+    }
+    /** The phone is locked, or its screen is off and it is about to be. */
+    private var isLocked = false
+    /** What the lock screen shows changes as the phone is locked and opened ([hides]). */
+    private val lock = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Android tells no app that the phone was locked, which may be some seconds after the screen went off
+            val locked = when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> isSecure()
+                Intent.ACTION_USER_PRESENT -> false
+                else -> isKeyguardShown()
+            }
+            if (locked == isLocked) return
+            isLocked = locked
+            if (foreground) refresh()
         }
     }
     /** Tracks external audio outputs so route transfers and disconnects reach the WebView cleanly. */
@@ -473,6 +505,11 @@ class MediaPlaybackService : Service() {
             ?: emptyList()
         MediaPlayback.routeTracker.seedInitial(initialExternal)
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
+        isLocked = isKeyguardShown()
+        val locks = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        locks.addAction(Intent.ACTION_SCREEN_ON)
+        locks.addAction(Intent.ACTION_USER_PRESENT)
+        registerReceiver(lock, locks)
         // Android sends it to receivers registered in code only; a system broadcast reaches a receiver not exported
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -521,7 +558,9 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        try { unregisterReceiver(noisy) } catch (err: IllegalArgumentException) { /* not registered */ }
+        for (receiver in listOf(noisy, lock)) {
+            try { unregisterReceiver(receiver) } catch (err: IllegalArgumentException) { /* not registered */ }
+        }
         try { getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (err: Exception) { /* ignore */ }
         MediaPlayback.abandonAudioFocus(this)
         MediaPlayback.routeTracker.reset()
@@ -545,14 +584,33 @@ class MediaPlaybackService : Service() {
         }
     }
 
+    private fun isSecure() = getSystemService(KeyguardManager::class.java)?.isDeviceSecure ?: false
+
+    private fun isKeyguardShown() = isSecure() && (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: false)
+
+    /**
+     * Whether what plays is not named now: the phone is locked, and its owner chose to hide what is private on the lock
+     * screen, for all apps or for this channel. The system's media controls there show the session as it is, whatever
+     * the notification's visibility, so the session itself says nothing meanwhile.
+     */
+    private fun hides(): Boolean {
+        if (!isLocked) return false
+        val channel = getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)
+        val allowed = try {
+            Settings.Secure.getInt(contentResolver, MediaRules.LOCK_SCREEN_ALLOWS, 0)
+        } catch (err: SecurityException) { 0 }
+        return MediaRules.hidesOnLockScreen(allowed, channel?.lockscreenVisibility)
+    }
+
     private fun refreshSession() {
         val s = MediaPlayback.state
+        val hidden = hides()
         val meta = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, if (hidden) getString(R.string.media_playing) else s.title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, if (hidden) "" else s.artist)
         if (s.duration > 0) meta.putLong(MediaMetadata.METADATA_KEY_DURATION, s.duration)
         // a car's screen reads the album art; the system's controls read the art
-        s.artwork?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+        if (!hidden) s.artwork?.let { meta.putBitmap(MediaMetadata.METADATA_KEY_ART, it).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
         session.setMetadata(meta.build())
         session.setPlaybackState(
             PlaybackState.Builder()
@@ -575,15 +633,16 @@ class MediaPlaybackService : Service() {
         return Notification.Action.Builder(Icon.createWithResource(this, icon), getString(title), pending).build()
     }
 
-    private fun build(): Notification {
+    private fun build(hidden: Boolean = hides()): Notification {
         val s = MediaPlayback.state
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(s.title.ifEmpty { getString(R.string.media_playing) })
-            .setContentText(s.artist)
+            .setContentTitle(if (hidden) getString(R.string.media_playing) else s.title.ifEmpty { getString(R.string.media_playing) })
+            .setContentText(if (hidden) "" else s.artist)
             .setOngoing(s.playing)
             .setShowWhen(false)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            // private: where the person hides what is private, the lock screen shows the public version
+            .setVisibility(if (hidden) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setDeleteIntent(PendingIntent.getService(this, ACTION_STOP.hashCode(),
                 Intent(this, MediaPlaybackService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE))
@@ -605,7 +664,10 @@ class MediaPlaybackService : Service() {
             else -> intArrayOf(0, play, play + 2)
         }
         builder.setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(*compact))
-        s.artwork?.let { builder.setLargeIcon(it) }
+        if (!hidden) {
+            s.artwork?.let { builder.setLargeIcon(it) }
+            builder.setPublicVersion(build(hidden = true))
+        }
         launchIntent()?.let { builder.setContentIntent(it) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.build()

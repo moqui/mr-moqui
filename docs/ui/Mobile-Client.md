@@ -1136,6 +1136,13 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
   timers go on with the app in the background or the screen off. The notification's and the session's buttons come
   back to `on(fn)` as `{action, position}` (`play`, `pause`, `stop`, `seekto`, `seekforward`, `seekbackward`,
   `nexttrack`, `previoustrack`). The service stops at `stop()`, when the page goes, or when the app is swiped away.
+  - `artworkUrl` is a path of the account's server (`/apps/mediaFile?...&size=960`), for a private picture: the app asks for
+    it with the account's key, up to four times while the server is still drawing it (503), and hands the system a bitmap. No public
+    address is needed and no file is written. An `https` URL is fetched with no sign-in, for media of the web.
+  - **On the lock screen** what plays is named, with its artwork, unless the phone's owner hides private notification content there (for
+    all apps, or for the app's media channel). Then the controls say "Playing" and still work, from when the screen goes off until the phone
+    is opened. Android's own media controls show a session as it is, so the session names nothing meanwhile, and a car
+    or a headset shows nothing of it either.
 - `mediaRelay(url)`: the URL a media element of the page plays, `/__moqui-app/media?url=…` on the page's own origin.
   Some media hosts send an open-ended range (`bytes=N-`) at about the media's own bit rate. The relay asks for at most
   2 MiB of each range, which such a host sends at full speed. The host must be on the account's
@@ -1380,6 +1387,9 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   origin puts a localStorage key, an IndexedDB database, a Cache Storage cache and a service worker there, and after
   `PageStorage.clear` a second page finds none of the four. On a WebView without AndroidX site-data deletion this is
   the native-served reset document's path.
+- `MediaPlaybackTest` (instrumented, as above, on an emulator with no PIN, as it sets one for its time): a private picture in the media
+  notification, and on a lock screen that hides private content neither it nor the names, in the notification or the media
+  session, until the phone is opened.
 - `scripts/android-smoke.sh`: on the emulator when asked (not in `./moq test-all`): install, start, the shell's ready
   line in logcat, a screenshot, a notification tap another app makes up (`am start` with the plugin's extras) refused
   with no page opened, the frame check, then back out and start again. With a release APK
