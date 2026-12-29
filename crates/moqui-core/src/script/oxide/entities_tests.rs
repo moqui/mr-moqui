@@ -228,6 +228,32 @@ fn conditions_answer_the_same_on_both_engines() -> Result<(), Error> {
     Ok(())
 }
 
+/// A find that asks for a record of another entity sees each write of that one, with `useCache(true)` too: the write
+/// would leave a cached answer as it was.
+#[test]
+fn a_find_by_records_of_another_entity_is_not_cached() -> Result<(), Error> {
+    clear_context_stack();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(crate::testing::open());
+    let _entered = context.enter();
+    crate::script::run_script(
+        r#"for (const [name, values] of [["EnumerationType", { enumTypeId: "T1", description: "Open" }],
+                ["Enumeration", { enumId: "E1", enumTypeId: "T1", description: "First" }]])
+                ec.entity.makeValue("moqui.basic." + name).setAll(values).create();"#,
+    )?;
+    push_context_frame();
+    let script = "(() => { const seen = () => { const find = () => ec.entity.find('moqui.basic.Enumeration') \
+            .condition(ec.entity.conditionFactory.makeConditionExists('moqui.basic.EnumerationType', \
+                { enumTypeId: 'enumTypeId' }, { description: 'Open' })).useCache(true); \
+            return [find().list().size(), find().count(), find().one() !== null].join(); }; \
+        const type = () => ec.entity.find('moqui.basic.EnumerationType').condition('enumTypeId', 'T1').one(); \
+        const before = seen(); type().set('description', 'Closed').update(); \
+        return before + ' ' + seen(); })()";
+    let answer = value(script)?;
+    assert_eq!(moqui_lib::object::to_plain_string(&answer), "1,1,true 0,0,false");
+    Ok(())
+}
+
 /// `ec.getTool`, `ec.factory.getTool` and `ec.factory.getToolFactory` answer the same on both engines: their lengths,
 /// null for a factory that is not there, and the error for a tool that is not.
 #[test]

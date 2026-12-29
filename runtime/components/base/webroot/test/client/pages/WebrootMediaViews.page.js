@@ -188,7 +188,7 @@ test("a file with no picture is named, with its reason and Download, and a slide
     window.fetch = (url, options) => (String(url).endsWith("/film") ? new Promise((resolve) => answers.push(resolve)) : ask(url, options));
     try {
         vm.other = null;
-        vm.item = { id: "film", kind: "video", title: "Lake", video: "/film", pictures: {} };
+        vm.item = { id: "film", kind: "video", title: "Lake", video: "/film", download: "/film", pictures: {} };
         const film = await until(() => $("video.m-media-video"), "the video");
         film.dispatchEvent(new Event("error"));
         const answer = async (response) => { (await until(() => answers.shift(), "a request"))(response); };
@@ -197,6 +197,7 @@ test("a file with no picture is named, with its reason and Download, and a slide
         await answer(Response.json({ errors: "No copy of it can be made" }, { status: 404 }));
         const missing = await until(() => $('[data-media-problem="missing"]'), "why there is none");
         assert.ok(missing.textContent.includes("No copy of it can be made"));
+        assert.equal(missing.querySelector("a"), null, "its download is refused as well");
     } finally { window.fetch = ask; }
     vm.item = null;
     await until(() => !$(".m-media-viewer"), "the grid");

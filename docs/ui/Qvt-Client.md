@@ -899,6 +899,19 @@ Esc). `closing` is true while a layer closes, so a link it follows is a step bac
 `pop({popups: false, base: false})`; the shell's Back and Android's back gesture ask `pop()`. Layers are not in the browser's
 history, so the browser's Back does not close them.
 
+**A layer with an address** (`moqui.layerAddress`): a page that shows one of its things over itself, and has its id in the
+address, as Photos a photo in the viewer. Opening one adds one entry to the browser's history, and the ones that follow take
+it over. Back, a phone's too, closes it over the same page, without a load, and Forward opens it again. A page that was opened by such
+an address adds no entry, so Back leaves for where the person came from.
+
+```js
+this.address = moqui.layerAddress({ shell: this.$root, name: 'mediaItemId', params: (isOpen) => ({ ...filters, mediaItemId }),
+    shown: () => this.shown && this.shown.id, close: () => { this.shown = null; }, open: (id) => this.openAsked(id), isDirect: !!asked })
+```
+
+Call `address.sync()` when what is shown or a parameter has changed, and `address.stop()` in `beforeUnmount`. `params(isOpen)` answers all parameters
+of the page, with the id only while it is open. `close` and `open` are asked by Back and Forward.
+
 ## Uploads
 
 `moqui.uploads` (`js/WebrootUploads.js`, for a signed-in user) sends files in parts ([Uploads in parts](../data/Uploads.md)),
@@ -982,7 +995,7 @@ one, at most 500 at a time, when they come near the view. Functions given anew b
   puts new fields (`{id, isFavorite}`) on items that are loaded.
 - `neighbor(item, by)` answers the item so many places on, or null past the ends; `focusItem(item)` goes to one and focuses it. Both know what
   the grid has read. Of another item, as one that an address names, `locate(item, groupId, at)` says first how many places into its group it is, once
-  the groups are there (`loaded`). A page may write the item that is shown into its address: the viewer stays open when the address changes.
+  the groups are there (`loaded`). A page may write the item that is shown into its address (`moqui.layerAddress`, above): the viewer stays open when the address changes.
 
 **Pictures** are loaded twelve at a time, those nearest to the middle of the view first (`moqui.mediaViews.pictures`). One that has scrolled away before
 its turn is never asked for, and one under way is dropped. An answer of 503 or 429 is asked again after its `Retry-After`, six times at most, and four at a
@@ -998,7 +1011,7 @@ the one before, so it goes on past what the grid has loaded. Escape, Back and Cl
   slot `details`, `F` emits `favorite`, `S` starts and stops the slideshow.
 - The slideshow has 3 to 30 seconds for each (`v-model:seconds`), counted once the picture is there, plays a video to its end, waits while the page is hidden,
   and stops at the last one.
-- What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download; what is only not ready yet, with Try again. A video
+- What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download, which is not offered where the server refused the file with its reason; what is only not ready yet, with Try again. A video
   that is being made is said to be, and plays once it is there ([A file that does not play](#a-file-that-does-not-play)).
 - `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
   the grid's `refresh`. The slots are `title`, `actions` and `details`, each with `item`.

@@ -143,7 +143,8 @@ struct ReadMeta {
 
 impl ReadMeta {
     /// Java `shouldCache` and the list find: no cache for a find with no condition, a limit or offset, or the user's
-    /// authorization filters.
+    /// authorization filters. Nor for one that asks for a record of another entity (`Condition::Exists`): a write of that
+    /// one, which says who has a row or marked it, would leave the answer as it was.
     fn caches(&self, lookup: &FindLookup) -> bool {
         lookup.condition.is_some() && self.caches_count(lookup)
     }
@@ -154,12 +155,18 @@ impl ReadMeta {
         if lookup.limit.is_some() || lookup.offset.is_some() || lookup.filtered {
             return false;
         }
-        match lookup.use_cache {
+        let is_asked = match lookup.use_cache {
             Some(true) => !self.cache_never,
             Some(false) => false,
             None => self.cache,
-        }
+        };
+        is_asked && !reads_others(lookup.condition.as_ref())
     }
+}
+
+/// Whether the condition reads records of other entities, whose writes do not reach the cache of the find's own.
+pub(super) fn reads_others(condition: Option<&Condition>) -> bool {
+    condition.is_some_and(|condition| !condition.exists_entities().is_empty())
 }
 
 /// A row of a find in memory: shared with the frame's kept rows and the values it gives out until a held write
