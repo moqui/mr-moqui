@@ -1265,7 +1265,7 @@ function liveTrail(shareId, knownCount) {
         .filter(point => point)
         .map(point => [point.longitude, point.latitude])
 }
-// who an own share is with, as names: its entries that are not revoked
+// who an own share is with, as names, and of a group how many: its entries that are not revoked
 function audienceNames(list) {
     return Array.from(list || [])
         .filter(row => row && !row.revoked)
@@ -1277,7 +1277,9 @@ function audienceNames(list) {
             name:
                 row.audienceTypeEnumId === "LsaLink"
                     ? L("A guest link")
-                    : text(row.userName || row.groupName || row.roomName || row.jid || row.userId || row.userGroupId)
+                    : text(row.userName || row.groupName || row.roomName || row.jid || row.userId || row.userGroupId),
+            // of a group, how many people it reaches and as of when
+            peopleText: row.peopleText || null
         }))
 }
 function liveShares() {

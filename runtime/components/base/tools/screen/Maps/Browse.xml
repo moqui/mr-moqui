@@ -100,21 +100,21 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <!-- Share my location's choices: the groups the user is in now (create#Share refuses ALL_USERS and a group of external
-        users, and checks the rest again), the XMPP contacts of their roster when this server has XMPP, and the limits -->
+    <!-- Share my location's choices: the groups the user may share with now, by the names their application gives them
+        (LocationServices.find#ShareGroups, which create#Share asks again), the XMPP contacts of their roster when this server has XMPP, and the limits -->
     <transition name="shareTargets" method="get" read-only="true">
         <actions><script><![CDATA[
             const me = ec.user.userId
             const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
-            const ids = Array.from(new Set(Array.from(find('moqui.security.UserGroupMember').condition('userId', me)
-                .conditionDate('fromDate', 'thruDate', null).selectField('userGroupId').list()).map((row) => row.userGroupId)))
-                .filter((id) => id && id !== 'ALL_USERS')
-            const outside = new Set(ids.length ? Array.from(find('moqui.security.UserGroupPermission').condition('userGroupId', 'in', ids)
-                .condition('userPermissionId', 'EXTERNAL_USER').conditionDate('fromDate', 'thruDate', null).selectField('userGroupId').list())
-                .map((row) => row.userGroupId) : [])
-            const groups = ids.length ? Array.from(find('moqui.security.UserGroup').condition('userGroupId', 'in', ids.filter((id) => !outside.has(id)))
-                .selectField('userGroupId,description').orderBy('description').list()).map((row) => ({userGroupId: row.userGroupId,
-                label: row.description || row.userGroupId})) : []
+            let groups = []
+            ec.message.pushErrors()
+            try {
+                const found = ec.service.sync().name('org.moqui.maps.LocationServices.find#ShareGroups').call()
+                if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+                groups = Array.from(found?.groupList || [], (group) => ({userGroupId: group.userGroupId, label: group.groupName}))
+            } catch (err) {
+                ec.logger.error('Maps Browse: the groups to share a location with were not listed: ' + (err?.message ?? err))
+            } finally { ec.message.clearErrors(); ec.message.popErrors() }
             const setting = (name, fallback) => { const n = Number(String(ec.factory.getConfValue('location@' + name) || '').trim()); return Number.isInteger(n) && n > 0 ? n : fallback }
             // this node's XMPP domain while its XMPP server is on (plans/archive/Runtime-Config.md 3.2)
             const domain = String(ec.factory.getConfValue('xmpp-server@enabled') || '').trim().toLowerCase() === 'true' ? String(ec.factory.getConfValue('xmpp-server@domain') || '').trim().toLowerCase() : ''

@@ -313,6 +313,21 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('meshReport', context))</script></actions>
     </service>
 
+    <service verb="find" noun="ShareGroups" allow-remote="false">
+        <description>The user groups the current user may share their location with now, by name: those they are in, never ALL_USERS
+            or a group of external users (create#Share and update#Share refuse any other with GROUP_NOT_ALLOWED). With
+            userGroupIdList, the names of those groups instead, for a list of whom a share is with. An application whose user
+            groups people know by another name, or whose groups are no circle of people, changes groupList after this service (a
+            service ECA with when="post-service"): what it leaves out of the first list is neither offered nor
+            taken.</description>
+        <in-parameters><parameter name="userGroupIdList" type="List"/></in-parameters>
+        <out-parameters>
+            <parameter name="groupList" type="List"><parameter name="group" type="Map">
+                <parameter name="userGroupId"/><parameter name="groupName"/></parameter></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('shareGroups', context))</script></actions>
+    </service>
+
     <service verb="get" noun="AppShare">
         <description>An active share of the current user's own as the Android app confirms it in its own dialog and names
             it in its notification before it sends it from the phone (plans/archive/Location-Sharing.md §3.4): share {shareId,
@@ -353,7 +368,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="MyShares">
         <description>The current user's own shares: the active ones, and with includeEnded those ended too (for their
             kept trails), the newest first, at most 200. Each with its audience (every entry, revoked ones marked: a
-            person's or group's name, a JID, and for the link only that there is one and when it was last viewed, never
+            person's or group's name (find#ShareGroups), of a group how many people it reaches now and as of when, peopleText,
+            a JID, and for the link only that there is one and when it was last viewed, never
             its token or digest), its end, its latest position while it is active, its trail's size, and where it is sent
             from (sentFromDevice, the device's deviceName, and fromThisDevice when this request's device key is
             it; never the key's id).</description>
@@ -537,6 +553,22 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('groupLeft', context))</script></actions>
+    </service>
+
+    <service verb="end" noun="SharesWithUser" authenticate="anonymous-all" allow-remote="false" transaction="force-new">
+        <description>Internal, for an application in which a person's place ends that let others share with them (a guest of a
+            household): userId sees no more of what the people of ownerUserIdList, and the members userGroupId has now, share with
+            them in person. The entry of userId in each of those active shares, a user's or an XMPP contact's, is revoked and
+            userId's clients are told, and a share left with no audience is ended, each share on its own, as end#RoomShares does for a
+            room. What userId sees by a group or a room is not touched: that ends with their membership of it. With neither owners nor a
+            group nothing is ended. Out: endedCount, the shares that ended whole.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="ownerUserIdList" type="List"/>
+            <parameter name="userGroupId"/>
+        </in-parameters>
+        <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('endWithUser', context))</script></actions>
     </service>
 
     <service verb="notify" noun="RoomJoined" authenticate="anonymous-all" allow-remote="false">

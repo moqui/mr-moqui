@@ -310,7 +310,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-list dense>
                         <q-item v-for="entry in share.audience" :key="entry.audienceSeqId" class="q-px-none" :data-maps-audience="entry.audienceSeqId">
                             <q-item-section avatar style="min-width:28px"><q-icon :name="audienceIcon(entry)" size="xs"></q-icon></q-item-section>
-                            <q-item-section>{{entry.name}}</q-item-section>
+                            <q-item-section><q-item-label>{{entry.name}}</q-item-label>
+                                <q-item-label v-if="entry.peopleText" caption data-maps-people="true">{{entry.peopleText}}</q-item-label></q-item-section>
                             <q-item-section side>
                                 <div class="row no-wrap items-center">
                                     <q-btn v-if="entry.audienceTypeEnumId === 'LsaUserGroup'" dense flat no-caps size="sm" :label="t('Add the group again')"
