@@ -302,7 +302,7 @@ save adds or removes something before it.
 
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
   parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
-  answer loads as before, and so does one while the page's list shows a board, a calendar or lanes, or while moves in a list or tree
+  answer loads as before, and so does one while the page's list shows lanes, or while moves in a tree or in lanes
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
@@ -317,7 +317,13 @@ save adds or removes something before it.
   (`inPlace.panels`, at the same time as the page; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container`
   loads its screen again, in place when that screen has the attribute too, or the new one when the page gives it another address.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
-  the Peek pane stays, and shows its record again in place.
+  the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
+  wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
+  `m-list-views`). A page's answer waits while a card or an event is dragged or its move is on its way, and is asked for again when
+  that was saved meanwhile (`inPlace.saves`). The open card of an event follows its event.
+- **A `.qvue` page** (the page's own screen) with a `shellRefresh()` method reads its data again by that, called once for a save that is
+  answered with the page, and the levels above it are drawn in place. The method takes new data as after the page's own saves: an
+  `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
 - **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the
   page in place when it can be, with the dialog around the component closed, else loaded as before. Its own `shellRefresh()` must not call it.
