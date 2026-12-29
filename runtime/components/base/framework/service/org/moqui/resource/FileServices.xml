@@ -1288,6 +1288,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileList" type="List"/>
             <parameter name="file" type="Object"/>
             <parameter name="relativePathList" type="List"/>
+            <parameter name="conflictPolicyList" type="List"><description>For each file, in place of conflictPolicy</description></parameter>
             <parameter name="versionNote"/>
             <parameter name="conflictPolicy" default-value="replace"/>
             <parameter name="expectedDigest"><description>ec.resource.digest of the file to replace as it was read, taken before
@@ -1358,6 +1359,8 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 return `${base} (${Date.now()})${ext}`
             }
+            // who may only add files adds them beside what is there, whatever is asked
+            const policyFor = (index) => (access.canWrite && conflictPolicyList && conflictPolicyList[index]) || conflictPolicy
             const changeSet = ec.resource.makeChangeSet(root)
             const written = []
             let newBytes = 0
@@ -1411,8 +1414,8 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
                 if (existing) {
-                    if (conflictPolicy === 'skip') { uploadedList.push({name: name, path: full, outcome: 'skipped'}); return }
-                    if (conflictPolicy === 'keepBoth') {
+                    if (policyFor(index) === 'skip') { uploadedList.push({name: name, path: full, outcome: 'skipped'}); return }
+                    if (policyFor(index) === 'keepBoth') {
                         name = freeName(folder, name)
                         full = folder ? `${folder}/${name}` : name
                         outcome = 'renamed'

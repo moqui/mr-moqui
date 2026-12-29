@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     are Uploads.js beside this file, the parts crates/moqui-core/src/resource/upload.rs. No Java counterpart. Guide:
     docs/data/Uploads.md. A page sends through moqui.uploads (WebrootUploads.js): its screen has a transition that calls
     start#Upload, which says where the file goes, and the others are the webroot's (/qapps/uploadPart, uploadState,
-    uploadList, uploadFinish, uploadCancel), since each upload is found by its user and their name for it alone. -->
+    uploadList, uploadFinish, uploadGroupFinish, uploadCancel), since each upload is found by its user and their name for it alone. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="start" noun="Upload" allow-remote="false">
@@ -31,6 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
             a service's name.</description>
         <in-parameters>
             <parameter name="uploadId" required="true"><description>^[A-Za-z0-9_.:-]{1,64}$</description></parameter>
+            <parameter name="uploadGroupId"><description>The client's own name, as uploadId is, for files sent together. Those that go to a
+                drive kept in git are one commit: each waits once it is whole, for finish#UploadGroup.</description></parameter>
             <parameter name="fileName" required="true"/>
             <parameter name="relativePath"><description>The file's path under the folder, of a folder that is sent</description></parameter>
             <parameter name="totalSize" type="Long" required="true"/>
@@ -41,7 +43,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="driveId"/>
             <parameter name="path"/>
             <parameter name="conflictPolicy" default-value="keepBoth"><description>For a name that is there already: replace, keepBoth or skip,
-                as FileServices.upload#Resource has them. With skip nothing is sent.</description></parameter>
+                as FileServices.upload#Resource has them. With skip nothing is sent. replace is for what is there at the start: what
+                came or was changed there until the end is kept beside the file.</description></parameter>
+            <parameter name="isContinued" type="Boolean"><description>True for a client that goes on by itself, so that replace stays for
+                what was there when the person said so</description></parameter>
             <parameter name="versionNote"/>
             <parameter name="targetServiceName"><description>Instead of driveId and path: the service that says where the file goes
                 (target#Upload), asked now and before the file is put there</description></parameter>
@@ -84,13 +89,13 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="found" type="Boolean"/>
-            <parameter name="status"><description>open, finishing, finished or refused</description></parameter>
+            <parameter name="status"><description>open, finishing, waiting (whole, for its group), finished or refused</description></parameter>
             <parameter name="receivedSize" type="Long"/>
             <parameter name="totalSize" type="Long"/>
             <parameter name="partBytes" type="Long"/>
             <parameter name="minPartBytes" type="Long"/>
             <parameter name="result" type="Map"><description>Once finished, as finish#Upload answered it</description></parameter>
-            <parameter name="message"><description>Why it was refused</description></parameter>
+            <parameter name="message"><description>Why it was refused, or was not put in its place with its group</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').state(context))</script></actions>
     </service>
@@ -98,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="list" noun="Uploads" allow-remote="false">
         <description>The current user's unfinished uploads, the oldest first: those a page can go on with once the same file is chosen
             again.</description>
-        <out-parameters><parameter name="uploadList" type="List"><description>Maps of uploadId, fileName, relativePath, totalSize,
+        <out-parameters><parameter name="uploadList" type="List"><description>Maps of uploadId, uploadGroupId, status, fileName, relativePath, totalSize,
             receivedSize, and modifiedDate in milliseconds</description></parameter></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').list())</script></actions>
     </service>
@@ -108,7 +113,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Put a file that is whole in its place, in one step for whoever looks. Where it goes and the right to write there are
             asked again; then it is held to the rules for what arrives and scanned for malware (as an upload in one request is, and
             outside any transaction), and written by FileServices.upload#Resource with the drive's quota. Called again it
-            answers the same. status is finishing while another request does it: ask get#Upload, then again.
+            answers the same. A file of a group on a drive kept in git is checked and scanned here too, and then waits (status waiting)
+            for finish#UploadGroup. status is finishing while another request does it: ask get#Upload, then again.
 
             An error with status open leaves the upload as it is, to finish again once what is in the way is gone (a full
             drive, a scanner that does not answer). status refused is for good, its parts are gone, and message says why.</description>
@@ -124,37 +130,64 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').finish(context))</script></actions>
     </service>
-    <service verb="place" noun="Upload" allow-remote="false" transaction-timeout="3600">
-        <description>Internal, for finish#Upload, which has the rules: write the file, and note in the same transaction that it is there.
-            Its time is that of a copy, which only a git repository on the disk needs.</description>
+    <!-- hemp: framework:process/SaveFile -->
+    <service verb="finish" noun="UploadGroup" allow-remote="false" transaction="ignore">
+        <description>Put the files of a group that wait in their place, as one change set for each drive and folder they go to, which is
+            one commit on a drive kept in git. Those still being sent, paused, refused or cancelled are not waited for: the
+            caller says when. The place and the right to write are asked again for each file, and the quota for all
+            together, in the order of their paths; a file that may not be put there is left open, with its reason in message, and the
+            others go on. Called again it takes what waits by then, and answers the same for the rest. When a whole change
+            set fails, its files go on waiting and message says why.
+
+            One call takes at most upload-parts@group-files files, and isMore says to call again for the next commit. status is
+            finishing while another request does it. The hourly job calls it for a group with no part for
+            group-wait-minutes.</description>
+        <in-parameters><parameter name="uploadGroupId" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="status"><description>waiting, finishing or finished</description></parameter>
+            <parameter name="isMore" type="Boolean"/>
+            <parameter name="waitingCount" type="Integer"/>
+            <parameter name="message"/>
+            <parameter name="itemList" type="List"><description>At the end, every upload of the group: uploadId, and what get#Upload
+                answers</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').finishGroup(context))</script></actions>
+    </service>
+    <service verb="place" noun="Uploads" allow-remote="false" transaction-timeout="3600">
+        <description>Internal, for finish#Upload and finish#UploadGroup, which have the rules: write files that go to one folder as one change
+            set, and note in the same transaction which are there. Its time is that of a copy, which only a git repository
+            on the disk needs.</description>
         <in-parameters>
-            <parameter name="uploadId" required="true"/>
-            <parameter name="content" type="Object" required="true"/>
-            <parameter name="contentHash"/>
+            <parameter name="itemList" type="List" required="true"><description>Maps of uploadId, relativePath, content, contentHash,
+                conflictPolicy, location and foundTag</description></parameter>
+            <parameter name="claimKey" required="true"><description>Of the request that has these uploads: when another has one by now,
+                nothing is written</description></parameter>
             <parameter name="place" type="Map" required="true"/>
         </in-parameters>
-        <out-parameters><parameter name="result" type="Map"/></out-parameters>
+        <out-parameters><parameter name="resultList" type="List"><description>In the same order, a map of result, or of error</description></parameter></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').place(context))</script></actions>
     </service>
     <service verb="tell" noun="UploadWritten" allow-remote="false">
         <description>Internal, for finish#Upload: tell writtenServiceName, and note in the same transaction that the upload is finished.</description>
-        <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
+        <in-parameters><parameter name="uploadId" required="true"/><parameter name="claimKey" required="true"/></in-parameters>
         <out-parameters><parameter name="result" type="Map"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').tell(context))</script></actions>
     </service>
 
     <service verb="cancel" noun="Upload" allow-remote="false">
         <description>Drop an upload of the current user with its parts. One that is not there is dropped already; one whose file is in its
-            place stays, and status says so.</description>
+            place stays, and status says so, also when writtenServiceName has failed: it is told again now, and by the hourly
+            job.</description>
         <in-parameters><parameter name="uploadId" required="true"/></in-parameters>
         <out-parameters><parameter name="status"><description>finished when it was too late, else none</description></parameter></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').cancel(context))</script></actions>
     </service>
 
     <service verb="clean" noun="Uploads" authenticate="anonymous-all" transaction="ignore">
-        <description>The hourly job: uploads with no part for resource-facade/upload-parts@expire-hours, finished or not, go with their parts.
+        <description>The hourly job. The groups that wait and had no part for resource-facade/upload-parts@group-wait-minutes are finished, as
+            their user. Then uploads with no part for resource-facade/upload-parts@expire-hours, finished or not, go with their parts.
             Each is on its own: one that cannot be removed (its disk is not here) is logged, and the next run tries again.</description>
-        <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
+        <out-parameters><parameter name="removedCount" type="Integer"/><parameter name="groupCount" type="Integer"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').clean())</script></actions>
     </service>
 
@@ -237,6 +270,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="content" type="Object"/>
             <parameter name="contentHash"/>
         </out-parameters>
+    </service>
+    <service verb="replace" noun="UploadParts" type="rust" location="moqui_core::resource::upload::replace_upload_parts" allow-remote="false"
+            transaction="ignore">
+        <description>Internal, for finish#Upload: content (a picture without its metadata) in place of the parts of an upload that waits
+            for its group.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="content" type="Object" required="true" allow-html="any"/>
+        </in-parameters>
+        <out-parameters><parameter name="contentHash"/></out-parameters>
     </service>
     <service verb="drop" noun="UploadParts" type="rust" location="moqui_core::resource::upload::drop_upload_parts" allow-remote="false"
             transaction="ignore">

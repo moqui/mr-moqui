@@ -1718,6 +1718,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="max-open" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>The unfinished uploads a user may have.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="max-open-bytes" type="non-neg-int-expandable" default="107374182400"><xs:annotation><xs:documentation>The sizes of a user's unfinished uploads together, in bytes (100 GB).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="expire-hours" type="non-neg-int-expandable" default="72"><xs:annotation><xs:documentation>The hours an upload is kept after its last part; then clean#Uploads removes it with its parts.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="group-files" type="non-neg-int-expandable" default="5000"><xs:annotation><xs:documentation>The most files sent together that are one commit on a drive kept in git; more are several.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="group-wait-minutes" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The minutes after the last part of files sent together until clean#Uploads commits those that are whole, without one that is paused or was interrupted.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="parsers">

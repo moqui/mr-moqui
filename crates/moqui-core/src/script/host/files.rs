@@ -76,7 +76,7 @@ use moqui_lib::resource::SizeWalk;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
 use crate::context::{ChangeSource, ResourceChange, VersionAuthor};
-use crate::resource::source::ByteSource;
+use crate::resource::source::{ByteSource, MemorySource};
 
 /// `(function (ec, host) { ... })`: the `ec.resource` functions over the hidden functions.
 macro_rules! files_js {
@@ -435,11 +435,17 @@ fn files_apply_change_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "write" => {
                 let content = item.swap_remove("content").unwrap_or(Value::Null);
                 let path = text_field(&item, "path");
+                let is_new = matches!(item.get("isNew"), Some(Value::Bool(true)));
                 match content_source(&content)? {
                     Some(content) => ResourceChange::WriteFrom {
                         path,
                         content: ChangeSource(content),
-                        is_new: matches!(item.get("isNew"), Some(Value::Bool(true))),
+                        is_new,
+                    },
+                    None if is_new => ResourceChange::WriteFrom {
+                        path,
+                        content: ChangeSource(Arc::new(MemorySource::new(content_bytes(content)?))),
+                        is_new,
                     },
                     None => ResourceChange::Write {
                         path,

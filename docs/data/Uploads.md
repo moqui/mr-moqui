@@ -18,13 +18,13 @@ moqui.uploads.add({ url: this.url('uploadStart'), params: { driveId, path }, fil
 ```
 
 The screen has one transition of its own, which says where a file goes. The rest are the webroot's, `/qapps/uploadPart`,
-`uploadState`, `uploadList`, `uploadFinish` and `uploadCancel`, on the current user's own uploads.
+`uploadState`, `uploadList`, `uploadFinish`, `uploadGroupFinish` and `uploadCancel`, on the current user's own uploads.
 
 ```xml
 <transition name="uploadStart" method="post">
     <actions><script><![CDATA[
-        const out = ec.service.sync().name('org.moqui.resource.UploadServices.start#Upload').parameters({uploadId, fileName,
-            relativePath, totalSize, contentType, modifiedDate, driveId, path, conflictPolicy}).call()
+        const out = ec.service.sync().name('org.moqui.resource.UploadServices.start#Upload').parameters({uploadId, uploadGroupId, fileName,
+            relativePath, totalSize, contentType, modifiedDate, isContinued: isContinued === 'true', driveId, path, conflictPolicy}).call()
         ec.web.sendJsonResponse(ec.message.hasError() ? {} : out)
     ]]></script></actions>
     <default-response type="none"/>
@@ -39,8 +39,9 @@ The screen has one transition of its own, which says where a file goes. The rest
 | `send#UploadPart` | Bytes from `offset`. One that begins at or before what is held adds what is new in it; one past it is not taken, and `receivedSize` says where to go on |
 | `get#Upload`, `list#Uploads` | How far one is; the user's unfinished ones |
 | `finish#Upload` | Puts the file in its place; called again, it answers the same |
-| `cancel#Upload` | Drops one with its parts |
-| `clean#Uploads` | The hourly job (`clean_Uploads_hourly`): what had no part for `expire-hours` goes, finished or not |
+| `finish#UploadGroup` | Puts the files sent together that wait in their place, as one commit ([below](#files-sent-together)) |
+| `cancel#Upload` | Drops one with its parts. Too late once the file is in its place |
+| `clean#Uploads` | The hourly job (`clean_Uploads_hourly`): what had no part for `expire-hours` goes, finished or not. First it finishes the groups that went quiet, and tells the services that failed |
 
 The finish asks the place and the right to write again, compares the SHA-256 with `contentHash` when the client gave one, holds
 the file to [what is asked of a file as it arrives](../security/Attack-Surface-Files.md#what-is-asked-of-a-file-as-it-arrives)
@@ -53,6 +54,35 @@ again. What it finds is one of two kinds:
 
 A request that puts a file in its place has it for itself for a time that goes by its size (`finishing`). When its server
 stops in the middle, another finish takes over after that.
+
+**`replace` is for what was there at the start.** The upload's row keeps the tag of that content (`foundTag`). What came to the
+name since, or was changed there, is not what the person said to replace: the file is then kept beside it, under a free name,
+and `outcome` is `renamed`. A start sent again by a person who was asked again takes what is there now; a client that goes
+on by itself says `isContinued`.
+
+**At once.** Starts of one user, and files put in one drive with a quota, take turns (`ResourceUploadLock`), so the limits and the
+quota hold for requests that come together. A request that puts a file in its place has a key of its own (`claimKey`); one
+whose time ran out writes nothing once another has the upload.
+
+## Files sent together
+
+Files sent together have one `uploadGroupId`, the client's own name for them. On a drive kept in git they are one commit, with
+one note. Each arrives, is checked and is scanned by itself, and then has the status `waiting`. `finish#UploadGroup` puts
+those that wait in their place in one change set. On other drives each file is in its place once it is whole, and the group
+means nothing.
+
+- **Who is waited for.** The page finishes the group when none of its files is under way. One that was cancelled or refused
+  does not hold up the others. One that is paused, or was interrupted by a reload, does: until it is there, until the person
+  chooses Save them, or until the group had no part for `group-wait-minutes` (30), when the hourly job commits those
+  that are there, as their user. What comes after is a commit of its own.
+- **What may not be written.** The place and the right to write are asked again for each file, and the quota for all of them
+  together, in the order of their paths. A file that is refused there is `open` again with its reason, to finish again; the
+  others are committed. When the commit itself fails, all go on waiting and `message` says why.
+- **Again.** A finish that is repeated takes what waits by then, and answers the same for the rest. The `writtenServiceName` of
+  each file is called as for a file by itself.
+- **How many.** A commit has at most `group-files` files (5,000). More are more commits, which the page asks for one after
+  the other (`isMore`). Files that wait count toward `max-open-bytes` and not toward `max-open`. Files whose target service sends them
+  to different folders are a commit for each folder.
 
 ## A target of your own
 
@@ -75,9 +105,6 @@ Code whose files do not simply go to a path of a drive names two services at the
 
 Nobody sees anything of a file before it is whole: a list, a search, a walk and a drive's size leave its parts out, and the
 file then appears in one step. The parts take room beside the drive's quota until the finish, held by `max-open-bytes`.
-
-Each file is finished on its own, so on a git drive each is a commit, with the same note. `FileServices.upload#Resource` with
-several files is one commit for all of them.
 
 No step reads a file whole. The SHA-256 goes on from part to part (`hashState`), so the finish does not read a file only for
 its checksum. A git repository reads it once for the object's id.

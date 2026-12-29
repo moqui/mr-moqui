@@ -19227,7 +19227,7 @@
               ], 8, ["id"]))
             }
         } },
-        "m-upload-tracker": { hash: "446ac025", make: function (Vue) {
+        "m-upload-tracker": { hash: "317fbced", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeClass: _normalizeClass, vShow: _vShow, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -19242,7 +19242,7 @@
                   role: "status",
                   "aria-live": "polite"
                 }, _toDisplayString(_ctx.s.announce), 1),
-                (_ctx.s.items.length)
+                (_ctx.s.items.length || _ctx.s.notBegun)
                   ? (_openBlock(), _createElementBlock("section", {
                       key: 0,
                       ref: "card",
@@ -19312,7 +19312,7 @@
                           "data-uploads-toggle": "",
                           onClick: _ctx.toggle
                         }, null, 8, ["icon", "aria-label", "aria-expanded", "onClick"]),
-                        (!_ctx.isBusy && !_ctx.waitsForFile)
+                        (!_ctx.isBusy && !_ctx.waitsForFile && !_ctx.held)
                           ? (_openBlock(), _createBlock(_component_q_btn, {
                               key: 2,
                               flat: "",
@@ -19378,6 +19378,32 @@
                               "aria-hidden": "true",
                               onChange: _ctx.onPicked
                             }, null, 40, ["onChange"])
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_ctx.s.notBegun)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 2,
+                            class: "m-uploads-ask",
+                            "data-uploads-not-begun": ""
+                          }, _toDisplayString(_ctx.s.notBegun === 1 ? _ctx.t("1 file was not begun. Upload it again where it goes.") : _ctx.t("{count} files were not begun. Upload them again where they go.", {count: _ctx.s.notBegun})), 1))
+                        : _createCommentVNode("", true),
+                      (_ctx.held)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 3,
+                            class: "m-uploads-ask",
+                            "data-uploads-held": ""
+                          }, [
+                            _createElementVNode("div", null, _toDisplayString(_ctx.held === 1 ? _ctx.t("1 file is sent and not saved yet.") : _ctx.t("{count} files are sent and not saved yet.", {count: _ctx.held})), 1),
+                            _createVNode(_component_q_btn, {
+                              unelevated: "",
+                              dense: "",
+                              "no-caps": "",
+                              color: "primary",
+                              class: "q-px-sm",
+                              label: _ctx.labels.saveHeld,
+                              "data-uploads-save": "",
+                              onClick: _ctx.saveHeld
+                            }, null, 8, ["label", "onClick"])
                           ]))
                         : _createCommentVNode("", true),
                       _withDirectives(_createElementVNode("ul", { class: "m-uploads-list" }, [
@@ -19482,7 +19508,7 @@
                                   _: 1
                                 }, 8, ["aria-label", "onClick"]))
                               : _createCommentVNode("", true),
-                            (item.state !== 'done' && item.state !== 'finishing')
+                            (item.state !== 'done' && item.state !== 'finishing' && !(item.state === 'held' && _ctx.s.saving.includes(item.groupId)))
                               ? (_openBlock(), _createBlock(_component_q_btn, {
                                   key: 3,
                                   flat: "",
