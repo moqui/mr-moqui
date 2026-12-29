@@ -208,30 +208,43 @@ const DEPENDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form-lin
             '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null}" v-slot="f">'+line('area','Area')+
                 '<m-drop-down name="way" id="Way" label="Way" v-model="f.fields.way" :fields="f.fields" :options="[{value:\\'air\\',label:\\'By air\\'},{value:\\'sea\\',label:\\'By sea\\'}]"></m-drop-down>'+
                 '<m-drop-down name="spot" id="Spot" allow-empty label="Spot" v-model="f.fields.spot" :fields="f.fields" :options="[{value:\\''+spot+'\\',label:\\'Spot '+spot+'\\'}]" options-url="/spots" :depends-on="{area:\\'area\\'}"></m-drop-down></m-form>'+
+            '<m-form id="Yard" name="Yard" action="/yard" :fields-initial="{gate:'+(gate?'\\''+gate+'\\'':null)+',dock:null}" v-slot="f">'+['gate','dock'].map((name)=>'<m-drop-down name="'+name+'" id="'+name+'" allow-empty label="'+name+'" v-model="f.fields.'+name+'" :fields="f.fields" :options="['+(gate?'{value:\\''+gate+'\\',label:\\'Gate '+gate+'\\'}':'')+']" options-url="/gates" server-search></m-drop-down>').join('')+'</m-form>'+
             '<m-dynamic-container id="Area" url="/apps/Area?area='+area+'"></m-dynamic-container>'+'<m-dynamic-container id="Panel"`)
-    .replace("window.asked=[];", "window.asked=[];window.area='A';window.spot='a1';")
+    .replace("window.asked=[];", "window.asked=[];window.area='A';window.spot='a1';window.gate='g1';")
     .replace("'/apps/Panel.qvt':", "'/apps/Area.qvt':()=>'<i id=\"AreaText\">Area '+new URL(asked[asked.length-1],'http://x/').searchParams.get('area')+'</i>','/apps/Panel.qvt':")
-    .replace("'/save':()=>{", "'/save':()=>{area='B';spot='b2';order.status='Moved';")
-    .replace("window.body=init.body instanceof", "if(at.pathname==='/spots'){asked.push('spots');return new Response(JSON.stringify(area==='B'?[{value:'b1',label:'Spot b1'},{value:'b2',label:'Spot b2'}]:[{value:'a1',label:'Spot a1'}]),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
+    .replace("'/save':()=>{", "'/save':()=>{area='B';spot='b2';gate='';order.status='Moved';")
+    .replace("window.body=init.body instanceof", "if(at.pathname==='/gates')return new Response(JSON.stringify([{value:'g1',label:'Gate g1'},{value:'g2',label:'Gate g2'}]),{headers:{'Content-Type':'application/json'}});if(at.pathname==='/spots'){asked.push('spots');return new Response(JSON.stringify(area==='B'?[{value:'b1',label:'Spot b1'},{value:'b2',label:'Spot b2'}]:[{value:'a1',label:'Spot a1'}]),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
     .replace("['m-form',", "['m-form','m-form-link','m-drop-down',")
-feature("what is stored comes to a form without a transition too, with what is typed in it kept; a field another depends on does not clear it; a container goes to the record's new address", {
+feature("what is stored comes to a form without a transition too, with what is typed in it kept; a field another depends on neither clears it nor has its options asked for over those of the page; no option of a value that is gone stays, but the one the user chose; a container goes to the record's new address", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
         page.setContent(DEPENDS)
         page.waitFor(() => text("AreaText") === "Area A" && idle())
+        page.locator("#dock").click()
+        page.waitFor(() => !!Array.from(document.querySelectorAll(".q-menu .q-item")).find((el) => el.textContent.includes("Gate g2")))
+        page.evaluate(() => { Array.from(document.querySelectorAll(".q-menu .q-item")).find((el) => el.textContent.includes("Gate g2")).click(); return true })
+        page.waitFor(() => !document.querySelector(".q-menu"))
         page.evaluate(() => { const el = document.querySelector('#Info input[name="find"]'); el.value = "what I look for"; el.dispatchEvent(new Event("input", { bubbles: true })); named("Save").click(); return true })
-        page.waitFor(() => text("AreaText") === "Area B" && idle() && asked.includes("spots"))
+        page.waitFor(() => text("AreaText") === "Area B" && idle())
         page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 60)))
         return page.evaluate(() => {
+            const options = {}
+            const look = (node) => { if (!node) return; if (node.component) { const { proxy, type } = node.component; if (type.name === "mDropDown") options[proxy.name] = proxy.curOptions.map((option) => option.value).join(); look(node.component.subTree) }
+                else if (Array.isArray(node.children)) node.children.forEach(look) }
+            look(vm.$.subTree)
             const place = moqui.watch.forms().find((form) => form.$attrs.id === "Place")
             return { status: document.querySelector('#Info input[name="status"]').value, find: document.querySelector('#Info input[name="find"]').value,
-                place: place.fields.area + place.fields.spot + place.fields.way, shown: document.querySelector("#Place").innerText.includes("Spot b2") }
+                place: place.fields.area + place.fields.spot + place.fields.way, shown: document.querySelector("#Place").innerText.includes("Spot b2"),
+                options, asks: asked.filter((one) => one === "spots").length, dock: document.querySelector("#Yard").innerText.includes("Gate g2") }
         })
     },
-    then({ status, find, place, shown }) {
+    then({ status, find, place, shown, options, asks, dock }) {
         status == "Moved" && find == "what I look for"
         // the first option, which it had before too
         place == "Bb2air" && shown == true
+        options == { way: "air,sea", spot: "b2", gate: "", dock: "g2" }
+        asks == 0
+        dock == true
     }
 })
 

@@ -5295,6 +5295,7 @@
     component("m-drop-down", {
         name: "mDropDown",
         mixins: [fieldMixin],
+        inject: { mInPlace: { default: null } },
         props: { modelValue: [Array, String, Number], options: { type: Array, default: () => [] }, combo: Boolean, allowEmpty: Boolean, multiple: Boolean,
             // required checks the selected value; as a plain attribute it would reach the search input, which is empty once a value is chosen
             required: Boolean,
@@ -5321,12 +5322,16 @@
                 '<template v-slot:no-option><q-item><q-item-section class="text-grey">No results</q-item-section></q-item></template>' +
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
-        watch: { modelValue(now) {
+        // drawnAt: the count of the page as it was last drawn, which is behind while it is drawn in place
+        watch: { "mInPlace.count": { flush: "post", handler(count) { this.drawnAt = count; } }, modelValue(now) {
             // nothing is stored: the option it starts with, as when it is made
             if (!this.hasValue(now) && storedNow(this.fields)) { this.startValue(); return; }
+            this.keepOption(this.leftOptions);
             this.theirs = this.isTheirs();
             if (this.theirs) this.labelTheirs();
         }, options(list, before) {
+            // the page was drawn in place with others: they are what is stored, also when there are none
+            if (this.optionsUrl && this.mInPlace && this.mInPlace.count !== this.drawnAt && JSON.stringify(list) !== JSON.stringify(before)) { this.startAgain(); return; }
             // A parent form render can recreate its initial-options array, empty or with the option of the value it starts with.
             // Options that were fetched (a search's pages, what another field's change brought) are not discarded when that
             // unchanged seed is rendered again: the value chosen from them would show as its bare key.
@@ -5337,6 +5342,37 @@
         methods: {
             t(text) { return moqui.t(text); },
             hasValue(value) { return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ""; },
+            // As when it is made: the options it is given, and those it loads as it is drawn. The page was drawn in place with other
+            // options, or another value of a field they depend on, or both, which are one change here.
+            startAgain() {
+                if (!this.starting) {
+                    this.starting = true;
+                    this.starts = (this.starts || 0) + 1;
+                    this.leftOptions = this.allOptions;
+                    this.lastSearch = null;
+                    this.loading = false;
+                    this.$nextTick(() => {
+                        this.starting = false;
+                        if (this.optionsLoadInit) this.loadFirst();
+                    });
+                }
+                this.curOptions = this.options;
+                this.allOptions = this.options;
+                this.keepOption(this.leftOptions);
+            },
+            // The label of a value the user chose from options that are gone. Those that are fetched as it is opened stay to be fetched.
+            keepOption(from) {
+                if (!from || !this.hasValue(this.modelValue)) return;
+                const kept = from.filter((option) => [].concat(this.modelValue).includes(option.value) && !(this.curOptions || []).some((one) => one.value === option.value));
+                if (!kept.length) return;
+                this.curOptions = (this.curOptions || []).concat(kept);
+                if (this.serverSearch || (this.allOptions && this.allOptions.length)) this.allOptions = this.allOptions.concat(kept);
+            },
+            loadFirst() {
+                if (!this.serverSearch) this.populateFromUrl();
+                // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
+                else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
+            },
             // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
             startValue() {
                 if (!this.multiple && !this.allowEmpty && (!this.modelValue || !this.modelValue.length) && this.options && this.options.length &&
@@ -5401,8 +5437,11 @@
                     return;
                 }
                 this.loading = true;
+                const { starts } = this;
                 const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
                 moqui.request(this.optionsUrl, { method, params: reqData, load: moqui.loadFor(this) }).then((result) => {
+                    // of the page as it was before
+                    if (starts !== this.starts) { if (abortFn) abortFn(); return; }
                     this.loading = false;
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;
@@ -5415,7 +5454,7 @@
                         show(processed.concat(more));
                     }, () => show(processed));
                 }, (err) => {
-                    this.loading = false;
+                    if (starts === this.starts) this.loading = false;
                     moqui.handleAjaxError(err);
                     if (abortFn) abortFn();
                 });
@@ -5489,6 +5528,8 @@
                 if (this.fields) {
                     Object.keys(this.dependsOn || {}).forEach((doParm) => {
                         this.$watch(() => this.fields[this.dependsOn[doParm]], () => {
+                            // the page drawn in place has it, with the options for it
+                            if (this.mInPlace && storedNow(this.fields)) { this.startAgain(); return; }
                             // when what the options depend on changes, the value goes and the options are fetched again; one that
                             // another who fills in the form changed comes with their value of this one
                             this.othersValue = othersValue(this.fields, this.dependsOn[doParm]);
@@ -5498,11 +5539,8 @@
                     });
                 }
                 this.theirs = this.isTheirs();
-                if (this.optionsLoadInit) {
-                    if (!this.serverSearch) this.populateFromUrl();
-                    // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
-                    else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
-                } else if (this.theirs) this.labelTheirs();
+                if (this.optionsLoadInit) this.loadFirst(); else if (this.theirs) this.labelTheirs();
+                if (this.mInPlace) this.drawnAt = this.mInPlace.count;
             }
             this.startValue();
         }
