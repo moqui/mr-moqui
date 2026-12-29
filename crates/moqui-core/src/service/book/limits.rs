@@ -27,7 +27,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// The calls that may wait at a time: a page with many pictures asks for a few at once and for the others after them.
 const MOST_WAITING: usize = 6;
 
-/// The limits as the conf has them now.
+/// The limits of a call that begins now, as the conf has them.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
     /// The file.
@@ -42,8 +42,8 @@ pub(super) struct Limits {
     pub(super) ratio: u64,
     /// What one call of the search unpacks.
     pub(super) search_bytes: u64,
-    /// One call.
-    pub(super) time: Duration,
+    /// When the call has to end.
+    pub(super) until: Instant,
 }
 
 fn setting(name: &str, default: u64) -> u64 {
@@ -64,7 +64,21 @@ impl Limits {
             file_bytes: setting("max-file-bytes", 64 << 20),
             ratio: setting("max-ratio", 200),
             search_bytes: setting("max-search-bytes", 64 << 20),
-            time: Duration::from_secs(setting("timeout-seconds", 30).min(300)),
+            until: Instant::now() + Duration::from_secs(setting("timeout-seconds", 30).min(300)),
+        }
+    }
+
+    /// The time that the call has left.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::TooMuch`]: none.
+    pub(super) fn left(&self) -> Result<Duration, Fault> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            Err(Fault::TooMuch)
+        } else {
+            Ok(left)
         }
     }
 }

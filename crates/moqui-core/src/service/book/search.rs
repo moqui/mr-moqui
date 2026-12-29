@@ -28,7 +28,11 @@ use super::tree::{Space, Tree, What};
 /// How much of what is around a find is given, in characters on each side.
 const AROUND: usize = 60;
 /// The most characters of one page that are looked in.
-const MOST_TEXT: usize = 8_000_000;
+pub(super) const MOST_TEXT: usize = 8_000_000;
+/// The most characters of the words of a find that are given: there may be any number between them that make no difference.
+const MOST_WORDS: usize = 500;
+/// The longest id that a CFI says beside a step, in characters. It only confirms the step, and is said with every find.
+const MOST_ID: usize = 200;
 
 /// A find in a page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +42,35 @@ pub(super) struct Hit {
     pub(super) before: String,
     pub(super) words: String,
     pub(super) after: String,
+}
+
+impl Hit {
+    /// The bytes it takes in an answer, about.
+    pub(super) fn size(&self) -> usize {
+        100 + self.at.len() + self.before.len() + self.words.len() + self.after.len()
+    }
+}
+
+/// What may still be found.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(super) struct Room {
+    /// The finds to pass over, given before.
+    pub(super) skip: usize,
+    pub(super) finds: usize,
+    /// By [`Hit::size`].
+    pub(super) bytes: usize,
+    /// Whether there was a find for which there was none.
+    pub(super) is_full: bool,
+}
+
+impl Room {
+    /// Take the room of `hit`; none when there is not enough.
+    fn take(&mut self, hit: Hit) -> Option<Hit> {
+        let left = self.finds.checked_sub(1).zip(self.bytes.checked_sub(hit.size()));
+        self.is_full = left.is_none();
+        (self.finds, self.bytes) = left?;
+        Some(hit)
+    }
 }
 
 /// A place in the text between two elements.
@@ -132,14 +165,18 @@ impl Line {
             .checked_sub(1)
     }
 
-    fn find(&self, finder: &Finder<'_>, tree: &Tree, most: usize, out: &mut Vec<Hit>) {
+    fn find(&self, finder: &Finder<'_>, tree: &Tree, room: &mut Room, out: &mut Vec<Hit>) {
         for at in finder.find_iter(self.folded.as_bytes()) {
-            if out.len() >= most {
+            if room.is_full {
                 return;
             }
             let (Some(first), Some(last)) = (self.letter(at), self.letter(at + finder.needle().len() - 1)) else {
                 continue;
             };
+            if room.skip > 0 {
+                room.skip -= 1;
+                continue;
+            }
             let shown = |letter: usize| self.letters.get(letter).map_or(self.shown.len(), |letter| letter.shown);
             let words = |from: usize, to: usize| self.shown.get(shown(from)..shown(to)).unwrap_or_default().to_string();
             let (start, end) = (&self.letters[first], &self.letters[last]);
@@ -147,18 +184,18 @@ impl Line {
                 offset: end.place.offset + end.units,
                 ..end.place
             };
-            out.push(Hit {
+            out.extend(room.take(Hit {
                 at: range(tree, start.place, end),
                 before: words(first.saturating_sub(AROUND), first),
-                words: words(first, last + 1),
+                words: words(first, (last + 1).min(first + MOST_WORDS)),
                 after: words(last + 1, (last + 1).saturating_add(AROUND)),
-            });
+            }));
         }
     }
 }
 
-/// The finds of `query`, which is [`folded`], in the page, `most` at most.
-pub(super) fn find(tree: &Tree, query: &str, most: usize) -> Vec<Hit> {
+/// The finds of `query`, which is [`folded`], in the page, as many as there is `room` for.
+pub(super) fn find(tree: &Tree, query: &str, room: &mut Room) -> Vec<Hit> {
     let mut out = Vec::new();
     let Some(root) = tree.root().filter(|_| !query.is_empty()) else {
         return out;
@@ -176,7 +213,7 @@ pub(super) fn find(tree: &Tree, query: &str, most: usize) -> Vec<Hit> {
     while let Some(one) = next.pop() {
         match one {
             Next::Break => {
-                line.find(&finder, tree, most, &mut out);
+                line.find(&finder, tree, room, &mut out);
                 line = Line::default();
             }
             Next::Text(id, mut place) => {
@@ -243,11 +280,11 @@ pub(super) fn find(tree: &Tree, query: &str, most: usize) -> Vec<Hit> {
                 next.extend(inner.into_iter().rev());
             }
         }
-        if out.len() >= most || left == 0 {
+        if room.is_full || left == 0 {
             break;
         }
     }
-    line.find(&finder, tree, most, &mut out);
+    line.find(&finder, tree, room, &mut out);
     out
 }
 
@@ -258,9 +295,7 @@ fn steps(tree: &Tree, mut id: usize) -> Vec<String> {
         let before = tree.elements(parent).take_while(|(child, _)| *child != id).count();
         let mut step = format!("/{}", 2 * (before + 1));
         if let Some(id) = tree.element(id).and_then(|element| element.attr("id")) {
-            step.push('[');
-            step.push_str(&escaped(id));
-            step.push(']');
+            step.push_str(&said(id));
         }
         out.push(step);
         id = parent;
@@ -269,15 +304,19 @@ fn steps(tree: &Tree, mut id: usize) -> Vec<String> {
     out
 }
 
-/// An id as a CFI writes it.
-pub(super) fn escaped(id: &str) -> String {
-    let mut out = String::with_capacity(id.len());
+/// An id as a CFI says it beside a step; nothing for a long one, which a CFI may leave out.
+pub(super) fn said(id: &str) -> String {
+    if id.is_empty() || id.chars().nth(MOST_ID).is_some() {
+        return String::new();
+    }
+    let mut out = String::from("[");
     for c in id.chars() {
         if "^[](),;=".contains(c) {
             out.push('^');
         }
         out.push(c);
     }
+    out.push(']');
     out
 }
 

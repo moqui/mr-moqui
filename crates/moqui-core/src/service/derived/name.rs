@@ -30,10 +30,14 @@ fn not_found() -> Why {
 }
 
 /// A storage's answer that is no file: not there, or a storage that this server does not reach now.
-fn unread(err: &Error) -> Why {
+pub(super) fn unread(err: &Error) -> Why {
     match err.kind() {
         ErrorKind::NotFound => not_found(),
-        ErrorKind::Unavailable => Why::new("notAvailable", err.message()),
+        ErrorKind::Unavailable => {
+            // its message names the place in the storage, which is not the caller's to know
+            tracing::warn!("A file was not read: {}", err.message());
+            Why::new("notAvailable", "The storage of this file is not available now")
+        }
         _ => Why::failed(err.message()),
     }
 }

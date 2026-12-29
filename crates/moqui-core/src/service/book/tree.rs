@@ -15,7 +15,8 @@
 //! A member's markup as a tree, read as a browser reads it, and written.
 //!
 //! - **XML** ([`Tree::of_xml`]) for what is well formed, which an EPUB's markup is by its rules. The names of the characters that
-//!   HTML knows count as known, since the books that use them say no more than a document type.
+//!   HTML knows count as known, since the books that use them say no more than a document type, and so do those of a few plain
+//!   characters that a page declares itself ([`Own`]).
 //! - **HTML** ([`Tree::of_html`]) for what is not, by html5ever, as a browser that has no scripts.
 //! - **Written** ([`Tree::write`]) always as well-formed XML, with each name and namespace in full. An XML parser gives the same
 //!   tree back: the same elements in the same places and the same characters in the same texts, which no writing as HTML
@@ -25,6 +26,7 @@
 //! between two of them as one, so both stay as they were.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
@@ -40,6 +42,10 @@ const MOST_NODES: usize = 1_000_000;
 const MOST_DEPTH: usize = 500;
 /// The most attributes of an element, and namespaces known at a place.
 const MOST_ATTRIBUTES: usize = 256;
+/// The most names that a document's own type declares, how long one's value may be written, and the bytes it stands for.
+const MOST_NAMES: usize = 1000;
+const MOST_VALUE: usize = 80;
+const MOST_PLAIN: usize = 8;
 
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const SVG: &str = "http://www.w3.org/2000/svg";
@@ -259,6 +265,7 @@ impl Tree {
         // the open elements, each with its name as written and the count of the namespaces known before it
         let mut open: Vec<(usize, String, usize)> = Vec::new();
         let mut spaces: Vec<(String, Space)> = Vec::new();
+        let mut own = Own::default();
         loop {
             let event = reader.read_event().map_err(|_| Fault::Damaged)?;
             let parent = open.last().map_or(0, |(id, _, _)| *id);
@@ -269,7 +276,7 @@ impl Tree {
                         return Err(if parent == 0 { Fault::Damaged } else { Fault::TooLarge });
                     }
                     let known = spaces.len();
-                    let element = element_of(&tag, &mut spaces, rules)?;
+                    let element = element_of(&tag, &mut spaces, &own, rules)?;
                     let id = self.add(parent, What::Element(element))?;
                     open.push((id, tag.name().into_inner().to_string(), known));
                     continue;
@@ -289,13 +296,15 @@ impl Tree {
                 }
                 Event::Text(text) => text.xml10_content().into_owned(),
                 Event::CData(text) => text.xml10_content().into_owned(),
-                Event::GeneralRef(name) => match (character(&name), rules) {
+                Event::GeneralRef(name) => match (own.character(&name), rules) {
                     (Some(text), _) => text,
                     (None, Rules::Kept) => return Err(Fault::Damaged),
                     (None, Rules::Eased) => format!("&{};", &*name),
                 },
-                // names of its own would stand for anything
-                Event::DocType(named) if named.contains('[') && rules == Rules::Kept => return Err(Fault::Damaged),
+                Event::DocType(named) => {
+                    own = Own::of(&named);
+                    continue;
+                }
                 _ => continue,
             };
             if parent != 0 {
@@ -450,15 +459,98 @@ fn character(name: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The names that a document's own type declares, each with what it stands for: a few plain characters, so nothing grows by
+/// them, or `None` for one that stands for more, which counts as not known.
+#[derive(Default)]
+struct Own(HashMap<String, Option<String>>);
+
+impl Own {
+    /// Those in the part in brackets of a document type; its other declarations are passed over.
+    fn of(document_type: &str) -> Self {
+        let mut own = Self::default();
+        let Some((_, mut rest)) = document_type.split_once('[') else {
+            return own;
+        };
+        while let Some((_, markup)) = rest.split_once('<') {
+            rest = if let Some(comment) = markup.strip_prefix("!--") {
+                after(comment, "-->")
+            } else if markup.starts_with('?') {
+                after(markup, "?>")
+            } else {
+                let (declared, next) = declaration(markup);
+                if let Some(entity) = declared.strip_prefix("!ENTITY").filter(|_| own.0.len() < MOST_NAMES) {
+                    own.add(entity.trim());
+                }
+                next
+            };
+        }
+        own
+    }
+
+    /// Add `name "value"`. Of two of one name the first counts.
+    fn add(&mut self, entity: &str) {
+        let Some((name, value)) = entity.split_once(char::is_whitespace).filter(|(name, _)| *name != "%") else {
+            return;
+        };
+        let value = value.trim();
+        let quote = value.chars().next().filter(|quote| matches!(quote, '"' | '\''));
+        let value = quote.and_then(|quote| Some(value[1..].split_once(quote)?.0));
+        self.0
+            .entry(name.to_string())
+            .or_insert_with(|| value.and_then(plain_characters));
+    }
+
+    /// What `&name;` stands for.
+    fn character(&self, name: &str) -> Option<String> {
+        match self.0.get(name) {
+            Some(own) if quick_xml::escape::resolve_xml_entity(name).is_none() => own.clone(),
+            _ => character(name),
+        }
+    }
+}
+
+fn after<'a>(text: &'a str, end: &str) -> &'a str {
+    text.split_once(end).map_or("", |(_, after)| after)
+}
+
+/// A declaration up to its `>`, which may be in quotes within it, and what is after it.
+fn declaration(text: &str) -> (&str, &str) {
+    let mut quoted = None;
+    for (at, c) in text.char_indices() {
+        match (quoted, c) {
+            (None, '>') => return (&text[..at], &text[at + 1..]),
+            (None, '"' | '\'') => quoted = Some(c),
+            (Some(quote), c) if c == quote => quoted = None,
+            _ => {}
+        }
+    }
+    (text, "")
+}
+
+/// What an entity is declared to be, when that is a few characters, as they are or by their numbers.
+fn plain_characters(value: &str) -> Option<String> {
+    if value.len() > MOST_VALUE {
+        return None;
+    }
+    let mut parts = value.split('&');
+    let mut out = parts.next()?.to_string();
+    for part in parts {
+        let (number, rest) = part.split_once(';').filter(|(name, _)| name.starts_with('#'))?;
+        out.push_str(&character(number)?);
+        out.push_str(rest);
+    }
+    (out.len() <= MOST_PLAIN && !out.contains(['<', '&', '%'])).then_some(out)
+}
+
 /// An attribute's value as XML reads it: each blank a space, each `&name;` what it stands for.
-fn value_of(raw: &str, rules: Rules) -> Result<String, Fault> {
+fn value_of(raw: &str, own: &Own, rules: Rules) -> Result<String, Fault> {
     let raw = raw.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ");
     let mut parts = raw.split('&');
     let mut out = parts.next().unwrap_or_default().to_string();
     for part in parts {
         let named = part
             .split_once(';')
-            .and_then(|(name, rest)| Some((character(name)?, rest)));
+            .and_then(|(name, rest)| Some((own.character(name)?, rest)));
         match named {
             Some((text, rest)) => {
                 out.push_str(&text);
@@ -474,7 +566,12 @@ fn value_of(raw: &str, rules: Rules) -> Result<String, Fault> {
     Ok(out)
 }
 
-fn element_of(tag: &BytesStart<'_>, spaces: &mut Vec<(String, Space)>, rules: Rules) -> Result<Element, Fault> {
+fn element_of(
+    tag: &BytesStart<'_>,
+    spaces: &mut Vec<(String, Space)>,
+    own: &Own,
+    rules: Rules,
+) -> Result<Element, Fault> {
     let mut written = Vec::new();
     for (at, attr) in tag.attributes().enumerate() {
         if at >= MOST_ATTRIBUTES {
@@ -486,7 +583,7 @@ fn element_of(tag: &BytesStart<'_>, spaces: &mut Vec<(String, Space)>, rules: Ru
             Err(_) => return Err(Fault::Damaged),
         };
         let name = attr.key.into_inner();
-        let value = value_of(&attr.value, rules)?;
+        let value = value_of(&attr.value, own, rules)?;
         match name.strip_prefix("xmlns") {
             Some("") => spaces.push((String::new(), Space::of(value.trim()))),
             Some(prefix) if prefix.starts_with(':') => spaces.push((prefix[1..].to_string(), Space::of(value.trim()))),

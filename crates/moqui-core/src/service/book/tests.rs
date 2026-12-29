@@ -206,6 +206,48 @@ fn a_page_that_is_not_well_formed_is_read_as_html() {
 }
 
 #[test]
+fn a_page_with_a_document_type_of_its_own_is_still_xml() {
+    let page = |subset: &str, body: &str| {
+        let source =
+            format!("<!DOCTYPE html PUBLIC \"a\" \"b.dtd\" [{subset}]>{XHTML}<head/><body>{body}</body></html>");
+        Tree::of_xml(&source, Rules::Kept)?;
+        let page = pages::cleaned(source.as_bytes(), Kind::Markup, &refs())?.write();
+        Ok::<_, Fault>(body_of(&page))
+    };
+    fn body_of(page: &str) -> String {
+        body(page).to_string()
+    }
+    let subset = "<!-- ]> <!ENTITY dash 'x'> --><!ELEMENT p (#PCDATA)><!ATTLIST p a CDATA \"]>\">\n<!ENTITY dash \"&#8212;\"><!ENTITY dash 'b'>\
+        <!ENTITY who 'Bob'><!ENTITY amp '&#38;#38;'><!ENTITY % more SYSTEM 'more.dtd'><!ENTITY long 'more than a few characters'>\
+        <!ENTITY two '&dash;&dash;'><!ENTITY file SYSTEM 'two.xhtml'><!ENTITY tag '&#60;b/>'>";
+    assert_eq!(
+        page(
+            subset,
+            "<p><a id=\"p1\"/>&who; &dash; &nbsp;&amp;</p><p title=\"&who;\"/>"
+        ),
+        Ok("<p><a id=\"p1\"></a>Bob \u{2014} \u{a0}&amp;</p><p title=\"Bob\"></p>".to_string())
+    );
+    // one that stands for more than a few characters is not known
+    for name in ["long", "two", "file", "tag", "other"] {
+        assert_eq!(page(subset, &format!("<p>&{name};</p>")), Err(Fault::Damaged), "{name}");
+    }
+}
+
+#[test]
+fn a_meta_that_stays_says_the_size_of_the_page() {
+    let source = format!(
+        "{XHTML}<head><meta NAME=\"referrer\" name=\"viewport\" content=\"width=8, height=6\"/></head><body/></html>"
+    );
+    let page = pages::cleaned(source.as_bytes(), Kind::Markup, &refs())
+        .unwrap()
+        .write();
+    assert!(
+        page.contains("<head><meta name=\"viewport\" content=\"width=8, height=6\"/></head>"),
+        "{page}"
+    );
+}
+
+#[test]
 fn an_attribute_that_is_not_known_goes() {
     let page = page(
         "<p id=\"a\" class=\"b\" epub:type=\"note\" xml:lang=\"de\" data-type=\"tip\" aria-label=\"c\" onclick=\"go()\" \
@@ -306,6 +348,12 @@ fn css_keeps_its_looks_and_names_members_only() {
         ("@charset \"utf-8\"; p { position: fixed; width: calc(100% - 2em) }", "p{position:fixed;width:calc(100% - 2em);}"),
         ("@namespace epub \"http://www.idpf.org/2007/ops\"; [epub|type~='note'] { color: red }", "@namespace epub \"http://www.idpf.org/2007/ops\";\n[epub|type~=\"note\"]{color:red;}"),
         ("@page :first { margin: 1cm }", "@page :first{margin:1cm;}"),
+        (
+            "@font-face { font-family: S; unicode-range: U+0025-00FF, u+4??,\n U+1E00 }",
+            "@font-face {font-family:S;unicode-range:U+0025-00FF, u+4??, U+1E00;}",
+        ),
+        ("@font-face { unicode-range: U+26 url(a.otf); font-family: S }", "@font-face {font-family:S;}"),
+        (".a\\  { color: red } .b\\:c > i { color: red }", ".a\\ {color:red;}\n.b\\:c > i{color:red;}"),
         // members
         ("@import '../styles/book.css' screen;", "@import url(\"book:OEBPS/styles/book.css\") screen;"),
         ("p { background: #fff url(../images/a%20map.png) }", "p{background:#fff url(\"book:OEBPS/images/a%20map.png\");}"),
@@ -322,6 +370,7 @@ fn css_keeps_its_looks_and_names_members_only() {
         ("p { width: expression(go()); -moz-binding: url(a.xml#b); BEHAVIOR: url(a.htc); color: red }", "p{color:red;}"),
         ("@unknown x { p { color: red } } b { color: red }", "b{color:red;}"),
         // broken
+        (".a\\\n{ color: red } b { width: 1px \\\n; color: red }", "b{color:red;}"),
         ("p { color: red; background: url('a.png\n) ; width: 1px } b { color: red }", "p{color:red;width:1px;}\nb{color:red;}"),
         ("p { color: red", "p{color:red;}"),
         ("p { content: \"</style><script>\" } /* open", "p{content:\"</style><script>\";}"),
@@ -361,7 +410,7 @@ fn words_are_found_with_their_places() {
          <script>coffee</script><p>cof</p><p>fee and <span>\u{1f600} \u{201c}tea\u{201d}</span></p></body></html>"
     );
     let tree = pages::cleaned(source.as_bytes(), Kind::Markup, &refs()).unwrap();
-    let find = |words: &str| search::find(&tree, &search::folded(words), 10);
+    let find = |words: &str| search::find(&tree, &search::folded(words), &mut room(0, 10, 10_000));
     let hits = find("COFFEE  in");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].at, "/4/4[a^;b],/2/1:0,/3:7");
@@ -376,7 +425,45 @@ fn words_are_found_with_their_places() {
     // words of two paragraphs are not one, and those of a script are none
     assert_eq!(find("coffee").len(), 1);
     assert!(find("coffee fee").is_empty());
-    assert_eq!(search::find(&tree, "tea", 1).len(), 1);
+
+    // as many as there is room for, and the others after those
+    let mut one = room(0, 1, 10_000);
+    let first = search::find(&tree, "tea", &mut one);
+    assert_eq!((first.len(), one.is_full), (1, true));
+    let mut small = room(0, 10, first[0].size());
+    assert_eq!(search::find(&tree, "tea", &mut small), first);
+    assert!(small.is_full);
+    let mut rest = room(1, 10, 10_000);
+    assert_eq!(search::find(&tree, "tea", &mut rest)[0].at, "/4/10/2,/1:4,/1:7");
+    assert!(!rest.is_full);
+}
+
+fn room(skip: usize, finds: usize, bytes: usize) -> Room {
+    Room {
+        skip,
+        finds,
+        bytes,
+        is_full: false,
+    }
+}
+
+#[test]
+fn a_place_says_an_id_that_is_not_long() {
+    let id = "a".repeat(200);
+    let source = format!("{XHTML}<head/><body><p id=\"{id}\">tea</p><p id=\"{id}b\">tea</p></body></html>");
+    let tree = pages::cleaned(source.as_bytes(), Kind::Markup, &refs()).unwrap();
+    let hits = search::find(&tree, "tea", &mut room(0, 10, 10_000));
+    assert_eq!(hits[0].at, format!("/4/2[{id}],/1:0,/1:3"));
+    assert_eq!(hits[1].at, "/4/4,/1:0,/1:3");
+}
+
+#[test]
+fn a_search_goes_on_after_what_an_answer_gave() {
+    assert_eq!(cursor(""), Some((0, 0)));
+    assert_eq!(cursor("12.3"), Some((12, 3)));
+    for after in ["12", "a.b", "-1.0", "1.18446744073709551615"] {
+        assert_eq!(cursor(after), None, "{after}");
+    }
 }
 
 #[test]
@@ -579,6 +666,26 @@ fn the_older_ways_are_read_too() {
     }
     assert_eq!(said["contentsList"][0]["children"][0]["fragment"], "b");
     assert_eq!(said["landmarkList"][0]["type"], "text");
+}
+
+#[test]
+fn each_list_is_read_from_the_folder_of_its_file() {
+    let ncx = "<ncx><navMap><navPoint><navLabel><text>One</text></navLabel><content src=\"../text/one.xhtml\"/></navPoint></navMap></ncx>";
+    let nav = format!("{XHTML}<body><nav epub:type=\"page-list\"><ol><li><a href=\"text/two.xhtml\">9</a></li></ol></nav></body></html>");
+    let book = Made::new()
+        .package(
+            "<item id=\"js\"",
+            "<item id=\"ncx\" href=\"lists/toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"js\"",
+        )
+        .with("OEBPS/lists/toc.ncx", ncx)
+        .with("OEBPS/nav.xhtml", nav)
+        .book()
+        .unwrap();
+    let said = book.answer();
+    assert_eq!(said["contentsList"][0]["path"], "OEBPS/text/one.xhtml");
+    assert_eq!(said["contentsList"][0]["spineIndex"], 0);
+    assert_eq!(said["pageList"][0]["path"], "OEBPS/text/two.xhtml");
+    assert_eq!(book.labels()[0].as_deref(), Some("One"));
 }
 
 #[test]

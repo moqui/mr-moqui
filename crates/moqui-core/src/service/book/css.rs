@@ -224,7 +224,7 @@ impl Sheet<'_> {
                         .parse_nested_block(|block| Ok::<_, Refused>(self.declarations(block, Block::Style)))
                         .unwrap_or_default();
                     if let Ok(head) = head {
-                        out.push_str(&format!("{}{{{block}}}\n", head.trim()));
+                        out.push_str(&format!("{head}{{{block}}}\n"));
                     }
                 }
             }
@@ -243,7 +243,7 @@ impl Sheet<'_> {
         if !has_block {
             let head = head?;
             return if is_statement {
-                Ok(format!("@{name} {};\n", head.trim()))
+                Ok(format!("@{name} {head};\n"))
             } else {
                 Err(refused())
             };
@@ -265,7 +265,7 @@ impl Sheet<'_> {
         });
         let head = head?;
         if known? && !is_statement {
-            Ok(format!("@{name} {}{{{inner}}}\n", head.trim()))
+            Ok(format!("@{name} {head}{{{inner}}}\n"))
         } else {
             Err(refused())
         }
@@ -278,7 +278,8 @@ impl Sheet<'_> {
             return Err(refused());
         };
         let when = self.tokens(head, Part::Head, 0)?;
-        Ok(format!("url(\"{address}\"){when}"))
+        let between = if when.is_empty() { "" } else { " " };
+        Ok(format!("url(\"{address}\"){between}{when}"))
     }
 
     fn declarations(&self, parser: &mut Parser<'_>, block: Block) -> String {
@@ -295,7 +296,7 @@ impl Sheet<'_> {
                         // a string takes every character
                         let _ = serialize_identifier(&name, &mut out);
                         out.push(':');
-                        out.push_str(value.trim());
+                        out.push_str(&value);
                         out.push(';');
                     }
                 }
@@ -319,28 +320,37 @@ impl Sheet<'_> {
         if block == Block::FontFace && name == "src" {
             // the sources that are left, as one that names a font of some device's own is common
             let sources = value.parse_comma_separated_ignoring_errors(|source| self.tokens(source, Part::Source, 0));
-            let sources: Vec<&str> = sources.iter().map(|source| source.trim()).collect();
             return if sources.is_empty() {
                 Err(refused())
             } else {
                 Ok(sources.join(","))
             };
         }
+        if name == "unicode-range" {
+            return characters(value);
+        }
         self.tokens(value, Part::Value, 0)
     }
 
-    /// All the tokens of `parser`, written.
+    /// All the tokens of `parser`, written, with no blank at either end.
     fn tokens(&self, parser: &mut Parser<'_>, part: Part, depth: usize) -> Written {
         if depth > DEEPEST {
             return Err(refused());
         }
         let mut out = String::new();
         let mut last = TokenSerializationType::Nothing;
+        // a blank is written before what is after it: one at the end could be taken for a part of an escape, or be trimmed off one
+        let mut is_apart = false;
         while let Ok(token) = parser.next_including_whitespace_and_comments().cloned() {
             let kind = token.serialization_type();
             let (text, end) = match &token {
-                Token::WhiteSpace(_) => (" ".to_string(), ""),
+                Token::WhiteSpace(_) => {
+                    is_apart = !out.is_empty();
+                    continue;
+                }
                 Token::Comment(_) => continue,
+                // a backslash that begins no escape would begin one with what is written after it
+                Token::Delim('\\') => return Err(refused()),
                 Token::BadUrl(_)
                 | Token::BadString(_)
                 | Token::CloseParenthesis
@@ -366,9 +376,12 @@ impl Sheet<'_> {
                 Token::SquareBracketBlock => ("[".to_string(), "]"),
                 _ => (token.to_css_string(), ""),
             };
-            if last.needs_separator_when_before(kind) {
+            if is_apart {
+                out.push(' ');
+            } else if last.needs_separator_when_before(kind) {
                 out.push_str("/**/");
             }
+            is_apart = false;
             out.push_str(&text);
             last = kind;
             if !end.is_empty() {
@@ -399,6 +412,19 @@ impl Sheet<'_> {
         out.push(')');
         Ok(out)
     }
+}
+
+/// The value of `unicode-range` as it is written: its tokens are of numbers and names, and written anew they would be others.
+fn characters(value: &mut Parser<'_>) -> Written {
+    let from = value.position();
+    skip(value)?;
+    let written = value.slice_from(from).trim();
+    let is_range =
+        |c: char| c.is_ascii_hexdigit() || c.is_ascii_whitespace() || matches!(c, 'u' | 'U' | '+' | '-' | '?' | ',');
+    if written.is_empty() || !written.chars().all(is_range) {
+        return Err(refused());
+    }
+    Ok(written.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// The prefix and the namespace of `@namespace`.
