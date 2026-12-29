@@ -1026,7 +1026,8 @@ interface MoquiResourceFacade {
 }
 
 interface MoquiChangeSet {
-    write(path: string, content: unknown): MoquiChangeSet;
+    /** isNew: on disk://, which keeps no versions, a file that is there already is not written over. */
+    write(path: string, content: unknown, options?: { isNew?: boolean } | null): MoquiChangeSet;
     delete(path: string): MoquiChangeSet;
     move(from: string, to: string): MoquiChangeSet;
     mkdir(path: string): MoquiChangeSet;

@@ -192,6 +192,66 @@ fn a_write_that_fails_leaves_the_file_as_it_was() {
     assert_eq!(std::fs::read(scratch.at("new/folder/a.txt")).unwrap(), b"second");
 }
 
+/// A file that arrives in parts: nothing of it is seen until it is whole, and then the draft itself is the file.
+#[test]
+fn a_draft_is_seen_by_nobody_until_it_has_the_files_name() {
+    let scratch = Scratch::new("draft");
+    scratch.put("drive/there.txt", "there");
+    let context = world(&scratch);
+    let resources = context.factory().resource();
+    let provider = resources.draft_provider("disk://box/drive").unwrap().unwrap();
+    let draft = |key: &str| Draft {
+        folder: "disk://box/drive".to_string(),
+        key: key.to_string(),
+    };
+    let add = |key: &str, offset: u64, text: &str| {
+        provider.write_draft(&draft(key), offset, &mut |out| {
+            out.write_all(text.as_bytes())
+                .map_err(|err| Error::new(err.to_string()))
+        })
+    };
+    let place = |key: &str, path: &str, is_new: bool| {
+        let source = provider.open_draft(&draft(key)).unwrap().unwrap();
+        resources.write_source(&format!("disk://box/drive/{path}"), source, None, is_new)
+    };
+    assert!(provider.begin_draft(&draft("k1")).unwrap());
+    add("k1", 0, "first ").unwrap();
+    // a part that was cut off begins again where the last whole one ended
+    add("k1", 6, "xx").unwrap();
+    add("k1", 6, "second").unwrap();
+    assert!(add("k1", 20, "past what is there").is_err());
+    assert_eq!(names(resources, "disk://box/drive"), ["there.txt"]);
+    assert!(resources.unlisted("disk://box/drive", 10).unwrap().is_empty());
+    assert_eq!(resources.tree_size("disk://box/drive").unwrap(), 5);
+
+    // nothing that came to the name since is written over
+    let refused = place("k1", "there.txt", true).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Conflict);
+    assert_eq!(std::fs::read(scratch.at("drive/there.txt")).unwrap(), b"there");
+    place("k1", "new/folder/a.txt", true).unwrap();
+    assert_eq!(
+        std::fs::read(scratch.at("drive/new/folder/a.txt")).unwrap(),
+        b"first second"
+    );
+    assert!(
+        provider.open_draft(&draft("k1")).unwrap().is_none(),
+        "moved, not copied"
+    );
+    assert!(add("k1", 0, "gone").is_err());
+
+    assert!(provider.begin_draft(&draft("k2")).unwrap());
+    add("k2", 0, "newer").unwrap();
+    place("k2", "there.txt", false).unwrap();
+    assert_eq!(std::fs::read(scratch.at("drive/there.txt")).unwrap(), b"newer");
+    assert!(provider.begin_draft(&draft("k3")).unwrap());
+    provider.drop_draft(&draft("k3")).unwrap();
+    provider.drop_draft(&draft("k3")).unwrap();
+    assert_eq!(std::fs::read_dir(scratch.at("drive")).unwrap().count(), 2);
+    for refused in ["", "../k", "a/b", "a.b"] {
+        assert!(provider.begin_draft(&draft(refused)).is_err(), "{refused:?}");
+    }
+}
+
 /// The changes of the drive services: a move into the drive's trash and back, and a delete for good, which takes what is
 /// not shown too, links themselves and never what they lead to.
 #[test]

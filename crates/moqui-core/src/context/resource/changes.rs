@@ -28,6 +28,8 @@
 //!   commit's author (name, email and date; the committer stays the current user, now) and its `Moqui-User-Id`; on
 //!   `dbresource://` the history row's `userId` and `versionDate`.
 
+use std::sync::Arc;
+
 use moqui_lib::object::Value;
 use moqui_lib::resource::SizeWalk;
 
@@ -35,13 +37,39 @@ use super::{join_location, scheme_of, strip_hash, DbSnap, Error, ResourceChangeI
 use crate::context::{ErrorKind, ResourceEntry, ResourceStat};
 use crate::entity::EntityFacade;
 use crate::native::ResourceProvider;
+use crate::resource::source::ByteSource;
 use crate::resource::walk::{self, FolderRead, WalkPage, WalkProblem, WalkRequest, WalkSource, WalkedFile};
+
+/// Content of a change that is read as it is written.
+#[derive(Clone)]
+pub struct ChangeSource(pub Arc<dyn ByteSource>);
+
+impl std::fmt::Debug for ChangeSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
+impl PartialEq for ChangeSource {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ChangeSource {}
 
 /// One change of a change set. Paths are relative to the change set's root, `/`-separated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResourceChange {
     /// Create or replace a file; missing directories are made.
     Write { path: String, bytes: Vec<u8> },
+    /// [`Self::Write`] of content that is never all in memory. `is_new`: nothing was there
+    /// ([`ResourceProvider::write_source`]).
+    WriteFrom {
+        path: String,
+        content: ChangeSource,
+        is_new: bool,
+    },
     /// Delete a file, or a directory with everything under it. Nothing there is not an error.
     Delete { path: String },
     /// Move a file or directory; the target must not exist.
@@ -54,7 +82,10 @@ impl ResourceChange {
     /// The path the change is reported under: the target of a move.
     pub fn path(&self) -> &str {
         match self {
-            Self::Write { path, .. } | Self::Delete { path } | Self::MakeDirectory { path } => path,
+            Self::Write { path, .. }
+            | Self::WriteFrom { path, .. }
+            | Self::Delete { path }
+            | Self::MakeDirectory { path } => path,
             Self::Move { to, .. } => to,
         }
     }
@@ -78,6 +109,11 @@ impl ResourceChange {
             Self::Write { path, bytes } => Self::Write {
                 path: clean(path)?,
                 bytes: bytes.clone(),
+            },
+            Self::WriteFrom { path, content, is_new } => Self::WriteFrom {
+                path: clean(path)?,
+                content: content.clone(),
+                is_new: *is_new,
             },
             Self::Delete { path } => Self::Delete { path: clean(path)? },
             Self::MakeDirectory { path } => Self::MakeDirectory { path: clean(path)? },
@@ -116,6 +152,13 @@ pub(crate) trait ChangeTarget {
     fn stat(&self, location: &str) -> Result<Option<ResourceStat>, Error>;
     fn list(&self, location: &str) -> Result<Vec<ResourceEntry>, Error>;
     fn write_noted(&self, location: &str, bytes: &[u8], note: Option<&str>) -> Result<(), Error>;
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        note: Option<&str>,
+        is_new: bool,
+    ) -> Result<(), Error>;
     fn delete(&self, location: &str) -> Result<bool, Error>;
     /// Delete a file, or a directory after everything under it.
     fn delete_tree(&self, location: &str) -> Result<bool, Error> {
@@ -136,6 +179,15 @@ impl<P: ResourceProvider + ?Sized> ChangeTarget for ProviderTarget<'_, P> {
     }
     fn write_noted(&self, location: &str, bytes: &[u8], note: Option<&str>) -> Result<(), Error> {
         self.0.write_bytes_noted(location, bytes, note)
+    }
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        note: Option<&str>,
+        is_new: bool,
+    ) -> Result<(), Error> {
+        self.0.write_source(location, source, note, is_new)
     }
     fn delete(&self, location: &str) -> Result<bool, Error> {
         self.0.delete(location)
@@ -162,6 +214,15 @@ impl ChangeTarget for FacadeTarget<'_> {
     }
     fn write_noted(&self, location: &str, bytes: &[u8], note: Option<&str>) -> Result<(), Error> {
         self.0.write_bytes_noted(location, bytes, note)
+    }
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        note: Option<&str>,
+        is_new: bool,
+    ) -> Result<(), Error> {
+        self.0.write_source(location, source, note, is_new)
     }
     fn delete(&self, location: &str) -> Result<bool, Error> {
         if scheme_of(location) == "dbresource" {
@@ -224,6 +285,9 @@ fn apply_each(
     for change in changes {
         let applied = match change {
             ResourceChange::Write { path, bytes } => target.write_noted(&join_location(root, path), bytes, message),
+            ResourceChange::WriteFrom { path, content, is_new } => {
+                target.write_source(&join_location(root, path), Arc::clone(&content.0), message, *is_new)
+            }
             ResourceChange::Delete { path } => target.delete_tree(&join_location(root, path)).map(|_| ()),
             ResourceChange::MakeDirectory { path } => target.make_directory(&join_location(root, path)),
             ResourceChange::Move { from, to } => {
@@ -264,6 +328,7 @@ fn mesh_refused(root: &str, change: &ResourceChange) -> Option<String> {
     let paths: Vec<&str> = match change {
         ResourceChange::Move { from, to } => vec![from, to],
         ResourceChange::Write { path, .. }
+        | ResourceChange::WriteFrom { path, .. }
         | ResourceChange::Delete { path }
         | ResourceChange::MakeDirectory { path } => {
             vec![path]
@@ -284,7 +349,9 @@ fn locked(facade: &ResourceFacade, root: &str, change: &ResourceChange) -> Optio
             .map_err(|err| err.message().to_string())
     };
     match change {
-        ResourceChange::Write { path, .. } | ResourceChange::MakeDirectory { path } => check(path, false),
+        ResourceChange::Write { path, .. }
+        | ResourceChange::WriteFrom { path, .. }
+        | ResourceChange::MakeDirectory { path } => check(path, false),
         ResourceChange::Delete { path } => check(path, true),
         ResourceChange::Move { from, to } => check(from, true).and_then(|()| check(to, false)),
     }
@@ -392,6 +459,44 @@ impl ResourceFacade {
                 .map_err(Error::from);
         }
         self.write_bytes(location, bytes)
+    }
+
+    /// Write what `source` has at a location, with a note for the version it makes: read a window at a time, or taken as the
+    /// storage has it already ([`ResourceProvider::write_source`]).
+    pub fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn ByteSource>,
+        note: Option<&str>,
+        is_new: bool,
+    ) -> Result<(), Error> {
+        crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
+        let note = note.map(str::trim).filter(|note| !note.is_empty());
+        super::refuse_cut_write(location)?;
+        let _resource_rows =
+            crate::service::mesh_admin::FrameworkWrites::enter(crate::service::mesh_admin::RESOURCE_ENTITIES);
+        self.check_lock(location, false)?;
+        if let Some(provider) = self.provider(location)? {
+            return provider.write_source(location, source, note, is_new);
+        }
+        if scheme_of(location) == "dbresource" {
+            return self
+                .db_facade()?
+                .write_db_resource_source(location, source, note)
+                .map_err(Error::from);
+        }
+        let size = source.len();
+        self.write_from(
+            location,
+            &mut crate::resource::source::SourceReader::new(source),
+            Some(size),
+        )
+    }
+
+    /// The storage that may keep the draft of a file that arrives in parts, for the folder at a location; none where the
+    /// database keeps the parts.
+    pub(crate) fn draft_provider(&self, folder: &str) -> Result<Option<Arc<dyn ResourceProvider>>, Error> {
+        self.provider(folder)
     }
 
     /// Apply a change set under the directory `root`: one commit with `message` on a `git://` root, else each change in

@@ -138,6 +138,16 @@ impl Folder {
         Ok(File::from(rustix::fs::openat(&self.0, name, flags, mode)?))
     }
 
+    /// The regular file of that name, open to write in what it has; `None` for anything else.
+    pub(in super::super) fn file_to_write(&self, name: &str) -> io::Result<Option<File>> {
+        if self.meta(name)?.is_none_or(|meta| meta.kind != Kind::File) {
+            return Ok(None);
+        }
+        let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+        let file = File::from(rustix::fs::openat(&self.0, name, flags, Mode::empty())?);
+        Ok((Self::file_meta(&file)?.kind == Kind::File).then_some(file))
+    }
+
     pub(in super::super) fn make_folder(&self, name: &str) -> io::Result<()> {
         Ok(rustix::fs::mkdirat(&self.0, name, Mode::from_raw_mode(0o777))?)
     }

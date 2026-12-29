@@ -1291,6 +1291,46 @@ fn lfs_files_through_git_locations_are_content_blobs_behind_pointers() {
     assert_eq!((gc.blobs, gc.bytes), (1, image.len() as u64));
 }
 
+/// Content the database has as a blob already (a file that arrived in parts) is that blob in a `db` repository, as an LFS
+/// object and as a large object, and is streamed into a repository on the disk.
+#[test]
+fn stored_content_is_committed_with_no_copy_where_the_database_keeps_it() {
+    use moqui_core::resource::blob::{BlobStore, CONTENT_BLOB, CONTENT_BLOB_CHUNK};
+    let fixture = fixture("stored-content");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "kept", "db", None, None);
+    define(&fixture.entity, "disk", "local", None, None);
+    let resources = fixture.context.factory().resource();
+    crate::provider(fixture.context.factory())
+        .unwrap()
+        .setup_lfs("kept", &["*.mp4"])
+        .unwrap();
+    let blobs = BlobStore::new(fixture.entity.clone());
+    let content: Vec<u8> = (0..9_000_000u32).map(|n| (n * 7 % 251) as u8).collect();
+    let info = blobs.put_bytes(&content).unwrap();
+    let rows = |entity: &str| {
+        let _rows = super::rows_guard();
+        fixture.entity.find(entity).unwrap().list().unwrap().len()
+    };
+    let before = (rows(CONTENT_BLOB), rows(CONTENT_BLOB_CHUNK));
+    for location in ["git://kept/film.mp4", "git://kept/film.bin", "git://disk/film.mp4"] {
+        resources
+            .write_source(location, blobs.source(&info), Some("a film"), true)
+            .unwrap();
+        assert_eq!(
+            (rows(CONTENT_BLOB), rows(CONTENT_BLOB_CHUNK)),
+            before,
+            "{location}: one blob"
+        );
+        assert!(
+            resources.location_bytes(location).unwrap().unwrap() == content,
+            "{location}"
+        );
+        let version = resources.current_version(location).unwrap().unwrap();
+        assert_eq!(version.note.as_deref(), Some("a film"));
+    }
+}
+
 /// A pinned revision of an LFS file (`location#version`) opens by range from its content blob with its oid as the
 /// strong tag, never read whole (`plans/archive/Maps.md` §5); the content address tells an LFS object from a git object, at
 /// the head and at a version.

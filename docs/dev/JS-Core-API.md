@@ -362,7 +362,7 @@ Change sets, version notes and change logs are described in
 | Member | |
 |---|---|
 | `putContent(location, content, note)` | Writes text, a `Uint8Array`, an uploaded file or a stream, with a note for the version (the commit message on `git://`, `versionNote` on `dbresource://`) |
-| `makeChangeSet(root)` | A change set under one root: `write(path, content)`, `delete(path)`, `move(from, to)`, `mkdir(path)`, `author(userId, date)`, `size()`, then `commit(message)` gives `{versionName, applied, failures: [{path, error}]}`. One commit on `git://`, the changes in order elsewhere |
+| `makeChangeSet(root)` | A change set under one root: `write(path, content, {isNew})`, `delete(path)`, `move(from, to)`, `mkdir(path)`, `author(userId, date)`, `size()`, then `commit(message)` gives `{versionName, applied, failures: [{path, error}]}`. One commit on `git://`, the changes in order elsewhere Content is a text, bytes, an uploaded file or a stream, and the last two are written without being read whole into memory. `isNew` refuses a file that is there already on `disk://`, which keeps no versions |
 | `getLastChange(location)` | `{isFile, size, versionName, date, userId, note}` of a file or directory; null when nothing is there |
 | `getChildChanges(location)` | The same for each entry of a directory, with `name` |
 | `getChangeLog(location, limit)` | The versions under a location, newest first (100): `{versionName, previousVersionName, versionDate, userId, note, paths}` |

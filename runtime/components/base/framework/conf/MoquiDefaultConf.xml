@@ -1250,6 +1250,13 @@
             when the drive's own limits are higher; empty is no limit but the drive's. -->
         <uploads refuse-archive-links="false" remove-image-metadata="false" image-max-pixels=""
                 personal-drive-max-bytes="" personal-drive-max-files=""/>
+        <!-- Files that arrive in parts and go on after an interruption (UploadServices, docs/data/Uploads.md), which the uploads of a
+            page are. max-bytes: the largest file, 50 GB (a form's upload stops at max-upload). part-bytes: the most bytes of a part, which
+            is one request, so below the 25 MB one of an app may have; min-part-bytes: the fewest of any but the last. max-open and
+            max-open-bytes: the unfinished uploads a user may have, and their sizes together (100 GB), which take room on the server
+            until they are done. expire-hours: how long an unfinished one is kept after its last part. -->
+        <upload-parts max-bytes="53687091200" part-bytes="8388608" min-part-bytes="262144" max-open="50" max-open-bytes="107374182400"
+                expire-hours="72"/>
         <!-- apart: a file that someone else wrote (an Office file, a workbook, mail, an archive, a SQLite file, a picture) is
             read by a process of its own, which starts for it and ends with it: one that crashes its reader, or takes too much
             time or memory (1.5 GB), costs its own reading only. On Linux that process reads no file of the server and makes

@@ -1708,6 +1708,18 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="upload-parts">
+                    <xs:annotation><xs:documentation>Files that arrive in parts and go on after an interruption, as a page's uploads
+                        do (docs/data/Uploads.md). Read at each upload. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="53687091200"><xs:annotation><xs:documentation>The largest file, in bytes (50 GB). A drive's quota and the malware scan's max-bytes hold it lower.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="part-bytes" type="non-neg-int-expandable" default="8388608"><xs:annotation><xs:documentation>The most bytes of one part, which is one request: the desktop and mobile apps send at most 25 MB in one.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="min-part-bytes" type="non-neg-int-expandable" default="262144"><xs:annotation><xs:documentation>The fewest bytes of a part that is not the last.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-open" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>The unfinished uploads a user may have.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-open-bytes" type="non-neg-int-expandable" default="107374182400"><xs:annotation><xs:documentation>The sizes of a user's unfinished uploads together, in bytes (100 GB).</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="expire-hours" type="non-neg-int-expandable" default="72"><xs:annotation><xs:documentation>The hours an upload is kept after its last part; then clean#Uploads removes it with its parts.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="parsers">
                     <xs:annotation><xs:documentation>Where a file that someone else wrote is read (docs/security/Attack-Surface-Files.md).
                         Read at each file. No Java counterpart.</xs:documentation></xs:annotation>
