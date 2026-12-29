@@ -1929,7 +1929,7 @@ mix may each fit and not both: the second's load is then refused, and its calls 
 specs. A live profile is a model of the conf, such as the commented `local-qwen` example of `MoquiDefaultConf.xml` (Qwen
 in LM Studio at `http://127.0.0.1:1234`): copy it into the runtime's conf, or set the default endpoint's
 `llm-facade/endpoint[default]@url` and `llm-facade/model[default]@name` and use `--llm-profile default`. The dev conf has `claude-haiku`, `claude-sonnet`,
-`claude-opus` and `claude-fable` (Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 and Fable 5.2 on the Claude API), live once
+`claude-opus` and `claude-fable` (Claude Haiku 5.5, Sonnet 5.6, Opus 5.6 and Fable 5.2 on the Claude API), live once
 `llm-facade/endpoint[anthropic]@api-key` is set in `runtime/.env`: `--llm-profile claude-sonnet`. It also has `qwen4`,
 Qwen4 35B-A3B on the built-in engine (the `local` endpoint, the catalog's `qwen4-35b-a3b-ud-q4_k_xl` in
 `runtime/models`; the CUDA helper, `./moq build --ml-helper cuda`, on two 16 GB GPUs): `--llm-profile qwen4`; and
