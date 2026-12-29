@@ -145,10 +145,13 @@
     // Why an <audio> or <video> did not play (its error event says no status): its address is asked once more, by a request.
     //     const { reason, text } = await moqui.whyNoMedia(el, { signal, onPreparing() });
     // A file that is still being made (503, as a copy of /apps/mediaFile is on its first play) is told to onPreparing, and asked for
-    // again until it is there. reason: "ready" (play it again: it was being made, or the connection broke), "unreadable" (it is
+    // again until it is there. reason: "ready" (play it again: it was being made, or the connection broke; and once for an element that never
+    // had its metadata, as the file may have been ready since), "unreadable" (it is
     // there, and this browser does not play it), "missing" (text has the server's words, or none), "busy" (it took too long) or "network", for
     // which Try again helps, or "stopped" (by signal). docs/ui/Qvt-Client.md, A file that does not play
     const MEDIA_WAIT_MOST = 600000;
+    // the addresses that were told to be played again without a sign that it helps
+    const playedAgain = new Set();
     moqui.whyNoMedia = async (el, { signal, onPreparing = () => null } = {}) => {
         const url = el.currentSrc || el.src;
         // what the browser says of a connection that broke while it played
@@ -161,7 +164,11 @@
                 const answer = await root.fetch(url, { signal, credentials: "same-origin", headers: { Range: "bytes=0-0" } });
                 const isBusy = answer.status === 503 || answer.status === 429;
                 if (answer.ok || isBusy) { if (answer.body) answer.body.cancel().catch(() => null); }
-                if (answer.ok) return why(isReady ? "ready" : "unreadable");
+                if (answer.ok) {
+                    if (!isReady && !(el.readyState > 0) && !playedAgain.has(url)) { playedAgain.add(url); return why("ready"); }
+                    playedAgain.delete(url);
+                    return why(isReady ? "ready" : "unreadable");
+                }
                 if (!isBusy) {
                     const type = answer.headers.get("Content-Type") || "";
                     let text = "";

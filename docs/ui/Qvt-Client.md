@@ -2593,7 +2593,7 @@ after its `Retry-After`, for ten minutes at most. Then `reason` is:
 
 | `reason` | What a player does |
 |---|---|
-| `ready` | Plays it again (a few times at most): it was being made, or the connection broke |
+| `ready` | Plays it again (a few times at most): it was being made, or the connection broke; once also when the element never had its metadata (`readyState` 0), as the file may have become ready before it was asked for |
 | `unreadable` | Says that this browser does not play it, with Download where there is one |
 | `missing` | Says `text`, the server's words, if there are any: trying again does not help |
 | `busy`, `network` | Says that it is not ready, with Try again |

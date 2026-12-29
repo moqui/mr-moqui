@@ -101,16 +101,19 @@ test("a file that is being made is waited for, and one that is not there says wh
     let answers = [];
     window.fetch = async (url, options) => { asked.push(options.headers.Range); return answers.shift()(); };
     const busy = () => new Response("", { status: 503, headers: { "Retry-After": "0" } });
-    const why = async (given, error = null) => {
+    const why = async (given, more = {}) => {
         answers = given;
         let preparing = 0;
-        const { reason, text } = await moqui.whyNoMedia({ src: location.origin + "/film", error }, { onPreparing: () => preparing++ });
+        const { reason, text } = await moqui.whyNoMedia({ src: location.origin + "/film", error: null, readyState: 1, ...more }, { onPreparing: () => preparing++ });
         return [reason, text, preparing].join("|");
     };
     try {
         assert.equal(await why([busy, busy, () => new Response("a", { status: 206 })]), "ready||2");
         assert.equal(await why([() => new Response("a", { status: 206 })]), "unreadable||0");
-        assert.equal(await why([() => new Response("a", { status: 206 })], { code: 2 }), "ready||0");
+        assert.equal(await why([() => new Response("a", { status: 206 })], { error: { code: 2 } }), "ready||0");
+        // one that never had its metadata may have been asked for just before it was ready
+        const bare = () => why([() => new Response("a", { status: 206 })], { readyState: 0 });
+        assert.deepEqual([await bare(), await bare()], ["ready||0", "unreadable||0"]);
         assert.equal(await why([() => Response.json({ errorCode: 404, errors: "No copy" }, { status: 404 })]), "missing|No copy|0");
         assert.equal(await why([() => { throw new TypeError("offline"); }]), "network||0");
         assert.ok(asked.every((range) => range === "bytes=0-0"));
