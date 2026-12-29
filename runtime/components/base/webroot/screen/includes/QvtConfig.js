@@ -75,6 +75,10 @@ function build(ec, sri, options) {
     const darkPref = forcedMode ? (forcedMode === 'dark' ? 'true' : forcedMode === 'auto' ? 'auto' : 'false')
             : lockedKeys.includes('QUASAR_DARK') ? null : ec.user.getPreference('QUASAR_DARK')
     const watchOffered = !!ec.user.userId && ec.factory.getConfValue('entity-facade/entity-watch@enabled') === 'true'
+    // What is allowed to a guarded account, such as a child's (docs/ai/Guarded-Accounts.md), of what the page itself decides; null for
+    // any other. In a preview, which may not ask, it is any other's.
+    const policy = ec.user.userId && !ec.artifactExecution.authzLocked()
+            ? ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').policyOf(ec.user.userId) : null
     const density = (ec.user.userId && !lockedKeys.includes('SHELL_DENSITY') && ec.user.getPreference('SHELL_DENSITY')) === 'compact' ? 'compact' : 'comfortable'
     return {
         pageTraceId: ec.context.sharedMap.telemetryPageTraceId || '', rum: rumSettings,
@@ -104,6 +108,8 @@ function build(ec, sri, options) {
         preferences: preferences, moquiVersion: shownVersion(ec), quasar: quasarConfig,
         // a notice before a link to another site is followed (js/WebrootVue.qvt.js onOutsideClick)
         leaveNotice: ec.factory.getConfValue('webapp-list/webapp[webroot]@leave-notice') === 'true',
+        // a guarded account: whether a link to another site opens (allowOutsideSites), or its address is shown as text
+        guardedAccount: policy ? { allowOutsideSites: policy.allowOutsideSites === true } : null,
         // the longest path and query the server takes: the client sends a longer screen query as a body (moqui.uriTooLong)
         maxUriLength: Number(ec.factory.getConfValue('webapp-list/webapp[webroot]/web-protection/requests@max-uri-length')) || 8192,
         avatarUrl: avatarList.length ? String(avatarList[0]) : '',

@@ -59,7 +59,8 @@ inline script and no inline event handler, and the settings are a data block:
 | `labels` | text the shell needs localized |
 | `quasar`, `currencies` | optional: Quasar configuration (brand, notify, loading bar), and `{USD: {symbol, fractionDigits}}` for `formatCurrency` |
 
-The settings are built in `includes/QvtConfig.js`, which `qapps.xml` runs. `/qapps/clientConfig` answers the same as JSON
+The settings are built in `includes/QvtConfig.js`, which `qapps.xml` runs. `guardedAccount` is what the page itself decides for a
+[guarded account](../ai/Guarded-Accounts.md#what-it-is-allowed) (`allowOutsideSites`), and null for any other. `/qapps/clientConfig` answers the same as JSON
 for a client that signs in by key and has no `/qapps` page (the desktop app's bundled shell,
 [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#configuration-3-offline-capable-client-of-a-remote-server)): for the runtime build, with no `sessionToken` and an empty `pageTraceId`, and with `server` `{name,
 moquiVersion, clientApi}` (`clientApi` is the version of what that client reads and calls: 2 added
