@@ -276,7 +276,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="check" noun="PublicRooms" allow-remote="false" read-only="true">
         <description>Whether there are public rooms (CrvUsers, which every user of the server reads and joins) where the current user is
             now: get#RoomAccess, find#Rooms and search#ChatEvents ask before they show one the user is not in, create#Room and update#Room
-            before one is made. It answers true. An application whose users share the server with others, such as a household beside a
+            before one is made, and ChatInviteServices of a private room that is listed in Browse for all to ask into. It answers true. An application whose users share the server with others, such as a household beside a
             business, answers false by a service ECA (mr-mantle CommsHousehold.secas.xml).</description>
         <in-parameters>
             <parameter name="chatRoomId"><description>The room asked about, if one</description></parameter>

@@ -1022,7 +1022,9 @@ Rust code has `screen/comms_roots.rs`, and a page `moqui.call.appRoot()`.
 
 Every user of the server finds, reads and joins a public room (`CrvUsers`). An application whose users share the server with
 others says where there are none by a service ECA on `ChatServices.check#PublicRooms` (`available` false), as Mantle does for a
-household's request and for a household's room. The services ask it before they list, search, open, make or set one.
+household's request and for a household's room. The services ask it before they list, search, open, make or set one, and so do
+those of a private room that its owner lists in Browse for every user to ask into (`find#ListedRooms`, `request#Join`,
+`set#RoomListed`).
 
 ### Rooms
 

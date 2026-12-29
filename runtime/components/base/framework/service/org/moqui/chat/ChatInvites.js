@@ -188,7 +188,7 @@ function findLinks(p) {
   const names = userNames(list.map((link) => link.createdByUserId))
   return {
     linkList: list.map((link) => linkView(link, names)), canMake: !!kind && mayMake(room, me), roomKind: kind,
-    canList: kind === 'private' && roomAccess.isOwner === true && !room.archivedDate, listed: room.directoryListed === 'Y',
+    canList: kind === 'private' && roomAccess.isOwner === true && !room.archivedDate && listsRooms(room.chatRoomId), listed: room.directoryListed === 'Y',
   }
 }
 
@@ -227,6 +227,10 @@ function revokeLink(p) {
   return { revoked: true }
 }
 
+/** Whether rooms are listed in Browse where the current user is now, the room chatRoomId too: an application that has no public rooms there has none of these. */
+const listsRooms = (chatRoomId = null) => ec.service.sync().name('org.moqui.chat.ChatServices.check#PublicRooms').parameter('chatRoomId', chatRoomId)
+  .disableAuthz().call()?.available === true
+
 function setListed(p) {
   const me = ec.user.userId
   const room = me ? one(ROOM, { chatRoomId: p.chatRoomId }) : null
@@ -235,6 +239,7 @@ function setListed(p) {
   if (linkKindOf(room) !== 'private') return refuse('roomType', 'Only a private room is listed in Browse')
   if (!roomAccess.isOwner) return refuse('notAllowed', 'Only an owner may list the room in Browse')
   if (room.archivedDate) return refuse('archived', 'The room is archived')
+  if (isTrue(p.listed) && !listsRooms(room.chatRoomId)) return refuse('notAvailable', 'A room here is for its members')
   room.set('directoryListed', isTrue(p.listed) ? 'Y' : 'N')
   room.update()
   return { listed: room.directoryListed === 'Y' }
@@ -460,7 +465,7 @@ function requestJoin(p) {
   const me = ec.user.userId
   if (!me) return refuse('notSignedIn', 'Sign in to ask to join')
   const room = one(ROOM, { chatRoomId: p.chatRoomId })
-  if (!room || room.directoryListed !== 'Y' || linkKindOf(room) !== 'private' || room.archivedDate || isExternal(me)) return refuse('notFound', 'Chat room not found')
+  if (!room || room.directoryListed !== 'Y' || linkKindOf(room) !== 'private' || room.archivedDate || isExternal(me) || !listsRooms(room.chatRoomId)) return refuse('notFound', 'Chat room not found')
   const member = one(MEMBER, { chatRoomId: room.chatRoomId, userId: me })
   if (member && !member.leftDate) return { outcome: 'member', chatRoomId: room.chatRoomId }
   if (rateLimited(me)) return refuse('rateLimited', 'Too many joins in an hour; try again later')
@@ -562,7 +567,7 @@ function decide(p) {
 /** The listed private rooms the user is not in, for Browse (none for an external user). */
 function findListed(p) {
   const me = ec.user.userId
-  if (!me || isExternal(me)) return { roomList: [] }
+  if (!me || isExternal(me) || !listsRooms()) return { roomList: [] }
   let finder = find(ROOM).condition('directoryListed', 'Y').condition('roomTypeEnumId', 'CrtPrivate').condition('archivedDate', null)
   const term = String(p.searchText || '').trim()
   if (term) {
