@@ -584,7 +584,8 @@ const overridesOf = profile =>
         .map(value => value.trim())
         .filter(value => OVERRIDES.includes(value))
 // Whether a profile may be drawn for this user: {ok, basemap (resolved)} or a refusal.
-function resolveProfile(profile, profileId) {
+function resolveProfile(stored, profileId) {
+    const profile = overDefault(stored)
     if (!profile) return refusal("PROFILE_MISSING", say("the map profile ${profileId} is not registered", {profileId}))
     if (profile.disabled === "Y") return refusal("PROFILE_DISABLED", L("the map profile is disabled"))
     if (text(profile.viewPermission) && !ec.user.hasPermission(profile.viewPermission))
@@ -607,6 +608,24 @@ function resolveProfile(profile, profileId) {
         return refusal("BASEMAP_UNAVAILABLE", say("its basemap is not available: ${reason}", {reason: refused.reason}))
     }
     return {ok: true, basemap}
+}
+// A profile with no basemap of its own, as an application's that has layers of its own, is drawn over the installation's default
+// profile: its basemap, its projection and, where the profile names no view, its view, so that who changes the default changes both. Over
+// the outline while the default cannot be drawn.
+function overDefault(profile) {
+    if (!profile || text(profile.basemapLayerId)) return profile
+    const drawn = id => {
+        const base = id ? one(PROFILE, {mapProfileId: id}) : null
+        return base && text(base.basemapLayerId) && resolveProfile(base, id).ok ? base : null
+    }
+    const base = drawn(installationProfileId()) || drawn(OUTLINE_ID)
+    if (!base) return profile
+    const VIEW = ["centerLongitude", "centerLatitude", "zoom", "minLongitude", "minLatitude", "maxLongitude", "maxLatitude"]
+    const taken = ["basemapLayerId", "externalAccess"].concat(
+        text(profile.viewProjection) ? [] : ["viewProjection"],
+        VIEW.some(field => profile[field] != null) ? [] : VIEW
+    )
+    return Object.assign({}, profile.getMap(), Object.fromEntries(taken.map(field => [field, base[field] ?? null])))
 }
 const profileName = (profile, profileId) => (profile && text(profile.profileName) ? L(profile.profileName) : profileId)
 
@@ -748,7 +767,7 @@ function effectiveConfig(p) {
     let chosen = null
     const passed = []
     for (const candidate of candidates) {
-        const profile = one(PROFILE, {mapProfileId: candidate.profileId})
+        const profile = overDefault(one(PROFILE, {mapProfileId: candidate.profileId}))
         const resolved = resolveProfile(profile, candidate.profileId)
         if (resolved.ok) {
             chosen = Object.assign({profile, resolved}, candidate)
@@ -1328,7 +1347,7 @@ function profileOptions() {
             profileId: profile.mapProfileId,
             profileName: profileName(profile, profile.mapProfileId),
             description: text(profile.description) ? L(profile.description) : "",
-            externalAccess: profile.externalAccess === "Y",
+            externalAccess: overDefault(profile).externalAccess === "Y",
             allowedOverrides: overridesOf(profile)
         }))
 }
@@ -1732,12 +1751,13 @@ function findConfiguration() {
     })
     const profileList = Array.from(find(PROFILE, {}).orderBy("profileName").limit(200).list()).map(profile => {
         const resolved = resolveProfile(profile, profile.mapProfileId)
+        const drawn = overDefault(profile)
         return {
             profileId: profile.mapProfileId,
             profileName: profileName(profile, profile.mapProfileId),
             description: text(profile.description) ? L(profile.description) : "",
-            basemapName: layerNames.get(text(profile.basemapLayerId)) || text(profile.basemapLayerId),
-            externalAccess: profile.externalAccess === "Y",
+            basemapName: layerNames.get(text(drawn.basemapLayerId)) || text(drawn.basemapLayerId),
+            externalAccess: drawn.externalAccess === "Y",
             enabled: profile.disabled !== "Y",
             installationDefault: profile.mapProfileId === installed,
             viewProjection: viewProjectionOf(profile),
@@ -1798,11 +1818,8 @@ function storeProfileSettings(p) {
         const code = text(p.viewProjection).toUpperCase() || WEB_MERCATOR
         if (!projectionOf(code))
             return refused("PROJECTION_UNKNOWN", say("${code} is not a projection a map draws: register it first", {code}))
-        const basemap = resolveLayer(
-            one(LAYER, {layerId: profile.basemapLayerId}),
-            text(profile.basemapLayerId) || "(none)",
-            true
-        )
+        const {basemapLayerId} = overDefault(profile)
+        const basemap = resolveLayer(one(LAYER, {layerId: basemapLayerId}), text(basemapLayerId) || "(none)", true)
         if (basemap.ok && !drawableIn(basemap.entry, code))
             return refused("PROJECTION_INCOMPATIBLE", projectionRefusal(basemap.entry, code).reason)
         const stored = code === WEB_MERCATOR ? null : code

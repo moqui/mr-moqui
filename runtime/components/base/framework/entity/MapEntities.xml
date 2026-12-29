@@ -262,7 +262,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mapProfileId" type="id" is-pk="true"/>
         <field name="profileName" type="text-medium"/>
         <field name="description" type="text-medium"/>
-        <field name="basemapLayerId" type="id"/>
+        <field name="basemapLayerId" type="id"><description>Empty: the profile is drawn over the installation's default profile
+            (its basemap, projection and view), and has layers and overrides of its own</description></field>
         <field name="centerLongitude" type="number-float"/><field name="centerLatitude" type="number-float"/>
         <field name="zoom" type="number-decimal"/>
         <field name="minLongitude" type="number-float"/><field name="minLatitude" type="number-float"/>
