@@ -17,7 +17,7 @@ knows the service's address for its own, in its manifest:
 <meta-data android:name="org.moqui.mobile.REPORT_PUBLIC_KEY" android:value="MFkwEwYH..."/>
 ```
 
-or as `publicKey` of `IssueReport.Config`. With none, or one that is no such key, the reporter sends nothing: the log says so
+or as `publicKey` of `IssueReport.Config`. A `Config` with no key leaves the one the manifest gave. With none at all, or one that is no such key, the reporter sends nothing: the log says so
 for the developer (tag `IssueReport`), and the form says "This app is not set up to send reports."
 
 ## Tests

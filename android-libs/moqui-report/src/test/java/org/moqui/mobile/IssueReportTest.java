@@ -83,6 +83,17 @@ public final class IssueReportTest {
             IssueReport.deliver(endpoint, "{}", "id");
             check(asked[0] == 1 && logged.isEmpty(), "sent with the app's key");
             check(IssueReport.NO_ROUTE_TEXT.equals(IssueReport.unavailable(IssueReport.currentConfig())), "a key and no service found");
+
+            // a route and action set later leave the key and the directory action, as the manifest gave them; null takes all back
+            IssueReport.configure(new IssueReport.Config("example/app-one", "sync.custom.retry", "example.DIRECTORY", pubB64));
+            IssueReport.configure(new IssueReport.Config("example/app-two", "sync.other.retry"));
+            IssueReport.Config later = IssueReport.currentConfig();
+            check("example/app-two".equals(later.reportRoute) && "sync.other.retry".equals(later.defaultAction), "the later route and action");
+            check(pubB64.equals(later.publicKey) && "example.DIRECTORY".equals(later.directoryAction), "the key and the directory action stay");
+            IssueReport.configure(null);
+            later = IssueReport.currentConfig();
+            check(later.publicKey.isEmpty() && IssueReport.DEFAULT_DIRECTORY_ACTION.equals(later.directoryAction), "none after null");
+            IssueReport.configure(new IssueReport.Config("example/app-one", "sync.custom.retry", null, pubB64));
         } finally {
             silent.stop(0);
         }

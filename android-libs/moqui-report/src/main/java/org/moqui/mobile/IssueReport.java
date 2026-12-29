@@ -71,16 +71,19 @@ public final class IssueReport {
         /** The issue service's EC public key (X.509, base64), empty for none: then nothing is sent. */
         public final String publicKey;
 
-        /** With no key, so for an app whose manifest gives it. */
+        /** Whether directoryAction was given; not, it is the default. */
+        final boolean directoryGiven;
+
+        /** With no key and no directory action: {@link #configure} keeps those the manifest gave. */
         public Config(String reportRoute, String defaultAction) {
-            this(reportRoute, defaultAction, DEFAULT_DIRECTORY_ACTION, "");
+            this(reportRoute, defaultAction, null, "");
         }
 
         public Config(String reportRoute, String defaultAction, String directoryAction, String publicKey) {
             this.reportRoute = normalizeRouteSlug(reportRoute);
             this.defaultAction = normalizeAction(defaultAction);
-            this.directoryAction = (directoryAction == null || directoryAction.trim().isEmpty())
-                ? DEFAULT_DIRECTORY_ACTION : directoryAction.trim();
+            this.directoryGiven = directoryAction != null && !directoryAction.trim().isEmpty();
+            this.directoryAction = directoryGiven ? directoryAction.trim() : DEFAULT_DIRECTORY_ACTION;
             this.publicKey = publicKey == null ? "" : publicKey.trim();
         }
 
@@ -106,8 +109,15 @@ public final class IssueReport {
 
     static long now() { return System.nanoTime() / 1000000L; }
 
+    /**
+     * Use `next`, before {@link #initialize} or after it. A public key or directory action it does not give stays as it is
+     * known, from the manifest or an earlier call; null takes everything back.
+     */
     public static synchronized void configure(Config next) {
-        config = next != null ? next : new Config("", DEFAULT_ACTION_FALLBACK);
+        config = next == null ? new Config("", DEFAULT_ACTION_FALLBACK)
+            : new Config(next.reportRoute, next.defaultAction,
+                next.directoryGiven ? next.directoryAction : config.directoryAction,
+                next.publicKey.isEmpty() ? config.publicKey : next.publicKey);
         recorder.setDefaultAction(config.defaultAction);
     }
 
