@@ -57,7 +57,8 @@ function keep({chatRoomId, userId, roleEnumId}) {
     if (roleEnumId && !ROLES.includes(roleEnumId)) throw new Error(`Unknown member role ${roleEnumId}`)
     // the room is held, so two that come at once are numbered one after the other
     const room = find(ROOM).condition({chatRoomId}).forUpdate(true).one()
-    if (!room || room.archivedDate) return {changed: null}
+    // nobody comes into an archived room, and who is to be out of it reads it no more
+    if (!room || (room.archivedDate && roleEnumId)) return {changed: null}
     const row = find(MEMBER).condition({chatRoomId, userId}).forUpdate(true).one()
     if (row?.roleEnumId === "CmrAgent") return {changed: null}
     if (!roleEnumId) return {changed: leave(room, row)}

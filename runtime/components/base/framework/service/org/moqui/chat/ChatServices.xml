@@ -2399,11 +2399,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>chatRoomId = ec.resource.script('component://framework/service/org/moqui/chat/RoomMembers.js').make({roomName, createdByUserId}).chatRoomId</script></actions>
     </service>
     <service verb="keep" noun="RoomMember" authenticate="anonymous-all" allow-remote="false">
-        <description>For an application that keeps the people of a room by a record of its own, as a household's room has the household's
-            members (RoomMembers.js): userId is in the room with roleEnumId (CmrOwner, CmrModerator or CmrMember), or out of it
-            with none. Called with authorization disabled alone, by a service that has checked its own rule. Who left by themselves or was taken out by a member stays out
-            until a member adds them, or the application had them out in between. An archived room and an agent stay as they
-            are. changed: in, out, role, or null when nothing was to do.</description>
+        <description>For an application that keeps the people of a room by a record of its own, as a household's room has the
+            household's members (RoomMembers.js): userId is in the room with roleEnumId (CmrOwner, CmrModerator or CmrMember), or
+            out of it with none. Called with authorization disabled alone, by a service that has checked its own rule. Who left by
+            themselves or was taken out by a member stays out until a member adds them, or the application had them out in between.
+            Nobody comes into an archived room or changes their role there, and an agent stays as it is. changed: in, out, role, or
+            null when nothing was to do.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="userId" required="true"/>
