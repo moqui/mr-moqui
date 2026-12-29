@@ -62,10 +62,16 @@
         }, (err) => { console.info("No link taken from the app", err); home(); });
     };
     // the account's state behind a sign-in that a page asked for (state.signInAsked), while that shows: a link or a call the
-    // host opens then (its poke) shows the account's shell, which takes it, in the sign-in's place
+    // host opens then (its poke) shows the account's shell, which takes it, in the sign-in's place; a poke that comes before
+    // anything shows is kept for the sign-in that was about to
     let behindAsk = null;
+    let poked = false;
     window.moquiShell = Object.freeze({
-        poke: () => { if (behindAsk) openAccount(behindAsk, 0); else takeOpen(false); }
+        poke: () => {
+            if (behindAsk) openAccount(behindAsk, 0);
+            else if (rootVm) takeOpen(false);
+            else poked = true;
+        }
     });
 
     // A Vue app of a bundled screen, with Quasar and the client's components, mounted on #shell (the one mounted before
@@ -121,9 +127,11 @@
     let attempt = 0;
     // state.signInAsked: a page of the account asked for its sign-in (moquiDesktop.requireSignIn), which the host keeps
     const signIn = (state, failed, asked, retryServer) => {
+        const behind = state.signInAsked && state.signedIn ? Object.assign({}, state, { signInAsked: null }) : null;
+        if (behind && poked) return openAccount(behind, 0);
         attempt++;
         const vm = mount("Shell/SignIn", { state, failed: failed || "", asked: !!asked, retryServer: retryServer || "" }, null);
-        if (state.signInAsked && state.signedIn) behindAsk = Object.assign({}, state, { signInAsked: null });
+        behindAsk = behind;
         return vm;
     };
 

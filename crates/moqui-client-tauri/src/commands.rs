@@ -145,7 +145,7 @@ pub fn client_state(app: AppHandle, webview: Webview, nonce: Option<String>) -> 
 pub fn client_take_open(app: AppHandle, webview: Webview, nonce: Option<String>) -> Result<Option<String>, String> {
     let state = shell_state(&app, &webview, nonce.as_deref())?;
     // the shell shows its account, so no sign-in a page asked for shows any more
-    state.end_sign_in_ask();
+    state.give_up_sign_in_ask();
     let open = moqui_lib::sync::lock(&state.open_pending).take();
     Ok(open)
 }
@@ -257,8 +257,12 @@ pub(crate) fn signed_in_in(
         ..Default::default()
     };
     let id = account.id.clone();
-    let held = state.core.keys().get(&id).is_some();
+    let replaced = state.core.keys().get(&id);
+    let held = replaced.is_some();
     state.core.keys().set(&id, key).map_err(|err| err.to_string())?;
+    if let Some(old) = replaced.filter(|old| old != key) {
+        key_replaced(state, &account, &old);
+    }
     // a link kept while signed out is for the account that was current then: its own sign-in shows it, another's
     // drops it
     let same = moqui_lib::sync::lock(state.core.accounts())
@@ -307,6 +311,17 @@ pub(crate) fn signed_in_in(
     switched_keeping(state, kept_link);
     state.shell.account_signed_in(&id);
     Ok(())
+}
+
+/// `account` signed in again while it held `old`: the server knows the two keys as two devices, so the old one would stay
+/// good there after a later sign-out. It is revoked at the outbox's next pass, which the sign-in wakes, and with it ends
+/// there what was made for it; the mesh radio's command key, which the server then no longer takes, goes here.
+fn key_replaced(state: &ClientState, account: &Account, old: &str) {
+    let now = moqui_client::sync::outbox::now_ms();
+    if let Err(err) = state.core.keys().add_pending_revoke(&account.server, old, now) {
+        tracing::warn!("The replaced device key of {} is not kept to revoke: {err}", account.id);
+    }
+    moqui_client::mesh::key_replaced(&state.core, &account.id);
 }
 
 /// The identity providers of `server` the shell may offer: `[{id, description, icon}]`.

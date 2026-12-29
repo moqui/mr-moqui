@@ -61,6 +61,8 @@ pub fn signed_out(_client: &Client, _account: &str) -> bool {
     false
 }
 
+pub fn key_replaced(_client: &Client, _account: &str) {}
+
 pub fn local_host(_host: &str) -> bool {
     false
 }

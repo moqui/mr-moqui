@@ -21,7 +21,8 @@
 //! One ask is open at a time, and after it ends (the person signed in, or closed it) the same account's pages wait
 //! [`PAUSE`] before another shows, so a page cannot keep the person at the sign-in. An ask ends with a sign-in, the
 //! sign-in closed (`client_sign_in_closed`), another account made current, a sign-out by the person, or the shell of an
-//! account shown. A key the server no longer takes does not end it: the sign-in goes on, for the account signed out.
+//! account shown, as it is for a link or a call of that account ([`ClientState::keep_open`]). A key the server no longer
+//! takes does not end it: the sign-in goes on, for the account signed out.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -123,6 +124,14 @@ impl ClientState {
     /// The ask for a sign-in that is open ends now.
     pub(crate) fn end_sign_in_ask(&self) -> Option<Asked> {
         moqui_lib::sync::lock(&self.sign_in_ask).end(Instant::now())
+    }
+
+    /// [`Self::end_sign_in_ask`] where the account is shown in the sign-in's place: a single sign-on it started, still in
+    /// the browser, is given up with it, so its hand-back signs nobody in later.
+    pub(crate) fn give_up_sign_in_ask(&self) -> Option<Asked> {
+        let asked = self.end_sign_in_ask()?;
+        *moqui_lib::sync::lock(&self.sso) = None;
+        Some(asked)
     }
 
     /// The ask for a sign-in that is open, for the shell; null for none.
@@ -228,9 +237,16 @@ pub(crate) fn require_in(
     };
     tracing::info!("A page of {} asks for its sign-in ({})", asked.account, asked.reason);
     let answer = moqui_lib::sync::lock(&state.sign_in_ask).begin(asked, Instant::now());
-    if answer == Answer::SignIn {
-        state.load_shell(None);
+    if answer != Answer::SignIn {
+        return Ok(answer);
     }
+    // a link or a call kept for the shell of the account goes first: looked at once the ask is open, as `keep_open` ends
+    // an open one once it has kept its link
+    if state.open_waits() {
+        state.end_sign_in_ask();
+        return Ok(Answer::Later);
+    }
+    state.load_shell(None);
     Ok(answer)
 }
 
@@ -244,7 +260,7 @@ pub fn client_sign_in_closed(app: AppHandle, webview: Webview, nonce: Option<Str
 
 /// [`client_sign_in_closed`] on the client's state.
 pub(crate) fn closed_in(state: &ClientState) {
-    let page = state.end_sign_in_ask().and_then(|asked| {
+    let page = state.give_up_sign_in_ask().and_then(|asked| {
         let path = asked.path?;
         if asked.by_shell {
             state.keep_open(path);

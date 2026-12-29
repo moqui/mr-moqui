@@ -41,7 +41,8 @@ Each request carries the key in the `login_key` header; the pages hold no creden
 [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#one-transport-seam).
 
 **Commands.** The main window has the shell's commands, the page bridge's, the sockets, the outbox and the drafts; an
-app window has the sockets, the outbox and the drafts of its own account, and `open_in_shell`. Tauri counts the app's
+app window has the sockets, the outbox and the drafts of its own account, its vault, the picker of a call's screen
+share, `open_in_shell`, and `client_require_sign_in` for its own account's sign-in. Tauri counts the app's
 scheme pages as local, so the capabilities name the windows' own webviews (by webview label, so a child webview of a
 window, a web tab, has none of its commands). Each window's navigation stays on its origin: the web
 opens in the system browser, a server page from the shell in an app window.

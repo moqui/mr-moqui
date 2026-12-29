@@ -240,6 +240,7 @@ test("Sign in again on Connecting opens the sign-in, and the shell stops asking"
 
 test("a sign-in that a page asked for shows in the shell's place, names the server, and a link from the host shows the shell again", async () => {
     let closed = 0;
+    const given = { state: window.moquiDesktop.state, takeOpen: window.moquiDesktop.takeOpen };
     window.moquiDesktop.signInClosed = () => { closed++; return Promise.resolve(); };
     shellState.signInAsked = { account: "a1", server: "s.example.com", reason: "session_expired" };
     shellState.accounts[0].signedIn = true;
@@ -256,7 +257,20 @@ test("a sign-in that a page asked for shows in the shell's place, names the serv
         window.moquiShell.poke();
         await until(rootShown, "the shell, which takes the host's link");
         assert.ok(!signInShown());
+        // a call answered while the shell still loads: the host's poke comes before anything shows
+        let answer;
+        window.moquiDesktop.state = () => new Promise((resolve) => { answer = resolve; });
+        let taken = 0;
+        window.moquiDesktop.takeOpen = () => { taken++; return Promise.resolve(null); };
+        await start();
+        window.moquiShell.poke();
+        answer(shellState);
+        await until(rootShown, "the shell, not the sign-in");
+        assert.ok(!signInShown());
+        assert.equal(taken, 1, "it takes the host's link");
     } finally {
+        window.moquiDesktop.state = given.state;
+        window.moquiDesktop.takeOpen = given.takeOpen;
         shellState.signInAsked = null;
         delete shellState.accounts[0].signedIn;
         delete window.moquiDesktop.signInClosed;

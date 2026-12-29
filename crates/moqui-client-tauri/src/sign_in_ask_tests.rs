@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::*;
 use crate::commands::{signed_in_in, signed_out_in, state_json, switch_account};
-use crate::tests::{fixture, Fixture};
+use crate::tests::{fixture, Fixture, THEIRS};
 
 const SERVER: &str = "https://moqui.example";
 
@@ -46,13 +46,25 @@ fn a_page_asks_for_its_own_accounts_sign_in_and_the_shell_is_told_the_server() {
     let _ = std::fs::remove_dir_all(&fixture.dir);
 }
 
-/// A page with no account that is the current one has no sign-in to ask for, and a path to come back to is one on its
-/// server.
+/// A page with no account, or with one that is not the current one, has no sign-in to ask for, and a path to come back to
+/// is one on its server.
 #[test]
 fn an_ask_needs_the_current_accounts_page_and_a_path_on_its_server() {
     let fixture = fixture("ask-refused", true);
     let state = &fixture.state;
     assert!(require_in(state, "other", None, None).is_err());
+    let theirs = Account {
+        id: THEIRS.to_string(),
+        server: SERVER.to_string(),
+        username: "jane.roe".to_string(),
+        ..Default::default()
+    };
+    moqui_lib::sync::lock(state.core.accounts()).put(theirs);
+    assert!(
+        require_in(state, "theirs", None, None).is_err(),
+        "a window of an account that is not the current one"
+    );
+    assert_eq!(state_json(state)["signInAsked"], Value::Null);
     for path in [
         "https://other.example/x",
         "//other.example/x",
@@ -118,6 +130,7 @@ fn a_sign_in_that_was_asked_for_goes_back_to_the_page_of_its_account_alone() {
     )
     .unwrap();
     assert_eq!(link().as_deref(), Some(path));
+    *moqui_lib::sync::lock(&state.open_pending) = None;
     assert_eq!(*moqui_lib::sync::lock(&fixture.host.storage_cleared), 0);
     assert_eq!(state_json(state)["signInAsked"], Value::Null);
     assert_eq!(
@@ -208,5 +221,88 @@ fn a_closed_sign_in_goes_back_to_the_page_and_is_not_shown_again_at_once() {
     closed_in(state);
     let link = moqui_lib::sync::lock(&state.open_pending).clone();
     assert_eq!(link.as_deref(), Some("/qapps/BasicComms/Chat"));
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+/// A sign-in as an account that still held a key leaves one key good: the replaced one waits to be revoked on its server,
+/// and what the app kept that was made with it goes. Another account's sign-in replaces none.
+#[test]
+fn a_new_key_of_an_account_has_the_one_it_replaces_revoked() {
+    let fixture = fixture("ask-replaced", true);
+    let state = &fixture.state;
+    let keys = state.core.keys();
+    let waiting = || {
+        let list = keys.pending_revokes();
+        list.into_iter()
+            .map(|entry| (entry.server, entry.key))
+            .collect::<Vec<_>>()
+    };
+    let sign_in = |name: &str, key: &str| {
+        signed_in_in(state, SERVER, name, key, &json!({ "username": name }), None).unwrap();
+    };
+    require_in(state, "main", None, None).unwrap();
+    sign_in("john.doe", "key-2");
+    assert_eq!(keys.get(&fixture.account).as_deref(), Some("key-2"));
+    let replaced = vec![(SERVER.to_string(), "the-key".to_string())];
+    assert_eq!(waiting(), replaced);
+    sign_in("jane.roe", "key-3");
+    assert_eq!(waiting(), replaced, "an account new here had none");
+    assert_eq!(keys.get(&fixture.account).as_deref(), Some("key-2"));
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+/// A single sign-on started on the sign-in is given up with it: closed, or the account shown in its place, the browser's
+/// hand-back is for nobody.
+#[test]
+fn a_closed_sign_in_gives_up_its_single_sign_on() {
+    let fixture = fixture("ask-sso", true);
+    let state = &fixture.state;
+    let waits = || moqui_lib::sync::lock(&state.sso).is_some();
+    let ask_with_sso = || {
+        *moqui_lib::sync::lock(&state.sign_in_ask) = SignInAsk::default();
+        *moqui_lib::sync::lock(&state.open_pending) = None;
+        assert_eq!(
+            require_in(state, "main", None, Some("/qapps/notes")),
+            Ok(Answer::SignIn)
+        );
+        let (pending, _) = moqui_client::sso::start(SERVER, "Idp", "org.moqui.mobile:/sso", "a test").unwrap();
+        *moqui_lib::sync::lock(&state.sso) = Some((pending, None));
+    };
+    ask_with_sso();
+    closed_in(state);
+    assert!(!waits(), "closed");
+    ask_with_sso();
+    state.keep_open("/qapps/BasicComms/Chat".to_string());
+    assert!(!waits(), "a link shown in its place");
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+/// A link or a call kept for the account's shell goes before a sign-in that one of its pages asked for, whichever came
+/// first, so the shell that loads shows the account; signed out, the sign-in goes on and the link is shown after it.
+#[test]
+fn a_link_for_the_signed_in_account_goes_before_an_asked_sign_in() {
+    let fixture = fixture("ask-link", true);
+    let state = &fixture.state;
+    let call = "/qapps/BasicComms/Calls/Call?callSessionId=C1";
+    require_in(state, "main", None, Some("/qapps/notes")).unwrap();
+    state.keep_open(call.to_string());
+    assert_eq!(state_json(state)["signInAsked"], Value::Null);
+    assert_eq!(moqui_lib::sync::lock(&state.open_pending).as_deref(), Some(call));
+    // the link not taken yet: a page's ask shows nothing over it
+    *moqui_lib::sync::lock(&state.sign_in_ask) = SignInAsk::default();
+    let before = shown(&fixture);
+    assert_eq!(require_in(state, "main", None, None), Ok(Answer::Later));
+    assert_eq!(state_json(state)["signInAsked"], Value::Null);
+    assert_eq!(shown(&fixture), before);
+    // signed out while its sign-in shows
+    *moqui_lib::sync::lock(&state.open_pending) = None;
+    *moqui_lib::sync::lock(&state.sign_in_ask) = SignInAsk::default();
+    moqui_lib::sync::lock(state.core.accounts())
+        .set_device_mode(&fixture.account, moqui_client::conf::DeviceMode::Personal);
+    require_in(state, "main", Some("session_expired"), Some("/qapps/notes")).unwrap();
+    signed_out_in(state, &fixture.account, false);
+    state.keep_open(call.to_string());
+    assert_eq!(state_json(state)["signInAsked"]["reason"], "session_expired");
+    assert_eq!(moqui_lib::sync::lock(&state.open_pending).as_deref(), Some(call));
     let _ = std::fs::remove_dir_all(&fixture.dir);
 }

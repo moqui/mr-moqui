@@ -370,10 +370,16 @@ place.
   and a page whose account is not the current one.
 - **Afterwards.** Signed in as that account, the person is back at `returnPath`, by default the page as it was.
   Another account's sign-in opens its own shell and forgets the path. Cancel, or Android's back, opens the page again
-  with nothing changed; an account whose key the server no longer takes is signed out, so there is no Cancel for it.
+  with nothing changed, and gives up a single sign-on still open in the browser; an account whose key the server no
+  longer takes is signed out, so there is no Cancel for it.
+- **The key before.** Signed in again while its key was still good, the account has the new key alone: the app has the
+  server end the old one (kept until the server answers, as at a sign-out without a network), and with it what was made
+  for that key. Push is registered again by itself. A live location share stops, the contacts sync is turned on again in
+  the phone check, and a mesh radio is linked again for its server commands.
 - **Not again and again.** One sign-in shows at a time, and for half a minute after it ended (signed in or closed) the
   account's pages are answered `later`. A page then says so itself, with a button that asks once more. A call answered
-  or a notification opened while the sign-in shows opens in the shell, in its place.
+  or a notification opened while the sign-in shows, or still loads, ends the ask and opens in the shell, in its place;
+  an account that is signed out signs in first.
 - **What was typed.** The page is loaded again, so it keeps an unsent text itself. What it put in
   `moquiDesktop.drafts` stays in any case. Its browser storage stays while the key was still good, and is cleared when
   the server had ended the key, as at every sign-out.
@@ -1074,7 +1080,7 @@ disappearing messages at their time as the desktop's does ([Desktop-Client](Desk
 The shell's own telemetry is `Measure.kt` (docs/tools/Monitoring.md, Client events). It collects at the level the
 current account's server gives, never above it: `Native.telemetrySettings` reads `clientTelemetry.level` of the kept
 client config (`/qapps/clientConfig`, from get#BrowserSettings) after the first frame, off the main thread, and again
-each time the app comes to the front; the SDK itself starts on the main thread, as its ANR instrumentation needs.
+each time the app comes to the front; the SDK itself starts and stops on the main thread, as its ANR instrumentation needs.
 Nothing starts with the level `off` or without an ingest key in the build. Another level, or an account of another
 server, stops the SDK and builds it again, at that moment and not before: until the app next comes to the front it
 goes on as it was.

@@ -25,7 +25,7 @@ use tauri::{Url, Webview};
 
 use super::*;
 
-/// A host whose one page, `main`, shows the current account, and which can make no request unless `network` says so (a
+/// A host whose page `main` shows the current account and `theirs` always [`THEIRS`], and which can make no request unless `network` says so (a
 /// test with a server of its own on a local port). What it was asked to show is kept.
 pub(crate) struct TestHost {
     client: Mutex<Option<Arc<Client>>>,
@@ -63,7 +63,11 @@ impl ClientHost for TestHost {
         let current = moqui_lib::sync::lock(client.accounts())
             .current()
             .map(|account| account.id.clone());
-        (page == "main").then_some(current).flatten()
+        match page {
+            "main" => current,
+            "theirs" => Some(THEIRS.to_string()),
+            _ => None,
+        }
     }
 
     fn is_shell(&self, page: &str) -> bool {
@@ -147,6 +151,9 @@ impl ShellHost for TestHost {
         yes.into()
     }
 }
+
+/// The account the page `theirs` was opened for, in a fixture never the current one unless a test makes it so.
+pub(crate) const THEIRS: &str = "moqui.example-theirs";
 
 pub(crate) struct Fixture {
     pub(crate) state: ClientState,

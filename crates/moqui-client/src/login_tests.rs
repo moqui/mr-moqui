@@ -124,6 +124,12 @@ fn a_key_signed_out_unheard_is_revoked_at_a_later_pass() {
     let revoke_up = |_: &str, _: &str| -> Result<(), Error> { Ok(()) };
     assert_eq!(revoke_pending(&keys, now + 5 * 60_000, &revoke_up), 1);
     assert!(keys.pending_revokes().is_empty());
+    // a key that comes to wait while the servers are asked stays, for the next pass
+    keys.add_pending_revoke("https://up.example.com", "first", now).unwrap();
+    let revoke_meanwhile = |server: &str, _: &str| keys.add_pending_revoke(server, "meanwhile", now);
+    assert_eq!(revoke_pending(&keys, now, &revoke_meanwhile), 1);
+    let left: Vec<String> = keys.pending_revokes().into_iter().map(|entry| entry.key).collect();
+    assert_eq!(left, ["meanwhile"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

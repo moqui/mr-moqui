@@ -314,9 +314,19 @@ impl ClientState {
         }
     }
 
-    /// Keep `path` for the shell of a signed-in account to show when it takes it (`client_take_open`).
+    /// Keep `path` for the shell of a signed-in account to show when it takes it (`client_take_open`). While the current
+    /// account is signed in it goes before a sign-in that a page asked for, which ends: the shell that loads, or is poked,
+    /// shows the account and takes the path. Signed out, the sign-in goes on and the path is shown after it.
     pub fn keep_open(&self, path: String) {
         *moqui_lib::sync::lock(&self.open_pending) = Some(path);
+        if self.core.current().is_some_and(|(_, key)| key.is_some()) {
+            self.give_up_sign_in_ask();
+        }
+    }
+
+    /// Whether a path waits for the shell of the current account, which is signed in ([`Self::keep_open`]).
+    fn open_waits(&self) -> bool {
+        moqui_lib::sync::lock(&self.open_pending).is_some() && self.core.current().is_some_and(|(_, key)| key.is_some())
     }
 
     /// The accounts whose data a page of the server is to clear, told once.
