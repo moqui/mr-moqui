@@ -112,6 +112,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-mobile/gen/android/app/src/main/java/org/moqui/mobile/LocationQueue.kt` | encrypt, hash, random | Seals the positions that wait on the phone (AES-GCM) |
 | `crates/moqui-mobile/src/calls.rs` | mac, hash, random | The MAC of an incoming call's push |
 | `crates/moqui-mobile/src/push.rs` | encrypt, agree, derive, hash, random | Opens the pushes encrypted to the phone (ECDH P-256, HKDF, AES-128-GCM) |
+| `crates/moqui-report/src/cases.rs` | mac, hash | The digest that stands for a person in the `cases` dataset, which only counts the people of a group (HMAC-SHA256, 128 bits kept) |
 | `crates/moqui-report/src/recovery/execute.rs` | mac, hash | Signs a recovery action's request to its adapter (HMAC-SHA256) |
 | `crates/moqui-rtc/src/turn/mod.rs` | mac, hash | Checks TURN credentials (HMAC-SHA1, as TURN defines them) |
 | `crates/moqui-sip/src/digest.rs` | mac, hash, random | SIP digest: SHA-512/256, SHA-256, and MD5 for what knows nothing else |
@@ -245,7 +246,7 @@ tokens, nonces), by directory.
 - `crates/moqui-ml/src/ops/qwen4/vision`: `held.rs` hash; `prepare.rs` hash
 - `crates/moqui-ml/src/session`: `engine.rs` hash; `worker.rs` hash
 - `crates/moqui-ml/src/weights`: `cache.rs` hash; `mod.rs` hash
-- `crates/moqui-mobile/gen/android/app/src/main/java/org/moqui/mobile`: `ChatRules.kt` hash; `ContactsRules.kt` hash; `CredentialActivity.kt` random; `MoquiAutofillService.kt` hash, random; `PageStorage.kt` random
+- `crates/moqui-mobile/gen/android/app/src/main/java/org/moqui/mobile`: `ChatRules.kt` hash; `ContactsRules.kt` hash; `CredentialActivity.kt` random; `Measure.kt` random; `MoquiAutofillService.kt` hash, random; `PageStorage.kt` random
 - `crates/moqui-mobile/src`: `native.rs` random; `share.rs` random; `speech.rs` hash
 - `crates/moqui-release/src`: `licenses.rs` hash; `test_report.rs` hash; `torrent.rs` hash
 - `crates/moqui-report/src`: `annotations.rs` hash; `browser.rs` hash; `dataset_scope.rs` hash; `delivery.rs` hash; `monitor.rs` hash, random
