@@ -2625,8 +2625,10 @@ all types there adds `confirmDemoData=true`. Development and test instances load
 - `org.moqui.llm.ModelGatewayServices.call#Model` and `check#ModelReadiness` ask no gateway any more: `ec.llm` answers, for the user the
   script runs as, whose quota and log it counts in. Take `apiKey`, `gatewayBaseUrl` and `temperature` out of the calls, and
   `client-url` out of `llm-facade/gateway` in the conf. The alias has to be bound in this server; one of another server's gateway
-  takes an endpoint and a model for it. `parsed` comes only with a `responseSchema`, and `usage` has `inputTokens`,
-  `cachedInputTokens`, `outputTokens` and `cost` ([From a service's script](ai/Gateway.md#from-a-services-script)). `/llm/v1` is as before.
+  takes an endpoint and a model for it. A call reasons at the level `reasoning` gives, else at the level of the feature's binding,
+  or at `low` for an alias of a model: give `none` where the call needs no reasoning. A temperature is the model's own setting.
+  `parsed` comes only with a `responseSchema`, and `usage` has `inputTokens`, `cachedInputTokens`, `outputTokens` and `cost`
+  ([From a service's script](ai/Gateway.md#from-a-services-script)). `/llm/v1` is as before.
 - The vault module's calls for a large file are other ones: `stream_encrypt_start`, `_update` and `_finish`, and the same for
   `stream_decrypt`, in place of `stream_header_new`, `stream_encrypt_chunk` and `stream_decrypt_chunk`; `stream_decrypt_range` reads
   a part. The format is the same ([Chunked streaming cipher](security/Vaults.md#chunked-streaming-cipher)).

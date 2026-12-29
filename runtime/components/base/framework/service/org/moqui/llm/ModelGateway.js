@@ -4,6 +4,8 @@
 
 const CACHE_NAME = "llm.gateway.idempotency"
 const DEFAULT_TIMEOUT_MS = 60000
+// as ec.llm has them (crates/moqui-llm/src/conf.rs ReasoningLevel)
+const REASONING_LEVELS = ["none", "low", "medium", "high", "max"]
 
 function codedError(code, message) {
     const err = new Error(code + ": " + message)
@@ -48,7 +50,7 @@ function conversationOf(messages) {
         if (isSystem) system.push(text)
         else turns.push({role, text})
     }
-    if (!turns.length) throw invalid("messages must have one of the user")
+    if (!turns.some(turn => turn.role === "user")) throw invalid("messages must have one of the user")
     return {system: system.join("\n\n"), messages: turns}
 }
 
@@ -117,6 +119,12 @@ function callModel(params) {
     const request = conversationOf(Array.from(params.messages || []).map(plain))
     if (params.responseSchema) request.schema = plain(params.responseSchema)
     if (params.maxTokens != null && params.maxTokens !== "") request.maxOutput = Number(params.maxTokens)
+    const reasoning = textOf(params.reasoning)
+    if (reasoning) {
+        if (!REASONING_LEVELS.includes(reasoning))
+            throw invalid("reasoning is one of " + REASONING_LEVELS.join(", ") + ", not '" + reasoning + "'")
+        request.reasoning = reasoning
+    }
 
     // the answer kept for the key, when it is the answer of this request
     const store = ec.cache.getCache(CACHE_NAME)

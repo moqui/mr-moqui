@@ -358,8 +358,14 @@ gateway, make its endpoint and model here and an alias for it.
 - `responseSchema` is a JSON schema. The model is asked once more for an answer that does not follow it, and `parsed` is the
   answer's JSON. The bounds in it (`minimum`, `maxLength`, `maxItems` and their opposites) are checked on the answer alone.
   Without a schema `parsed` is empty.
-- `maxTokens` limits the answer, whose `finish` is `length` when it was cut. `timeoutMs` is for the whole call, 60 seconds by
-  default. A temperature is the model's, in its `api-config`.
+- `maxTokens` limits the answer and the reasoning before it. `finish` is `length` when it was cut. `timeoutMs` is for the whole
+  call, 60 seconds by default.
+- `reasoning` is `none`, `low`, `medium`, `high` or `max`, each as the model's `<reasoning>` for it says. Without it an alias of a
+  feature has the level of its binding, and an alias of a model has `low`, which is `ec.llm`'s default. `/llm/v1` differs: there a
+  request that names no level to an alias of a model leaves it to the model's own default. Give `none` for a short
+  classification that needs no reasoning.
+- A temperature is the model's own setting, `temperature`. An Anthropic endpoint and most models of the built-in engine take it from
+  the model's `api-config` instead, and a model on a Responses endpoint is sent none while it reasons.
 - `idempotencyKey` keeps the answer for a day in this server's memory and gives it again, with `cached`, to the same user for the
   same alias, key and request. The key with another request is refused, and two calls at the same time may both run.
 - The answer has `model` (its id), `content`, `usage` (`inputTokens`, `cachedInputTokens`, `outputTokens`, `cost`) and `callIds`, the

@@ -7,6 +7,8 @@ const CAROL = P + "CAROL"
 const BOB = P + "BOB"
 const MODEL = "gateway-spec-model"
 const ALIAS = "gateway-spec"
+const THINKER = "gateway-spec-thinker"
+const FEATURE = "gateway-spec-feature"
 const SVC = "org.moqui.llm.ModelGatewayServices."
 const SCORE = {
     type: "object",
@@ -28,6 +30,7 @@ function sys(run) {
 }
 const make = (entityName, fields) => sys(() => ec.entity.makeValue(entityName).setAll(fields).create())
 const remove = (entityName, field, ids) => sys(() => ec.entity.find(entityName).condition(field, "in", ids).deleteAll())
+const callOf = out => sys(() => ec.entity.find("moqui.llm.LlmCall").condition({callId: out.callIds[0]}).one())
 const callsOf = userId => sys(() => ec.entity.find("moqui.llm.LlmCall").condition({userId, modelId: MODEL}).count())
 const username = userId => userId.toLowerCase().replace(/_/g, ".")
 function invoke(op, params, userId = CAROL) {
@@ -51,8 +54,9 @@ const says = (out, ...words) => words.every(word => out.error.includes(word))
 
 function clean() {
     remove("moqui.llm.LlmQuota", "quotaId", [P + "QUOTA"])
-    remove("moqui.llm.LlmModelAlias", "alias", [ALIAS])
-    remove("moqui.llm.LlmModel", "modelId", [MODEL])
+    remove("moqui.llm.LlmModelAlias", "alias", [ALIAS, THINKER, FEATURE])
+    remove("moqui.llm.LlmFeatureBinding", "featureId", [FEATURE])
+    remove("moqui.llm.LlmModel", "modelId", [MODEL, THINKER])
     remove("moqui.llm.LlmCall", "userId", [CAROL, BOB])
 }
 
@@ -89,9 +93,8 @@ feature("call#Model answers for the user who calls, whose call is in the log, wi
             ]
         }
         const out = ask({messages: [system, parts], maxTokens: 500})
-        const row = sys(() => ec.entity.find("moqui.llm.LlmCall").condition({callId: out.callIds[0]}).one())
         const cut = ask({maxTokens: 1})
-        return {out, row, cut}
+        return {out, row: callOf(out), cut}
     },
     then({out, row, cut}) {
         ec.factory.getConfValue("llm-facade/gateway@enabled") !== "true"
@@ -104,6 +107,40 @@ feature("call#Model answers for the user who calls, whose call is in the log, wi
         out.usage.inputTokens > 0 && out.usage.outputTokens > 0
         row.userId === CAROL
         cut.finish === "length"
+    }
+})
+
+feature("call#Model takes a reasoning level, else has the feature's, and low for a model", {
+    when() {
+        // a model that reasons at low, as its settings say
+        make("moqui.llm.LlmModel", {
+            modelId: THINKER,
+            llmEndpointId: "local",
+            providerModel: "fake:chat",
+            apiConfigJson: JSON.stringify({think: true}),
+            reasoningJson: JSON.stringify({low: {enable_thinking: true}})
+        })
+        make("moqui.llm.LlmFeatureBinding", {featureId: FEATURE, modelId: THINKER, reasoningLevel: "none"})
+        make("moqui.llm.LlmModelAlias", {alias: THINKER, modelId: THINKER})
+        make("moqui.llm.LlmModelAlias", {alias: FEATURE, featureId: FEATURE})
+        const reasoned = params => {
+            const out = ask(params)
+            return out.error || callOf(out).reasoningTokens > 0
+        }
+        return {
+            model: reasoned({alias: THINKER}),
+            modelNone: reasoned({alias: THINKER, reasoning: "none"}),
+            feature: reasoned({alias: FEATURE}),
+            featureLow: reasoned({alias: FEATURE, reasoning: "low"}),
+            unknown: ask({reasoning: "a lot"})
+        }
+    },
+    then({model, modelNone, feature, featureLow, unknown}) {
+        model === true
+        modelNone === false
+        feature === false
+        featureLow === true
+        says(unknown, "MODEL_INVALID_REQUEST", "reasoning", "medium")
     }
 })
 
@@ -147,7 +184,12 @@ feature("call#Model says with a code why there is no answer", {
                 messages: [{role: "user", content: [{type: "image_url", image_url: {url: "data:image/png;base64,AA=="}}]}]
             }),
             tool: ask({messages: [{role: "tool", content: "3"}]}),
-            none: ask({messages: [{role: "system", content: "Be short"}]})
+            none: ask({
+                messages: [
+                    {role: "system", content: "Be short"},
+                    {role: "assistant", content: "Hello"}
+                ]
+            })
         }
         make("moqui.llm.LlmQuota", {quotaId: P + "QUOTA", userId: BOB, maxTokens: 1})
         failing.quota = ask({}, BOB)

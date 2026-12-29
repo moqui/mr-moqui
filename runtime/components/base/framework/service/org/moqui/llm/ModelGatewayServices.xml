@@ -32,7 +32,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="idempotencyKey"><description>Optional key of the kept answer; one used
                 for another request of the alias is refused</description></parameter>
             <parameter name="timeoutMs" type="Integer"><description>How long the call may take in all, in milliseconds, in whole seconds (default 60000)</description></parameter>
-            <parameter name="maxTokens" type="Integer"><description>Optional max completion tokens</description></parameter>
+            <parameter name="maxTokens" type="Integer"><description>Optional max completion tokens, those of its reasoning among them</description></parameter>
+            <parameter name="reasoning"><description>How much the model may reason first: none, low, medium, high or max. When empty,
+                the level of the binding for an alias of a feature, and low for an alias of a model</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="alias"/>
