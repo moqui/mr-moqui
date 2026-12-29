@@ -212,8 +212,15 @@ fn conditions_answer_the_same_on_both_engines() -> Result<(), Error> {
             typeof cf.makeConditionWhere('ENUM_ID = 1'), \
             cf.makeActionConditionDirect('enumId', 'equals', null, 'E1', null, false, false, false, true) === null, \
             count(cf.makeActionConditionDirect('enumId', 'equals', null, 'E1', null, false, false, false, false)), \
+            count(cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'enumId' }, \
+                cf.makeCondition('description', 'like', 'First E%'))), \
+            count(cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'enumId' }, { enumId: 'none' })), \
+            count(cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'enumId' })), \
+            (() => { try { cf.makeConditionExists('moqui.basic.Enumeration', { enumId: 'other' }); } \
+                catch (e) { return e.message; } })(), \
             (() => { try { cf.makeCondition(1); } catch (e) { return e.message; } })()].join(); })()";
-    let expected = "1,0,3,0,2,3,2,1,true,object,true,1,makeCondition needs a field, a list, or a map";
+    let expected = "1,0,3,0,2,3,2,1,true,object,true,1,2,0,3,moqui.basic.Enumeration has no field other,\
+        makeCondition needs a field, a list, or a map";
     let on_oxide = value(script)?;
     assert_eq!(moqui_lib::object::to_plain_string(&on_oxide), expected, "oxide");
     let on_quickjs = crate::script::runtime::eval_value(script)?;

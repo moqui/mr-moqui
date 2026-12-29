@@ -34,7 +34,7 @@ const library = (months, each) => {
 };
 
 let app = null, vm = null, data = null;
-const show = async (given) => {
+const show = async (given, route) => {
     if (app) { app.unmount(); $("#host").remove(); }
     data = given;
     const host = document.createElement("div");
@@ -47,6 +47,8 @@ const show = async (given) => {
             '<m-media-viewer ref="viewer" v-model="item" :neighbor="near" @closed="back"></m-media-viewer>'
     });
     app.use(Quasar);
+    // Quasar's dialogs hear of a new address by these
+    if (route) Object.defineProperties(app.config.globalProperties, { $route: { get: () => route }, $router: { value: {} } });
     Object.keys(views.components).forEach((name) => app.component(name, views.components[name]));
     vm = app.mount(host);
     await until(() => $(".m-media-cell"), "the first photos");
@@ -228,6 +230,22 @@ test("the viewer goes on past what is loaded, and gives the focus back at the ph
     assert.equal(document.activeElement, list());
     assert.ok(inView(last));
     assert.equal($("[inert]"), null);
+});
+
+test("a photo that an address names opens at its place, and the viewer stays as the address follows it", async () => {
+    const route = Vue.reactive({ fullPath: "/one", path: "/one", matched: [], params: {} });
+    await show(library(12, 60), route);
+    assert.equal(grid().locate({ id: "none" }, "2020-01", 0), false);
+    const [first, second] = (await data.items({ id: "2026-02" }, { from: 0, count: 60 })).slice(7, 9);
+    assert.equal(grid().locate(first, "2026-02", 7), true);
+    vm.item = first;
+    const viewer = await until(() => $(".m-media-viewer"), "the viewer");
+    press(viewer, "PageDown");
+    await until(() => viewer.dataset.mediaShown === second.id, "the one after it");
+    route.fullPath = route.path = "/two";
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(vm.item.id, second.id);
+    assert.equal($(".m-media-viewer").dataset.mediaShown, second.id);
 });
 
 test("a slideshow stops at the last one", async () => {

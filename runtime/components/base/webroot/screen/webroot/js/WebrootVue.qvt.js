@@ -7553,7 +7553,7 @@
 
     // Photos and covers in any number, and one at full size (docs/ui/Qvt-Client.md, Media grid and viewer): js/WebrootMediaViews.js
     // and its style sheet are loaded when the first of them is drawn, and never before.
-    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer", "m-media-picture"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
         loader: () => moqui.loadScript("/js/WebrootMediaViews.js", null, () => !!(moqui.mediaViews && moqui.mediaViews.components)).then(() => moqui.mediaViews.ready())
             .then((views) => views.components[name]),
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }

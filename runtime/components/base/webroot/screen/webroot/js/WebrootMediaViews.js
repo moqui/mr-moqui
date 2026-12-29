@@ -835,6 +835,14 @@
                 this.focus();
                 return index >= 0 ? this.moveTo(index, { toMiddle: true }) : false;
             },
+            // tells where an item is that was never read here, as one that an address names: `at` places into a group. Then neighbor and
+            // focusItem know it. Answers whether there is such a place, so ask once the groups are there (`loaded`)
+            locate(item, groupId, at) {
+                const group = this.m.groups.find((one) => one.id === groupId);
+                if (!group || !(at >= 0 && at < group.count)) return false;
+                if (this.indexOf(item) < 0) this.known.set(item.id, group.start + at);
+                return true;
+            },
             // the item `by` places after one (before it when negative), or null past the ends: for m-media-viewer
             async neighbor(item, by) {
                 const index = this.indexOf(item);
@@ -1695,11 +1703,12 @@
             }
         },
         render() {
-            return h(part("q-dialog"), { modelValue: this.isOpen, maximized: true, transitionShow: "fade", transitionHide: "fade", "aria-label": this.label || L("Photo"), onShow: this.onShown, onBeforeShow: () => this.$nextTick(() => this.onShown()), onHide: this.onHidden,
+            // a page may keep what is shown in its address: a new one closes nothing, and a page that is left takes the viewer with it
+            return h(part("q-dialog"), { modelValue: this.isOpen, maximized: true, noRouteDismiss: true, transitionShow: "fade", transitionHide: "fade", "aria-label": this.label || L("Photo"), onShow: this.onShown, onBeforeShow: () => this.$nextTick(() => this.onShown()), onHide: this.onHidden,
                 "onUpdate:modelValue": (isOpen) => { if (!isOpen) this.close(); } }, { default: () => this.drawAll() });
         }
     };
 
-    views.components = { "m-media-grid": Grid, "m-media-viewer": Viewer };
+    views.components = { "m-media-grid": Grid, "m-media-viewer": Viewer, "m-media-picture": Picture };
     if (typeof module !== "undefined" && module.exports) module.exports = views;
 })(globalThis);
