@@ -1415,7 +1415,19 @@
             return true;
         },
         // the page again, after a change that is answered without it; alone: its panels are read again already, or show nothing of it
-        again(rootVm_, done, alone) { return inPlace.answer({ $root: rootVm_ }, rootVm_.currentLinkUrl, done, alone); },
+        again(rootVm_, done, alone) { return inPlace.answer({ $root: rootVm_ }, inPlace.here(rootVm_), done, alone); },
+        // the page's address, without the dialog that it opened once
+        here: (rootVm_) => rootVm_.currentLinkUrl.replace(/([?&])_openDialog=[^&#]*&?/, "$1").replace(/[?&]$/, ""),
+        // For a component that changed something itself, or was told of a change, in place of $root.reloadSubscreens(): the page again, in
+        // place when it can be, with the dialog the component is in closed, else loaded as by that. True when it is drawn in place.
+        reload(vm) {
+            const rootVm_ = vm.$root;
+            // a page on its way may be from before the change
+            inPlace.saves++;
+            if (inPlace.answer(vm, inPlace.here(rootVm_))) return true;
+            if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
+            return false;
+        },
         // what is in vm and loads its own data: chatter, files, a container
         panels(vm) {
             Object.values(vm.$root.activeContainers || {}).forEach((one) => {

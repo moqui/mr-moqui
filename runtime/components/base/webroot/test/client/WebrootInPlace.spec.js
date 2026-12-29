@@ -288,3 +288,25 @@ feature("the body of a record stays, with what is typed in it, when a save puts 
         after == true
     }
 })
+
+feature("a component that changed something itself has the page drawn in place (moqui.inPlace.reload) and its dialog closed, not one that the address once opened; loaded where that cannot be", {
+    when() {
+        const page = open()
+        page.evaluate(() => { type("Note", "half a note"); named("Put on hold").click(); return true })
+        page.waitFor(() => !!named("Hold it"))
+        const inPlace = page.evaluate(() => {
+            order.name = "Second"
+            vm.currentParameters = { ...vm.currentParameters, _openDialog: "WhyDialog" }
+            return moqui.inPlace.reload(moqui.watch.forms().find((form) => form.$attrs.id === "Hold"))
+        })
+        page.waitFor(() => text("Title") === "Second" && idle() && !document.querySelector(".q-dialog"))
+        const drawn = page.evaluate(() => [asked.join(), input("Note").value, went.length].join(" "))
+        const loads = page.evaluate(() => { vm.bodyParameters = { find: "x" }; return moqui.inPlace.reload(vm) || went.join() })
+        return { inPlace, drawn, loads }
+    },
+    then({ inPlace, drawn, loads }) {
+        inPlace == true
+        drawn == "Order.qvt?orderId=O1&tab=lines,Panel.qvt half a note 0"
+        loads == "page"
+    }
+})

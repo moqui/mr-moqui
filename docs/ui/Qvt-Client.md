@@ -319,6 +319,8 @@ save adds or removes something before it.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
   the Peek pane stays, and shows its record again in place.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
+- **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the
+  page in place when it can be, with the dialog around the component closed, else loaded as before. Its own `shellRefresh()` must not call it.
 - **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches
   `mInPlace.count`, as `m-editable` does, or watches the property.
 - **Not for** a server-static screen, whose template does not have the values.
