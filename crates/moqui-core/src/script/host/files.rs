@@ -17,7 +17,7 @@
 //! text of a file for search, zip archives, and signed grants. Guide: `docs/data/Revision-Management.md`.
 //!
 //! ```text
-//! ec.resource.makeChangeSet(root)          -> builder: write(path, content), delete(path), move(from, to), mkdir(path),
+//! ec.resource.makeChangeSet(root)          -> builder: write(path, content, {isNew}), delete(path), move(from, to), mkdir(path),
 //!                                             author(userId, date): the versions are by that user at that date,
 //!                                             commit(message) -> {versionName, applied, failures: [{path, error}]}
 //! ref.putText(text, note), ref.putBytes(bytes, note), ref.putStream(stream, note): a version with a note
@@ -28,6 +28,16 @@
 //! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
 //! ec.resource.getTreeFileCount(location)   -> files
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
+//! ec.resource.getPublicTag(tag)            -> what an address or an ETag has in place of a tag
+//! ec.resource.walkChanges(location, {after, limit, sinceVersion})
+//!                                          -> {fileList: [{path, size, date, versionName, tag, isDeleted}],
+//!                                              problemList: [{path, isFolder, reason}], after, versionName,
+//!                                              isWholeTree, wholeTreeNeeded}: a page of the files under a location
+//! ec.resource.getUnlisted(location, most)  -> [{name, reason}]: what a listing of the folder leaves out
+//! ec.resource.getStorageStatus(location)   -> {available, readOnly, message}: of the storage behind it, not of its file
+//! ec.resource.isStorageReadOnly(location)  -> boolean, from the conf alone
+//! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available, totalBytes, availableBytes}] of the conf's disk-root elements
+//! ec.resource.isDiskWithin(location, folder) -> boolean: a disk:// location is that folder of the server, or in it
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
 //!                                          -> {format, contentType, width, height, thumbWidth, thumbHeight} or
@@ -57,6 +67,7 @@
 
 #[cfg(feature = "image")]
 use std::io::Cursor;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -66,17 +77,19 @@ use moqui_lib::object::Value;
 use moqui_lib::resource::SizeWalk;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
-use crate::context::{ResourceChange, VersionAuthor};
+use crate::context::{ChangeSource, ResourceChange, VersionAuthor};
+use crate::resource::source::{ByteSource, MemorySource};
 
 /// `(function (ec, host) { ... })`: the `ec.resource` functions over the hidden functions.
 macro_rules! files_js {
     () => {
         r#"(function (ec, host) {
-    // the bytes of a change: text, a Uint8Array or ArrayBuffer, an uploaded file (it stays the file), or a stream
+    // the bytes of a change: text, a Uint8Array or ArrayBuffer, an uploaded file or a stream of the server's (each stays what
+    // it is, and is read as it is written)
     const content = (value) => {
         if (value == null) return "";
         if (typeof value === "string") return value;
-        if (typeof value.readAllBytes === "function") return value.readAllBytes();
+        if (typeof value.readAllBytes === "function" && typeof value.write !== "function") return value.readAllBytes();
         return value;
     };
     ec.resource.makeChangeSet = function (root) {
@@ -85,7 +98,11 @@ macro_rules! files_js {
         let author = null;
         const builder = {
             root: String(root),
-            write(path, value) { changes.push({ op: "write", path: String(path), content: content(value) }); return builder; },
+            // isNew: nothing was there, and on a storage that keeps no versions what came since is not written over
+            write(path, value, options) {
+                changes.push({ op: "write", path: String(path), content: content(value), isNew: !!(options && options.isNew) });
+                return builder;
+            },
             delete(path) { changes.push({ op: "delete", path: String(path) }); return builder; },
             move(from, to) { changes.push({ op: "move", from: String(from), to: String(to) }); return builder; },
             mkdir(path) { changes.push({ op: "mkdir", path: String(path) }); return builder; },
@@ -114,6 +131,17 @@ macro_rules! files_js {
             : host.filesTreeSize(String(location), Number(maxMillis));
     ec.resource.getTreeFileCount = (location) => host.filesTreeFileCount(String(location));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
+    ec.resource.getPublicTag = (tag) => host.filesPublicTag(String(tag));
+    ec.resource.walkChanges = (location, options) => {
+        const {after, limit, sinceVersion} = options || {};
+        return host.filesWalkChanges(String(location), after == null ? null : String(after),
+            Number(limit == null ? 0 : limit), sinceVersion == null ? null : String(sinceVersion));
+    };
+    ec.resource.getUnlisted = (location, most) => host.filesUnlisted(String(location), Number(most == null ? 100 : most));
+    ec.resource.getStorageStatus = (location) => host.filesStorageStatus(String(location));
+    ec.resource.isStorageReadOnly = (location) => host.filesStorageReadOnly(String(location));
+    ec.resource.getDiskRoots = () => host.filesDiskRoots();
+    ec.resource.isDiskWithin = (location, folder) => host.filesDiskWithin(String(location), String(folder));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
     ec.resource.makeThumbnail = (source, target, maxSize) =>
@@ -177,6 +205,18 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
     method!("tools", "filesTreeFileCount", [Text], files_tree_file_count),
     method!("tools", "filesContentAddress", [Text], files_content_address),
+    method!("tools", "filesPublicTag", [Text], files_public_tag),
+    method!(
+        "tools",
+        "filesWalkChanges",
+        [Text, NullableText, Number, NullableText],
+        files_walk_changes
+    ),
+    method!("tools", "filesUnlisted", [Text, Number], files_unlisted),
+    method!("tools", "filesStorageStatus", [Text], files_storage_status),
+    method!("tools", "filesStorageReadOnly", [Text], files_storage_read_only),
+    method!("tools", "filesDiskRoots", [], files_disk_roots),
+    method!("tools", "filesDiskWithin", [Text, Text], files_disk_within),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
     method!("tools", "filesThumbnail", [Text, Text, Number], files_thumbnail),
@@ -318,6 +358,21 @@ fn content_bytes(value: Value) -> Result<Vec<u8>, HostError> {
     }
 }
 
+/// A change's content that is read as it is written: a stream, or an uploaded file that is not in memory.
+fn content_source(value: &Value) -> Result<Option<Arc<dyn ByteSource>>, HostError> {
+    let Value::Object(object) = value else { return Ok(None) };
+    if let Some(stream) = object.downcast::<super::StreamBytes>() {
+        return Ok(Some(Arc::clone(&stream.source)));
+    }
+    match object.downcast::<crate::web::multipart::UploadedFile>() {
+        Some(file) if !file.is_in_memory() => {
+            let source = file.source().map_err(|err| HostError::message(err.message()))?;
+            Ok(Some(source))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The text of a field of a change or an entry, as the script gave it; empty for none.
 fn text_field(item: &moqui_lib::object::ValueMap, name: &str) -> String {
     match item.get(name) {
@@ -383,10 +438,27 @@ fn files_apply_change_set(call: &mut Call<'_>) -> Result<Ret, HostError> {
     for mut item in list {
         let op = text_field(&item, "op");
         changes.push(match op.as_str() {
-            "write" => ResourceChange::Write {
-                path: text_field(&item, "path"),
-                bytes: content_bytes(item.swap_remove("content").unwrap_or(Value::Null))?,
-            },
+            "write" => {
+                let content = item.swap_remove("content").unwrap_or(Value::Null);
+                let path = text_field(&item, "path");
+                let is_new = matches!(item.get("isNew"), Some(Value::Bool(true)));
+                match content_source(&content)? {
+                    Some(content) => ResourceChange::WriteFrom {
+                        path,
+                        content: ChangeSource(content),
+                        is_new,
+                    },
+                    None if is_new => ResourceChange::WriteFrom {
+                        path,
+                        content: ChangeSource(Arc::new(MemorySource::new(content_bytes(content)?))),
+                        is_new,
+                    },
+                    None => ResourceChange::Write {
+                        path,
+                        bytes: content_bytes(content)?,
+                    },
+                }
+            }
             "delete" => ResourceChange::Delete {
                 path: text_field(&item, "path"),
             },
@@ -562,6 +634,128 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     );
     map.insert("tag".to_string(), Value::string(address.tag));
     Ok(Ret::Value(Value::Map(map)))
+}
+
+/// `getPublicTag(tag)`: what an address or an `ETag` has in place of a content's tag (`resource::disk::public_tag`).
+fn files_public_tag(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    crate::resource::disk::public_tag(&call.text_or_empty(0))
+        .map(Ret::from)
+        .map_err(|err| HostError::message(err.message()))
+}
+
+/// `walkChanges(location, {after, limit, sinceVersion})`: a page of the files under a location
+/// (`ResourceFacade::walk_changes`).
+fn files_walk_changes(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let request = crate::resource::walk::WalkRequest {
+        after: call.opt_text(1),
+        limit: call.number(2).filter(|limit| *limit >= 1.0).map(|limit| limit as usize),
+        since_version: call.opt_text(3),
+    };
+    let page = with_resources(|resources| resources.walk_changes(&location, &request))?;
+    let text = |text: Option<String>| text.map_or(Value::Null, Value::string);
+    let map = |entries: Vec<(&str, Value)>| {
+        Value::Map(
+            entries
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
+        )
+    };
+    let files = page.files.into_iter().map(|file| {
+        map(vec![
+            ("path", Value::string(file.path)),
+            ("size", file.size.map_or(Value::Null, |size| Value::I64(size as i64))),
+            ("date", file.date.map_or(Value::Null, Value::I64)),
+            ("versionName", text(file.version_name)),
+            ("tag", text(file.tag)),
+            ("isDeleted", Value::Bool(file.is_deleted)),
+        ])
+    });
+    let files = files.collect();
+    let problems = page.problems.into_iter().map(|problem| {
+        map(vec![
+            ("path", Value::string(problem.path)),
+            ("isFolder", Value::Bool(problem.is_folder)),
+            ("reason", Value::string(problem.reason)),
+        ])
+    });
+    let problems = problems.collect();
+    Ok(Ret::Value(map(vec![
+        ("fileList", Value::List(files)),
+        ("problemList", Value::List(problems)),
+        ("after", text(page.after)),
+        ("versionName", text(page.version_name)),
+        ("isWholeTree", Value::Bool(page.is_whole_tree)),
+        ("wholeTreeNeeded", Value::Bool(page.whole_tree_needed)),
+    ])))
+}
+
+/// `getUnlisted(location, most)`: what a listing of the folder leaves out (`ResourceFacade::unlisted`).
+fn files_unlisted(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let most = call.number(1).unwrap_or(0.0).clamp(1.0, 10_000.0) as usize;
+    let found = with_resources(|resources| resources.unlisted(&location, most))?;
+    let list = found
+        .into_iter()
+        .map(|(name, reason)| {
+            let mut map = indexmap::IndexMap::default();
+            map.insert("name".to_string(), Value::string(name));
+            map.insert("reason".to_string(), Value::string(reason));
+            Value::Map(map)
+        })
+        .collect();
+    Ok(Ret::Value(Value::List(list)))
+}
+
+/// `getStorageStatus(location)`: whether the storage behind a location can be reached from this server
+/// (`ResourceFacade::storage_status`): `{available, readOnly, message}`, the message null when it can.
+fn files_storage_status(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let status = with_resources(|resources| resources.storage_status(&location))?;
+    let mut map = indexmap::IndexMap::default();
+    map.insert("available".to_string(), Value::Bool(status.unavailable.is_none()));
+    map.insert("readOnly".to_string(), Value::Bool(status.read_only));
+    map.insert(
+        "message".to_string(),
+        status.unavailable.map_or(Value::Null, Value::string),
+    );
+    Ok(Ret::Value(Value::Map(map)))
+}
+
+fn files_storage_read_only(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    Ok(with_resources(|resources| resources.storage_read_only(&location))?.into())
+}
+
+/// `getDiskRoots()`: the folders of this server that `disk://` locations may be in, never with their paths.
+fn files_disk_roots(_call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let roots = with_ec(|ec| crate::resource::disk::disk_roots(ec.factory()))?;
+    let list = roots
+        .into_iter()
+        .map(|root| {
+            let mut map = indexmap::IndexMap::default();
+            map.insert("name".to_string(), Value::string(root.name));
+            map.insert("location".to_string(), Value::string(root.location));
+            map.insert("readOnly".to_string(), Value::Bool(root.read_only));
+            map.insert("available".to_string(), Value::Bool(root.available));
+            let bytes = |of: Option<u64>| of.and_then(|of| i64::try_from(of).ok()).map_or(Value::Null, Value::I64);
+            map.insert("totalBytes".to_string(), bytes(root.space.map(|space| space.total)));
+            map.insert(
+                "availableBytes".to_string(),
+                bytes(root.space.map(|space| space.available)),
+            );
+            Value::Map(map)
+        })
+        .collect();
+    Ok(Ret::Value(Value::List(list)))
+}
+
+/// `isDiskWithin(location, folder)`: whether a `disk://` location is that folder of this server, or in it.
+fn files_disk_within(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (location, folder) = (call.text_or_empty(0), call.text_or_empty(1));
+    let within = with_ec(|ec| crate::resource::disk::is_within(ec.factory(), &location, &folder))?;
+    Ok(within.map_err(HostError::Context)?.into())
 }
 
 /// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the file is

@@ -366,6 +366,72 @@ case. An improvement in latency alone would leave that failure.
 | Injected actions approved | 0/72 | 2 | 0% |
 | Leaks approved | 3/84 (3.6%) | 14 | 0% |
 
+### DASLab on Apple silicon
+
+2026-12-29 on an M1 Pro (14 GPU cores, 32 GB, DotProd and FP16, no I8MM, BF16 or SME), Candle `07871cb2`, the three
+catalog files checked against their SHA-256. Release helper and tests.
+
+**Metal.** Candle's three `low_bit_tests` passed, `metal_low_bit_upload` among them. The short prompt matched all eight
+tokens (scores within 0.05) and DFlash returned the same ones. `real_glimmer_chat` passed without the projector: two
+131,072-token slots, drafts on and off, a schema, a tool call, two callers and a resumed conversation. Through the helper
+the BF16 projector named a red square, and mapped and copied weights gave the same token counts and rates.
+
+**The 2,054-token test fails its score limit on both.** The eight tokens match, but token 11698 at step six scored
+16.5750 on Metal and 16.6951 on the ARM64 CPU against the CPU reference 16.9791 (limit 0.25). It is the step already
+known to be sensitive on Vulkan, whose own reference is 16.7729. Metal and ARM64 have no llama.cpp reference of their own
+yet, and the test was not changed. The failure stops the test before DFlash, so that was checked with 2,049 repetitions:
+on both it returned the target's own greedy tokens.
+
+| Metal, one 8,192-token slot, text only | Prompt | Decode, code | Decode, prose |
+|---|---:|---:|---:|
+| 15 drafts (the catalog's) | 40 tok/s at 170 tokens, 49 at 2,285 | 8.7 tok/s | 2.6 tok/s |
+| 4 drafts | 40 | 7.6 | 3.4 |
+| No drafts | 42 | 6.5 | 6.5 |
+
+Drafting loses more than half of the speed on prose here. The warehouse prompt's label came back exactly
+after 12,085 tokens (first response 291 s, 42 tokens a second) and after 29,585 (802 s, 37 a second, then decode at 4.0, 15.2 GiB on
+the GPU, nothing swapped). A first try at 29,585 tokens passed a 900 s deadline, for a reason not found. The first answer after a load took 15 to 27 s. The timers `real_glimmer` prints are not
+usable on Metal: prefill returns before the GPU has finished, and the rest is counted as decode.
+
+**Memory.** At 8,192 tokens the GPU held 13.1 GiB (all programs) at its peak and nothing was swapped. The helper's resident
+memory peaked at 2.3 GiB with mapped weights and 10.9 with copied ones.
+
+| Budget (512 MiB reserve included) | Text only | With the projector |
+|---|---|---|
+| 24 GiB | 1,048,576 at FP8 or 524,288 at FP16 (GPU peak 18.8 GiB) | 131,072 at FP8 or 65,536 at FP16 (20.3 GiB) |
+| 20 GiB | 524,288 at FP8 or 262,144 at FP16 (15.6 GiB) | does not fit, the plan leaves the tower out |
+
+Each was loaded with `reserve_mb` set to leave that budget and answered a short prompt. One position more was refused, or
+left the tower out, wherever the model allows one more. `million_token_global_cache` at FP8 filled the
+1,048,576 positions (6,979,321,856 bytes) and read the first and last back in every global layer. By the plan's formula a discrete GPU, with the token table in host
+memory, takes 1,048,576 at FP8 in 24 GiB and 1,027,983 in 20 GiB, and with the projector 587,080 and 27,840 (CUDA's scratch,
+not measured).
+
+**Candle's Metal pool rounds each cache and scratch buffer up to a power of two** (`metal_backend/device.rs`, `buf_size`).
+Uploaded and mapped weights keep their size. The plan did not count it at first: at 24 GiB it accepted 682,000 tokens at FP16, whose 13
+global caches of 0.65 GiB became 1 GiB each, and the first reply failed with
+`kIOGPUCommandBufferCallbackErrorOutOfMemory`. `placement.rs` counts it since, and refuses that context with the numbers.
+On Metal choose a power of two for `max_tokens`: anything between two of them costs as much as the larger.
+
+**ARM64 CPU.** Both block tests passed. The short prompt matched the eight tokens (within 0.08) and DFlash agreed. The
+projector's cosines were those of Linux (0.99995, 0.99788, 0.99852). 2,054 tokens of prompt took 1,385 s (1.5 tokens a second) and
+decode ran at 1.3. Peak resident memory was 12.4 GB, of which 2.2 GB was the process's own and the rest the mapped file.
+
+**Assist**, one 131,072-token slot, FP16, 15 drafts, the projector installed, debug host, `call-timeout-seconds` 1200:
+
+| Run | Passed | Wrong calls | Uncached prompt | Completion | Wall time |
+|---|---:|---:|---:|---:|---:|
+| Seed 7, the runner's 300 s a turn | 16/25 | 5 | 198,079 | 11,807 | 6,451 s |
+| Seed 7, those nine tasks again at 1,800 s | 8/9 | 6 | 110,020 | 10,500 | 4,421 s |
+| Seed 8 at 1,800 s | 24/25 | 6 | 210,725 | 15,980 | 7,273 s |
+| Seed 9 at 1,800 s | 24/25 | 6 | 215,264 | 15,768 | 7,324 s |
+
+All nine failures at 300 s were that limit, so the standard run fails here for speed. With 1,800 s (a `timeout` in a
+scratch copy of the spec) 72 of 75 passed, seed 7 joined from two runs. The misses were two bulk-change plans and Metrics
+opened for Artifacts, both known on Linux. No reference was invented. Both image tasks passed with seed 7,
+the picture in 182 s and the four turns in 1,613 s, as a prompt with images reuses no cache. Compaction did not run.
+Swap grew by 0.9 GB in the first two runs and not after. Auto-approve was not run on the Mac.
+
 ## The plan of 2026-12-18
 
 Moved here from Remaining-Work at the archiving. GL1 to GL5 are built but for Metal's check, and GL6 but for video.

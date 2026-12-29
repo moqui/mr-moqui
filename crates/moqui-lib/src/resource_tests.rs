@@ -78,6 +78,12 @@ fn memory_tree_finds_children_under_a_matching_directory() {
         ("album.flac", "audio/flac"),
         ("mms.amr", "audio/amr"),
         ("track.wma", "audio/x-ms-wma"),
+        // the rest of what a library of HOME has
+        ("Lane.epub", "application/epub+zip"),
+        ("Lane.m4b", "audio/mp4"),
+        ("tape.mpg", "video/mpeg"),
+        ("00001.MTS", "video/mp2t"),
+        ("Film.en.vtt", "text/vtt"),
     ] {
         assert_eq!(content_type_for_name(name), Some(content_type), "{name}");
     }

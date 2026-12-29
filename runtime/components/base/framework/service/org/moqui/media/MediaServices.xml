@@ -25,16 +25,17 @@ along with this software (see the LICENSE.md file). If not, see
     FileServices get#Preview checks it (get#DriveAccess, view level): a file the caller cannot view, or that is not there,
     is "File not found" (reasonCode notFound). location names a resource instead (a recording, a voicemail), taken only
     from a caller with authorization disabled, which has checked its own access; versionName reads that version where
-    the storage keeps versions. Once a helper is free for it, every source is copied into the job's directory under that
-    helper's root, runtime/tmp/media/w<N> (the helper reads nothing outside it), at most media@max-input-mb, with the free
-    disk space checked first.
+    the storage keeps versions. Once a helper is free for it, the job's directory is made under that helper's root,
+    runtime/tmp/media/w<N> (the helper reads nothing outside it), and the server puts there the parts of the source the helper
+    asks for, so a source may be of any size; a call recording's files, and any source for a helper older than the server, are
+    copied there, at most media@max-input-mb. A source written to while its job reads it fails the job.
 
     Refusals and outcomes. A request refused (no source, notFound, notAllowed, badRequest, unknownPreset) adds an error.
     A job that could not run or failed answers reasonCode and a fixed message with no error, so a caller such as a
     preview goes on without it: notAvailable, busy (media@queue full, or no helper free within queueWaitSeconds),
     timeout (media@job-timeout-seconds), memory (media@memory-limit-mb), stuck (no progress for a minute), crashed,
     badInput (not media the helper reads), unsupported (an encoder the helper lacks, a WebP picture), noSpace (too
-    little free disk space), refused (a source over media@max-input-mb, an output the helper named outside its job's
+    little free disk space), refused (a source to copy over media@max-input-mb, an output the helper named outside its job's
     directory), failed. The detail is in the log and System › Monitor › Media's failures, never in the answer. An
     output's extension and contentType are what the helper made (its answer, or the file's bytes), not what was asked.
 
@@ -175,6 +176,28 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="copy" noun="MediaWithoutMetadata" type="rust" location="moqui_host::media::services::copy_media_without_metadata" transaction="ignore">
+        <description>A copy of a video or sound file that does not say where, when, with what or by whom it was made
+            (docs/interfaces/Media-Helper.md, "A copy without metadata"), for who may play the file and not see that. Its picture
+            and sound are the file's own, not coded again. It never waits: copyLocation and its contentType when the copy is kept
+            (media/plain-copies), else reasonCode preparing while this server makes it, which start begins and all who ask share;
+            notReady without start; busy when too many are being made, so ask again in a few seconds; or why there is none:
+            notAvailable (no helper, or an older one), refused (the file is over the store's limit), badInput, unsupported (its
+            picture is of a kind that is not looked into, or no container takes it), noSpace, failed. The file itself says the place,
+            so with a reason nothing is sent. A failure is answered again for a while without another try. For photos see
+            copy#ImageWithoutMetadata. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="start" type="Boolean" default="true"><description>Have the copy made when it is not there</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="copyLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <service verb="get" noun="MediaPeaks" type="rust" location="moqui_host::media::services::get_media_peaks" transaction="ignore">
         <description>A waveform of the source's audio for a player: count peaks (16 to 2000, 200 by default; held to
             that range), each 0 to 255, evenly over the file, and durationMs. Made once for the source's version and its
@@ -198,7 +221,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
             name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, whether it
-            puts tags into a file (tags), the workers
+            puts tags into a file (tags) and copies a film or a sound without its metadata (strips), the workers
             (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
             failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
             waited for a few seconds.</description>
@@ -218,7 +241,8 @@ along with this software (see the LICENSE.md file). If not, see
             ago (made again when next asked for), their temporary names and the job directories under the helpers' roots
             (runtime/tmp/media/w*) a crash left, a day old, and the variants' folders left empty. Only the names the media
             jobs make are removed, and no link is followed: the helpers may write under their roots. A file that cannot
-            be removed is logged and the others go on. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
+            be removed is logged and the others go on. The store of derived pictures (get#DerivedPicture) and that of
+            copies without metadata (copy#MediaWithoutMetadata) are brought within their limits too. The expire_MediaVariants_daily ServiceJob runs it; it runs in a
             build without the media feature too.</description>
         <out-parameters><parameter name="removedCount" type="Integer"/></out-parameters>
     </service>
@@ -306,5 +330,302 @@ along with this software (see the LICENSE.md file). If not, see
             without the media feature every entry is null.</description>
         <in-parameters><parameter name="sourceList" type="List"/></in-parameters>
         <out-parameters><parameter name="probeList" type="List"/></out-parameters>
+    </service>
+
+    <!-- Photos, in moqui-core (crates/moqui-core/src/service/photo): no media helper and no media feature is needed. The
+        source and the refusals are as above; a photo that cannot be read or copied answers reasonCode and message with
+        no error: unsupported (no jpeg, png, webp, tiff or HEIC), notAvailable (a kind this build does not read), badInput
+        (damaged), refused (too large), failed. -->
+    <service verb="read" noun="ImageInfo" type="rust" location="moqui_core::service::photo::read_image_info" transaction="ignore">
+        <description>What the metadata of a photo (jpeg, png, webp, tiff, HEIC) says of it, from its EXIF, XMP and IPTC; no
+            pixel is decoded, and of all but a HEIC only the parts with metadata are read. A photo that says nothing
+            answers its contentType, size and orientation alone. The date: takenDay is the day where it was taken, which
+            is right without a zone; takenLocal the clock's time there; takenZone and takenDate, the instant, only when
+            the file says the zone. The texts are a stranger's: plain text, with no control character but a new
+            line.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"><description>Only from a caller with authorization disabled</description></parameter>
+            <parameter name="versionName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="contentType"/>
+            <parameter name="width" type="Integer"><description>As shown, so turned as orientation says; none for a raw file, whose first picture is its preview</description></parameter>
+            <parameter name="height" type="Integer"/>
+            <parameter name="orientation" type="Integer"><description>How a viewer turns the stored picture, 1 to 8 as EXIF counts; 1 for a HEIC that turns itself</description></parameter>
+            <parameter name="takenDay"><description>2026-07-04, a text, so that it is the same day in every zone</description></parameter>
+            <parameter name="takenLocal"><description>2026-07-04T18:30:05, with a fraction when it is known; none when the day alone is</description></parameter>
+            <parameter name="takenZone"><description>The offset from UTC, as +02:00</description></parameter>
+            <parameter name="takenDate" type="Timestamp"/>
+            <parameter name="takenSource"><description>exifOriginal, xmpOriginal, xmpCreated, iptcCreated, exifDigitized, xmpDigitized or exifModified, the first of these that there is</description></parameter>
+            <parameter name="latitude" type="Double"><description>Degrees, south less than 0</description></parameter>
+            <parameter name="longitude" type="Double"><description>Degrees, west less than 0</description></parameter>
+            <parameter name="altitude" type="Double"><description>Meters, below the sea less than 0</description></parameter>
+            <parameter name="positionSource"><description>exif or xmp</description></parameter>
+            <parameter name="cameraMake"/>
+            <parameter name="cameraModel"/>
+            <parameter name="lens"/>
+            <parameter name="exposureSeconds" type="Double"/>
+            <parameter name="aperture" type="Double"><description>The f-number</description></parameter>
+            <parameter name="iso" type="Integer"/>
+            <parameter name="focalLength" type="Double"><description>Millimeters</description></parameter>
+            <parameter name="focalLength35" type="Integer"><description>The same view's on 35 mm film</description></parameter>
+            <parameter name="flash" type="Boolean"><description>Whether it fired</description></parameter>
+            <parameter name="rating" type="Integer"><description>1 to 5; none when it has none or was rejected</description></parameter>
+            <parameter name="ratingSource"><description>xmp or exif</description></parameter>
+            <parameter name="keywordList" type="List"><description>Texts, at most 200, of one source; empty when there is none</description></parameter>
+            <parameter name="keywordSource"><description>xmp, iptc or exif, as of the title and the caption</description></parameter>
+            <parameter name="title"/>
+            <parameter name="titleSource"/>
+            <parameter name="caption"/>
+            <parameter name="captionSource"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="copy" noun="ImageWithoutMetadata" type="rust" location="moqui_core::service::photo::copy_image_without_metadata" transaction="ignore" outside-effect="resource">
+        <description>Write a copy of a photo that says nothing of when, where, by whom or with what it was taken, and holds
+            no preview: for a viewer who may not see where it was. Its color profile stays, and it shows the same way up. A
+            jpeg, png or webp keeps its picture as it is; a HEIC or tiff is drawn again as a jpeg (redrawn), so
+            contentType, not the photo's name, says what the copy is. The copy is read again before it is written. Only when
+            outputLocation is answered was one written: with a reasonCode there is none, and the photo itself must not be
+            given in its place. Only for a caller with authorization disabled, which has checked where the copy may
+            go.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="outputLocation" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="outputLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="bytes" type="Long"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="redrawn" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <!-- Derived pictures (HM-DERIVED of IronStone HOME's Media; docs/interfaces/Media-Helper.md, "Derived pictures"), in
+        moqui-core (src/service/derived) and so in every package, with no helper but for a video's poster. -->
+    <service verb="get" noun="DerivedPicture" type="rust" location="moqui_core::service::derived::get_derived_picture" transaction="ignore">
+        <description>A photo, a video's poster or a cover's image file as a picture that fits size by size, for a page of many:
+            upright, in sRGB, without metadata, never larger than the file's own; a JPEG, or a lossless WebP where some of it is
+            transparent. Made at the first request, with the smaller sizes, and kept (media/derived-pictures) until
+            the room is needed: under the content, so a moved file keeps its pictures and equal files share them. The size and
+            time of a file on a disk name it for its own path only, as two files may have the same.
+
+            pictureLocation is where it is now. The store checks no access, so it is sent at once and not kept in a row or told
+            to a page. width and height are the picture's, sourceWidth and sourceHeight the file's as shown (a video's: its
+            poster's, at most 2048). placeholder is some fifty characters to paint until the picture is there: 4x3- and then
+            three hex digits (red, green, blue) for each of four by three places, row by row.
+
+            The access is checked as for the other services here, and a refused request adds an error. All else answers a
+            reasonCode and message with no error: busy (others are being made; ask again in a second or two, with the
+            placeholder shown until then, which is answered too when it is known), unsupported (no picture of a kind that is
+            read, a sound), notAvailable (a video without the media helper, a HEIC or any picture in a build that reads none,
+            no store), badInput (damaged), refused (over 64 megapixels or 183 MiB), failed, and for a video what
+            make#Thumbnail answers. badInput, unsupported and refused are answered again for six hours without another try.
+
+            Pictures are made at one place fewer than resource-facade@image-max-concurrent, a request for one that is being
+            made waits for it, and six requests wait at most; one more is busy at once. No transaction; a caller that is in
+            one holds its connection while it waits.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="contentTag"><description>What the caller took the content for (ec.resource.getContentAddress). It
+                chooses nothing: the picture is of the content that the storage says is there now, and a tag that differs is
+                passed over.</description></parameter>
+            <parameter name="size" type="Integer" default="320"><description>The longest side: 320, 960 or 2048</description></parameter>
+            <parameter name="queueWaitSeconds" type="Integer" default="10"><description>The longest wait for a turn, at most 300; past
+                it the answer is busy</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="pictureLocation"/>
+            <parameter name="contentType"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="placeholder"/>
+            <parameter name="sourceWidth" type="Integer"/>
+            <parameter name="sourceHeight" type="Integer"/>
+            <parameter name="made" type="Boolean"><description>Whether this call made it</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="make" noun="DerivedPictures" type="rust" location="moqui_core::service::derived::make_derived_pictures" transaction="ignore">
+        <description>Make the pictures of one file ahead, for a job: those of sizeList that are not kept, from one decode. One
+            file a call, and the calls one after another: a job's turn comes when no request of a person waits for one. The
+            default is the small size alone. On photos of 12 megapixels the small one takes some 25 KB, 960 pixels some 180 KB and
+            2048 some 690 KB, so the store's 5 GB hold the small ones of any library and not the large ones, which are made
+            in a moment when a photo is opened. The access, the answer without an error and the reason codes are as of
+            get#DerivedPicture; after busy the file is for a later run.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="contentTag"><description>As of get#DerivedPicture</description></parameter>
+            <parameter name="sizeList" type="List"><description>Of 320, 960 and 2048; 320 when empty</description></parameter>
+            <parameter name="queueWaitSeconds" type="Integer" default="60"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="placeholder"/>
+            <parameter name="sourceWidth" type="Integer"/>
+            <parameter name="sourceHeight" type="Integer"/>
+            <parameter name="made" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="remove" noun="DerivedPictures" type="rust" location="moqui_core::service::derived::remove_derived_pictures" transaction="ignore" outside-effect="resource">
+        <description>Remove the pictures kept of a content, for a file that is deleted for good: called before the file goes, or after
+            it with its contentTag, where that was a hash (sha256-). An equal file elsewhere has its pictures made again. Only for a caller with authorization
+            disabled.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="contentTag"><description>The file's when it was there</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="removedCount" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <!-- E-books (HM-EPUB of IronStone HOME's Media; docs/interfaces/Books.md), in moqui-core (src/service/book) and so in every
+        package. The source and the refusals are as above; a book that cannot be read answers reasonCode and message with no error:
+        unsupported (no EPUB, or a member of a kind that is not given), encrypted (its zip has a password), protected (copy
+        protection), badInput (damaged), refused (past a limit of media/books, its time too), busy (others are being read; ask again in a second
+        or two), notAvailable, failed. Those that are the book's own are answered again for six hours without another try. -->
+    <service verb="read" noun="BookPackage" type="rust" location="moqui_core::service::book::read_book_package" transaction="ignore">
+        <description>What an EPUB says of itself, for its page and for a reader. Read by range, so a book of any size up to the limit
+            costs its lists alone, and once: it is kept in the store of derived pictures. Every text is a stranger's, plain and
+            of limited length; escape it as any other. A member is named by its path in the zip, and by an href
+            book:&lt;path&gt;#&lt;fragment&gt;, each part percent-encoded, the form that get#BookMember writes too. What is not known is left
+            out.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"><description>Only from a caller with authorization disabled</description></parameter>
+            <parameter name="versionName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="version"><description>Of EPUB: 2.0, 3.0</description></parameter>
+            <parameter name="title"/>
+            <parameter name="subtitle"/>
+            <parameter name="sortTitle"/>
+            <parameter name="creatorList" type="List"><description>Maps of name, role (a relator code of MARC: aut, ill, trl, nrt, edt; ctb
+                for a contributor with none) and sortName, the creators first</description></parameter>
+            <parameter name="language"><description>The first of languageList</description></parameter>
+            <parameter name="languageList" type="List"/>
+            <parameter name="publisher"/>
+            <parameter name="publishedDate"><description>2019-05-03, 2019-05 or 2019, a text</description></parameter>
+            <parameter name="identifierList" type="List"><description>Maps of scheme (isbn, uuid, doi or the book's own word, if any) and value</description></parameter>
+            <parameter name="isbn"><description>The first ISBN, digits only</description></parameter>
+            <parameter name="description"><description>Plain text, a line for each paragraph, at most 20,000 characters</description></parameter>
+            <parameter name="subjectList" type="List"/>
+            <parameter name="seriesName"/>
+            <parameter name="seriesPosition"><description>2 or 2.5, a text</description></parameter>
+            <parameter name="coverMemberId"><description>The cover's picture, for get#BookMember</description></parameter>
+            <parameter name="coverPath"/>
+            <parameter name="layout"><description>reflowable or fixed</description></parameter>
+            <parameter name="viewportWidth" type="Integer"><description>The size of a page of a fixed layout: the package's, else the first
+                page's. get#BookMember has each page's own.</description></parameter>
+            <parameter name="viewportHeight" type="Integer"/>
+            <parameter name="spread"><description>Whether two pages are shown side by side: none, landscape, both or auto</description></parameter>
+            <parameter name="orientation"><description>landscape, portrait or auto</description></parameter>
+            <parameter name="flow"><description>paginated, scrolled-continuous, scrolled-doc or auto</description></parameter>
+            <parameter name="direction"><description>In which the pages follow: ltr or rtl</description></parameter>
+            <parameter name="spineList" type="List"><description>The pages in the order they are read, Maps of spineIndex, memberId, path,
+                href, size (bytes, unpacked), linear (false for one beside the text), layout (where it differs from the book's),
+                pageSpread (left, right or center), propertyList, mediaOverlay (the path of its spoken text, which is not read)
+                and cfi, its part of a position: epubcfi(cfi!place in the page). One that is not in the book has no path, and keeps its
+                index.</description></parameter>
+            <parameter name="contentsList" type="List"><description>The table of contents, Maps of label, href, path, fragment, spineIndex
+                and children, a List of the same. A heading that leads nowhere has no href.</description></parameter>
+            <parameter name="pageList" type="List"><description>The pages of the printed book, as contentsList</description></parameter>
+            <parameter name="landmarkList" type="List"><description>As contentsList, with type: bodymatter or text (where the reading begins),
+                toc, cover</description></parameter>
+            <parameter name="memberCount" type="Integer"/>
+            <parameter name="structureTag"><description>A hash of what a saved place depends on: the pages of the spine in their order, each
+                by its path, size and checksum. Another title, cover or style leaves it as it is.</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="BookMember" type="rust" location="moqui_core::service::book::get_book_member" transaction="ignore">
+        <description>One member of an EPUB, cleaned, for a reader's frame: a page (XHTML or SVG), a style sheet, a picture (JPEG, PNG,
+            GIF, WebP) or a font (TrueType, OpenType, WOFF, WOFF2), these two by their first bytes. Any other is unsupported.
+
+            A page is always well-formed XML, to be parsed as application/xhtml+xml and never as text/html: then each element has the
+            step that EPUB's positions (CFI) count for it in the book's own page, and each text its characters. A refused element
+            is there, empty: x-removed, in SVG g and in MathML mrow, with its name in data-moqui-was. One that only holds others
+            (form, noscript, video) is x-part with what is in it. An address of a member is book:&lt;path&gt;#&lt;fragment&gt;, of which the
+            caller makes one that loads; a place in the same page stays #&lt;id&gt;; an address out of the book is in data-moqui-href,
+            with no href, for the reader to ask about. All others are gone.
+
+            noMember is a name that the manifest does not have, and changed a structureTag that is no longer the book's: read the
+            package anew.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="memberId"><description>Its id in the manifest, or</description></parameter>
+            <parameter name="memberPath"><description>its path in the zip, of an address book:&lt;path&gt; decoded</description></parameter>
+            <parameter name="structureTag"><description>Of the book that the caller has open</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="memberId"/>
+            <parameter name="memberPath"/>
+            <parameter name="kind"><description>page, drawing (an SVG), style, picture or font</description></parameter>
+            <parameter name="contentType"><description>What it is, whatever the manifest says</description></parameter>
+            <parameter name="text"><description>Of a page, a drawing or a style</description></parameter>
+            <parameter name="contentBytes" type="byte[]"><description>Of a picture or a font</description></parameter>
+            <parameter name="contentTag"><description>Changes with the file and with the cleaning, for an ETag; none where the storage
+                does not say when a file changes</description></parameter>
+            <parameter name="viewportWidth" type="Integer"><description>The size that a page of a fixed layout or a drawing says</description></parameter>
+            <parameter name="viewportHeight" type="Integer"/>
+            <parameter name="structureTag"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="search" noun="Book" type="rust" location="moqui_core::service::book::search_book" transaction="ignore">
+        <description>The places of an EPUB that have some words, in the order of its spine, from the same cleaned pages as
+            get#BookMember. Capitals, accents, the shape of quotes, soft hyphens and the number of blanks make no difference; words of two
+            paragraphs are not found as one. A page that the spine names twice counts where it is first. A call ends at limit,
+            at some 2 MB of finds, at media/books@max-search-bytes or at the time limit, and
+            after says where the next goes on; without it the whole book was looked in.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+            <parameter name="query" required="true"><description>At most 200 characters</description></parameter>
+            <parameter name="after"><description>The after of the answer before</description></parameter>
+            <parameter name="limit" type="Integer" default="50"><description>1 to 200</description></parameter>
+            <parameter name="structureTag"><description>As of get#BookMember</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="matchList" type="List"><description>Maps of spineIndex, memberId, path, cfi (the range of the words,
+                epubcfi(...)), label (of the contents there), before, words and after, plain text</description></parameter>
+            <parameter name="after"/>
+            <parameter name="unreadCount" type="Integer"><description>The pages that could not be looked in</description></parameter>
+            <parameter name="structureTag"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
     </service>
 </services>

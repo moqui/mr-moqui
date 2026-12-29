@@ -26,6 +26,9 @@
 //! - **Memory.** A progress event whose `memory_bytes` is over the limit ends the helper; where the helper cannot hold
 //!   itself to the limit (macOS) the layer also reads the helper's resident memory each second while a job runs
 //!   ([`ResidentMemory`]) and ends it past the limit.
+//! - **Windows.** A job whose source its helper reads in windows ([`super::window`]) is served by the caller's own thread as
+//!   it waits for the answer ([`Worker::execute`]): the layer passes the helper's `read` on and never reads a source
+//!   itself, so progress, a cancel and the limits go on however slow the source is. One window is asked for at a time.
 //! - **Not available.** A helper that is not installed, refused at its hello (another protocol version) or that ended
 //!   before it said hello (a helper built without the `media` subcommand) makes the pool unavailable until one says
 //!   hello: a caller waiting is answered [`JobError::NotAvailable`], never left waiting.
@@ -40,13 +43,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use moqui_helper::process::{Backoff, Ended, Handshake, HangPolicy, Layer, Link, ProgressWatch, Spawn, Supervisor};
-use moqui_media::proto::{ClientHello, Command, ErrorCode, FromHelper, HelperHello, Progress, Request};
+use moqui_media::proto::{
+    ClientHello, Command, ErrorCode, FromHelper, HelperHello, Progress, ReadWindow, Request, Window,
+};
 
 pub(crate) use super::types::JobError;
 
 use super::jobdir::{JobFiles, OutputWatch};
 use super::jobs;
 use super::memory::ResidentMemory;
+use super::window::Windows;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -108,6 +114,21 @@ impl From<Duration> for Turn {
     fn from(wait: Duration) -> Self {
         Turn { wait, who: None }
     }
+}
+
+/// The helper a caller holds, as the caller makes its job's files.
+pub(crate) struct Held<'a> {
+    /// Where the job's directory goes: the helper's root, or the caller's base with none.
+    pub root: &'a Path,
+    /// It reads a source in windows; else the source is copied in.
+    pub reads_windows: bool,
+}
+
+/// What a caller waiting for its job is told.
+enum Event {
+    /// The helper asks for a part of the job's source.
+    Read(ReadWindow),
+    Ended(Result<FromHelper, JobError>),
 }
 
 /// A job's progress, to whoever asked.
@@ -233,7 +254,10 @@ impl Shared {
 struct Running {
     job: u64,
     started: Instant,
-    reply: SyncSender<Result<FromHelper, JobError>>,
+    /// The caller's: room for a window asked for (one at a time) and the job's end, so neither waits or is lost.
+    events: SyncSender<Event>,
+    /// A window was asked for and the caller has not given it: what is waited for is the source, not the helper.
+    reading: bool,
     progress: Option<ProgressFn>,
     /// Why the layer ends the helper, once it does.
     kill: Option<JobError>,
@@ -278,7 +302,8 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    /// Runs `command` as job `job`, its answer or why it failed.
+    /// Runs `command` as job `job`, its answer or why it failed, giving the helper the parts of `files`' source it asks
+    /// for. A source that could not be read, or changed, fails the job whatever the helper answered.
     fn execute(
         &self,
         job: u64,
@@ -286,23 +311,25 @@ impl Worker {
         progress: Option<ProgressFn>,
         cancel: Option<Arc<AtomicBool>>,
         limit: Duration,
-        output: Option<OutputWatch>,
+        files: &mut dyn JobFiles,
     ) -> Result<FromHelper, JobError> {
         let line = Request::new(job, command)
             .encode()
             .map_err(|error| JobError::Refused(format!("the job's request is not valid: {error}")))?;
-        let (reply, answer) = sync_channel(1);
+        let (events, told) = sync_channel(2);
         lock(&self.state).running = Some(Running {
             job,
             started: Instant::now(),
-            reply,
+            events,
+            reading: false,
             progress,
             kill: None,
             cancel,
             cancel_sent: false,
             limit,
-            output,
+            output: files.output_watch(),
         });
+        let mut windows = files.windows();
         // armed before the write: the answer may come before the write returns
         self.watch.job_started(job);
         if self.link.send(line).is_err() {
@@ -312,22 +339,70 @@ impl Worker {
                 "the media helper is not reading its input".to_string(),
             ));
         }
-        match answer.recv_timeout(limit + self.config.answer_slack) {
-            Ok(outcome) => outcome,
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                // the watchdog should have ended it: end it now. Not ready until the run ends (lost) and a new helper
-                // says hello, so no caller is given this one, still running the job marked to be killed.
-                let why = JobError::Timeout(format!("the job passed its time limit ({} seconds)", limit.as_secs()));
-                let mut state = lock(&self.state);
-                state.ready = false;
-                if let Some(running) = state.running.as_mut() {
-                    running.kill.get_or_insert(why.clone());
+        let until = Instant::now() + limit + self.config.answer_slack;
+        loop {
+            match told.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Event::Read(read)) => self.give(job, &read, windows.as_deref_mut()),
+                Ok(Event::Ended(outcome)) => return windows.and_then(Windows::failed).map_or(outcome, Err),
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                    // the watchdog should have ended it: end it now. Not ready until the run ends (lost) and a new helper
+                    // says hello, so no caller is given this one, still running the job marked to be killed.
+                    let why = JobError::Timeout(format!("the job passed its time limit ({} seconds)", limit.as_secs()));
+                    let mut state = lock(&self.state);
+                    state.ready = false;
+                    if let Some(running) = state.running.as_mut() {
+                        running.kill.get_or_insert(why.clone());
+                    }
+                    drop(state);
+                    self.link.nudge();
+                    return Err(why);
                 }
-                drop(state);
-                self.link.nudge();
-                Err(why)
             }
         }
+    }
+
+    /// Gives job `job` the window it asked for, or tells it there is none.
+    fn give(&self, job: u64, read: &ReadWindow, windows: Option<&mut Windows>) {
+        let none = Window {
+            read: read.read,
+            bytes: None,
+        };
+        let window = windows.map_or(none, |windows| windows.answer(read));
+        let mut state = lock(&self.state);
+        match state.running.as_mut().filter(|running| running.job == job) {
+            Some(running) => running.reading = false,
+            // it ended while the source was read
+            None => return,
+        }
+        drop(state);
+        // the helper's turn again: its quiet time counts from here
+        self.watch.heard(job);
+        let sent = Request::new(job, Command::Window(window)).encode();
+        if !sent.is_ok_and(|line| self.link.send(line).is_ok()) {
+            self.kill_running(JobError::Crashed(
+                "the media helper is not reading its input".to_string(),
+            ));
+            self.link.nudge();
+        }
+    }
+
+    /// Passes the window the running job asked for to its caller; a second before the first was given breaks the
+    /// protocol, and ends the helper.
+    fn pass_read(&self, read: ReadWindow) {
+        let mut state = lock(&self.state);
+        let Some(running) = state.running.as_mut().filter(|running| running.job == read.job) else {
+            return;
+        };
+        if !running.reading {
+            running.reading = true;
+            let _ = running.events.try_send(Event::Read(read));
+            return;
+        }
+        drop(state);
+        self.kill_running(JobError::Failed(
+            "the media helper asked for a window before it had the last".to_string(),
+        ));
+        self.link.nudge();
     }
 
     /// Marks the running job to be ended for `why`, once; true when this call marked it.
@@ -418,11 +493,10 @@ impl Layer for Worker {
             return;
         }
         let Some(job) = job else { return };
-        if let FromHelper::Progress(progress) = &line {
+        if matches!(line, FromHelper::Progress(_) | FromHelper::Read(_)) {
             self.watch.heard(job);
-            let over = progress.memory_bytes.and_then(|bytes| self.memory_over(bytes));
             let report = state.running.as_ref().and_then(|running| running.progress.clone());
-            // the caller's cancel, sent once at a progress line of the job
+            // the caller's cancel, sent once at a line of the job that goes on
             let cancel = state.running.as_mut().is_some_and(|running| {
                 let asked = !running.cancel_sent
                     && running
@@ -438,13 +512,18 @@ impl Layer for Worker {
                     let _ = self.link.send(line);
                 }
             }
-            if let Some(why) = over {
-                if self.kill_running(why) {
-                    self.link.nudge();
+            match line {
+                FromHelper::Progress(progress) => {
+                    let over = progress.memory_bytes.and_then(|bytes| self.memory_over(bytes));
+                    if over.is_some_and(|why| self.kill_running(why)) {
+                        self.link.nudge();
+                    }
+                    if let Some(report) = report {
+                        report(&progress);
+                    }
                 }
-            }
-            if let Some(report) = report {
-                report(progress);
+                FromHelper::Read(read) => self.pass_read(read),
+                _ => {}
             }
             return;
         }
@@ -461,7 +540,7 @@ impl Layer for Worker {
             }),
             other => Ok(other),
         };
-        let _ = running.reply.try_send(outcome);
+        let _ = running.events.try_send(Event::Ended(outcome));
     }
 
     fn handshake(&self) -> Handshake {
@@ -521,7 +600,14 @@ impl Layer for Worker {
             return Some(why.message());
         }
         let why = if let Some(stuck) = self.watch.hung() {
-            JobError::Stuck(stuck)
+            if running.reading {
+                JobError::Failed(format!(
+                    "the media source gave nothing for {} seconds",
+                    self.watch.quiet().as_secs()
+                ))
+            } else {
+                JobError::Stuck(stuck)
+            }
         } else if running.started.elapsed() >= running.limit {
             JobError::Timeout(format!(
                 "the job passed its time limit ({} seconds)",
@@ -572,7 +658,7 @@ impl Layer for Worker {
             let why = running
                 .kill
                 .unwrap_or_else(|| JobError::Crashed("the media helper ended while the job ran".to_string()));
-            let _ = running.reply.try_send(Err(why));
+            let _ = running.events.try_send(Event::Ended(Err(why)));
         }
         self.watch.reset();
         self.shared.notify();
@@ -710,7 +796,7 @@ impl Pool {
         &self,
         turn: impl Into<Turn>,
         base: &Path,
-        prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
+        prepare: impl FnOnce(&Held<'_>) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
     ) -> Result<(T, FromHelper), JobError> {
         self.run_cancellable(turn, base, prepare, progress, None, None)
@@ -723,7 +809,7 @@ impl Pool {
         &self,
         turn: impl Into<Turn>,
         base: &Path,
-        prepare: impl FnOnce(&Path) -> Result<(T, Command), JobError>,
+        prepare: impl FnOnce(&Held<'_>) -> Result<(T, Command), JobError>,
         progress: Option<ProgressFn>,
         cancel: Option<Arc<AtomicBool>>,
         time_limit: Option<Duration>,
@@ -731,7 +817,15 @@ impl Pool {
         let limit = time_limit.unwrap_or(self.config.job_timeout);
         let Turn { wait, who } = turn.into();
         let worker = self.take_worker(wait.min(limit), who, cancel.as_deref())?;
-        let outcome = prepare(worker.root.as_deref().unwrap_or(base)).and_then(|(made, command)| {
+        let reads_windows = lock(&worker.state)
+            .hello
+            .as_ref()
+            .is_some_and(HelperHello::reads_windows);
+        let held = Held {
+            root: worker.root.as_deref().unwrap_or(base),
+            reads_windows,
+        };
+        let outcome = prepare(&held).and_then(|(mut made, command)| {
             if cancel.as_ref().is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
                 return Err(JobError::Helper {
                     code: "cancelled".to_string(),
@@ -739,9 +833,8 @@ impl Pool {
                 });
             }
             let job = self.shared.job_id();
-            worker
-                .execute(job, command, progress, cancel, limit, made.output_watch())
-                .map(|answer| (made, answer))
+            let answer = worker.execute(job, command, progress, cancel, limit, &mut made)?;
+            Ok((made, answer))
         });
         lock(&worker.state).busy = false;
         self.shared.notify();

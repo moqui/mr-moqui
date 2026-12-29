@@ -364,6 +364,44 @@ test("a wizard acknowledges only its submitted snapshot after a delayed response
     } finally { globalThis.fetch = originalFetch; }
 });
 
+test("a page with what somebody typed is not loaded again as the window crosses phone width, until it is saved or cleared", async () => {
+    const query = { matches: true };
+    let reloads = 0;
+    const width = moqui.qvt.phoneWidth(query, () => ["page"], () => { reloads++; });
+    const cross = () => { query.matches = !query.matches; width.change(); };
+    const settled = () => { document.body.append(document.createElement("i")); return new Promise((resolve) => setTimeout(resolve)); };
+    const canvas = document.createElement("div");
+    canvas.id = "m-canvas";
+    canvas.innerHTML = '<form><input name="firstName"></form><textarea></textarea>';
+    document.body.append(canvas);
+    const [formEl, note] = canvas.children;
+    const form = { $el: formEl, hasFieldsChanged: false };
+    moqui.registerScreenForm(form);
+    const type = (text) => { note.value = text; note.dispatchEvent(new Event("input", { bubbles: true })); };
+    try {
+        cross();
+        assert.equal(reloads, 1, "nothing typed: the page follows the width");
+        form.hasFieldsChanged = true;
+        cross();
+        await settled();
+        assert.equal(reloads, 1, "a form with changes stays");
+        form.hasFieldsChanged = false;
+        await settled();
+        assert.equal(reloads, 2, "saved: the page follows the width");
+        note.focus();
+        type("milk, eggs");
+        cross();
+        await settled();
+        assert.equal(reloads, 2, "so does a field of no form");
+        type("");
+        await settled();
+        assert.equal(reloads, 2, "cleared, with the cursor in it still");
+        note.blur();
+        await settled();
+        assert.equal(reloads, 3);
+    } finally { width.stop(); moqui.unregisterScreenForm(form); canvas.remove(); document.querySelectorAll("i:empty").forEach((node) => node.remove()); }
+});
+
 test("a page that shows what is shown once is not loaded again as the window crosses phone width, until that is gone", async () => {
     const query = { matches: true };
     let loads = ["first"], reloads = 0;

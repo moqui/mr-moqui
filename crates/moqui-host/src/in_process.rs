@@ -24,6 +24,7 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use moqui_lib::error::Error;
 use tokio_tungstenite::tungstenite;
@@ -261,6 +262,15 @@ impl Answer {
             .map_err(|err| Error::new(err.to_string()))
     }
 
+    /// The body as a stream, for a reader that takes a part of it. Reading blocks; from a plain thread.
+    pub fn into_reader(self) -> impl std::io::Read {
+        BodyReader {
+            stream: self.body.into_data_stream(),
+            handle: self.handle,
+            data: Bytes::new(),
+        }
+    }
+
     /// Stream the body to `out`, a frame at a time; answers the bytes written. Blocks; from a plain thread.
     ///
     /// # Errors
@@ -276,6 +286,27 @@ impl Answer {
             written += data.len() as u64;
         }
         Ok(written)
+    }
+}
+
+struct BodyReader {
+    stream: axum::body::BodyDataStream,
+    handle: tokio::runtime::Handle,
+    /// What is left of the last frame.
+    data: Bytes,
+}
+
+impl std::io::Read for BodyReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.data.is_empty() && !out.is_empty() {
+            match self.handle.block_on(self.stream.next()) {
+                Some(data) => self.data = data.map_err(std::io::Error::other)?,
+                None => return Ok(0),
+            }
+        }
+        let count = out.len().min(self.data.len());
+        out[..count].copy_from_slice(&self.data.split_to(count));
+        Ok(count)
     }
 }
 

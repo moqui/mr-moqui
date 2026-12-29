@@ -1382,6 +1382,7 @@ fn client_components_are_precompiled() {
             &read("js/WebrootChatJoin.js"),
             &read("js/WebrootFloats.js"),
             &read("js/WebrootLayouts.js"),
+            &read("js/WebrootUploads.js"),
             &read("js/WebrootWatch.js"),
             &read("js/WebrootAssist.js"),
             &read("js/WebrootAssistModes.js"),
@@ -2582,7 +2583,11 @@ fn two_links_of_a_cell_to_one_transition_post_what_each_says() {
         assert!(disabled[0].contains("disabled"), "{mode}: {}", disabled[0]);
         // the ids are the same in the next render of the engine
         let ids = |text: &str| -> Vec<String> {
-            text.split(" id=\"").skip(1).filter_map(|rest| rest.split('"').next()).map(str::to_string).collect()
+            text.split(" id=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .map(str::to_string)
+                .collect()
         };
         assert_eq!(ids(&render_mode("cell-links", "", mode, &[])), ids(&out), "{mode}");
     }

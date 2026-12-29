@@ -429,6 +429,10 @@ the packages began to carry the GPL helper and the source release its source (Me
   mr-home's Media starts; mr-home's own plan decides the library and the players. Done when a 4K HEVC file plays in
   Chromium over HLS, transcoded to a royalty-free profile, with VAAPI where present. It needs M2's helper and job
   runner, built.
+  - **Built on 2026-12-29: reading a large source without copying it whole**, for a scan of a library as much as for
+    streaming (mr-home's `HM-SOURCE`): the helper asks for the parts it reads, and a probe, a thumbnail, a waveform and a
+    transcode copy nothing ([Sources in windows](../docs/interfaces/Media-Helper.md#sources-in-windows)). An `hls` job can
+    name its source the same way.
   - **`hls`** in the helper's protocol (moqui-media, [Media-Helper](../docs/interfaces/Media-Helper.md)): fMP4 HLS
     segments made on demand. Streams the client can play are copied, not transcoded; one it cannot play is transcoded
     to a profile (bitrate ladder rungs as presets), with hardware encoding where `media@hwaccel` allows. The profiles
@@ -438,9 +442,6 @@ the packages began to carry the GPL helper and the source release its source (Me
     ResourceFacade's range streaming with the source's access checks. Concurrent sessions are bounded by
     `media@stream-sessions`, already in the conf.
   - **Music**: FLAC and ALAC to Opus or AAC for a phone on a metered network; tags and cover art from `probe`.
-- **A photo's date taken and position from EXIF**, for mr-home's Photos. Nothing reads them today, for any format;
-  only the orientation is read ([Media §2.1](archive/Media.md#21-heic-and-heif-in-the-image-module)). The JPEG rendition made
-  for chat, and rich-text uploads, carry no EXIF, and stay so.
 
 ## Machine learning
 

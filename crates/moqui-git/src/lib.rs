@@ -66,6 +66,7 @@ pub(crate) mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+mod walk;
 pub(crate) mod watched;
 
 moqui_core::extension::submit! {
@@ -307,6 +308,7 @@ use moqui_core::context::{
     ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion,
 };
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::resource::walk::{WalkPage, WalkRequest};
 use moqui_core::script::bounded::BoundedMap;
 
 pub(crate) const GIT_REPOSITORY: &str = "moqui.resource.GitRepository";
@@ -1380,6 +1382,10 @@ impl GitProvider {
                 ResourceChange::Write { path, bytes } => {
                     Some(self.store_file(&repo, &full(path), lfs_files::FileContent::Bytes(bytes))?)
                 }
+                ResourceChange::WriteFrom { path, content, .. } => {
+                    let content = lfs_files::FileContent::Source(Arc::clone(&content.0));
+                    Some(self.store_file(&repo, &full(path), content)?)
+                }
                 ResourceChange::MakeDirectory { .. } => Some(store.write(Kind::Blob, b"")?),
                 _ => None,
             });
@@ -1403,7 +1409,7 @@ impl GitProvider {
             for (change, blob) in changes.iter().zip(&blobs) {
                 let step = (|| -> Result<Vec<Edit>, Error> {
                     match change {
-                        ResourceChange::Write { path, .. } => {
+                        ResourceChange::Write { path, .. } | ResourceChange::WriteFrom { path, .. } => {
                             let at = full(path);
                             let blob = blob.ok_or_else(|| Error::new("no blob for a write"))?;
                             match resolve(tree, &at)? {
@@ -2131,6 +2137,26 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         self.put_file(&repo, location, &path, blob, None)
     }
 
+    /// As [`Self::write_from`], with content the database has already taken as it is where the repository keeps it there.
+    fn write_source(
+        &self,
+        location: &str,
+        source: Arc<dyn moqui_core::resource::source::ByteSource>,
+        note: Option<&str>,
+        _is_new: bool,
+    ) -> Result<(), Error> {
+        let (repo, path) = self.located(location)?;
+        Self::writable(&repo, location)?;
+        if path.is_empty() {
+            return Err(Error::of_kind(
+                ErrorKind::BadRequest,
+                format!("cannot write the root of a repository: {location}"),
+            ));
+        }
+        let blob = self.store_file(&repo, &path, lfs_files::FileContent::Source(source))?;
+        self.put_file(&repo, location, &path, blob, note)
+    }
+
     /// Git keeps no empty directories, so a new directory gets an empty `.gitkeep` file, the usual convention. A
     /// directory already there is left alone; a file there is an error.
     fn make_directory(&self, location: &str) -> Result<(), Error> {
@@ -2350,6 +2376,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         Ok(Some(change_info(!mode.is_tree(), size, change)))
     }
 
+    fn walk_changes(&self, location: &str, request: &WalkRequest) -> Result<WalkPage, Error> {
+        self.walk_page(location, request)
+    }
+
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
         let (repo, path) = self.located(location)?;
         let Some(head) = Self::head(&repo)? else {
@@ -2558,7 +2588,7 @@ fn change_info(is_file: bool, size: Option<u64>, version: Option<ResourceVersion
 /// The message of a change set given none: the change itself for one, else how many under the root.
 fn change_set_message(root: &[String], changes: &[ResourceChange]) -> String {
     match changes {
-        [ResourceChange::Write { path, .. }] => format!("Update {path}"),
+        [ResourceChange::Write { path, .. } | ResourceChange::WriteFrom { path, .. }] => format!("Update {path}"),
         [ResourceChange::Delete { path }] => format!("Delete {path}"),
         [ResourceChange::Move { from, to }] => format!("Move {from} to {to}"),
         [ResourceChange::MakeDirectory { path }] => format!("Create directory {path}"),

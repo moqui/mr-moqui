@@ -61,7 +61,7 @@ owns them, and lie on the disk, which the deployer encrypts ([Key policy](Key-Po
 
 These have such a name and hold no person's content: `AgentSkill.body`, `EmailTemplate.subject`, `DevArtifact.summary`, `MonitorIncident.summary`,
 `MonitorIncidentEvidence.summary`, `MonitorBaseline.subject`, `MonitorRegression.subject` (the service and task or event a client metric is of), `ReportDefinition.bodyJson`, `ReportDefinitionVersion.bodyJson`, `WikiBlog.summary`, `DbFormFieldOption.text`,
-`DbFormFieldEntOpts.text`, `TransferItem.resultText`; `GeoPoint.latitude`, `GeoPoint.longitude`, `OverturePlace.latitude`, `OverturePlace.longitude`,
+`DbFormFieldEntOpts.text`, `TransferItem.resultText`, `ResourceUpload.resultText` (where an uploaded file was put, and what its page was answered); `GeoPoint.latitude`, `GeoPoint.longitude`, `OverturePlace.latitude`, `OverturePlace.longitude`,
 `OvertureAddress.latitude`, `OvertureAddress.longitude` (places of a map; whose place a `GeoPoint` is, the application's record says).
 
 Where people stand in a place, who has a voice line there and what is said over it ([Comms, Voices in a place](../tools/Comms.md#voices-in-a-place)) is

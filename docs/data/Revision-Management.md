@@ -68,8 +68,8 @@ own delete does, and Files lists and restores it ([Drives](#drives)). Elsewhere 
 (refused while something else is at its location), Delete forever and Empty trash take it for good. Each item is a
 `moqui.resource.ResourceTrash` row (no `driveId` for the root trash, `path` its whole location). The
 `purge_ResourceTrash_daily` job (`purge#Trash`) deletes what has been in any trash, the root's or a drive's, longer than
-`resource-facade` `trash-days` (30; 0 keeps it until emptied). A location of other storage is deleted (a `git://` one in
-a commit, which the history keeps).
+`resource-facade` `trash-days` (30; 0 keeps it until emptied). A `disk://` location under a drive goes to that drive's
+`.trash` in the same way; while its storage, or the drive's `.trash` folder, is not there its row stays and nothing is purged. A location of other storage is deleted (a `git://` one in a commit, which the history keeps).
 
 The deletes users make go there: a wiki page and its files (`WikiServices.delete#WikiPage`, `delete#WikiPageAttachment`;
 the page's records do not come back with a restore), a record's file (mr-boss `remove#RecordFile`, into the records
@@ -199,6 +199,46 @@ wiki services are below, "Wiki pages".
 - The `git` cargo feature of `moqui-core` (on by default, off in the browser build) links gitoxide. Without it the
   `git` scheme is not installed.
 
+## Folders of the server
+
+`disk://<root>/<path>` is a file in a folder of the server, for files that are too many or too large to keep in the
+database, or that other programs put there: a film collection, a photo archive on a NAS share. The conf names each folder
+and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
+
+```xml
+<resource-facade><disk-root name="video" path="/srv/video" read-only="false"/></resource-facade>
+```
+
+- **The name, never the path.** Locations, rows and messages have the root's name, so each server may have the folder
+  elsewhere. `read-only` is true unless it is set to `false`; every change is then refused: "This storage is read only:
+  video".
+- **What is there.** Files and folders beneath the root. A symbolic link is not followed at any step, also one that takes a
+  folder's place meanwhile (each step opens its name in the folder it holds open). Links, sockets and devices, names that
+  start with a dot, and names that are not UTF-8 are not listed and answer as nothing there; a write to such a name is
+  refused. The exception is `.trash`, which is not listed but can be opened, for a drive's trash.
+- **No versions.** `supportsVersion()` is false; a change takes the place of the file. A write goes to a hidden file beside it
+  (`.moqui-write-...`), is flushed, and is renamed into place, so one that fails leaves the old file. A crash in the middle can
+  leave the hidden file; the next write in that folder a day later takes it away. The new file keeps the permissions of the
+  one it replaces, and belongs to the server's user. A change set is applied one change after another and is not undone with the transaction.
+- **Its content address** is the size and the modification time, as fine as the file system keeps it: `kind` `file-time`, `tag`
+  `disk-<bytes>-<nanoseconds>`. An open file is checked against it at each window read, so a file that changes while it is sent
+  ends the response, and `ec.web.sendPinnedResourceResponse` answers 409 for a changed one, of the same size too. A
+  program that writes other content of the same size and puts the old time back is not noticed.
+- **Not available here.** A root this server's conf does not have, or whose folder is not there (a disk that is not mounted),
+  is an error on every use, "This storage is not available here: video" (`ErrorKind::Unavailable` in Rust), never "no such
+  file". An empty folder at the mount point looks like an empty storage, so whoever removes records by what is
+  missing checks for that too.
+
+| From a script | |
+|---|---|
+| `ec.resource.getStorageStatus(location)` | `{available, readOnly, message}` of the storage behind a location, not of its file; `message` is for the user, null when it is available. Other storage is always available |
+| `ec.resource.getUnlisted(location, most)` | What a listing of a folder leaves out, `[{name, reason}]`, at most `most` (100): hidden names, links, special files, names that are not UTF-8. Empty on other storage |
+| `ec.resource.isStorageReadOnly(location)` | Its `readOnly`, from the conf alone: it does not wait on a disk that does not answer |
+| `ec.resource.getDiskRoots()` | `[{name, location, readOnly, available, totalBytes, availableBytes}]`, by name, with no path; the bytes are of the disk, null where the folder is away |
+| `ec.resource.isDiskWithin(location, folder)` | Whether a `disk://` location is that folder of the server, or in it, by where the two are on the disk |
+
+The code is `crates/moqui-core/src/resource/disk`. `file://` locations are as they were.
+
 ## Version notes
 
 A note is written with a version and read back as the version's `note`: on `git://` it is the commit message (without
@@ -234,6 +274,9 @@ const result = ec.resource.makeChangeSet('git://docs/')
         .commit('Reorganize the specs')           // {versionName, applied: [paths], failures: [{path, error}]}
 ```
 
+An uploaded file or a stream is written as it is read, never whole in memory. With `{isNew: true}` as the third argument
+a write onto a file that is there fails on `disk://`, which keeps no versions.
+
 `.author(userId, date)` before `commit` writes the versions as that user at that date (a timestamp or milliseconds), for
 a version copied from other storage with its history: on `git://` the commit's author (name, email, date) and its
 `Moqui-User-Id`, with the current user, now, as committer; on `dbresource://` the history row's `userId` and
@@ -255,11 +298,60 @@ still apply. A lone delete of a directory that still has files is still refused;
 | `ec.resource.getChildChanges(location)` | The same for each entry of a directory, with `name`, in name order (on `dbresource://` four queries for the whole folder) |
 | `ec.resource.getChangeLog(location, limit)` | The versions under a location, newest first: on `git://` each commit under the path with the `paths` it changed; on `dbresource://` a file's versions, or a directory's files' versions merged by date |
 | `ec.resource.getTreeSize(location, maxMillis)` | The bytes of every file under a location, for a quota: an error past a million files and directories (on `git://` a directory that is there under many paths is read once and counts at each). With `maxMillis` null when they were not counted in that time, for a page that shows the size |
-| `ec.resource.getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's): `{kind, id, size, tag}`, an LFS object's oid, a git object's id, a content blob's or a small `dbresource://` file's SHA-256, and the strong `tag` the content is sent with; what a reader records to pin a revision (`ec.web.sendPinnedResourceResponse`) |
+| `ec.resource.getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's): `{kind, id, size, tag}`, an LFS object's oid, a git object's id, a content blob's or a small `dbresource://` file's SHA-256, a `disk://` file's size and time, and the strong `tag` the content is sent with; what a reader records to pin a revision (`ec.web.sendPinnedResourceResponse`) |
 | `ec.resource.contentTypeOf(filename)` | The content type of a file name |
 
 `ResourceRef::size()` of a `dbresource://` file is its `DbResourceFile.fileSize`, written with each write; a row written
 before the field existed is sized from its data until its next write or `migrate#DbResourceBlobs`.
+
+## Walking a tree
+
+`ec.resource.walkChanges(location, {after, limit, sinceVersion})` gives the files under a location a page at a time, for what
+goes through a whole library (a scan, an index) however many files it has. It works on `dbresource://`, `git://` and `disk://`;
+other storage is refused. `ResourceFacade::walk_changes` is the Rust side, `crates/moqui-core/src/resource/walk.rs` the order.
+
+```js
+let after = null
+do {
+    const page = ec.resource.walkChanges("disk://video/films", {after, limit: 1000})
+    for (const file of page.fileList) see(file)   // {path, size, date, versionName, tag, isDeleted}
+    after = page.after
+} while (after != null)
+```
+
+- **Order.** The files of a folder by name, then its folders by name, each with everything under it before the next. Names are
+  compared by their UTF-8 bytes, so `Z.txt` is before `a.txt`, and `b.txt` before `a/1.txt`.
+- **Cursor.** `after` is a place in that order, not a count: `a/b/c.jpg` goes on after that file, `a/b/` with that folder. On
+  `git://` the commit is before it (`<commit>:a/b/c.jpg`), and every page is of that commit. On `disk://` a mark of the folder
+  is (its file system and number, and the root's): when another folder is at the location, because its disk was mounted or
+  taken away or the folder was made anew, the call throws "not available here", and the walk is begun again. That can also
+  follow a restart of the server that mounts the disk. A cursor of `dbresource://` and `git://` can be kept and used later, by
+  another server too.
+- **What a finished walk says.** Every file that was at its path all the time from the first page to the last was given, or is
+  under a path of a `problemList`. **It does not say that a file it did not give is gone.** Elsewhere than on git the tree
+  may change meanwhile: a file or a folder moved from after the place to before it is given by neither path, a new file before
+  the place is missed, and one moved the other way is given twice. So before a file is taken for gone: the walk ended with a null
+  `after`; no path of any page's `problemList` is the file's or a folder above it; `getLastChange` of its location, asked
+  then, is null and does not throw; and, on `disk://`, after those questions the storage is still the one that was walked (ask
+  for a file that the walk did give: a disk that went away may leave an empty folder, where everything is null).
+- **The end** is a page whose `after` is null, and no other. A page has at most `limit` files (500, at most 5000), and ends after
+  about five seconds too, so it may be short or empty and still have an `after`.
+- **A file** has its `path` from the location, `size`, `date` (milliseconds of its last change), `versionName`, and `tag`, which is
+  the tag of `getContentAddress`: another tag is another content. On `disk://` there is no `versionName`; on `git://` it and the
+  date are of the last commit that changed the file, null while the path index of a long history is still being made.
+- **Left out** are names that start with a dot, links and submodules. A folder that cannot be read, and a name no location can
+  say (one with `#`, or not UTF-8), are in `problemList` as `{path, isFolder, reason}` (at most 100 names of a folder), and so is a
+  folder that was listed, or that the cursor names, and is no longer there when it is read: **what is in there is not deleted,
+  only not seen.** When the storage is not available, or the location itself is gone, the call throws. A disk mounted
+  in a folder below the location, and taken away before that folder is read, looks like an empty folder: give it a
+  `disk-root` of its own.
+- **`sinceVersion`** on `git://` is the `versionName` of an earlier walk: the pages then have only the files that differ between that
+  commit and the head, in the same order, one that is gone with `isDeleted` true, and `isWholeTree` is false. A file changed and
+  changed back is not among them. `wholeTreeNeeded` true (and no files) says that this cannot be told, as the commit is unknown or
+  no ancestor of the head (the branch was replaced) or too much differs, or that the commit of the cursor is gone: begin again
+  without `after` and `sinceVersion`. Other storage gives the whole tree whatever is asked, so go by `isWholeTree`.
+- **Cost.** The names of a folder are read again for each page of it (of 100,000 files at a `limit` of 1000, 100 times), and only
+  one page's are held, so a scan asks for large pages. A small `dbresource://` file is read for its `tag`.
 
 ## Drives
 
@@ -271,8 +363,11 @@ root location with an owner, members and a quota:
 |---|---|---|
 | Personal (`RdkPersonal`, made on first use by `ensure#PersonalDrive`, and [never for an account from outside](../security/Attack-Surface-Files.md#an-account-from-outside)) and folder drives (`RdkShared`, storage `folder`) | `dbresource://drive/personal/<userId>`, `dbresource://drive/shared/<driveId>`; the `resource-facade@drive-root` setting moves `dbresource://drive` (a setting, not a user preference) | Each file's own, as history rows |
 | Version-controlled (storage `gitDb` or `gitLocal`) | `git://DRIVE_<driveId>/`, a `GitRepository` of kind `db` or `local` made with the drive | Commits |
+| On a folder of the server (`RdkShared`, storage `disk`, admins only) | `disk://<root>/<folder>`, given as `rootLocation` ([Folders of the server](#folders-of-the-server)) | None |
 | Mirror (`RdkMirror`, storage `mirror`, admins only) | `git://DRIVE_<driveId>/` over a `remote` repository, fetched by `fetch_AllGitRepositories_frequent` | Commits; read only |
 | Records (`RdkRecords`, set up by an application) | Its record attachment tree, for example `dbresource://mantle/content` | As stored |
+
+A page sends files to a drive in parts, up to 50 GB each ([Uploads in parts](Uploads.md)).
 
 **Access.** These are `moqui.*` entities, which entity filters never apply to, so the services check every call: a user
 reaches a drive they own or are a current `ResourceDriveMember` of (a user or a user group) with `RdpView`, `RdpEdit` or
@@ -287,7 +382,7 @@ nothing, also when something new is at its path: a restore brings them back, and
 (`resource/Shares.js`). A write over a file keeps them: an upload is a new version of it, and a WebDAV move or copy over it,
 as a program that saves by a temporary file makes, leaves them with the path (`keep#ReplacedShares`). A file removed under the
 drive's services, by a git push to the drive's repository or in the file manager on storage other than the database, does not go
-to the trash: its shares stay and give nothing until a file is at the path again, so end those meant for that file alone. A mirror and an archived drive are read only. What
+to the trash: its shares stay and give nothing until a file is at the path again, so end those meant for that file alone. A mirror, an archived drive and one on a `disk-root` that is read only are read only. What
 the user cannot reach is "not found". `get#DriveAccess` answers the level, and every service asks it, so a records drive's
 rule (below) holds for every caller.
 
@@ -308,7 +403,8 @@ web variant by `make#DriveMediaVariant`, one call a file once the upload commits
 `get#TextDiff` also gives without a save; a file that has the same text already counts as saved; the
 file is not locked, so of two saves in the same instant both may pass, the first then an earlier version),
 `create#Folder`, `rename#Resource`, `move#Resource` and `copy#Resource` (within a drive one
-change set; a move across drives is a copy and a trash; at most 100,000 files and folders, 32 folders deep and 4 GB at
+change set; a move across drives is a copy and a trash, and an item with something in it that cannot be copied, which
+`copy#Resource` names in `leftOutList`, is not moved; at most 100,000 files and folders, 32 folders deep and 4 GB at
 once, and what is left of the quota, else nothing is copied), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
@@ -320,7 +416,8 @@ duration and size and an audio file's duration and waveform peaks, by the media 
 per version on a service worker when `start` asks, never in the request; the original stays the download; [Media-Helper](../interfaces/Media-Helper.md#the-servers-side)), `extract#DriveFileText`
 (asynchronous: the text of PDFs, spreadsheets and text files into `runtime://tmp/file-text`, which `index#DriveFiles`
 reads for the search document's `extractedText`). Trash: `trash#Resource` (on the
-database tree the item moves with its history into the drive's hidden `.trash/<trashId>/`; on git it is deleted in one
+database tree the item moves with its history into the drive's hidden `.trash/<trashId>/`, on a folder of the server likewise, on the
+same disk, its row committed first and apart, as a rollback does not move the file back; on git it is deleted in one
 commit and `ResourceTrash.versionName` is the version before), `list#Trash`, `restore#Resource`,
 `delete#TrashForever`, `empty#Trash`; `TrashServices.purge#Trash` deletes what has been there longer than
 `resource-facade` `trash-days` ([Trash](#trash)). Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
