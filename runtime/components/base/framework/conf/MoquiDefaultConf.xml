@@ -1273,6 +1273,9 @@
         <!-- git://repositoryId/path: files on a branch of a moqui.resource.GitRepository, versions are commits (no Java
             counterpart; crates/moqui-git) -->
         <resource-reference scheme="git" class="org.moqui.impl.context.reference.GitResourceReference"/>
+        <!-- disk://name/path: files in a folder of the server that a disk-root below names (no Java counterpart;
+            crates/moqui-core/src/resource/disk) -->
+        <resource-reference scheme="disk" class="org.moqui.impl.context.reference.DiskResourceReference"/>
 
         <!-- renderer class needs to implement the TemplateRenderer interface -->
 
@@ -1296,6 +1299,13 @@
 
         <!-- the theme composition adapter's budgets (ec.resource.theme, docs/ui/Themes.md); an operator may lower
             any of them here, e.g. <theme-limits max-sections="50" page-time-ms="2000"/> -->
+
+        <!-- disk-root: a folder of the server whose files are disk:// locations, for a drive on it
+            (docs/data/Revision-Management.md, "Folders of the server"); none ships. Each has a name, which the locations
+            and the database have in place of its path, an absolute path, and read-only, true unless it is set to false:
+            <disk-root name="video" path="/srv/video" read-only="false"/>, or
+            moqui_conf__resource_facade__disk_root__video__path and ..__read_only in the environment. A server without the
+            folder answers that the storage is not available there. Read again after a conf reload. -->
 
         <!-- server-side object storage profiles (org.moqui.storage.ObjectStoreServices): declare named local
             (file:///path) or S3 / S3-compatible (s3://bucket?region=...&endpoint=...) profiles in runtime conf or

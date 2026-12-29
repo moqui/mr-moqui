@@ -1559,6 +1559,30 @@ a sealed setting:
 - A cluster's `file:` store is a directory that all its members share.
 - Neither is in the backups below: back the directory or the bucket up by its own means.
 
+### Folders of the server
+
+Files can stay in a folder of the server, or on a share mounted there, and be used as a drive's
+([Revision-Management, Folders of the server](data/Revision-Management.md#folders-of-the-server)). Each folder is a named
+element of the instance's conf; none ships:
+
+```xml
+<resource-facade>
+    <disk-root name="video" path="/srv/video"/>
+    <disk-root name="photos" path="/mnt/nas/photos" read-only="false"/>
+</resource-facade>
+```
+
+- From the environment: `moqui_conf__resource_facade__disk_root__photos__path=/mnt/nas/photos` and
+  `moqui_conf__resource_facade__disk_root__photos__read_only=false`.
+- `name` (letters, digits, `-` and `_`, at most 63) is what drives keep, so it stays the same when the folder moves; `path` is
+  absolute; `read-only` is true unless it is set to `false`.
+- The server's own user reads the folder, and writes it where it is not read only. A container mounts it as a volume.
+- An administrator then makes a drive on it (`FileServices.create#Drive`, `storage` `disk`, `rootLocation`
+  `disk://photos/family`). Everyone the drive is shared with reads what is there, so name the folder meant, never `/` or a home.
+- In a cluster each member needs the folder, the same files at the path its own conf has. A member without it answers "This
+  storage is not available here".
+- It is not in the backups below: back it up by its own means.
+
 ### Snapshots
 
 `./moq save-db [name]` writes the embedded database to `runtime/save/<name>/moqui.dump`, and the content database beside

@@ -5,7 +5,8 @@
 // folder, with its history, into a trash folder and records it in moqui.resource.ResourceTrash: under a drive's root into
 // that drive's .trash/<trashId>/<name> (as FileServices.trash#Resource, so Files shows and restores it), elsewhere into
 // dbresource://.trash/<trashId>/<name> (System, Resource, Trash). purge#Trash deletes what has been in a trash longer
-// than resource-facade@trash-days. Storage that is not dbresource:// is deleted as before: git keeps the history.
+// than resource-facade@trash-days. A drive on a folder of the server (disk://) has its trash on the same disk, in the same
+// way. Other storage is deleted as before: git keeps the history.
 
 const TRASH = 'moqui.resource.ResourceTrash'
 const DRIVE = 'moqui.resource.ResourceDrive'
@@ -28,8 +29,10 @@ function trashDays() {
 /** The location without a trailing '/'. */
 const trimmed = (location) => String(location || '').trim().replace(/\/+$/, '')
 const isDb = (location) => location.startsWith('dbresource:')
-/** The path of a dbresource:// location, its segments joined by '/' (no '.', no empty segment). */
-const dbPath = (location) => location.replace(/^dbresource:\/*/, '').split('/').filter((part) => part && part !== '.').join('/')
+/** A location whose drive keeps what is deleted in its .trash folder. */
+const keepsTrash = (location) => isDb(location) || location.startsWith('disk:')
+/** The path of a dbresource:// or disk:// location, its segments joined by '/' (no '.', no empty segment). */
+const dbPath = (location) => location.replace(/^(dbresource|disk):\/*/, '').split('/').filter((part) => part && part !== '.').join('/')
 const nameOf = (location) => location.slice(location.lastIndexOf('/') + 1)
 /** The parent of a location, or null at the top of its scheme (where a change set has no root). */
 function parentOf(location) {
@@ -43,13 +46,13 @@ function withoutAuthz(work) {
   try { return work() } finally { if (!was) ec.artifactExecution.enableAuthz() }
 }
 
-/** The drive whose dbresource root holds the path (the deepest one), with the path under it; null when none does. Only
- * the roots the path is under are looked for, with and without a trailing '/', not every drive. */
-function driveOf(path) {
+/** The drive whose root (of the scheme, dbresource or disk) holds the path (the deepest one), with the path under it; null
+ * when none does. Only the roots the path is under are looked for, with and without a trailing '/', not every drive. */
+function driveOf(path, scheme = 'dbresource') {
   const parts = path.split('/')
   const roots = []
   for (let count = 1; count < parts.length; count++) {
-    const root = 'dbresource://' + parts.slice(0, count).join('/')
+    const root = `${scheme}://` + parts.slice(0, count).join('/')
     roots.push(root, root + '/')
   }
   if (!roots.length) return null
@@ -57,7 +60,7 @@ function driveOf(path) {
   for (const drive of find(DRIVE).condition('rootLocation', 'in', roots).selectField('driveId,driveKindEnumId,rootLocation').list()) {
     const rootPath = dbPath(String(drive.rootLocation || ''))
     if (found == null || rootPath.length > found.rootPath.length) {
-      found = {driveId: drive.driveId, kind: drive.driveKindEnumId, root: 'dbresource://' + rootPath, rootPath, path: path.slice(rootPath.length + 1)}
+      found = {driveId: drive.driveId, kind: drive.driveKindEnumId, root: `${scheme}://${rootPath}`, rootPath, path: path.slice(rootPath.length + 1)}
     }
   }
   return found
@@ -76,11 +79,13 @@ function deleteTree(location) {
   ref.delete()
 }
 
-/** trash#Location: move a dbresource:// file or folder to its trash; delete one of other storage. */
+/** trash#Location: move a dbresource:// file or folder, or one of a drive on disk://, to its trash; delete one of other
+ * storage. */
 function trashLocation(p) {
   const location = trimmed(p.location)
   if (!location) refuse('No location to trash')
-  if (!isDb(location)) {
+  const scheme = isDb(location) ? 'dbresource' : 'disk'
+  if (!isDb(location) && !(keepsTrash(location) && driveOf(dbPath(location), scheme))) {
     if (p.requiredDriveKindEnumId) refuse('This storage cannot retain the file for recovery')
     if (ec.resource.getLastChange(location) == null) return {trashId: null, driveId: null}
     deleteTree(location)
@@ -89,7 +94,7 @@ function trashLocation(p) {
   const path = dbPath(location)
   if (!path) refuse('The dbresource root is not trashed')
   if (path.split('/').some((part) => part.toLowerCase() === '.trash')) refuse('Already in a trash: ${location}', {location})
-  const dbLocation = 'dbresource://' + path
+  const dbLocation = `${scheme}://${path}`
   const change = ec.resource.getLastChange(dbLocation)
   if (change == null) refuse('Nothing to trash at ${location}', {location})
   let size = change.size ?? null
@@ -98,7 +103,7 @@ function trashLocation(p) {
     const trash = ec.entity.makeValue(TRASH)
     trash.setSequencedIdPrimary()
     const name = nameOf(path)
-    const drive = driveOf(path)
+    const drive = driveOf(path, scheme)
     if (p.requiredDriveKindEnumId && drive?.kind !== p.requiredDriveKindEnumId) {
       refuse('This file is outside the drive that keeps its trash')
     }
@@ -195,7 +200,7 @@ function restoreItem(p) {
 /** Delete the trash copy of a row (its <trash>/<trashId> folder) and the row. */
 function deleteCopy(trash) {
   const from = String(trash.trashLocation || '')
-  if (isDb(from) && from.includes('/.trash/')) {
+  if (keepsTrash(from) && from.includes('/.trash/')) {
     const holder = from.slice(0, from.lastIndexOf('/'))
     const result = ec.resource.makeChangeSet(parentOf(holder)).delete(nameOf(holder)).commit(null)
     if (result.failures.length) throw new Error(result.failures[0].error)

@@ -884,6 +884,7 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         None,
     );
     base.merge_child_with_child_key(over, RESOURCE, "object-store", keys(&[RESOURCE, "object-store"]), None);
+    base.merge_child_with_child_key(over, RESOURCE, "disk-root", keys(&[RESOURCE, "disk-root"]), None);
     // the share link limits (SEC-BOS-83), the rich-text image limits (SEC-CLI-92), the malware scan, the limits of uploads
     // and those of the document reader, and whether parsers run apart, one element each
     if let (Some(base_resource), Some(over_resource)) = (base.first_named(RESOURCE), over.first_named(RESOURCE)) {

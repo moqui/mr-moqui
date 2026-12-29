@@ -1,0 +1,184 @@
+// A drive on a folder of the server (disk://name/folder, the conf's resource-facade/disk-root; docs/data/Revision-Management.md,
+// "Folders of the server"): only an administrator makes one, on a root this server has; uploads, versions, quota, the trash
+// and its purge; a read-only root; and a storage that is not here told from an empty folder. The storage itself is in
+// crates/moqui-core/src/resource/disk/tests.rs, WebDAV and SFTP on such a drive in crates/moqui-dav/src/dav/tests.rs.
+// Run: ./moq test framework --spec DiskDrive
+const F = "org.moqui.resource.FileServices."
+const T = "org.moqui.resource.TrashServices."
+const DISK = "runtime://tmp/spec-disk"
+const ROOT = "resource-facade/disk-root[specdisk]@"
+const userId = "SPEC_DISK_USER"
+const made = []
+
+function invoke(name, parameters) {
+    try {
+        const result = ec.service.sync().name(name).parameters(parameters || {}).call() || {}
+        const error = ec.message.hasError() ? ec.message.getErrorsString() : ""
+        return Object.assign({}, result, {error})
+    } catch (e) {
+        return {error: String(e.message || e)}
+    } finally {
+        ec.message.clearErrors()
+    }
+}
+/** What is at a path of the folder, read past the drive. */
+const onDisk = path => {
+    const ref = ec.resource.getLocationReference(`${DISK}/${path}`)
+    return ref.exists && ref.isFile() ? ref.getText() : null
+}
+const drive = (rootLocation, more) => {
+    const out = invoke(F + "create#Drive", Object.assign({driveName: "Spec disk", storage: "disk", rootLocation}, more))
+    if (out.driveId && !out.error) made.push(out.driveId)
+    return out
+}
+const names = driveId => invoke(F + "list#Folder", {driveId}).fileList.map(file => file.name)
+
+spec({
+    setupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        ec.entity.makeValue("moqui.security.UserAccount").setAll({userId, username: "spec.disk", userFullName: "Disk User"}).create()
+        // who may make drives, as an app's screen grants it, and is no administrator
+        const G = "SPEC_DISK"
+        for (const [name, values] of [["UserGroup", {userGroupId: G, description: "Spec disk"}],
+            ["UserGroupMember", {userGroupId: G, userId, fromDate: ec.user.nowTimestamp}],
+            ["ArtifactGroup", {artifactGroupId: G, description: "Spec disk"}],
+            ["ArtifactGroupMember", {artifactGroupId: G, artifactName: F + "create#Drive", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "N", inheritAuthz: "Y"}],
+            ["ArtifactAuthz", {artifactAuthzId: G, userGroupId: G, artifactGroupId: G, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"}]])
+            ec.entity.makeValue("moqui.security." + name).setAll(values).createOrUpdate()
+        ec.resource.getLocationReference(DISK + "/films/one.txt").putText("first film")
+        setConf(ROOT + "path", ec.factory.getRuntimePath() + "/tmp/spec-disk")
+        setConf(ROOT + "read-only", "false")
+    },
+    setup() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+    },
+    cleanupSpec() {
+        ec.user.internalLoginUser("john.doe")
+        ec.artifactExecution.disableAuthz()
+        for (const name of ["ResourceTrash", "ResourceRecent", "ResourceDriveMember", "ResourceDrive"])
+            for (const driveId of made) ec.entity.find("moqui.resource." + name).condition("driveId", driveId).deleteAll()
+        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "SPEC_DISK").deleteAll()
+        for (const name of ["ArtifactGroupMember", "ArtifactGroup"])
+            ec.entity.find("moqui.security." + name).condition("artifactGroupId", "SPEC_DISK").deleteAll()
+        for (const name of ["UserGroupMember", "UserGroup"])
+            ec.entity.find("moqui.security." + name).condition("userGroupId", "SPEC_DISK").deleteAll()
+        ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
+        ec.resource.makeChangeSet("runtime://tmp").delete("spec-disk").commit(null)
+    }
+})
+
+feature("a drive is made on a root of this server, by an administrator alone", {
+    when() {
+        const out = {there: drive("disk://specdisk/films/"), fresh: drive("disk://specdisk/new/album"),
+            top: drive("disk://specdisk"), byFolder: drive("disk://specdisk/films", {storage: "folder"}),
+            unknown: drive("disk://nowhere/films"), above: drive("disk://specdisk/../films"),
+            hiddenFolder: drive("disk://specdisk/.trash"), file: drive("disk://specdisk/films/one.txt"), none: drive(null)}
+        out.access = invoke(F + "get#DriveAccess", {driveId: out.there.driveId}).drive
+        out.freshMade = ec.resource.getLastChange(DISK + "/new/album")
+        out.kind = invoke(F + "get#DriveAccess", {driveId: out.byFolder.driveId}).drive.storage
+        out.roots = ec.resource.getDiskRoots().filter(root => root.name === "specdisk")
+        ec.user.internalLoginUser("spec.disk")
+        ec.artifactExecution.enableAuthz()
+        out.user = drive("disk://specdisk/films", {storage: "folder"})
+        return out
+    },
+    then({there, fresh, top, unknown, above, hiddenFolder, file, none, access, freshMade, kind, roots, user}) {
+        there.error == "" && there.rootLocation == "disk://specdisk/films"
+        access.storage == "disk" && access.isVersioned == false && access.readOnly == false
+        fresh.error == "" && freshMade.isFile == false
+        top.error == "" && kind == "disk"
+        unknown.error.includes("This storage is not available here: nowhere")
+        above.error.includes("needs its location") && hiddenFolder.error.includes("needs its location") && none.error.includes("needs its location")
+        file.error.includes("Folder not found")
+        user.error == "Only an administrator sets a drive location"
+        roots.length == 1 && roots[0].location == "disk://specdisk" && roots[0].available == true && roots[0].path == null
+    }
+})
+
+feature("files are uploaded, replaced and counted, and none is hidden or put past the trash", {
+    when() {
+        const {driveId} = drive("disk://specdisk/uploads", {quotaBytes: 40})
+        const upload = (name, text, more) => invoke(F + "upload#Resource", Object.assign({driveId, fileList: [text], relativePathList: [name]}, more))
+        const first = upload("2026/a.txt", "hello")
+        const second = upload("2026/a.txt", "hello again")
+        const both = upload("2026/a.txt", "third", {conflictPolicy: "keepBoth"})
+        const info = invoke(F + "get#ResourceInfo", {driveId, path: "2026/a.txt"}).resource
+        const address = ec.resource.getContentAddress(info.location)
+        return {first, second, both, info, address, versions: invoke(F + "get#Versions", {driveId, path: "2026/a.txt"}),
+            hidden: upload(".profile", "x").uploadedList, nested: upload("2026/.trash/x.txt", "x").uploadedList,
+            hiddenInfo: invoke(F + "get#ResourceInfo", {driveId, path: "2026/.trash/x.txt"}),
+            over: upload("big.txt", "x".repeat(60)), usage: invoke(F + "get#DriveUsage", {driveId}).usageList[0].usedBytes,
+            now: onDisk("uploads/2026/a.txt"), other: onDisk("uploads/2026/a (2).txt")}
+    },
+    then({first, second, both, info, address, versions, hidden, nested, hiddenInfo, over, usage, now, other}) {
+        first.uploadedList[0].outcome == "created" && second.uploadedList[0].outcome == "replaced"
+        both.uploadedList[0].outcome == "renamed" && other == "third"
+        now == "hello again" && info.size == 11 && info.versionName == null
+        address.kind == "file-time" && address.size == 11
+        versions.error == "" && versions.versionList.length == 0
+        hidden[0].error == "not permitted" && nested[0].error == "not permitted"
+        hiddenInfo.error.includes("File not found")
+        over.error.includes("would pass the quota") && usage == 16
+    }
+})
+
+feature("a delete goes to the trash on the same disk, comes back, and is purged with its file", {
+    when() {
+        const {driveId} = drive("disk://specdisk/bin")
+        for (const name of ["keep/a.txt", "b.txt", "c.txt"]) ec.resource.getLocationReference(`disk://specdisk/bin/${name}`).putText(name)
+        const folder = invoke(F + "trash#Resource", {driveId, path: "keep"}).trashList[0]
+        const file = invoke(F + "trash#Resource", {driveId, path: "b.txt"}).trashList[0]
+        // as a file manager outside Files does
+        const outside = invoke(T + "trash#Location", {location: "disk://specdisk/bin/c.txt"})
+        const out = {folder, file, outside, names: names(driveId), kept: onDisk(`bin/.trash/${folder.trashId}/keep/a.txt`),
+            outsideKept: onDisk(`bin/.trash/${outside.trashId}/c.txt`), used: Number(ec.resource.getTreeSize("disk://specdisk/bin")),
+            restored: invoke(F + "restore#Resource", {trashId: folder.trashId}), back: onDisk("bin/keep/a.txt")}
+        const row = ec.entity.find("moqui.resource.ResourceTrash").condition("trashId", file.trashId).one()
+        row.trashedDate = new Date(Date.now() - 3000 * 86400000)
+        row.update()
+        out.purged = invoke(T + "purge#Trash", {daysToKeep: 2000})
+        out.purgedFile = onDisk(`bin/.trash/${file.trashId}/b.txt`)
+        out.emptied = invoke(F + "empty#Trash", {driveId})
+        out.emptiedFile = onDisk(`bin/.trash/${outside.trashId}/c.txt`)
+        return out
+    },
+    then({folder, file, outside, names, kept, outsideKept, used, restored, back, purged, purgedFile, emptied, emptiedFile}) {
+        folder.outcome == "trashed" && file.outcome == "trashed" && outside.trashId != null
+        names.length == 0 && kept == "keep/a.txt" && outsideKept == "c.txt"
+        used == 20
+        restored.error == "" && back == "keep/a.txt"
+        purged.deletedCount == 1 && purgedFile == null
+        emptied.deletedCount == 1 && emptiedFile == null
+    }
+})
+
+feature("a read-only storage is read and refuses changes, and one that is not here is no empty folder", {
+    when() {
+        const {driveId} = drive("disk://specdisk/films")
+        const readOnly = withConf(ROOT + "read-only", "true", () => ({
+            access: invoke(F + "get#DriveAccess", {driveId}),
+            names: names(driveId),
+            upload: invoke(F + "upload#Resource", {driveId, fileList: ["x"], relativePathList: ["x.txt"]}),
+            trash: invoke(F + "trash#Resource", {driveId, path: "one.txt"}).trashList[0]
+        }))
+        const away = withConf(ROOT + "path", ec.factory.getRuntimePath() + "/tmp/spec-not-mounted", () => ({
+            status: ec.resource.getStorageStatus("disk://specdisk/films/one.txt"),
+            list: invoke(F + "list#Folder", {driveId}),
+            info: invoke(F + "get#ResourceInfo", {driveId, path: "one.txt"})
+        }))
+        return {readOnly, away, status: ec.resource.getStorageStatus("disk://specdisk/no/such.txt"), still: onDisk("films/one.txt")}
+    },
+    then({readOnly, away, status, still}) {
+        readOnly.access.level == 3 && readOnly.access.canWrite == false && readOnly.access.drive.readOnly == true
+        readOnly.names.join() == "one.txt" && readOnly.upload.error.includes("may not upload")
+        readOnly.trash.outcome == "failed" && still == "first film"
+        away.status.available == false && away.status.message == "This storage is not available here: specdisk"
+        away.list.error.includes("not available here: specdisk") && away.info.error.includes("not available here: specdisk")
+        !away.info.error.includes("spec-not-mounted")
+        status.available == true && status.readOnly == false && status.message == null
+    }
+})
