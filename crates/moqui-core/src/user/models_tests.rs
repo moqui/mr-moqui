@@ -132,6 +132,59 @@ fn the_models_are_refused_to_a_guarded_account_and_kept_from_around_it() {
     session::reset_session();
 }
 
+/// Only an account from outside with the permission may ask what is answered from published articles, and everything else of
+/// the models stays refused to it.
+#[test]
+fn only_an_account_from_outside_with_the_permission_may_ask() {
+    let (ctx, facade) = open_ctx();
+    let _entered = ctx.enter();
+    for (user, groups) in [
+        ("visitor", vec!["GUESTS", "ASKERS"]),
+        ("guest", vec!["GUESTS"]),
+        ("staff", vec!["ASKERS"]),
+        ("child", vec!["GUESTS", "ASKERS", "CHILDREN"]),
+    ] {
+        account(&facade, user);
+        for group in groups {
+            join(&facade, user, group);
+        }
+    }
+    grant(&facade, "GUESTS", EXTERNAL_USER);
+    grant(&facade, "ASKERS", ASK_OUTSIDE);
+    grant(&facade, "CHILDREN", GUARDED_ACCOUNT);
+
+    assert!(outside_answer_allowed("visitor"));
+    assert!(!outside_answer_allowed("guest"), "outside, without the permission");
+    assert!(!outside_answer_allowed("staff"), "not from outside");
+    assert!(!outside_answer_allowed("child"), "a guarded account");
+    assert!(!outside_answer_allowed(""), "nobody");
+    // the permission is one that such an account can hold, and it opens nothing else
+    assert!(user_has_permission("visitor", ASK_OUTSIDE).unwrap());
+    for asked in [ModelUse::Agent, ModelUse::Text, ModelUse::Embedding, ModelUse::Picture] {
+        assert!(models_refused("visitor", asked), "{asked:?}");
+    }
+
+    let membership = [("userGroupId", "ASKERS"), ("userId", "visitor")];
+    update(&facade, GROUP_MEMBER, &membership, &[("thruDate", stamp_value(1))]);
+    assert!(!outside_answer_allowed("visitor"), "no longer in the group");
+    session::reset_session();
+}
+
+/// Grants that cannot be read allow nothing, though they count as an account from outside everywhere else.
+#[test]
+fn grants_that_cannot_be_read_let_nobody_ask() {
+    session::reset_session();
+    // no database at all
+    let ctx = ExecutionContextFactory::test_context();
+    let _entered = ctx.enter();
+    assert!(
+        is_external_user("visitor"),
+        "what cannot be read counts as from outside"
+    );
+    assert!(!outside_answer_allowed("visitor"));
+    session::reset_session();
+}
+
 /// No text goes to an outside embedding model while an open account is guarded; each change of a grant, a membership or the
 /// account counts from the next question.
 #[test]

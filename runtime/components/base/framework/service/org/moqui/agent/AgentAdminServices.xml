@@ -122,7 +122,8 @@ along with this software (see the LICENSE.md file). If not, see
             with what they wrote and their files, each in its own transaction, until maxSeconds. A private conversation goes
             privateDays after its last message, or after it was made private when that is later, whatever cites it. Any
             other with a run that has not ended, or with a run an evaluation cites, is kept, as are the audit log, lessons, memories
-            and usage. The job clean_AgentData_daily runs it.</description>
+            and usage. First it deletes the questions of people from outside that are older than 13 days
+            (docs/ai/Outside-Answers.md), whatever the parameters say. The job clean_AgentData_daily runs it.</description>
         <in-parameters>
             <parameter name="runDays" type="Integer"/>
             <parameter name="conversationDays" type="Integer"/>

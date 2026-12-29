@@ -1470,6 +1470,13 @@
         <!-- private-days: a conversation its user made private goes this many days after its last message, or after it was made
             private when that is later (docs/ai/Assist.md, Private conversations); 0 keeps it as any other -->
         <retention run-days="90" conversation-days="365" private-days="7"/>
+        <!-- answers from published articles for accounts from outside (docs/ai/Outside-Answers.md), read at each question. It
+            needs a sources-service (an implementation of org.moqui.agent.OutsideServices.find#Sources), a brief (the
+            location of the text that says who answers and how), and a model bound to the feature outside-answer. That model
+            must be inside this organization's network, unless remote-origin names the one https origin questions may be
+            sent to, as https://api.example.com. A limit of 0, or one that is no number, allows nothing -->
+        <outside-answers enabled="false" sources-service="" brief="" remote-origin="" user-per-minute="3" user-daily="20"
+                site-daily="300" max-concurrent="2"/>
         <!-- the watch tool (docs/ai/Assist.md, Watching for changes): an agent is told of a change once quiet-seconds passed with
             no other, after longest-quiet-seconds at most; a watch lasts hours unless the agent asks for up to max-hours; a
             conversation is woken for a change at most wakes-per-hour times an hour, and wakes-unattended times in a row with

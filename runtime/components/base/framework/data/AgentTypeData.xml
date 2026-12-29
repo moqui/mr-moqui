@@ -312,6 +312,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="A2aServerUse" description="Call agents over the A2A server"/>
     <moqui.security.UserPermission userPermissionId="McpServerUse" description="Call tools over the MCP server"/>
     <moqui.security.UserPermission userPermissionId="AgentSkillAuthor" description="Save skills drafted by an agent (save_skill, Save as skill)"/>
+    <!-- Only counts for an account from outside (EXTERNAL_USER), and opens nothing else of the models
+        (docs/ai/Outside-Answers.md). The framework grants it to no group: an app does, to its group of such accounts -->
+    <moqui.security.UserPermission userPermissionId="AgentAskOutside" description="From outside: ask questions that a model answers from published articles"/>
     <moqui.security.UserPermission userPermissionId="ImageGenerate" description="Make images with the model bound to the image feature"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1282" userGroupId="ADMIN" userPermissionId="ImageGenerate" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="VideoGenerate" description="Make videos with the model bound to the video feature"/>

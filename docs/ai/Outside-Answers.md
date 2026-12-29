@@ -1,0 +1,87 @@
+# Outside answers: questions of people from outside
+
+A person from outside the organization, with an account that holds `EXTERNAL_USER`, has no model working for them. This is the
+one exception: they ask a question, and a model answers it once from articles that are published anyway. It is off, and a
+component must supply the articles and the place to ask. The code is `crates/moqui-llm/src/outside.rs`; the services are in
+`org.moqui.agent.OutsideServices`.
+
+## Switching it on
+
+All of these are needed. While one is missing every question ends with `unavailable`, and the log says why.
+
+1. A component names its source service and its brief in its `MoquiConf.xml`:
+
+   ```xml
+   <llm-facade>
+       <outside-answers sources-service="my.HelpServices.find#HelpSources" brief="component://my/help/BRIEF.md"/>
+   </llm-facade>
+   ```
+
+   The service implements `find#Sources`. It runs as the person who asks, so it finds only what they may read. The brief says who
+   answers and in what manner. It follows the framework's fixed rules (`prompt/outside-answer.md`). Write nothing in it that must
+   stay secret, as the person who asks may get the model to say it.
+2. The group of the people who may ask has the permission `AgentAskOutside`, and rows that allow it `ask#Question` and the source
+   service. The permission counts only together with `EXTERNAL_USER`, and never for a [guarded account](Guarded-Accounts.md).
+3. A model is bound to the feature `outside-answer`, on System › LLM and Agents › Models or with
+   `<bind feature="outside-answer" model="..."/>`. No other model takes its place when none is bound. Bind a chat model that
+   answers well within 45 seconds without reasoning, as reasoning counts in the 600 tokens an answer may take.
+4. `llm-facade/outside-answers@enabled` is `true`. All its attributes are read at each question.
+
+`ask#Question` is called where no transaction is open: a transition needs `begin-transaction="false"`.
+
+## Where the model may be
+
+By default only inside the organization's network. The endpoint must be marked local, and its address, with that of every
+helper of a pool, must resolve only to loopback or internal addresses. A name that does not resolve is refused. The built-in
+engine is inside. The call goes there directly, past any proxy of the environment.
+
+To use a model elsewhere, name its origin: `remote-origin="https://api.example.com"`. Only the conf can do that, so somebody who
+edits an endpoint on the Models page cannot send the questions to another place. The person is told the host first: when the page
+showed another host, or none, the question ends with `notice` and is not sent.
+
+What this does not prove: a program at an internal address may itself pass the words on to a model elsewhere, and the name is
+looked up again for the call. Know what runs at the address you bind.
+
+## Limits
+
+| Attribute | Default | Counts |
+| --- | --- | --- |
+| `user-per-minute` | `3` | One person's questions in 60 seconds |
+| `user-daily` | `20` | One person's in 24 hours |
+| `site-daily` | `300` | Everybody's in 24 hours |
+| `max-concurrent` | `2` | Questions in progress; a person has one at a time |
+
+They hold over all servers of a cluster. Each question that is accepted counts, also one that ends without an answer. `0`, or
+what is no number, allows nothing. One question is one model call of at most 5 articles of 4,000 characters each and 600 tokens
+of answer, so these limits also bound the cost. `LlmQuota` is not asked.
+
+The limits are the control on misuse. A question can add a request of another kind to words that find an article, and a model may
+follow it.
+
+## What is found, and what is shown
+
+With no article no model is asked. How articles are found is the source service's choice. One that goes by titles finds only
+what a title says, so the rows that end with `noArticle` tell which articles or titles are missing.
+
+An answer is shown only when the model says that the articles answer the question, and names one of them. Web addresses, mail
+addresses and phone numbers it writes are taken out. The links are this server's own. The words can still be wrong, also
+because an article is, so the page that shows them says that they are no promise.
+
+| State | Meaning |
+| --- | --- |
+| `answered` | With `answer`, to be shown as text and never as HTML or Markdown, and `links` |
+| `notFound`, `noArticle` | The articles do not answer it; there was none |
+| `invalid` | Empty, or over 300 characters |
+| `notice` | Show `host` in the notice, and let the person ask again |
+| `tooMany`, `busy` | The person's limit; the site's, or a question in progress |
+| `unavailable` | Not set up, or something failed |
+
+## What is kept
+
+`AgentOutsideQuestion` keeps the account, the question and the answer. The daily job `clean_AgentData_daily` deletes a row after
+13 days, so a page can promise 14. This is no setting. A model call's `LlmCall` row has no account, no words and no error text,
+and the log has only the question's id and its state.
+
+`get#Question` gives staff with `AgentAudit` the words of one question, and writes a row of `AgentAuditLog`. It refuses an agent.
+There is no page for it yet. An administrator can list, export or delete the rows with the generic data tools, which log no
+reading.

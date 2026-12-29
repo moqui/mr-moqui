@@ -54,6 +54,7 @@ mod marks;
 pub mod mcp;
 pub mod memory;
 pub mod name;
+pub mod outside;
 pub mod picture;
 pub mod presenter;
 pub mod private;
