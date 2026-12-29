@@ -1,0 +1,85 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What a page gives the player, and what the player tells it. The tracks are parts of one tone, so that a gap between two is heard. -->
+<template><div class="q-gutter-y-md">
+    <div class="row q-gutter-sm">
+        <q-btn unelevated no-caps color="primary" icon="sym_o_album" label="An album" data-play="album" @click="album()"></q-btn>
+        <q-btn outline no-caps icon="sym_o_playlist_add" label="Add a track" data-play="add" @click="add(false)"></q-btn>
+        <q-btn outline no-caps icon="sym_o_playlist_play" label="Play a track next" data-play="next" @click="add(true)"></q-btn>
+        <q-btn outline no-caps icon="sym_o_menu_book" label="A book of two files" data-play="book" @click="book()"></q-btn>
+        <q-btn outline no-caps icon="sym_o_movie" label="A film" data-play="film" @click="film()"></q-btn>
+        <q-btn outline no-caps icon="sym_o_history" label="Tracks kept over a reload" data-play="kept" @click="kept()"></q-btn>
+        <q-btn outline no-caps icon="sym_o_error" label="Files that are gone or not ready" data-play="broken" @click="broken()"></q-btn>
+    </div>
+    <q-toggle v-model="isHere" label="The film in this page" data-film-here></q-toggle>
+    <div v-show="isHere" ref="film" class="bg-black" style="width:480px;max-width:100%;aspect-ratio:16/9"></div>
+    <div><div class="text-subtitle2">What a page is told of the progress</div>
+        <div v-for="(line, n) in told" :key="n" class="text-body2" data-told>{{line}}</div></div>
+</div></template>
+
+<style>[data-play] { min-height: 40px }</style>
+
+<script>
+const RATE = 8000;
+// seconds of a tone from a moment of it, as a WAV of 8 bits; each half second has a pitch of its own
+const tone = (from, seconds, notes) => {
+    const count = Math.round(seconds * RATE), bytes = new Uint8Array(44 + count), view = new DataView(bytes.buffer);
+    const text = (at, letters) => Array.from(letters).forEach((letter, n) => { bytes[at + n] = letter.charCodeAt(0); });
+    text(0, 'RIFF'); view.setUint32(4, 36 + count, true); text(8, 'WAVEfmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, RATE, true); view.setUint32(28, RATE, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true); text(36, 'data'); view.setUint32(40, count, true);
+    for (let i = 0; i < count; i++) {
+        const at = from + i / RATE;
+        bytes[44 + i] = 128 + 26 * Math.sin(2 * Math.PI * at * (notes ? 220 * Math.pow(2, [0, 4, 7, 12][Math.floor(at * 2) % 4] / 12) : 440));
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+};
+const cover = (n) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(' + n * 57 + ',45%,45%)"/><circle cx="48" cy="48" r="28" fill="hsl(' + (n * 57 + 60) + ',70%,75%)"/></svg>');
+const TRACKS = ['Morning', 'The long road', 'A window in the rain', 'Harbor lights', 'Letters', 'Home again'];
+const urls = {};
+let last = 0;
+
+module.exports = {
+    data() { return { isHere: false, told: [] }; },
+    mounted() {
+        this.off = moqui.media.watch((event) => {
+            this.told = [event.type + ': ' + (event.item.title || event.item.id) + ', ' + Math.round(event.position) + ' of ' + Math.round(event.length) + ' s' + (event.chapter >= 0 ? ', chapter ' + (event.chapter + 1) : '')].concat(this.told).slice(0, 12);
+        });
+    },
+    beforeUnmount() { this.off(); if (this.giveBack) this.giveBack(); },
+    watch: {
+        async isHere(isHere) {
+            await moqui.media.ready();
+            if (isHere) this.giveBack = moqui.media.showVideo(this.$refs.film); else if (this.giveBack) { this.giveBack(); this.giveBack = null; }
+        }
+    },
+    methods: {
+        // twelve seconds each, going on where the one before ends
+        track(n) { return { id: 'track-' + n, title: TRACKS[n % 6], line: 'Carol Jones', artwork: cover(n), length: 12, source: () => (urls[n] = urls[n] || tone(n * 12, 12, false)) }; },
+        album() { return moqui.media.play({ items: TRACKS.map((title, n) => this.track(n)), start: 0 }); },
+        add(next) { return moqui.media.add(Object.assign(this.track(6 + last++), { line: next ? 'Played next' : 'Added at the end' }), { next }); },
+        book() {
+            // two files of three minutes that are one book. Its progress goes to a path, which says once that another device was elsewhere
+            return moqui.media.play({ progress: '/apps/gallery/Player/progress', items: [1, 2].map((part) => ({ id: 'part-' + part, kind: 'book', title: 'Part ' + part, line: 'Sam Jones', artwork: cover(9), length: 180,
+                group: { id: 'book', title: 'A made-up book', index: part - 1, count: 2, offset: (part - 1) * 180, length: 360 },
+                chapters: [0, 40, 100].map((start, n) => ({ title: 'Chapter ' + (part * 3 - 2 + n), start })), source: () => (urls['book' + part] = urls['book' + part] || tone(0, 180, true)) })) });
+        },
+        film() { return moqui.media.play({ items: [{ id: 'film', kind: 'video', title: 'A ball by the sea', line: 'Twelve seconds', length: 12, source: () => '/apps/gallery/Player/film' }] }); },
+        kept() { return moqui.media.play({ items: [1, 2, 3, 4, 5].map((n) => ({ id: 'kept-' + n, title: 'Kept track ' + n, length: 12 })), source: '/apps/gallery/Player/source', page: '/qapps/gallery/Player' }); },
+        broken() {
+            const ready = Date.now() + 6000;
+            return moqui.media.play({ items: [{ id: 'later', title: 'Ready in six seconds', source: () => '/apps/gallery/Player/later?ready=' + ready }, { id: 'gone', title: 'Gone', source: '/apps/gallery/Player/source' }, this.track(3)] });
+        }
+    }
+};
+</script>

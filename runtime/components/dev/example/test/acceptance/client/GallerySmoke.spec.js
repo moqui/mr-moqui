@@ -9,7 +9,7 @@ const password = params.password ?? "moqui"
 const screens = [
     "Landing", "List", "Detail", "Record360", "Task", "Board", "Calendar", "Split", "Settings", "Wizard",
     "Dialog", "Report", "Panel", "Widgets", "Editor", "QuickNote", "QuickTask", "Chatter", "RecordFiles",
-    "Message", "Views", "Lanes", "Search", "Handheld", "Media",
+    "Message", "Views", "Lanes", "Search", "Handheld", "Media", "Player",
 ]
 
 let page
