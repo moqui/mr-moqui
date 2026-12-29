@@ -13,8 +13,8 @@
  */
 
 //! The pixels of a picture that someone else made, decoded in a process of their own ([`crate::apart`]), which holds the
-//! picture to the same limits as a decode here. What comes back is the pixels, which the caller scales and encodes here,
-//! and the color profile, which is written again as it was.
+//! picture to the same limits as a decode here. What comes back is the pixels, which the caller scales and encodes here:
+//! in sRGB, or as they were with the color profile, which is written again as it was.
 
 use std::io;
 use std::time::Duration;
@@ -26,7 +26,8 @@ use moqui_lib::error::Error as LibError;
 use serde_json::{json, Value as Json};
 
 use super::{
-    decode_with_metadata_here, format_of, heic, is_heif, suffix_of, Decoded, MAX_INPUT_PIXELS, MAX_INPUT_SIDE,
+    color, decode_with_metadata_here, format_of, heic, is_heif, suffix_of, Colors, Decoded, MAX_INPUT_PIXELS,
+    MAX_INPUT_SIDE,
 };
 use crate::apart;
 
@@ -43,9 +44,9 @@ pub(super) struct Picture {
     pub(super) icc_profile: Option<Vec<u8>>,
 }
 
-pub(super) fn picture(bytes: &[u8]) -> Result<Picture, LibError> {
+pub(super) fn picture(bytes: &[u8], colors: Colors) -> Result<Picture, LibError> {
     let garbled = || LibError::from(apart::Failed::Garbled);
-    let mut reading = apart::read(APART, &json!({}), bytes, TIME, None)?;
+    let mut reading = apart::read(APART, &json!({"srgb": colors == Colors::Srgb}), bytes, TIME, None)?;
     let answer = reading.answer()?;
     let side = |name: &str| {
         answer[name]
@@ -76,7 +77,7 @@ pub(super) fn picture(bytes: &[u8]) -> Result<Picture, LibError> {
 
 /// [`picture`] as the module's own decoder answers.
 pub(super) fn decoded(bytes: &[u8]) -> Result<Decoded, LibError> {
-    let picture = picture(bytes)?;
+    let picture = picture(bytes, Colors::Stored)?;
     Ok(Decoded {
         format: format_of(&picture.suffix).ok_or(apart::Failed::Garbled)?,
         image: picture.image,
@@ -86,13 +87,23 @@ pub(super) fn decoded(bytes: &[u8]) -> Result<Decoded, LibError> {
 }
 
 /// The other side: decode the picture in this process.
-pub(crate) fn work_apart(_args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::Result<()> {
-    let read = if is_heif(file) {
-        heic::decode(file, MAX_INPUT_SIDE, MAX_INPUT_PIXELS)
-            .map(|(image, suffix)| (image, suffix, Orientation::NoTransforms, None))
+pub(crate) fn work_apart(args: &Json, file: &[u8], out: &mut Frames<'_>) -> io::Result<()> {
+    let colors = if args["srgb"] == true {
+        Colors::Srgb
     } else {
-        decode_with_metadata_here(file)
-            .map(|read| (read.image, suffix_of(read.format), read.orientation, read.icc_profile))
+        Colors::Stored
+    };
+    let read = if is_heif(file) {
+        heic::decode(file, MAX_INPUT_SIDE, MAX_INPUT_PIXELS, colors)
+            .map(|(image, suffix, profile)| (image, suffix, Orientation::NoTransforms, profile))
+    } else {
+        decode_with_metadata_here(file).map(|mut read| {
+            if let (Colors::Srgb, Some(profile)) = (colors, read.icc_profile.as_deref()) {
+                color::to_srgb(&mut read.image, profile);
+                read.icc_profile = None;
+            }
+            (read.image, suffix_of(read.format), read.orientation, read.icc_profile)
+        })
     };
     let (image, suffix, orientation, profile) = match read {
         Ok(read) => read,

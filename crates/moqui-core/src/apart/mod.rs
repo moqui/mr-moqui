@@ -13,8 +13,8 @@
  */
 
 //! A file that someone else wrote is read in a process of its own (ASVS 15.2.5): the parsers of Office files, zips, mail
-//! and SQLite files ([`crate::document`]), of workbooks (`service::spreadsheet`) and of pictures (`service::images`) are
-//! what a stranger's bytes reach first. Each file goes to another run of this executable (`moqui parse`, [`serve`]),
+//! and SQLite files ([`crate::document`]), of workbooks (`service::spreadsheet`), of pictures (`service::images`) and of what a
+//! photo says of itself (`service::photo`) are what a stranger's bytes reach first. Each file goes to another run of this executable (`moqui parse`, [`serve`]),
 //! which gives what is in it and ends, so a file that crashes its parser, or that takes all the time or memory it can,
 //! costs its own reading only, and nothing of the server or of another person's file is in the process with it.
 //!
@@ -24,7 +24,7 @@
 //!   system's time zones and little else and writes only a directory it was given, and seccomp, by which it makes no socket
 //!   (`moqui_helper::confine`). On other systems it is a process of its own with limits, as its user.
 //! - **What stays in the server**: a PDF, which Chromium reads in its own sandbox; plain text; a calendar or contact
-//!   file; and the header of a picture, for its size.
+//!   file; and the header of a picture, for its size and for where its metadata is.
 //! - **Where there is none**: with `resource-facade/parsers@apart` off, and in a program that does not answer
 //!   [`MODE`] (a mobile app, which may start no process), the same code reads the file in the server's process
 //!   ([`on`]). Where a process should be and does not start, the file is not read.
@@ -79,6 +79,7 @@ fn work_of(name: &str) -> Option<Work> {
     match name {
         crate::document::APART => Some(crate::document::work_apart),
         crate::document::CONVERT_APART => Some(crate::document::convert_apart),
+        crate::service::APART_PHOTO => Some(crate::service::photo_apart),
         #[cfg(feature = "image")]
         crate::service::APART_PICTURE => Some(crate::service::picture_apart),
         #[cfg(feature = "image")]

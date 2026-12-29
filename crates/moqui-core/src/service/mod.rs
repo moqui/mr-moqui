@@ -84,6 +84,8 @@ mod operator;
 pub use operator::call_as_operator;
 pub mod optional;
 mod outbox;
+mod photo;
+pub(crate) use photo::{work_apart as photo_apart, APART as APART_PHOTO};
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;

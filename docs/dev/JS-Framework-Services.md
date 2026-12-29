@@ -291,7 +291,12 @@ Interface to implement: `get#ManagedScreens` (→ `screenList`, `groupList`, `re
 The image services need the `image` feature. They read and write jpg, png, gif, tiff, webp and bmp, and with the
 `heic` feature (in every package) read heic and heif, the first image of a HEIC sequence too: a HEIC is never written,
 so asked for one (or for its own format) they write a jpg, or a png when the image has alpha. An image is read upright,
-as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/archive/Media.md) §2.1).
+as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/archive/Media.md) §2.1), and in sRGB, as its
+color profile says, so what is written of it has the photo's colors and no profile.
+
+What a photo says of itself (when and where it was taken, camera, rating, keywords) and a copy of it without that are
+`org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
+([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)).
 
 ### ExpressionServices: decimal formulas
 

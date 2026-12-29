@@ -329,8 +329,31 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   `remove#MediaVariants` (authorization disabled) removes the variants `get#MediaVariant` made of a source with given
   presets through `media::forget` (a recording's playback variants, when it is deleted). The font's licence travels with the binary
   (`media::FONT_LICENSE`).
+- **Photos** need no helper: `read#ImageInfo` and `copy#ImageWithoutMetadata` of the same `MediaServices` are in moqui-core
+  and in every package ([Photos](#photos)).
 - **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks,
   compose, forget, status, available}`, which check no access.
+
+## Photos
+
+`crates/moqui-core/src/service/photo/`, with no helper and no `media` feature. Both services name their source as the others
+do, and answer `unsupported`, `notAvailable`, `badInput`, `refused` or `failed` with no error for a file they cannot read
+or copy. MediaServices.xml has each parameter.
+
+- **`read#ImageInfo`** says what a photo's metadata says (EXIF, XMP and IPTC of a jpeg, png, webp, tiff or HEIC): when it was
+  taken, where, with what camera, lens and exposure, its size as shown, rating, keywords, title and caption, and for each
+  which place it came from. No pixel is decoded. The server finds the blocks of metadata, and a process of its own reads
+  them; of a file on a far storage only those parts are fetched, but for a HEIC, which is read whole.
+  - **A date** is the clock's where the photo was taken. `takenDay` and `takenLocal` are right without a zone; `takenDate`,
+    the instant, is there only when the file says the zone, which many cameras do not. EXIF's original date goes first,
+    then XMP's and IPTC's, and EXIF's date of change last.
+  - **Words** go the other way: XMP first, then IPTC, then EXIF, as programs for photos write XMP.
+  - A raw file that is a tiff inside (DNG, NEF, ARW, CR2) gives its date, place and camera, and no size.
+- **`copy#ImageWithoutMetadata`** writes a copy that says nothing of the photo and holds no preview, for a viewer who may
+  not see where it was taken. The color profile and the way up stay. A jpeg, png or webp keeps its picture bit for bit. A HEIC
+  or tiff is drawn again as a jpeg of quality 93, at most 64 megapixels: taking the metadata off a HEIC's own picture would
+  leave its previews, depth and gain maps and a film beside it. The copy is read again before it is written. A caller
+  gives out `outputLocation` only, and never the photo when there is none.
 
 ## Code and tests
 

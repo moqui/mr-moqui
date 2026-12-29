@@ -38,7 +38,22 @@ const BMP_HEADERS: [u64; 8] = [12, 16, 40, 52, 56, 64, 108, 124];
 
 /// The pixels of the picture `content` is, by its first bytes (`head`) and never its name.
 pub(super) fn of(head: &[u8], content: &dyn ByteSource) -> Pixels {
-    let sides = if head.starts_with(&[0xff, 0xd8, 0xff]) {
+    match measured(head, content) {
+        None => Pixels::NoPicture,
+        // no side is 0: a decoder that takes one would find the size elsewhere
+        Some(Some((width, height))) if width > 0 && height > 0 => Pixels::Count(width.saturating_mul(height)),
+        Some(_) => Pixels::Unread,
+    }
+}
+
+/// The width and height that the picture `content` says it has, as it is stored; none when it is no picture or says none.
+pub(crate) fn sides(head: &[u8], content: &dyn ByteSource) -> Option<(u64, u64)> {
+    measured(head, content).flatten()
+}
+
+/// The sides, none within when they cannot be read, of a picture.
+fn measured(head: &[u8], content: &dyn ByteSource) -> Option<Option<(u64, u64)>> {
+    Some(if head.starts_with(&[0xff, 0xd8, 0xff]) {
         jpeg(content)
     } else if head.starts_with(super::PNG_MAGIC) {
         both(big(head, 16, 4), big(head, 20, 4))
@@ -56,13 +71,8 @@ pub(super) fn of(head: &[u8], content: &dyn ByteSource) -> Pixels {
     } else if head.get(4..8) == Some(b"ftyp") && is_heif(head) {
         heif(content)
     } else {
-        return Pixels::NoPicture;
-    };
-    match sides {
-        // no side is 0: a decoder that takes one would find the size elsewhere
-        Some((width, height)) if width > 0 && height > 0 => Pixels::Count(width.saturating_mul(height)),
-        _ => Pixels::Unread,
-    }
+        return None;
+    })
 }
 
 fn both(width: Option<u64>, height: Option<u64>) -> Option<(u64, u64)> {

@@ -21,7 +21,8 @@ pub(super) fn decode(
     _bytes: &[u8],
     _max_side: u32,
     _max_pixels: u64,
-) -> Result<(DynamicImage, &'static str), LibError> {
+    _colors: super::color::Colors,
+) -> Result<(DynamicImage, &'static str, Option<Vec<u8>>), LibError> {
     Err(LibError::new(
         "No reader for the image: HEIC and HEIF are not built into this server (the heic feature)",
     ))

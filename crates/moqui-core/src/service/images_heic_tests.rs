@@ -20,6 +20,7 @@ use std::io::Cursor;
 use ::image::{GenericImageView, ImageFormat};
 use moqui_lib::object::Value;
 
+use super::super::color::{rgba_to_srgb, Colors, BLOCK_PIXELS};
 use super::super::{
     convert_image, decode, encode_image, image_reader_file_suffixes, image_reader_mime_types,
     image_writer_file_suffixes, image_writer_mime_types, is_heif, jpeg_rendition, written_format, MAX_INPUT_PIXELS,
@@ -113,15 +114,15 @@ fn a_truncated_file_is_a_clean_error() {
 /// it with the module's own message, not the decoder's.
 #[test]
 fn an_image_past_the_limits_is_refused_before_its_decode() {
-    let err = heic_decode(CHECKER, MAX_INPUT_SIDE, 1000).unwrap_err();
+    let err = heic_decode(CHECKER, MAX_INPUT_SIDE, 1000, Colors::Srgb).unwrap_err();
     assert!(
         err.message().contains("1024x1024 is more than 1000 pixels"),
         "{}",
         err.message()
     );
-    let err = heic_decode(CHECKER, 512, MAX_INPUT_PIXELS).unwrap_err();
+    let err = heic_decode(CHECKER, 512, MAX_INPUT_PIXELS, Colors::Srgb).unwrap_err();
     assert!(err.message().contains("past 512 pixels a side"), "{}", err.message());
-    assert!(heic_decode(CHECKER, MAX_INPUT_SIDE, MAX_INPUT_PIXELS).is_ok());
+    assert!(heic_decode(CHECKER, MAX_INPUT_SIDE, MAX_INPUT_PIXELS, Colors::Srgb).is_ok());
 }
 
 /// A HEVC brand is read by heifer; an AVIF, which is `mif1` too, is not.
@@ -249,10 +250,10 @@ fn a_sequence_decodes_on_one_thread() {
 #[test]
 fn the_profile_is_applied_in_blocks() {
     let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
-    let pixels = super::ICC_BLOCK_PIXELS * 2 + 7;
+    let pixels = BLOCK_PIXELS * 2 + 7;
     let coded: Vec<u8> = (0..pixels * 4).map(|at| (at * 37 % 251) as u8).collect();
     let mut blocks = coded.clone();
-    super::to_srgb(&mut blocks, &profile);
+    rgba_to_srgb(&mut blocks, &profile);
     let whole = moxcms::ColorProfile::new_display_p3()
         .create_transform_8bit(
             moxcms::Layout::Rgba,
