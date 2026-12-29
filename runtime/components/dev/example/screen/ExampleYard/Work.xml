@@ -15,12 +15,13 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The examples, all of them or with isOpen=Y those that are neither complete nor cancelled: the rows that example.YardServices.get#OpenWork counts. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Work" default-menu-index="1" menu-image="sym_o_carpenter" menu-image-type="icon">
+    <!-- a parameter of the screen goes along with every link to it, so the link that shows all empties it -->
     <parameter name="isOpen"/>
     <transition name="Piece"><default-response url="../Piece"/></transition>
     <widgets>
         <container style="row items-center q-gutter-sm q-mb-sm">
             <section name="OpenOnly" condition="isOpen == 'Y'"><widgets>
-                <label text="Open examples" type="h6" style="q-my-none"/><link url="." text="Show all" link-type="anchor"/>
+                <label text="Open examples" type="h6" style="q-my-none"/><link url="." text="Show all" link-type="anchor" parameter-map="{isOpen: ''}"/>
             </widgets><fail-widgets>
                 <label text="All examples" type="h6" style="q-my-none"/><link url="." text="Show only what is open" link-type="anchor" parameter-map="{isOpen: 'Y'}"/>
             </fail-widgets></section>
