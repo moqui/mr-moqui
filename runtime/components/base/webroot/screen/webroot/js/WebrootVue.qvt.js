@@ -360,6 +360,27 @@
             root.dispatchEvent(event);
         });
     };
+    // The fields of dialogs that somebody typed into while a page has a layer with an address (moqui.layerAddress): its Back asks
+    // before what was typed goes with its dialog
+    const typedInto = new Set();
+    const noteTyped = (event) => { const el = event.target; if (el && el.closest && el.closest(".q-dialog")) typedInto.add(el); };
+    const watchTyped = (isOn) => {
+        root.document[isOn ? "addEventListener" : "removeEventListener"]("input", noteTyped, true);
+        if (!isOn) typedInto.clear();
+    };
+    const isTyped = (popup) => {
+        typedInto.forEach((el) => { if (!el.isConnected) typedInto.delete(el); });
+        return Array.from(typedInto).some((el) => popup.contains(el));
+    };
+    const leavePopup = () => {
+        const popup = openPopup();
+        if (!popup || !isTyped(popup)) { escapePopup(); return; }
+        moqui.confirmAction(localized("Close this without saving what you typed?")).then((isAgreed) => {
+            if (!isAgreed || !popup.isConnected) return;
+            typedInto.forEach((el) => { if (popup.contains(el)) typedInto.delete(el); });
+            escapePopup();
+        });
+    };
     moqui.back = {
         base: null,
         closing: false,
@@ -396,7 +417,7 @@
         popupOpen() { return !!openPopup(); },
         pop(options) {
             const opts = options || {};
-            if (opts.popups !== false && openPopup()) { escapePopup(); return true; }
+            if (opts.popups !== false && openPopup()) { leavePopup(); return true; }
             const front = opts.within ? null : moqui.back.front();
             const scope = opts.within || front;
             for (let at = backLayers.length - 1; at >= 0; at--) {
@@ -416,47 +437,86 @@
 
     // The address of a page that shows one of its things over itself, as Photos a photo in the viewer. Opening one is one entry of
     // the browser's history, which the ones that follow take over, so Back (a phone's too) closes it over the same page, and Forward
-    // opens it again. A page that was opened by the address of one (isDirect) has no entry of its own for it, and Back leaves for
-    // where the person came from.
-    //     const address = moqui.layerAddress({ shell, name, params, shown, close, open, isDirect });
-    // shell: m-qapps-root. params(isOpen): the page's parameters, with the id under name while it is open. shown(): the id, or
-    // nothing. close() and open(id): asked by Back and Forward. Call sync() whenever one of these has changed, and stop() when
-    // the page goes. A shell that keeps no history of the browser's (the apps') has the parameters alone.
+    // opens it again. The entry is marked in history.state, so it is known after a reload. A page that was opened by the address of
+    // one (asked, without the mark) has no entry of its own for it, and Back leaves for where the person came from. Back with a
+    // dialog or menu above the thing closes that one alone, and asks first when something was typed in it: the address stays.
+    //     const address = moqui.layerAddress({ shell, name, params, shown, close, open, layer, asked });
+    // shell: m-qapps-root. params(): the page's parameters without the id, which goes under name. shown(): the id of what is open, or
+    // nothing. close(), and open(id), a promise that ends once it is shown or cannot be, and that is rejected to keep the address: asked
+    // by Back and Forward. layer: the selector of the element that shows it, where that is a dialog itself. asked: the id that the page
+    // was opened with, for which it calls address.open(asked) itself.
+    // sync(): when what is shown or a parameter has changed. asks(id): whether the address still asks for one that was loaded
+    // meanwhile. stop(): when the page goes. A shell that keeps no history of the browser's (the apps') has the parameters alone.
     const layerPops = new Set();
-    moqui.layerAddress = ({ shell, name, params, shown, close, open, isDirect }) => {
-        let entry = isDirect ? "direct" : "", isLeaving = false;
-        const write = (how, isOpen) => {
-            shell.currentParameters = params(isOpen);
-            root.history[how](how === "pushState" ? null : root.history.state, "", shell.currentLinkUrl);
+    const RESTORE_MS = 1000;
+    moqui.layerAddress = ({ shell, name, params, shown, close, open, layer, asked }) => {
+        const isMarked = () => { const state = root.history && root.history.state; return !!state && state.moquiLayer === name; };
+        const placeNow = () => { const entries = root.navigation, now = entries && entries.currentEntry; return now ? now.index : -1; };
+        let entry = !asked ? "" : isMarked() ? "pushed" : "direct";
+        let isLeaving = false, restoring = 0, asking = asked || null, isWatching = false, place = placeNow();
+        const wanted = () => shown() || asking || null;
+        const watch = (isOn) => { if (isOn !== isWatching) { isWatching = isOn; watchTyped(isOn); } };
+        const write = (how, id) => {
+            const now = Object.assign({}, params());
+            if (id) now[name] = id; else delete now[name];
+            shell.currentParameters = now;
+            root.history[how](how === "pushState" ? { moquiLayer: name } : root.history.state, "", shell.currentLinkUrl);
+            place = placeNow();
             if (shell.rememberHistory) shell.rememberHistory();
         };
         const sync = () => {
-            if (!shell.currentParameters || !root.history || !root.history.replaceState || isLeaving) return;
-            const isOpen = !!shown();
-            // the entry goes with the photo, once Back has been there
-            if (!isOpen && entry === "pushed") { isLeaving = true; root.history.back(); return; }
-            if (isOpen && !entry && shell.rememberHistory) { write("replaceState", false); write("pushState", true); entry = "pushed"; return; }
-            write("replaceState", isOpen);
-            if (!isOpen) entry = "";
+            if (shown()) asking = null;
+            watch(!!shown());
+            if (!shell.currentParameters || !root.history || !root.history.replaceState || isLeaving || restoring) return;
+            const id = wanted();
+            // the entry goes with what it showed, once Back has been there
+            if (!id && entry === "pushed") { isLeaving = true; root.history.back(); return; }
+            if (id && !entry && shell.rememberHistory) { write("replaceState", null); write("pushState", id); entry = "pushed"; return; }
+            write("replaceState", id);
+            if (!id) entry = "";
         };
+        const ask = (id) => {
+            asking = id;
+            return Promise.resolve(open(id)).then(() => {
+                if (asking !== id) return;
+                asking = null;
+                if (!shown()) sync();
+            }, () => null);
+        };
+        const restored = () => { root.clearTimeout(restoring); restoring = 0; };
+        const isAbove = () => { const popup = openPopup(); return !!popup && !(layer && popup.querySelector(layer)); };
         const textOf = (values) => Object.keys(values).filter((key) => key !== name && values[key] != null && values[key] !== "").sort().map((key) => key + "=" + values[key]).join("&");
-        // asked by the shell's onPopState before it looks, which would load the page again
+        // asked by the shell's onPopState before it looks, which would load the page again: whether that is done with
         const onPop = () => {
-            const wasLeaving = isLeaving, path = root.location.pathname.replace(/\/$/, ""), asked = moqui.searchToObj(root.location.search.slice(1));
+            const path = root.location.pathname.replace(/\/$/, ""), now = moqui.searchToObj(root.location.search.slice(1)), id = now[name] || null;
+            const isOurs = path === shell.currentLinkPath && textOf(now) === textOf(params()), wasLeaving = isLeaving;
             isLeaving = false;
-            if (path !== shell.currentLinkPath || (!wasLeaving && textOf(asked) !== textOf(params(false)))) { entry = ""; return; }
-            const id = asked[name] || null, now = shown() || null;
-            if (!wasLeaving && id === now) return;
-            shell.currentParameters = asked;
+            if (restoring) {
+                restored();
+                if (isOurs && id === wanted()) { sync(); return true; }
+            }
+            if (!wasLeaving && isOurs && id === wanted()) return false;
+            if (!wasLeaving && shown() && isAbove()) {
+                const back = place >= 0 && placeNow() >= 0 ? place - placeNow() : 1;
+                restoring = root.setTimeout(() => { restored(); entry = isMarked() ? "pushed" : "direct"; sync(); }, RESTORE_MS);
+                root.history.go(back || 1);
+                leavePopup();
+                return true;
+            }
+            if (path !== shell.currentLinkPath || (!wasLeaving && !isOurs)) { entry = ""; asking = null; return false; }
+            shell.currentParameters = now;
             shell.rememberHistory();
-            entry = id ? "pushed" : "";
+            place = placeNow();
+            entry = !id ? "" : isMarked() ? "pushed" : "direct";
+            asking = null;
             // what the page shows by now stands
-            if (wasLeaving) sync(); else if (id) open(id); else close();
+            if (wasLeaving) sync(); else if (id) ask(id); else close();
+            return true;
         };
         if (shell.rememberHistory) layerPops.add(onPop);
-        return { sync, stop: () => layerPops.delete(onPop) };
+        return { sync, open: ask, asks: (id) => asking === id, stop: () => { layerPops.delete(onPop); restored(); watch(false); } };
     };
-    moqui.layerAddress.popped = () => layerPops.forEach((onPop) => onPop());
+    moqui.layerAddress.popped = () => Array.from(layerPops).some((onPop) => onPop());
 
     /* ========== user preferences ========== */
 
@@ -15773,7 +15833,7 @@
         },
         methods: {
             onPopState() {
-                moqui.layerAddress.popped();
+                if (moqui.layerAddress.popped()) return;
                 // A native fragment link also fires popstate. Keep its DOM, unsaved fields and native scroll intact;
                 // setUrl intentionally reloads when called with the current screen URL.
                 if (historyKey() === (this.historyUrl == null ? this.currentLinkUrl : this.historyUrl)) return;
