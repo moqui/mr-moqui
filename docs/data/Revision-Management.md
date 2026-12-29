@@ -235,6 +235,7 @@ and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
 | `ec.resource.getUnlisted(location, most)` | What a listing of a folder leaves out, `[{name, reason}]`, at most `most` (100): hidden names, links, special files, names that are not UTF-8. Empty on other storage |
 | `ec.resource.isStorageReadOnly(location)` | Its `readOnly`, from the conf alone: it does not wait on a disk that does not answer |
 | `ec.resource.getDiskRoots()` | `[{name, location, readOnly, available, totalBytes, availableBytes}]`, by name, with no path; the bytes are of the disk, null where the folder is away |
+| `ec.resource.isDiskWithin(location, folder)` | Whether a `disk://` location is that folder of the server, or in it, by where the two are on the disk |
 
 The code is `crates/moqui-core/src/resource/disk`. `file://` locations are as they were.
 

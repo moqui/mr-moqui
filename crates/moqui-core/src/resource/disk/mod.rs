@@ -385,6 +385,30 @@ pub fn disk_roots(factory: &ExecutionContextFactory) -> Vec<DiskRootInfo> {
         .collect()
 }
 
+/// Whether a location of `disk://` is the folder at another, or in it: by where the two are on the disk, as two roots of the
+/// conf may be one folder, or a link to it. A root that the conf does not name holds nothing.
+///
+/// # Errors
+///
+/// When one is no location of this storage.
+pub fn is_within(factory: &ExecutionContextFactory, location: &str, folder: &str) -> Result<bool, Error> {
+    let roots = DiskRoots::of(factory);
+    let place = |location: &str| -> Result<Option<PathBuf>, Error> {
+        let (name, parts) = parse(location)?;
+        Ok(roots.0.get(name).map(|root| {
+            let below = |top: PathBuf| parts.iter().fold(top, |path, part| path.join(part));
+            // a folder that is not there is still in that of its root
+            below(root.path.clone())
+                .canonicalize()
+                .unwrap_or_else(|_| below(root.path.canonicalize().unwrap_or_else(|_| root.path.clone())))
+        }))
+    };
+    let (location, folder) = (place(location)?, place(folder)?);
+    Ok(location
+        .zip(folder)
+        .is_some_and(|(location, folder)| location.starts_with(folder)))
+}
+
 impl DiskProvider {
     fn root(&self, name: &str) -> Option<Arc<DiskRoot>> {
         let factory = self.factory.upgrade()?;

@@ -984,6 +984,9 @@ interface MoquiResourceFacade {
      * totalBytes and availableBytes are of the disk each is on, null where the folder is away or the platform does not say. */
     getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean; totalBytes: number | null;
         availableBytes: number | null }[];
+    /** Whether a disk:// location is that folder of the server, or in it, by where the two are on the disk: two roots of the
+     * conf may be one folder, or a link to it. */
+    isDiskWithin(location: string, folder: string): boolean;
     /** A version written back as the newest; the new version's name. */
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;
