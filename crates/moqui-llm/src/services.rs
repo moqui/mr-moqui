@@ -1160,7 +1160,7 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
 pub(crate) const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
 
 /// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
-/// ([`super::run::wall::closed`]); never to a person. And whether it, or its run `agentRunId`, keeps to local models.
+/// ([`super::run::wall::closed`]); never to a person. And whether it, or its run `agentRunId`, keeps to local models, and whether an agent asks.
 fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let conversation_id = text(parameters, "conversationId");
     let closed = conversation_id
@@ -1181,6 +1181,7 @@ fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> 
         ("closed", Value::Bool(closed)),
         ("isPrivate", Value::Bool(private)),
         ("keepsLocal", Value::Bool(keeps_local)),
+        ("forAgent", Value::Bool(super::assist::audit::for_an_agent())),
     ]))
 }
 
@@ -1193,7 +1194,7 @@ fn get_build_revision(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
 }
 
 /// `get#LlmCallContent`: the request and response of a call for its own user, or for a user with AgentAudit, whose
-/// read is logged in `AgentAuditLog` (D12): AgentAdmin alone does not show another user's content.
+/// read is logged in `AgentAuditLog` (D12): AgentAdmin alone does not show another user's content, and an agent gets none.
 fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(call_id) = text(parameters, "callId") else {
         add_error("callId is required");
@@ -1240,7 +1241,10 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ),
         ]));
     }
-    let audit = !own && viewer.is_some() && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
+    let audit = !own
+        && viewer.is_some()
+        && !super::assist::audit::for_an_agent()
+        && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
     if !own && !audit {
         return Ok(out([
             ("contentShown", Value::Bool(false)),

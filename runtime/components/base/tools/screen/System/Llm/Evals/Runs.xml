@@ -33,13 +33,16 @@
             runs = Array.from(find('moqui.agent.AgentRun', c).orderBy('-submittedDate').limit(50).list())
         }
         // a run's content (its message, its reply, a judge's reasons) only for the viewer's own run, or another user's
-        // with AgentAudit, each such read written to AgentAuditLog (check#RunReadable, SEC-AI-83)
-        const reads = r => ec.service.sync().name('org.moqui.agent.AgentEvalServices.check#RunReadable')
+        // with AgentAudit, each such read written to AgentAuditLog (check#RunReadable, SEC-AI-83): so of others' only the one asked for
+        // by its id is read, and the list tells no words nobody asked for
+        const reads = r => (r.userId === ec.user.userId || r.agentRunId === runId) && ec.service.sync().name('org.moqui.agent.AgentEvalServices.check#RunReadable')
                 .parameters({runId: r.agentRunId, reason: 'listed in Evals, Runs'}).call().readable === true
-        const hidden = ec.l10n.localize("Another user's run: its content needs the AgentAudit permission")
+        const mayOpen = ec.user.hasPermission('AgentAudit') && !ec.user.agentAtWork && !ec.screen.isAgentRender()
+        const hidden = ec.l10n.localize(mayOpen ? "Another user's run: open it by its ID to read it, which is logged"
+            : "Another user's run: its content needs the AgentAudit permission")
         runRows = runs.map(r => {
             // nor its scores: a judge's rubric or a Contains scorer's terms make a score tell what the run said
-            if (!reads(r)) return {runId: r.agentRunId, agentId: r.agentId || (r.externalHarnessId ? 'external ' + r.externalHarnessId : ''), statusId: r.statusId, endedDate: r.endedDate == null ? '' : ec.l10n.format(r.endedDate, 'yyyy-MM-dd HH:mm'), cost: r.cost, input: hidden, output: '', readable: false, scores: ''}
+            if (!reads(r)) return {runId: r.agentRunId, agentId: r.agentId || (r.externalHarnessId ? 'external ' + r.externalHarnessId : ''), statusId: r.statusId, endedDate: r.endedDate == null ? '' : ec.l10n.format(r.endedDate, 'yyyy-MM-dd HH:mm'), cost: r.cost, input: hidden, output: '', readable: false, opens: mayOpen && r.agentRunId !== runId, scores: ''}
             // the run's user message, else the conversation's last one sent by the time the run was submitted (external runs)
             const at = r.submittedDate == null ? Infinity : Date.parse(String(r.submittedDate)) || Number(String(r.submittedDate))
             const msg = Array.from(find('moqui.agent.AgentMessage', {agentRunId: r.agentRunId, role: 'user'}).orderBy('messageSeq').limit(1).list())[0]
@@ -63,7 +66,8 @@
         </form-single>
         <!-- hemp: tools:outline/Evals#erhzt -->
         <form-list name="Runs" list="runRows" skip-form="true">
-            <field name="runId"><default-field title="Run"><display/></default-field></field>
+            <field name="runId"><default-field title="Run"><link condition="opens" url="." text="${runId}" link-type="anchor"><parameter name="runId"/></link>
+                <display text="${opens ? '' : runId}"/></default-field></field>
             <field name="agentId"><default-field title="Agent"><display/></default-field></field>
             <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" text="${description}"/></default-field></field>
             <field name="endedDate"><default-field title="Ended"><display/></default-field></field>

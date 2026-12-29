@@ -74,13 +74,13 @@ function runOutput(run){const r=json(run.resultJson);return r?.text??r?.output??
 // Whether the current user reads the content of run (its user's message, its reply, a judge's reasons): their own run, or
 // with AgentAudit another's, each such read written to AgentAuditLog with why, as get#AgentAuditView and
 // get#LlmCallContent do. AgentAdmin or MONITOR_EVAL alone does not show another user's content (SEC-AI-83).
-// An agent on a model elsewhere reads none of a conversation that keeps to local ones, and nobody evaluates a private one.
+// By AgentAudit a person reads, and no agent of theirs. An agent on a model elsewhere reads none of a conversation that keeps to local ones, and nobody evaluates a private one.
 // keepsLocal: a judge of the run keeps to local models as its own calls do.
 const standing=run=>call('org.moqui.agent.AgentAdminServices.check#ConversationClosed',{conversationId:run.conversationId,agentRunId:run.agentRunId})
 function readsRun(run,why){const me=ec.user.userId;if(!me||!run)return false
  const state=standing(run);if(state.closed||state.isPrivate)return false
  if(run.userId!=null&&run.userId===me)return true
- if(!ec.user.hasPermission('AgentAudit'))return false
+ if(state.forAgent||!ec.user.hasPermission('AgentAudit'))return false
  create('AgentAuditLog',{auditorUserId:me,targetUserId:run.userId||null,conversationId:run.conversationId||null,agentRunId:run.agentRunId,reason:why,auditDate:now()});return true}
 function runReadable(p){return{readable:readsRun(one('AgentRun',{agentRunId:p.runId}),p.reason||'an agent run in Evals')}}
 function otherUsers(runId){const run=one('AgentRun',{agentRunId:runId});if(run&&standing(run).isPrivate)return new Error(ec.l10n.localize('The conversation is private, so it is not evaluated'))

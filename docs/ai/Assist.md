@@ -3780,4 +3780,5 @@ arguments, changes, edited arguments, preview and outcome) only to its own user 
 such read writes an `AgentAuditLog` row (auditor, target user, conversation, run, reason):
 `org.moqui.agent.AgentAdminServices.get#AgentAuditView`. Run detail has the state box (status, pause, lease, attempts,
 budgets against their caps, tokens, cost, capabilities) with **Cancel**, which stops the run as its own Stop does
-(`cancel#AgentRun`); nothing there acts in another user's conversation.
+(`cancel#AgentRun`); nothing there acts in another user's conversation. An agent of a holder of `AgentAudit` that opens these
+pages is shown what one without it is: the lists, and no words.
