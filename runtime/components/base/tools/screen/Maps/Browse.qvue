@@ -1524,7 +1524,8 @@ module.exports = {
             }, () => null).then((shareId) => { this.shareSaving = false; return shareId; });
         },
         postShare(params) {
-            return this.request('createShare', { method: 'POST', params }).then((json) => {
+            // a guest link may ask who the user is, where a household says who gives one out
+            return this.request('createShare', { method: 'POST', params, reauth: true }).then((json) => {
                 if (!json.applied) { this.shareError = json.reason || t('Your location was not shared'); return null; }
                 this.shareMade = { shareId: json.shareId, thruDate: json.thruDate, linkUrl: json.linkUrl || null, linkPathOnly: !!json.linkPathOnly };
                 // shared by this page from now on, while it is open, at the share's precision and interval

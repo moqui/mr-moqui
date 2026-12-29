@@ -113,7 +113,8 @@
 
     // the transitions: a GET, or a POST that shows its messages; a refusal's errors are shown by the request's handler
     const get = (base, name, params) => moqui.request(base + "/" + name, { params: params || {} }).then((result) => result.json || {});
-    const post = (base, name, params) => moqui.request(base + "/" + name, { method: "POST", params: params || {} }).then((result) => {
+    // options: of moqui.request, as reauth for what may ask who the user is
+    const post = (base, name, params, options) => moqui.request(base + "/" + name, Object.assign({ method: "POST", params: params || {} }, options)).then((result) => {
         const json = result.json || {};
         if (json.messageInfos && json.messageInfos.length) moqui.notifyMessages(json.messageInfos, json.errors);
         return json;
@@ -154,7 +155,7 @@
             make() {
                 this.making = true;
                 post(this.base, "createInviteLink", { chatRoomId: this.roomId, label: this.form.label || "", expiryHours: this.form.expiryHours,
-                    maxUses: this.form.maxUses == null ? "" : this.form.maxUses, approvalRequired: this.roomKind === "private" && this.form.approvalRequired })
+                    maxUses: this.form.maxUses == null ? "" : this.form.maxUses, approvalRequired: this.roomKind === "private" && this.form.approvalRequired }, { reauth: true })
                     .then((json) => { if (json.path) { this.form.label = ""; this.load(); } }, () => {}).finally(() => { this.making = false; });
             },
             copy(link) {
