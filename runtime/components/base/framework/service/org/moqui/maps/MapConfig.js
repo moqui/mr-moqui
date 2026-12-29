@@ -1668,15 +1668,9 @@ function findSavedViews(p) {
         return Array.from(found.orderBy("description").limit(cap).list())
     }
     const cf = ec.entity.conditionFactory
-    const views = listOf({ownerUserId: userId}, MAX_VIEWS).concat(
-        listOf(
-            cf.makeCondition(
-                [cf.makeCondition("isShared", "equals", "Y"), cf.makeCondition("ownerUserId", "not-equals", userId)],
-                "and"
-            ),
-            MAX_SHARED_VIEWS
-        )
-    )
+    const leftOut = [userId, ...Array.from(p.exceptOwnerUserIdList || [])]
+    const shared = [cf.makeCondition("isShared", "equals", "Y"), cf.makeCondition("ownerUserId", "not-in", leftOut)]
+    const views = listOf({ownerUserId: userId}, MAX_VIEWS).concat(listOf(cf.makeCondition(shared, "and"), MAX_SHARED_VIEWS))
     const owners = new Map()
     const ownerName = ownerUserId => {
         if (!owners.has(ownerUserId)) {

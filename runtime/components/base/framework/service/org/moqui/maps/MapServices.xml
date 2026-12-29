@@ -331,10 +331,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="SavedViews">
         <description>The saved map views the signed-in user may read: their own and those others shared, by name, at most
-            500, narrowed to a profile. Each has its view (center and zoom or extent, projection, basemap, layers), whether
+            500 and 200, narrowed to a profile. Each has its view (center and zoom or extent, projection, basemap, layers), whether
             it is the user's own and shared, and its owner's name; a layer or basemap of it the reader may not be offered
             is left out, with an explanation.</description>
-        <in-parameters><parameter name="profileId"/></in-parameters>
+        <in-parameters>
+            <parameter name="profileId"/>
+            <parameter name="exceptOwnerUserIdList" type="List"><description>Whose shared views are left out, before they are counted. An
+                application's rule of who shares with whom adds to it</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="savedViewList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapConfig.js').execute('findSavedViews', context))</script></actions>
     </service>
