@@ -6692,7 +6692,7 @@
               }, 8, ["model-value", "maximized", "onUpdate:modelValue"]))
             }
         } },
-        "m-chat-invites": { hash: "86ac85fd", make: function (Vue) {
+        "m-chat-invites": { hash: "d3275ca0", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -6823,25 +6823,31 @@
                                   _createVNode(_component_q_item_section, { side: "" }, {
                                     default: _withCtx(() => [
                                       _createElementVNode("div", { class: "row no-wrap" }, [
-                                        _createVNode(_component_q_btn, {
-                                          flat: "",
-                                          round: "",
-                                          dense: "",
-                                          icon: "sym_o_content_copy",
-                                          "aria-label": _ctx.t('Copy'),
-                                          onClick: $event => (_ctx.copy(link))
-                                        }, null, 8, ["aria-label", "onClick"]),
-                                        _createVNode(_component_q_btn, {
-                                          flat: "",
-                                          round: "",
-                                          dense: "",
-                                          icon: "sym_o_qr_code_2",
-                                          "aria-label": _ctx.t('QR code'),
-                                          onClick: $event => (_ctx.showQr(link))
-                                        }, null, 8, ["aria-label", "onClick"]),
-                                        (_ctx.canShare)
+                                        (link.path || link.pathWaits)
                                           ? (_openBlock(), _createBlock(_component_q_btn, {
                                               key: 0,
+                                              flat: "",
+                                              round: "",
+                                              dense: "",
+                                              icon: "sym_o_content_copy",
+                                              "aria-label": _ctx.t('Copy'),
+                                              onClick: $event => (_ctx.copy(link))
+                                            }, null, 8, ["aria-label", "onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (link.path || link.pathWaits)
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                                              key: 1,
+                                              flat: "",
+                                              round: "",
+                                              dense: "",
+                                              icon: "sym_o_qr_code_2",
+                                              "aria-label": _ctx.t('QR code'),
+                                              onClick: $event => (_ctx.showQr(link))
+                                            }, null, 8, ["aria-label", "onClick"]))
+                                          : _createCommentVNode("", true),
+                                        (_ctx.canShare && (link.path || link.pathWaits))
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
+                                              key: 2,
                                               flat: "",
                                               round: "",
                                               dense: "",
