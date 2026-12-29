@@ -1978,7 +1978,8 @@ interface MoquiVaultFacade {
 }
 
 /**
- * `ec.llm`: one completion from a configured model (`model`, else the binding of `feature`, else a model of `tier`).
+ * `ec.llm`: one completion from a configured model (`model`, else the binding of `feature`, else a model of `tier`; or
+ * `alias`, a name of the gateway's for a model or a feature, with neither beside it).
  * A model call is refused while a transaction is open unless its options give `allowInTransaction` (true or `"Y"`),
  * which suspends the transaction for the call and cuts the call to the time it has left.
  */
@@ -1986,7 +1987,7 @@ interface MoquiLlmFacade {
     /** With `schema` (a JSON schema) the reply is parsed and checked into `json`; a call that ends without an answer throws. */
     complete(options: {
         prompt?: string; system?: string; messages?: { role: "user" | "assistant"; text: string }[];
-        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
+        alias?: string; model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
         allowInTransaction?: boolean | "Y";
@@ -2005,7 +2006,7 @@ interface MoquiLlmFacade {
      */
     stream(options: {
         prompt?: string; system?: string; messages?: { role: "user" | "assistant"; text: string }[];
-        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
+        alias?: string; model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough";
         schema?: MoquiMap | string; schemaName?: string;
         reasoning?: "none" | "low" | "medium" | "high" | "max"; maxOutput?: number; timeoutSeconds?: number;
         allowInTransaction?: boolean | "Y"; localOnly?: boolean; logContent?: boolean;
@@ -2036,7 +2037,7 @@ interface MoquiLlmFacade {
      * with all of `maxOutput` written, null for a model with no prices.
      */
     estimate(options: {
-        model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough"; localOnly?: boolean;
+        alias?: string; model?: string; feature?: string; tier?: "fast" | "balanced" | "thorough"; localOnly?: boolean;
         text?: string; inputTokens?: number; maxOutput?: number;
     }): {
         modelId: string; modelName: string; isLocal: boolean; contextWindow: number | null; inputTokens: number;

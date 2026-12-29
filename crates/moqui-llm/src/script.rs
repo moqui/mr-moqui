@@ -15,13 +15,13 @@
 //! `ec.llm`, for app code (plans/archive/LLM-A2A-Assist.md 4.14), installed through moqui_core::llm_hooks.
 //!
 //! ```text
-//! ec.llm.complete({prompt, system, messages, model, feature, tier, schema, schemaName, reasoning, maxOutput,
+//! ec.llm.complete({prompt, system, messages, alias, model, feature, tier, schema, schemaName, reasoning, maxOutput,
 //!         timeoutSeconds, allowInTransaction, localOnly, logContent})
 //!     -> {text, json, modelId, finish, inputTokens, cachedInputTokens, outputTokens, cost, callIds}
 //! ec.llm.stream(options, onText)    options as complete; onText(textSoFar) runs each time more text comes
 //!     -> as complete; onText returning false stops the call: then the text so far, finish "canceled" and no json
 //! ec.llm.embed(texts, {model, feature, allowInTransaction}) -> {vectors, dimension, modelId, modelName}
-//! ec.llm.estimate({model, feature, tier, localOnly, text, inputTokens, maxOutput})
+//! ec.llm.estimate({alias, model, feature, tier, localOnly, text, inputTokens, maxOutput})
 //!     -> {modelId, modelName, isLocal, contextWindow, inputTokens, cost}
 //! ec.llm.untrusted(from, text) -> string                   text of others as the model gets it
 //! ec.llm.isEnabled() -> boolean
@@ -44,8 +44,8 @@
 //! `classify`, `extract` or `embed`, which suspends the transaction for the call and cuts the call to the time it has left.
 //!
 //! `messages` are earlier turns, each `{role: "user" | "assistant", text}`; `schema` is a JSON schema (a map or its
-//! text), and with it `json` is the reply parsed and checked. The model is `model`, else the binding of `feature`, else
-//! a model of `tier`. A call that ends without an answer throws.
+//! text), and with it `json` is the reply parsed and checked. The model is that of `alias`, a name of the gateway's
+//! ([`crate::gateway::aliases`]), or `model`, else the binding of `feature`, else a model of `tier`. A call that ends without an answer throws.
 
 use moqui_core::host_method;
 use moqui_core::script::host::{with_ec, Arg, Call, HostClass, HostError, Path, Ret};
@@ -258,7 +258,9 @@ fn estimate(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     let ask = complete_request(call, "estimate")?;
     let (factory, facade) = (factory()?, entity()?);
-    let target = crate::facade(&factory)
+    let llm = crate::facade(&factory);
+    let ask = llm.of_alias(&facade, &ask).map_err(HostError::Lib)?;
+    let target = llm
         .resolve(
             &facade,
             &crate::registry::Want {
@@ -449,6 +451,7 @@ fn complete_request(call: &Call<'_>, name: &str) -> Result<CompleteRequest, Host
             return Err(HostError::message(format!("ec.llm.{name} takes an options map")));
         };
         let mut ask = CompleteRequest {
+            alias: text_option(&map, "alias"),
             model: text_option(&map, "model"),
             feature: text_option(&map, "feature"),
             system: text_option(&map, "system"),

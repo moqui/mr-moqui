@@ -18,7 +18,7 @@ The code is one file, `crates/moqui-core/src/user/models.rs`. Everything that wo
   `AgentAudit`, `AgentWatchAll`, `LlmGatewayUse`, `A2aServerUse`, `McpServerUse`), so there is no Assist, no MCP or A2A
   server and no gateway for them;
 - no run starts for them on any surface, and one under way ends at its next step;
-- no text service, `ec.llm` call or `call#Model` of the [gateway's service](Gateway.md#from-a-services-script), embedding of a text of theirs, image, video, speech to text or reading aloud is made
+- no text service, `ec.llm` call (nor [`call#Model`](Gateway.md#from-a-services-script), which is one, or an answer it kept), embedding of a text of theirs, image, video, speech to text or reading aloud is made
   for them;
 - they decide no agent's request in a chat room, and `!assist` in chat does nothing for them.
 

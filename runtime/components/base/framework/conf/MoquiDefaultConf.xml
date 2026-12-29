@@ -1530,7 +1530,7 @@
             <alias name="fast" model="local-qwen"/>
             <alias name="default" feature="assist"/>
         </gateway> -->
-        <gateway enabled="false" require-client="true" timeout-seconds="300" client-url=""/>
+        <gateway enabled="false" require-client="true" timeout-seconds="300"/>
         <!-- The Assist drawer's composer extras and memory (docs/ai/Assist.md "The calls of 13.14"): the files a message may
             carry, the audio of a dictation (through a model bound to the transcribe feature), the browser's speech API
             when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action, and

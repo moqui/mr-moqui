@@ -2622,6 +2622,11 @@ all types there adds `confirmDemoData=true`. Development and test instances load
   `runtime/components/base/framework/data/ReportSetupData.xml` and index the `cases` dataset again: until then every group of it is left
   out. Make a new ingest key, marked for client events only, for a key that is built into an app
   ([Client events](tools/Monitoring.md#client-events)).
+- `org.moqui.llm.ModelGatewayServices.call#Model` and `check#ModelReadiness` ask no gateway any more: `ec.llm` answers, for the user the
+  script runs as, whose quota and log it counts in. Take `apiKey`, `gatewayBaseUrl` and `temperature` out of the calls, and
+  `client-url` out of `llm-facade/gateway` in the conf. The alias has to be bound in this server; one of another server's gateway
+  takes an endpoint and a model for it. `parsed` comes only with a `responseSchema`, and `usage` has `inputTokens`,
+  `cachedInputTokens`, `outputTokens` and `cost` ([From a service's script](ai/Gateway.md#from-a-services-script)). `/llm/v1` is as before.
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 

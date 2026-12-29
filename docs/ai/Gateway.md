@@ -32,7 +32,8 @@ The gateway is off by default; while it is off everything under `/llm/v1` answer
 - **Aliases** are the model names callers use: `model` names a model of the registry (System › LLM › Models), `feature`
   a feature whose binding (with its fallback and its reasoning level) the alias follows. `LlmModelAlias` rows (`alias`,
   `modelId` or `featureId`) replace a conf alias of the same name, and `disabled="Y"` turns one off. A conf that lists
-  aliases replaces the earlier conf's. A request whose `model` is not an alias the caller may use is 404
+  aliases replaces the earlier conf's. A script's `ec.llm` calls take them too, also with the gateway off
+  ([From a service's script](#from-a-services-script)). A request whose `model` is not an alias the caller may use is 404
   `model_not_found`; nothing is sent.
 - A caller needs the `LlmGatewayUse` permission and, for its credential, an `LlmApiClient` row (System › LLM › Gateway,
   `store#LlmApiClient`) that names it (`loginKey`, kept as the hash a `UserLoginKey` is stored under, or
@@ -345,17 +346,32 @@ curl https://erp.example.com/llm/v1/images/edits -H "Authorization: Bearer $KEY"
 
 ## From a service's script
 
-A script of this server that wants one answer of an alias calls `org.moqui.llm.ModelGatewayServices.call#Model` with `alias`,
-`messages` and the `apiKey` of an account that may use the gateway, outside a transaction. With a `responseSchema` the answer is
-checked and comes parsed. The gateway asked is `llm-facade/gateway@client-url`, to its `/llm/v1` (none by default), or the
-call's `gatewayBaseUrl`; only the conf's may be an internal address on a production server. An error starts with its code: `MODEL_ALIAS_UNBOUND`, `MODEL_UNAVAILABLE`, `MODEL_SCHEMA_MISMATCH`,
-`MODEL_INVALID_REQUEST`, or `MODEL_REFUSED` for a user no model works for ([Guarded accounts](Guarded-Accounts.md)).
-`check#ModelReadiness` says which of the aliases an app needs are not bound.
+A script of this server that wants one answer of an alias calls `org.moqui.llm.ModelGatewayServices.call#Model` with `alias`
+and `messages`, outside a transaction. It takes the gateway's aliases and OpenAI's shape of a message, and nothing else of the gateway:
+[`ec.llm`](../dev/JS-Core-API.md#ecllm) makes the call in this process, with no request to `/llm/v1`, no key and no `LlmApiClient`, and the
+gateway need not be on. So it is a call of the user the script runs as: their quota (scope `api`), their row in the log of calls
+(source `api`), and for a user no model works for a refusal ([Guarded accounts](Guarded-Accounts.md)). To ask another server's
+gateway, make its endpoint and model here and an alias for it.
 
-The call counts for the key's user, not for the person it is for. With an `idempotencyKey` the answer is kept for a day in this
-server's memory and given again to the same user for the same alias, key and request; the key with another request is refused, and
-two calls at the same time may both run. `ec.llm` ([JS-Core-API](../dev/JS-Core-API.md)) needs no key and counts for the current user: use it unless the gateway's
-aliases or another server are what is wanted.
+- `messages` are `{role, content}` of `system`, `developer`, `user` and `assistant`, each a text or a list of text parts. The
+  first two go to the model as its instructions, wherever they stand. A picture, a tool's result or another role is refused.
+- `responseSchema` is a JSON schema. The model is asked once more for an answer that does not follow it, and `parsed` is the
+  answer's JSON. The bounds in it (`minimum`, `maxLength`, `maxItems` and their opposites) are checked on the answer alone.
+  Without a schema `parsed` is empty.
+- `maxTokens` limits the answer, whose `finish` is `length` when it was cut. `timeoutMs` is for the whole call, 60 seconds by
+  default. A temperature is the model's, in its `api-config`.
+- `idempotencyKey` keeps the answer for a day in this server's memory and gives it again, with `cached`, to the same user for the
+  same alias, key and request. The key with another request is refused, and two calls at the same time may both run.
+- The answer has `model` (its id), `content`, `usage` (`inputTokens`, `cachedInputTokens`, `outputTokens`, `cost`) and `callIds`, the
+  `LlmCall` rows.
+
+An error starts with its code: `MODEL_ALIAS_UNBOUND` (no such alias, or its model can take no call), `MODEL_UNAVAILABLE` (model
+calls are off, the quota is used up, or the call ended without an answer: the text says which), `MODEL_SCHEMA_MISMATCH`,
+`MODEL_INVALID_REQUEST` or `MODEL_REFUSED`. `check#ModelReadiness` says which of the `requiredAliases` an app needs have no model,
+and sends nothing.
+
+`ec.llm.complete` takes an `alias` too. Use it where the codes and the kept answer are not needed: it has more options, such
+as `localOnly` and `logContent`.
 
 ## Limits and usage
 

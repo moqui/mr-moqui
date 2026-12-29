@@ -108,6 +108,43 @@ fn ec_llm_estimates_a_call_and_wraps_what_others_wrote() {
     assert!(refused.is_err(), "not a local model");
 }
 
+/// An alias of the gateway names a model or a feature here too, with the gateway off; a row replaces the conf's or turns it
+/// off, as there.
+#[test]
+fn ec_llm_takes_an_alias_of_the_gateway_in_place_of_a_model() {
+    clear_context_stack();
+    let conf = CONF.replace(
+        "</llm-facade>",
+        r#"<gateway enabled="false"><alias name="fast" model="script-model"/><alias name="sorter" feature="classify"/>
+            <alias name="gone" model="nope"/><alias name="off" model="script-model"/></gateway></llm-facade>"#,
+    );
+    let context = ExecutionContextFactory::test_context_with_conf(&conf);
+    context.factory().set_entity(moqui_core::testing::open());
+    let _entered = context.enter();
+    crate::provider::fake::clear("script-fake");
+    let holds = |expression: &str| assert!(eval_condition(expression).unwrap(), "{expression}");
+    holds(r#"ec.llm.complete({alias: "fast", prompt: "Say hi"}).text === "Fake reply to: Say hi""#);
+    holds(r#"ec.llm.estimate({alias: "fast", text: "Hi"}).modelId === "script-model""#);
+    holds(
+        r#"(function () {
+            const id = ec.llm.complete({alias: "sorter", prompt: "Hi"}).callIds[0];
+            ec.entity.makeValue("moqui.llm.LlmModelAlias").setAll({alias: "off", modelId: "script-model", disabled: "Y"}).create();
+            return ec.entity.find("moqui.llm.LlmCall").condition("callId", id).disableAuthz().one().featureId === "classify";
+        })()"#,
+    );
+    for (options, expected) in [
+        (r#"alias: "nobody""#, "alias nobody is not bound"),
+        (r#"alias: "off""#, "alias off is not bound"),
+        (r#"alias: "gone""#, "model nope is not configured"),
+        (r#"alias: "fast", model: "script-model""#, "not both"),
+    ] {
+        for method in ["complete", "estimate"] {
+            let error = run_script(&format!(r#"ec.llm.{method}({{{options}, prompt: "x"}})"#)).unwrap_err();
+            assert!(error.to_string().contains(expected), "{method} {options}: {error}");
+        }
+    }
+}
+
 /// `extract` with a file: an image goes to the model as a picture, with no text needed, and its answer has the fields asked for
 /// alone. A model that does not see, a location, a file that is no image and one that is too large are errors that say so, and
 /// nothing is sent.
