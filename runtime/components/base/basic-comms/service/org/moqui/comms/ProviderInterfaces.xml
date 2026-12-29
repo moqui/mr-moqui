@@ -283,12 +283,16 @@ along with this software (see the LICENSE.md file). If not, see
             keeps them to the user's own (IronStone: the user's organizations). A user named in any provider's
             refusedUserIdList is refused, with the same answer as a user that does not exist; with no provider every enabled
             user may be reached; a provider that fails refuses them all. An external user (EXTERNAL_USER) is found in the search only by
-            whom a provider names them to in allowedUserIdList. Its parameters are call#Target's, a guarded account's
+            whom a provider names them to in allowedUserIdList. The search asks first with listAmong, where the answer counts of amongUserIdList alone: a provider that
+            knows whom the user may reach at most names them in amongUserIdList, so that they are found on a server of many accounts; one that
+            does not answers none. Its parameters are call#Target's, a guarded account's
             allowedUserIdList with them, so one service may answer both hooks.</description>
         <in-parameters>
             <parameter name="userIdList" type="List" required="true"/>
+            <parameter name="listAmong" type="Boolean"/>
         </in-parameters>
         <out-parameters>
+            <parameter name="amongUserIdList" type="List"/>
             <parameter name="refusedUserIdList" type="List"/>
             <parameter name="allowedUserIdList" type="List"/>
         </out-parameters>

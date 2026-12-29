@@ -34,8 +34,18 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- the term as text: its % and _ are not wildcards (a search for _agent is not one for any character then agent) -->
             <set field="termText" from="String(term || '').trim().replace(/[\\%_]/g, '\\$&amp;')"/>
             <set field="pageLimit" from="Math.min(Math.max(Number(limit) || 10, 1), 50)"/>
+            <script><![CDATA[
+                // whom to look among, where every app that is asked says whom the user may reach at most: else their own people would be missed
+                // behind the many others of a large server whose names have the term. Whom of these they may reach is asked below all the same
+                const parts = !ec.user.userId ? [] : Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({
+                    hook: purpose === 'call' ? 'call-target' : 'chat-target', parameters: {userIdList: [ec.user.userId], listAmong: true}}).call()?.results || [])
+                ec.message.clearErrors()
+                const isAmongSome = parts.length > 0 && parts.every((part) => part.amongUserIdList != null)
+                amongIds = isAmongSome ? ['_NA_'].concat(parts.flatMap((part) => Array.from(part.amongUserIdList))) : null
+            ]]></script>
             <!-- more than a page, so the people left out below seldom leave it short -->
-            <entity-find entity-name="moqui.security.UserAccount" list="accountList" limit="${Math.min(pageLimit * 3, 150)}" disable-authz="true">
+            <entity-find entity-name="moqui.security.UserAccount" list="accountList" limit="${amongIds ? 500 : Math.min(pageLimit * 3, 150)}" disable-authz="true">
+                <econdition field-name="userId" operator="in" from="amongIds" ignore="amongIds == null"/>
                 <econditions combine="or">
                     <econdition field-name="username" operator="contains" value="${termText}" ignore-case="true"/>
                     <econdition field-name="userFullName" operator="contains" value="${termText}" ignore-case="true"/>
