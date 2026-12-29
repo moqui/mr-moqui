@@ -1517,7 +1517,8 @@ their line and wraps the rest, `m-clip` too (it has no script to show a cut text
 adds it to its own (from `columnPriorities` and `columnNames`, or the columns it lays out); the shell registers the directive
 (`qvt.columnsDirective`). As the list narrows, the column of the largest priority number goes first, of one priority the
 rightmost first, until the rest fit; as it widens they come back, a column only with 24 px more room than it needs (so a page
-scroll bar that comes and goes with the rows' height does not flip it). A column the list is filtered by (a find parameter of
+scroll bar that comes and goes with the rows' height does not flip it; other rows or another text choose the columns as for a
+list just drawn, without it). A column the list is filtered by (a find parameter of
 one of its fields, its `_from`, `_thru`, `_period` or `_pdate`, in the page's address or the list's in-place query) is never
 left out. A column's priority:
 

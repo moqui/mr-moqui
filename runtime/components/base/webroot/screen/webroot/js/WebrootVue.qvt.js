@@ -677,7 +677,8 @@
             const lay = listColumns.layout(table);
             const columns = table._mCols;
             if (!lay || !columns || lay.heads.length - lay.offset !== columns.length) return;
-            const was = table._mColsOut || [];
+            const was = (!table._mColsNew && table._mColsOut) || [];
+            table._mColsNew = false;
             const given = table._mColsDeclared || {};
             const fields = Array.isArray(given.fields) ? given.fields : [];
             const params = listColumns.paramsOf(table);
@@ -820,6 +821,8 @@
             const again = text !== table._mColsText || JSON.stringify(declared) !== JSON.stringify(table._mColsDeclared);
             table._mColsDeclared = declared;
             table._mColsText = text;
+            // other rows: the columns are chosen as for a list just drawn, and none needs more room to come back
+            if (again) table._mColsNew = true;
             listColumns.schedule(table, again);
         },
         detach(table) {
