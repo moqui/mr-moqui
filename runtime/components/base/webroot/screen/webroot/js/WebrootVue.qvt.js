@@ -4884,6 +4884,11 @@
                 event.stopPropagation();
                 this.onInput(next);
             },
+            // a mask with nothing filled in, which the input gives for an emptied date, is no value
+            onInput(value) {
+                this.local = typeof value === "string" && !/[^\W_]/.test(value) ? "" : value;
+                this.$emit("update:modelValue", this.local);
+            },
             onDate(value) { this.onInput(value); if (this.$refs.qDateProxy) this.$refs.qDateProxy.hide(); },
             onTime(value) { this.onInput(value); if (this.$refs.qTimeProxy) this.$refs.qTimeProxy.hide(); }
         }
@@ -5078,7 +5083,8 @@
                 const first = this.mForm && this.mForm.fields === this.fields && this.mForm.fieldsOriginal ? this.mForm.fieldsOriginal : this.fieldsOriginal;
                 return moqui.equalsOrPlaceholder(this.fields[name], first[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1");
             },
-            has(...suffixes) { return suffixes.some((suffix) => { const value = this.fields[this.name + suffix]; return !!value && !!value.length; }); }
+            // not an unfilled mask
+            has(...suffixes) { return suffixes.some((suffix) => !moqui.equalsOrPlaceholder(this.fields[this.name + suffix], null)); }
         },
         // the page was drawn in place, and its form has the values of now: the mode that shows them
         watch: { "mInPlace.count": { flush: "post", handler() {
