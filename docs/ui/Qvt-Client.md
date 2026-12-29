@@ -797,7 +797,7 @@ once the page is of another suite.
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`
 (1.5 s). A screen's or `.qvue` component's scope is tried before `global`; a text input, select or editable element keeps the single keys it
 types; while a dialog is open single keys wait. The shell's own: Mod+K the palette, Esc closes the top back layer, else the tray, when no
-dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now, `c` the current app's first `+` kind. The apps' `keymap` providers: an empty or `global`
+dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now (a scope's name is its heading there, in the user's language), `c` the current app's first `+` kind. The apps' `keymap` providers: an empty or `global`
 scope everywhere, another while its app is the current one. The `KEYMAP` user preference (`config.preferences`) changes keys:
 `{"global": {"palette": "Mod+P", "g c": "g x"}}`, by scope, the binding's `action` or else its keys.
 
