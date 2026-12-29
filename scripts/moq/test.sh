@@ -258,8 +258,11 @@ task_test_baseline() {
     fi
 }
 
-# The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, 4 by default.
-TEST_WORKERS=${MOQ_TEST_WORKERS:-4}
+# The logical CPUs of this machine.
+test_cpus() { nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1; }
+# The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, else as many as keep every CPU
+# busy, one for two logical CPUs, since a worker's server and its PostgreSQL work at once.
+TEST_WORKERS=${MOQ_TEST_WORKERS:-$((($(test_cpus) + 1) / 2))}
 
 # parse_suite_opts <task> <args...>: the package options and --nobuild into SUITE_MOQ_OPTS.
 parse_suite_opts() {
@@ -369,9 +372,9 @@ framework_suites() {
     fi
     speed_baseline
     local cpus
-    cpus=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
+    cpus=$(test_cpus)
     if parallel_framework "$cpus"; then
-        framework_parallel "$cpus"
+        framework_parallel
     else
         suite "cargo test --workspace" "${WORKSPACE_TEST[@]}"
         suite "scripts/moq-test.sh" bash scripts/moq-test.sh
@@ -382,7 +385,7 @@ framework_suites() {
 }
 
 # The Rust tests write the debug binary. Keep debug runs, dry runs and the numbered release
-# report serial. On small machines leave the CPUs and memory to one set of databases at a time.
+# report serial, and a machine of fewer than eight CPUs, whose memory holds one set of databases at a time.
 parallel_framework() {
     ! dry_run && [ -z "${SUITE_LOG_DIR:-}" ] || return 1
     [ -n "$SINGLE_BUILD" ] || [ "$(suite_package)" != debug ] || return 1
@@ -414,9 +417,6 @@ framework_parallel() {
         SUITE_FAILED=0
         {
             if [ -z "$SINGLE_BUILD" ]; then suite "scripts/moq-test.sh" bash scripts/moq-test.sh; fi
-            # Each worker boots its own PostgreSQL and script runtimes. On eight CPUs or fewer leave
-            # room for the other branch. The subshell keeps this default local to the framework specs.
-            if [ "$1" -le 8 ] && [ -z "${MOQ_TEST_WORKERS:-}" ]; then TEST_WORKERS=2; fi
             framework_specs
         } </dev/null >"$dir/specs.log" 2>&1
         printf '%s\n' "${SUITE_RESULTS[@]}" >"$dir/specs"
@@ -1237,7 +1237,7 @@ each commit: that takes the crate tests and specs you touched. It runs:
   scripts/moq-test.sh               the tests of this script
   moqui test <components> --workers N
                                     the specs of components/base and components/dev (test/*.spec.js),
-                                    4 workers, 2 when overlapping on up to 8 CPUs (MOQ_TEST_WORKERS)
+                                    a worker for each two CPUs (MOQ_TEST_WORKERS)
   moqui test-client --serve --proofs <components>
                                     their security proofs (test/proofs/), each against the server its
                                     test/proofs/suite.js declares, with the summary by requirement
@@ -1273,10 +1273,10 @@ Runs the application tests, the regression suite of the components under runtime
 which passed and exits 1 when any failed. For application work, once at the end of a batch or work session
 (docs/Build-Test.md#the-full-run), not before each commit: that takes the specs you touched (./moq test
 COMPONENT --spec ...). It runs:
-  moqui test <components> --workers 4
+  moqui test <components> --workers N
                                     the specs (test/*.spec.js) of each component under
-                                    runtime/components/addon that has them, on 4 workers
-                                    (MOQ_TEST_WORKERS)
+                                    runtime/components/addon that has them, a worker for
+                                    each two CPUs (MOQ_TEST_WORKERS)
   moqui test-client --serve <components>
                                     their client specs, each against the server its
                                     test/client/suite.js declares
