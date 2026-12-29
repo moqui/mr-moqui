@@ -393,7 +393,9 @@ along with this software (see the LICENSE.md file). If not, see
                             <section name="GroupConditions" condition="found?.bundle">
                                 <widgets>
                                     <label type="p" condition="found.bundle.description &amp;&amp; found.bundle.description !== group.description" text="${found.bundle.description}"/>
-                                    <label type="p" condition="found.bundle.scopeDependency" text="Still checked for a member: ${found.bundle.scopeDependency}"/>
+                                    <!-- in a group of people from outside; of another group it is only what its rows are scoped by -->
+                                    <label type="p" condition="found.bundle.scopeDependency &amp;&amp; found.grants.some(row => !row.ended &amp;&amp; row.userPermissionId === 'EXTERNAL_USER')"
+                                            text="Still checked for a member: ${found.bundle.scopeDependency}"/>
                                 </widgets>
                             </section>
                             <!-- hemp: tools:outline/AccessGroups#e8rcc -->
