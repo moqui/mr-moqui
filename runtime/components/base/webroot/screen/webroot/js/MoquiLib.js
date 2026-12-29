@@ -718,6 +718,9 @@
         // draft names its user, in the seal or beside a text kept in the clear, and opens for no other.
         drafts: {
             IMPORTED: ["boss.chat.draft.", "ironstone.compose."],
+            // what pages keep in the same way that nobody typed: a sign-out removes it with the rest, and is not held up by it
+            NOTES: ["home.photos."],
+            prefixes() { return moqui.drafts.IMPORTED.concat(moqui.drafts.NOTES); },
             cache: null,
             loading: null,
             host() {
@@ -746,7 +749,7 @@
                 const cache = moqui.drafts.cache = moqui.drafts.cache || new Map();
                 // what is there is another user's once this page's has signed out: neither read nor removed
                 const keeps = moqui.keepsUnsent();
-                const keys = keeps ? [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix))) : [];
+                const keys = keeps ? [].concat(...moqui.drafts.prefixes().map((prefix) => moqui.drafts.localKeys(prefix))) : [];
                 if (!moqui.drafts.listening && root.addEventListener) {
                     moqui.drafts.listening = true;
                     root.addEventListener("storage", moqui.drafts.onStorage);
@@ -780,7 +783,7 @@
                 const scope = moqui.scopedKey(""), cache = moqui.drafts.cache;
                 if (!event.key || !cache || moqui.drafts.host() || event.key.indexOf(scope) !== 0 || !moqui.keepsUnsent()) return;
                 const key = event.key.slice(scope.length);
-                if (!moqui.drafts.IMPORTED.some((prefix) => key.indexOf(prefix) === 0)) return;
+                if (!moqui.drafts.prefixes().some((prefix) => key.indexOf(prefix) === 0)) return;
                 if (event.newValue === null) { cache.delete(key); return; }
                 moqui.openUnsent(event.newValue).then((value) => {
                     if (moqui.drafts.cache === cache) cache.set(key, { value, files: [], updatedMs: Date.now() });
@@ -812,7 +815,7 @@
             dropLocal() {
                 const storage = moqui.drafts.local();
                 if (!storage) return 0;
-                const keys = [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix)));
+                const keys = [].concat(...moqui.drafts.prefixes().map((prefix) => moqui.drafts.localKeys(prefix)));
                 keys.forEach((key) => { try { storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ } });
                 if (keys.length) console.warn("drafts of this browser dropped, not moved to the app: " + keys.join(", "));
                 return keys.length;
@@ -1019,7 +1022,7 @@
             [() => root.localStorage, () => root.sessionStorage].forEach((storageOf) => {
                 try {
                     const storage = storageOf(), kept = keepOutboxOf ? moqui.scopedKey(moqui.UNSENT_OUTBOX + keepOutboxOf + "/") : null;
-                    [].concat(...moqui.drafts.IMPORTED.concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
+                    [].concat(...moqui.drafts.prefixes().concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
                         .filter((key) => !kept || key.indexOf(kept) !== 0).forEach((key) => storage.removeItem(key));
                 } catch (err) { /* no storage */ }
             });

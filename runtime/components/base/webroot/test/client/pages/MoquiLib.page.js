@@ -1269,7 +1269,8 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
         localStorage.setItem("s3:boss.chat.draft.R1", "another server's");
         moqui.claimUnsent("ANN");
         await write();
-        assert.equal(moqui.unsentCount(), 3);
+        assert.equal(await moqui.drafts.put("home.photos.copies", "[]"), true);
+        assert.equal(moqui.unsentCount(), 3, "a page's own note is nothing unsent");
         // the same user again, after a session that ended on its own: all still there
         moqui.claimUnsent("ANN");
         assert.equal(moqui.unsentCount(), 3);
@@ -1279,6 +1280,7 @@ test("a sign-out removes the drafts and the unsent messages of this browser, and
         assert.equal(moqui.unsentCount(), 1);
         assert.equal(localStorage.getItem("s2:boss.chat.draft.R1"), null);
         assert.equal(localStorage.getItem("s2:moqui.chat.outbox.ANN/c1"), null);
+        assert.equal(localStorage.getItem("s2:home.photos.copies"), null);
         assert.equal(moqui.drafts.get("boss.chat.draft.R1"), null);
         // the sign-out
         await write();

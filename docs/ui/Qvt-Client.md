@@ -901,16 +901,19 @@ history, so the browser's Back does not close them.
 
 **A layer with an address** (`moqui.layerAddress`): a page that shows one of its things over itself, and has its id in the
 address, as Photos a photo in the viewer. Opening one adds one entry to the browser's history, and the ones that follow take
-it over. Back, a phone's too, closes it over the same page, without a load, and Forward opens it again. A page that was opened by such
-an address adds no entry, so Back leaves for where the person came from.
+it over. Back, a phone's too, closes it over the same page, without a load, and Forward opens it again. The entry is marked in
+`history.state`, so that holds after a reload. A page that was opened by such an address adds no entry, so Back leaves for where the
+person came from. With a dialog or a menu above it Back closes that one alone, and asks first when something was typed there.
 
 ```js
-this.address = moqui.layerAddress({ shell: this.$root, name: 'mediaItemId', params: (isOpen) => ({ ...filters, mediaItemId }),
-    shown: () => this.shown && this.shown.id, close: () => { this.shown = null; }, open: (id) => this.openAsked(id), isDirect: !!asked })
+this.address = moqui.layerAddress({ shell: this.$root, name: 'mediaItemId', params: () => ({ ...filters }), shown: () => this.shown && this.shown.id,
+    close: () => { this.shown = null; }, open: (id) => this.openAsked(id), layer: '.m-media-viewer', asked })
+if (asked) this.address.open(asked)
 ```
 
-Call `address.sync()` when what is shown or a parameter has changed, and `address.stop()` in `beforeUnmount`. `params(isOpen)` answers all parameters
-of the page, with the id only while it is open. `close` and `open` are asked by Back and Forward.
+Call `address.sync()` when what is shown or a parameter has changed, and `address.stop()` in `beforeUnmount`. `params()` answers all
+parameters of the page but the id. `close` and `open` are asked by Back and Forward; `open` returns a promise, and drops an answer for which
+`address.asks(id)` is no longer true. `layer` is the selector of what shows it, where that is a dialog itself, and `asked` the id the page was opened with.
 
 ## Uploads
 
