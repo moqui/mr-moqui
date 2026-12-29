@@ -966,6 +966,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserGroup" short-alias="userGroup"/>
         <index name="RES_SHARE_DRIVE"><index-field name="driveId"/></index>
         <index name="RES_SHARE_USER"><index-field name="userId"/></index>
+        <index name="RES_SHARE_MAKER"><index-field name="createdByUserId"/></index>
         <index name="RES_SHARE_TOKEN"><index-field name="linkTokenHash"/></index>
     </entity>
     <!-- hemp: framework:data-statement/Drive#dp275 -->

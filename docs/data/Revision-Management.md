@@ -325,7 +325,7 @@ commit and `ResourceTrash.versionName` is the version before), `list#Trash`, `re
 `delete#TrashForever`, `empty#Trash`; `TrashServices.purge#Trash` deletes what has been there longer than
 `resource-facade` `trash-days` ([Trash](#trash)). Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:
 `share#Resource` (people or a link; a link's random token is returned once and only its hash kept, as the password),
-`revoke#Share`, `accept#Share`, `decline#Share`, `get#Shares` (outgoing, links, incoming), `set#Favorite`,
+`revoke#Share`, `accept#Share`, `decline#Share`, `get#Shares` (outgoing, links, incoming; with `ownOnly` only what the user shared and what is shared of drives they own), `set#Favorite`,
 `get#Favorites`, `set#Tags`, `get#Tags`. A move or rename carries the path's shares, favorites, tags and recent rows.
 `upload#Resource` takes uploaded files or streams (`ref.openStream()`, named by `relativePathList`); a stream passed to a
 service, or kept in the context, stays the stream, and anything else that is not a file (an object, a list) fails that
