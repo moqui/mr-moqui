@@ -28,7 +28,7 @@
             <q-item-section>{{item.title}}</q-item-section>
         </q-item></q-list>
         <template v-if="changed.length">
-            <h2 class="text-subtitle1 q-mt-md q-mb-none">{{ t('Other boards you changed lately') }}</h2>
+            <h2 class="text-subtitle1 q-mt-md q-mb-none">{{ changedTitle || t('Other boards you changed lately') }}</h2>
             <q-list separator><q-item v-for="item in changed" :key="item.wikiPageId" clickable @click="open(item.wikiPageId)">
                 <q-item-section avatar><q-icon name="sym_o_draw"/></q-item-section>
                 <q-item-section>{{item.title}}</q-item-section>
@@ -81,7 +81,7 @@ module.exports = {
     // the file of the link goes from its parameters once it is added: the board stays open as it is
     mqFollowsParameters:true,
     // file: the name and kind of the file to add, or the message why it cannot be; adding, stopping, step: while it is added
-    data() { return {board:null,boards:[],changed:[],name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0,
+    data() { return {board:null,boards:[],changed:[],changedTitle:'',name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0,
         file:null,pages:'1',pagesMost:20,adding:false,stopping:false,step:'',addError:''}; },
     computed:{
         // the file to add, by its typed keys as the link has them
@@ -154,7 +154,7 @@ module.exports = {
                 const data=await (this.pageId ? this.request('board',{wikiPageId:this.pageId,versionName:this.version}) : this.request('notesBoards',this.source ? {withChanged:true} : {}));
                 if (serial !== this.requestNumber) return;
                 if (this.pageId && moqui.watch) moqui.watch.titles.set('moqui.resource.wiki.WikiPage ' + this.pageId,data.title || '');
-                if (this.pageId) this.board=data; else { this.boards=data.boards || []; this.changed=data.changed || []; }
+                if (this.pageId) this.board=data; else { this.boards=data.boards || []; this.changed=data.changed || []; this.changedTitle=data.changedTitle || ''; }
             } catch(e) { if (serial === this.requestNumber) this.error=e.message || this.t('Could not open boards'); }
         },
         async create() {

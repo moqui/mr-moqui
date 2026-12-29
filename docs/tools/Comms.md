@@ -769,6 +769,11 @@ selected). It asks once for the board. Everyone who has the board open sees its 
 undoes a step
 ([Assist, Whiteboards](../ai/Assist.md#whiteboards)).
 
+The boards of others that you changed lately are offered beside your own, up to ten, and in an app that asks for it they are always
+listed. An application whose users share the server with others says which spaces' boards are not offered on a page by a
+service ECA on `WikiServices.check#BoardSpace` (`offered` false), as Mantle does for a household's; it is asked before the ten are
+counted. That is an offer and no right: who may open a board is said by its page. In the terminal Boards lists both and opens one as text.
+
 In a room, open **Room → Boards** to list or create boards. Room boards follow current membership. Archiving
 the room keeps its drawings available to read. In a call, **Whiteboard** opens a board on the stage. Viewers
 can follow the presenter’s viewport or pan independently and choose **Follow again**. Hosts can change who draws.

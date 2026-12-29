@@ -3,6 +3,16 @@
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-include="false">
     <parameter name="wikiPageId"/>
     <actions>
+        <script><![CDATA[
+            boardsUrl = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() + '/Boards/Board'
+            // with none chosen the user's boards, and those of others they changed lately
+            boardRows = []
+            if (!wikiPageId) for (const [name, kind] of [['find#OwnBoards', 'My boards'], ['find#ChangedBoards', 'Changed lately']]) {
+                const found = ec.service.sync().name('org.moqui.comms.BoardServices.' + name).disableAuthz().call()?.boardList
+                if (ec.message.hasError()) { ec.logger.warn(`Boards of ${ec.user.username} not listed by ${name}: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                for (const board of Array.from(found || [])) boardRows.push({boardId: board.wikiPageId, boardTitle: board.title, kindText: ec.l10n.localize(kind)})
+            }
+        ]]></script>
         <if condition="wikiPageId">
             <service-call name="org.moqui.comms.BoardServices.get#Board" in-map="{wikiPageId}" out-map="board"/>
             <if condition="!ec.message.hasError()">
@@ -13,8 +23,7 @@
                         const user = ec.entity.find('moqui.security.UserAccount').condition('userId', id).disableAuthz().one()
                         return user?.userFullName || user?.username || id
                     }).join(', ')
-                    boardUrl = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() +
-                        '/Boards/Board?wikiPageId=' + encodeURIComponent(wikiPageId)
+                    boardUrl = boardsUrl + '?wikiPageId=' + encodeURIComponent(wikiPageId)
                 ]]></script>
             </if>
         </if>
@@ -22,6 +31,10 @@
     <widgets><section name="BoardSummary"><widgets>
         <label text="${board?.title || 'Boards'}" type="h2"/>
         <label text="${editorText || ''}"/>
-        <label text="${boardUrl || '/qapps/BasicComms/Boards/Board'}"/>
+        <label text="${boardUrl || boardsUrl}"/>
+        <section name="Boards" condition="boardRows.length"><widgets><form-list name="BoardList" list="boardRows" skip-form="true" paginate="false">
+            <field name="boardTitle"><default-field title="Board"><link url="../Board" text="${boardTitle}" link-type="anchor"><parameter name="wikiPageId" from="boardId"/></link></default-field></field>
+            <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+        </form-list></widgets></section>
     </widgets></section></widgets>
 </screen>
