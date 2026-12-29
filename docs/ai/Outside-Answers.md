@@ -65,8 +65,9 @@ follow it.
 
 ## What is found, and what is shown
 
-With no article no model is asked. How articles are found is the source service's choice. One that goes by titles finds only
-what a title says, so the rows that end with `noArticle` tell which articles or titles are missing.
+With no article no model is asked. How articles are found is the source service's choice. mr-three's asks Mantle's help search, which
+goes by the words of titles and published texts and finds none for a question that shares only common words with an article. No
+search by words finds everything, so the rows that end with `noArticle` tell which articles, or which words in them, are missing.
 
 An answer is shown only when the model says that the articles answer the question, and names one of them. Web addresses, mail
 addresses and phone numbers it writes are taken out, and so are the ids of its sources, where it lists them. The links are this
