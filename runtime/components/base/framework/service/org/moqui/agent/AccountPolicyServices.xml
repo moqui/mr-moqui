@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- What whoever looks after a guarded account (the permission GUARDED_ACCOUNT, such as a child's) allows it: its row of
     moqui.agent.AgentUserPolicy (docs/ai/Guarded-Accounts.md). Who may say so is an application's to decide (IronStone HOME: an
-    organizer of the household that keeps the account's sign-in), so neither service is open to a page or another program. The
+    organizer of the household that keeps the account's sign-in), so none of the services is open to a page or another program. The
     checks are where a link, a mail account or a call is made, by AccountPolicy.js. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
     <service verb="get" noun="AccountPolicies" type="rust" location="moqui_core::service::account_policy::get_account_policies"
@@ -44,5 +44,14 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="changed" type="Boolean"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').store(context))</script></actions>
+    </service>
+
+    <service verb="reset" noun="AccountPolicy" allow-remote="false">
+        <description>What is allowed to an account is again as at the start, but for disabled, as whoever allowed it looks after the
+            account no more. For an application's service, with authorization disabled, which it needs. The account need not be a
+            guarded one now. Agents and captions around it stop at once in the calls it is in.</description>
+        <in-parameters><parameter name="userId" required="true"/></in-parameters>
+        <out-parameters><parameter name="changed" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').reset(context))</script></actions>
     </service>
 </services>

@@ -4,6 +4,8 @@
 const {find, one, text, unique} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const ACCOUNT = "moqui.security.UserAccount"
 const POLICY = "moqui.agent.AgentUserPolicy"
+// What an account with no row has: a link to another site opens after the page has asked, and nothing else is allowed
+const startOf = name => (name === "allowOutsideSites" ? "Y" : "N")
 const SWITCHES = ["allowLinks", "allowOutsideSites", "allowOutsideMail", "allowOutsideCalls", "allowAgentsAround", "disabled"]
 // The reason code of each refusal, and its text by what was asked for
 const REASON = "guardedAccount"
@@ -70,8 +72,7 @@ function store(p) {
     for (const name of SWITCHES) {
         if (p[name] == null) continue
         const flag = p[name] === true ? "Y" : "N"
-        // what an account with no row starts with
-        const now = row?.[name] || (name === "allowOutsideSites" ? "Y" : "N")
+        const now = row?.[name] || startOf(name)
         if (flag !== now) changes[name] = flag
     }
     if (!Object.keys(changes).length) return {changed: false}
@@ -80,6 +81,21 @@ function store(p) {
     if (row) value.update()
     else value.create()
     if (!policyOf(userId).allowAgentsAround) recheckCalls(userId)
+    return {changed: true}
+}
+// reset#AccountPolicy: who allowed it looks after the account no more. Of any account, as this allows no more than one that nobody was asked about has,
+// and one that is no guarded account now may be one again. disabled is an administrator's, and stays.
+function reset({userId}) {
+    if (!ec.artifactExecution.authzDisabled())
+        throw new Error("reset#AccountPolicy is called by a service that knows who looks after the account, with authorization disabled")
+    const row = find(POLICY, {userId}).forUpdate(true).one()
+    const changes = Object.fromEntries(
+        SWITCHES.filter(name => name !== "disabled" && row && (row[name] || startOf(name)) !== startOf(name)).map(name => [name, startOf(name)])
+    )
+    if (!Object.keys(changes).length) return {changed: false}
+    row.setFields({...changes, setByUserId: ec.user.userId, setDate: ec.user.nowTimestamp}, true, null, null)
+    row.update()
+    recheckCalls(userId)
     return {changed: true}
 }
 /**
@@ -96,4 +112,4 @@ function recheckCalls(userId = null) {
     }
 }
 
-;({policyOf, guardedAmong, refusalOf, refuses, store, recheckCalls})
+;({policyOf, guardedAmong, refusalOf, refuses, store, reset, recheckCalls})

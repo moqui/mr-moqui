@@ -1599,7 +1599,8 @@ module.exports = {
         },
         // an action on a share of the user's own, then the shares read again
         shareAction(name, params, done) {
-            return this.request(name, { method: 'POST', params }).then((json) => {
+            // a later end of a guest link may ask who the user is, as making one does
+            return this.request(name, { method: 'POST', params, reauth: name === 'extendShare' }).then((json) => {
                 if (!json.applied) { moqui.notifyMessages(null, [json.reason || t('That did not change the share')]); return; }
                 if (done) done(json);
                 this.refreshShares();

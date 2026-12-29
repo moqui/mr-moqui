@@ -190,6 +190,27 @@ feature("the policy is set for a guarded account by a service that checked who m
     }
 })
 
+feature("the policy goes back to the start for who looks after the account no more, by a service with authorization disabled", {
+    when() {
+        startingValues()
+        const name = "org.moqui.agent.AccountPolicyServices.reset#AccountPolicy"
+        const policy = ec.resource.script("component://framework/service/org/moqui/agent/AccountPolicy.js")
+        const none = answer(CAROL, () => sys(() => call(name, {userId: SAM})))
+        allow({allowLinks: true, allowAgentsAround: true, allowOutsideSites: false, disabled: true})
+        const unchecked = answer(CAROL, () => policy.reset({userId: SAM}))
+        const reset = answer(CAROL, () => sys(() => call(name, {userId: SAM})))
+        return {none, unchecked, reset, row: rows(POLICY, {userId: SAM})[0]}
+    },
+    then({none, unchecked, reset, row}) {
+        none.changed == false
+        unchecked.errors.includes("authorization disabled") == true
+        reset.changed == true
+        row.allowLinks + row.allowAgentsAround + row.allowOutsideSites == "NNY"
+        // an administrator's
+        row.disabled == "Y"
+    }
+})
+
 feature("agents and captions are around a guarded account where that is allowed, and stop at once when it no longer is", {
     requires: ["llm"],
     when() {

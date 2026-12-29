@@ -65,9 +65,10 @@ A row of `moqui.agent.AgentUserPolicy` for the account, by `userId`:
 An account without a row has the values of the start. With `disabled` on, nothing more than those is allowed, and what was turned
 off stays off. A row that cannot be read allows nothing. A refusal says that whoever looks after the account can allow it.
 
-`org.moqui.agent.AccountPolicyServices.store#AccountPolicy` alone writes the row. The framework does not know who looks after an
+`org.moqui.agent.AccountPolicyServices.store#AccountPolicy` writes the row. The framework does not know who looks after an
 account, so an application's service checks that and calls it with authorization disabled, without which it is refused, as it is for
-one's own account and by a guarded one. The row's changes are in the audit log. `get#AccountPolicies` answers what is allowed to
+one's own account and by a guarded one. `reset#AccountPolicy` puts the account back to the start, but for `disabled`, when whoever
+looked after it does so no more and nobody else does. The row's changes are in the audit log. `get#AccountPolicies` answers what is allowed to
 each guarded account of a list; scripts ask `service/org/moqui/agent/AccountPolicy.js` (`refusalOf`, `refuses`, `guardedAmong`), and a
 new way to reach the outside asks it too.
 
