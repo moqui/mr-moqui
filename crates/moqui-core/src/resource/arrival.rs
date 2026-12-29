@@ -39,6 +39,7 @@
 mod links;
 mod pixels;
 pub(crate) use links::OneRequest;
+pub(crate) use pixels::sides;
 
 use std::sync::Arc;
 
@@ -51,7 +52,7 @@ const METADATA: &str = "resource-facade/uploads@remove-image-metadata";
 const PIXELS: &str = "resource-facade/uploads@image-max-pixels";
 /// The largest picture that is written again; a larger one is refused. It is held twice for that, in one of the places the
 /// work on pictures has (`resource-facade@image-max-concurrent`).
-const MAX_IMAGE: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_IMAGE: u64 = 128 * 1024 * 1024;
 /// How many files a host should hold to the rules at a time: an archive takes time and little memory.
 pub const AT_A_TIME: usize = 4;
 
@@ -147,7 +148,7 @@ enum Picture {
     Webp,
 }
 
-const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+pub(crate) const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 impl Picture {
     fn of(head: &[u8]) -> Option<Self> {
@@ -183,6 +184,11 @@ fn orientation_only(orientation: u16) -> Vec<u8> {
     out
 }
 
+/// Whether a TIFF part is one that [`orientation_only`] writes.
+pub(crate) fn is_orientation_only(tiff: &[u8]) -> bool {
+    orientation_of(tiff).is_some_and(|orientation| orientation_only(orientation) == tiff)
+}
+
 /// The orientation a TIFF part names in its first directory; none when it is upright, or does not say.
 fn orientation_of(tiff: &[u8]) -> Option<u16> {
     let little = match tiff.get(..4)? {
@@ -215,8 +221,9 @@ fn orientation_of(tiff: &[u8]) -> Option<u16> {
         .filter(|orientation| (2..=8).contains(orientation))
 }
 
-/// The segments of a jpeg that draw it: all but its comments and the application segments, of which its JFIF header, color
-/// profile and Adobe's color transform stay. What follows the picture's end (a second picture, a video) goes too.
+/// The segments of a jpeg that draw it: all but its comments and the application segments, of which its JFIF header (with no
+/// small picture in it), color profile and Adobe's color transform stay. What follows the picture's end (a second picture, a
+/// video) goes too.
 fn jpeg_without_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut out = bytes.get(..2)?.to_vec();
     let mut at = 2;
@@ -257,6 +264,13 @@ fn jpeg_without_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
         };
         let after = at + 2 + body.len();
         let keep = match code {
+            // its header is of 14 bytes, the last two the sides of a small picture that may follow, which does not stay
+            0xe0 if body.len() > 16 && body[2..].starts_with(b"JFIF\0") => {
+                out.extend_from_slice(&[0xff, 0xe0, 0, 16]);
+                out.extend_from_slice(&body[2..14]);
+                out.extend_from_slice(&[0, 0]);
+                false
+            }
             0xe0 => body[2..].starts_with(b"JFIF\0"),
             0xe1 => {
                 if let Some(tiff) = body[2..].strip_prefix(EXIF) {

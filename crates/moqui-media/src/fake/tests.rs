@@ -44,6 +44,7 @@ fn dirs() -> JobDirs {
         work: abs("tmp/media/1"),
         max_input_bytes: None,
         max_output_bytes: None,
+        windowed: None,
     }
 }
 
@@ -288,6 +289,7 @@ fn outputs_are_written_when_asked_and_a_crash_ends_the_process() {
                 work: work_dir.clone(),
                 max_input_bytes: None,
                 max_output_bytes: None,
+                windowed: None,
             },
             input: work.join("in.mov").to_string_lossy().into_owned(),
             preset: Preset::WebVideo,
@@ -311,6 +313,7 @@ fn outputs_are_written_when_asked_and_a_crash_ends_the_process() {
                 work: work_dir.clone(),
                 max_input_bytes: None,
                 max_output_bytes: None,
+                windowed: None,
             },
             input: work.join("in.mov").to_string_lossy().into_owned(),
             preset: Preset::WebVideo,
@@ -539,4 +542,70 @@ fn a_helper_of_another_version_is_refused_at_its_hello() {
         .requests()
         .iter()
         .all(|request| matches!(request.command, Command::Hello(_))));
+}
+
+/// A job of a source in windows asks for the bytes at its offsets and takes them from the window file; one the server
+/// has no bytes for ends the job.
+#[test]
+fn a_source_in_windows_is_asked_for_and_read_from_the_window_file() {
+    let dir = std::env::temp_dir().join(format!("moqui-media-fake-windows-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("window");
+    std::fs::write(&file, b"").unwrap();
+    let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    let input = text(&dir.join("input.webm"));
+    let job = Command::Probe(Probe {
+        dirs: JobDirs {
+            inputs: vec![text(&dir)],
+            work: abs("tmp/media/1"),
+            windowed: Some(Windowed {
+                input: input.clone(),
+                bytes: 10,
+                file: text(&file),
+            }),
+            ..JobDirs::default()
+        },
+        input,
+    });
+    let fake = FakeMedia::new(FakeMediaConfig {
+        reads: vec![(0, 4), (8, 4)],
+        progress: 0,
+        ..FakeMediaConfig::default()
+    });
+    let mut client = Client::start(&fake);
+    assert!(client.hello().reads_windows());
+    let source = b"0123456789";
+    client.send(2, job.clone());
+    loop {
+        match client.next() {
+            FromHelper::Read(read) => {
+                let from = read.offset as usize;
+                let window = &source[from..source.len().min(from + read.bytes as usize)];
+                std::fs::write(&file, window).unwrap();
+                let bytes = Some(window.len() as u32);
+                client.send(2, Command::Window(Window { read: read.read, bytes }));
+            }
+            FromHelper::Probed(probed) => break assert_eq!(probed.job, 2),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(fake.windows(), [b"0123".to_vec(), b"89".to_vec()]);
+    client.send(3, job);
+    let FromHelper::Read(read) = client.next() else {
+        panic!("no window asked for")
+    };
+    let none = Window {
+        read: read.read,
+        bytes: None,
+    };
+    client.send(3, Command::Window(none));
+    assert!(matches!(
+        client.next(),
+        FromHelper::Error(ErrorReport {
+            job: Some(3),
+            code: ErrorCode::Internal,
+            ..
+        })
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
 }

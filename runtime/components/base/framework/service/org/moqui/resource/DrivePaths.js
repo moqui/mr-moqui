@@ -20,6 +20,12 @@ function pathWithin(path) {
 /** Whether the path, from the drive's top, is in the drive's hidden trash folder, in any case of its name. */
 const inTrash = (path) => clean(path).split('/')[0].toLowerCase() === '.trash'
 
+/**
+ * Whether a name in the path, from the drive's top, is one a folder of the server (disk://) does not show: one that starts
+ * with a dot, but for the trash of the drive itself.
+ */
+const hidden = (path) => clean(path).split('/').some((part, index) => part.startsWith('.') && !(index === 0 && inTrash(part)))
+
 /** Whether a location can name the child: a git repository may hold a name with a '#', which no location reaches. */
 const reachable = (child) => !String(child.name).includes('#')
 
@@ -130,4 +136,4 @@ function changeReach(driveId, access) {
   return { mayWrite, mayPut, mayTake }
 }
 
-;({ clean, pathWithin, inTrash, reachable, walkFiles, usedBytes, treeBytes, changeReach })
+;({ clean, pathWithin, inTrash, hidden, reachable, walkFiles, usedBytes, treeBytes, changeReach })

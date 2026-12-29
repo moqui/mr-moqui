@@ -109,9 +109,10 @@ web-push = ["http", "dep:p256", "dep:hkdf", "dep:aes-gcm"]
 # Generated self-signed cluster certificate.
 cluster-tls = ["dep:rcgen"]
 # org.moqui.impl.ImageServices (convert#Image) and elFinder thumbnails.
-image = ["dep:image"]
+# moxcms takes a picture's colors to sRGB by its profile (service/images_color.rs); image links it already.
+image = ["dep:image", "dep:moxcms"]
 # HEIC and HEIF read, never written, by the image module (service/images_heic.rs, plans/archive/Media.md §2.1).
-heic = ["image", "dep:heifer", "dep:heifer-isobmff", "dep:moxcms"]
+heic = ["image", "dep:heifer", "dep:heifer-isobmff"]
 # The xlsx render mode, org.moqui.resource.SpreadsheetServices and moqui_core::workbook: calamine reads, the IronCalc
 # engine writes and calculates (plans/archive/IronCalc-DB.md).
 xlsx = ["dep:ironcalc", "dep:calamine"]

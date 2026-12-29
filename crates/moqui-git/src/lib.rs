@@ -66,6 +66,7 @@ pub(crate) mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+mod walk;
 pub(crate) mod watched;
 
 moqui_core::extension::submit! {
@@ -307,6 +308,7 @@ use moqui_core::context::{
     ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion,
 };
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::resource::walk::{WalkPage, WalkRequest};
 use moqui_core::script::bounded::BoundedMap;
 
 pub(crate) const GIT_REPOSITORY: &str = "moqui.resource.GitRepository";
@@ -2348,6 +2350,10 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             Some(self.file_size(&repo, &id)?)
         };
         Ok(Some(change_info(!mode.is_tree(), size, change)))
+    }
+
+    fn walk_changes(&self, location: &str, request: &WalkRequest) -> Result<WalkPage, Error> {
+        self.walk_page(location, request)
     }
 
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {

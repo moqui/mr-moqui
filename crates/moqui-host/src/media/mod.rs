@@ -15,7 +15,7 @@
 //! Media jobs on the server (plans/archive/Media.md §2.3, docs/interfaces/Media-Helper.md "The server's side"): the media
 //! helper, `moqui-gpl-helper media` (a separate GPL-3.0 program that links FFmpeg; nothing of it is linked here), driven
 //! over moqui-media's protocol by a pool of helpers on moqui-helper's supervisor ([`pool`]), with each job's directories
-//! ([`jobdir`]), its source copied in and its output stored ([`jobs`], [`resources`]), the variants made
+//! ([`jobdir`]), its source given in windows ([`window`]) and its output stored ([`jobs`], [`resources`]), the variants made
 //! once and kept ([`variant`]), the settings ([`settings`]) and `org.moqui.media.MediaServices` ([`services`]).
 //!
 //! - **One pool** for the settings of now: started at boot when `media@enabled` (so the status and the readiness check
@@ -43,6 +43,7 @@ pub(crate) mod settings;
 pub(crate) mod subcommand;
 pub(crate) mod types;
 pub(crate) mod variant;
+pub(crate) mod window;
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -437,9 +438,13 @@ pub fn probe(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<
                 &probe_cache::scratch(&scratch_dir, "probe"),
                 || {
                     let pool = ready_pool(factory, &settings)?;
-                    let input = resources::source_input(factory, source, settings.max_input_bytes())?;
-                    let info = jobs_of(&pool, &scratch_dir, &settings, source).probe(input)?;
-                    Ok(probe_result(&info))
+                    let input = resources::source_of_version(factory, source, &version)?;
+                    let (info, whole) = jobs_of(&pool, &scratch_dir, &settings, source).probe_told(input)?;
+                    Ok((probe_result(&info), whole))
+                },
+                || {
+                    let hello = ready_pool(factory, &settings).ok().and_then(|pool| pool.hello());
+                    hello.is_some_and(|hello| hello.reads_windows())
                 },
             )
         },
@@ -551,7 +556,7 @@ pub fn thumbnail(
             if format == ImageFormat::Webp && !encodes_webp(&pool) {
                 return Err(no_webp());
             }
-            let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+            let input = resources::source_of_version(factory, source, &version)?;
             let at = at_ms.map_or(FrameAt::BestOfMs(BEST_OF_MS), FrameAt::TimeMs);
             let job_base = job_base(factory);
             let (thumbnailed, extension) = jobs_of(&pool, &job_base, &settings, source).thumbnail(
@@ -822,7 +827,7 @@ pub fn variant(
             || {
                 let pool = plan.pool.clone()?;
                 offered(&pool, preset, params)?;
-                let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+                let input = resources::source_of_version(factory, source, &plan.version)?;
                 let job_base = job_base(factory);
                 let jobs = jobs::Jobs {
                     max_output: preset_most(factory, preset),
@@ -851,11 +856,12 @@ pub fn variant(
     })
 }
 
-/// A variant's preset, parameters, name (`base`, without its extension), the extensions it may have, its failure
-/// mark's location, and the pool or why there is none.
+/// A variant's preset, parameters, the source's version it is of, name (`base`, without its extension), the extensions
+/// it may have, its failure mark's location, and the pool or why there is none.
 struct VariantPlan {
     preset: Preset,
     params: TranscodeParams,
+    version: variant::SourceVersion,
     base: String,
     extensions: Vec<&'static str>,
     mark: String,
@@ -888,6 +894,7 @@ fn variant_plan(
     Ok(VariantPlan {
         base: variant_base(&settings.variant_location, &variant_key(&key, &version, &what)),
         mark: probe_cache::mark_location(&settings.variant_location, &key, &version, &what),
+        version,
         preset,
         params,
         extensions,
@@ -945,7 +952,7 @@ pub fn transcode(
 ) -> Result<Transcoded, JobError> {
     let settings = MediaSettings::current();
     let preset = preset_named(factory, preset)?;
-    resources::source_version(factory, source)?;
+    let version = resources::source_version(factory, source)?;
     let pool = ready_pool(factory, &settings)?;
     let mut params = transcode_params(params);
     offered(&pool, &preset, &params)?;
@@ -954,7 +961,7 @@ pub fn transcode(
         params.web_format = Some(format);
     }
     let expected = output_extensions(factory, &preset, format)[0];
-    let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+    let input = resources::source_of_version(factory, source, &version)?;
     let store = ResourceStore { factory };
     let job_base = job_base(factory);
     let jobs = jobs::Jobs {
@@ -1007,7 +1014,7 @@ pub fn peaks(factory: &ExecutionContextFactory, source: &MediaSource, count: u32
     ));
     let (peaks, duration_ms, made) = variant::peaks_cached(&media().variants, &base, &store, &scratch, || {
         let pool = ready_pool(factory, &settings)?;
-        let input = resources::source_input(factory, source, settings.max_input_bytes())?;
+        let input = resources::source_of_version(factory, source, &version)?;
         let job_base = job_base(factory);
         jobs_of(&pool, &job_base, &settings, source).waveform(input, count)
     })?;

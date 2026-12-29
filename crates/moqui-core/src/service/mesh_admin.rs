@@ -2135,12 +2135,13 @@ fn framework_writing(simple: &str) -> bool {
 /// Every segment is checked, not the last alone, so a parser that drops an empty segment (`dbresource://w/x.fancy/`) or
 /// a trailing space finds nothing that passed; a `.` or `..` segment is refused, whatever it would resolve to; and every
 /// `git://` location is refused: a commit a pipeline or a hook runs is code planted for later, and a repository's files
-/// are changed from the web.
+/// are changed from the web. So is every `disk://` one: it is the server's disk, where only the runtime's `tmp` is
+/// written.
 #[must_use]
 pub fn guarded_location(location: &str) -> bool {
     let lower = location.trim().to_ascii_lowercase();
     let (scheme, rest) = lower.split_once(':').unwrap_or(("file", lower.as_str()));
-    if scheme == "git" {
+    if matches!(scheme, "git" | "disk") {
         return true;
     }
     let segments: Vec<&str> = rest

@@ -15,8 +15,9 @@ use moqui_lib::sync::{lock, read, write};
 
 use crate::context::{
     ChangeLogEntry, ChangeSetOutcome, ComponentInfo, Error, ExecutionContext, ExecutionContextFactory, ResourceChange,
-    ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion,
+    ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion, StorageStatus,
 };
+use crate::resource::walk::{WalkPage, WalkRequest};
 use crate::script::template::TemplateRenderer;
 
 /// Submit a `NativeComponent { name, register }` from a linked component crate.
@@ -176,8 +177,21 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     fn delete(&self, location: &str) -> Result<bool, Error> {
         Err(Error::new(format!("deleting is not supported: {location}")))
     }
+    /// Delete a file, or a directory with everything under it, as a change set does; false when nothing is there.
+    fn delete_tree(&self, location: &str) -> Result<bool, Error> {
+        crate::context::delete_provider_tree(self, location)
+    }
     fn rename(&self, location: &str, _new_location: &str) -> Result<(), Error> {
         Err(Error::new(format!("renaming is not supported: {location}")))
+    }
+    /// Whether the storage of `location` is on this server and takes changes
+    /// ([`crate::context::ResourceFacade::storage_status`]); by default it is and does.
+    fn storage_status(&self, _location: &str) -> StorageStatus {
+        StorageStatus::default()
+    }
+    /// The `read_only` of [`Self::storage_status`] alone, from the conf without a look at the storage.
+    fn storage_read_only(&self, _location: &str) -> bool {
+        false
     }
     /// True when this storage keeps versions of the file at `location` (`ResourceReference.supportsVersion`). The
     /// version methods below answer nothing unless it does.
@@ -250,6 +264,15 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     fn last_change(&self, location: &str) -> Result<Option<ResourceChangeInfo>, Error> {
         crate::context::last_change_by_stat(self, location)
     }
+    /// What [`Self::list`] leaves out of a directory, each with why, at most `most`: none on a storage that lists all it has.
+    fn unlisted(&self, _location: &str, _most: usize) -> Result<Vec<(String, &'static str)>, Error> {
+        Ok(Vec::new())
+    }
+    /// A page of the files under a directory ([`crate::context::ResourceFacade::walk_changes`]): refused by a storage that
+    /// does not say how it is walked.
+    fn walk_changes(&self, location: &str, _request: &WalkRequest) -> Result<WalkPage, Error> {
+        Err(crate::context::not_walked(location))
+    }
     /// [`Self::last_change`] of each entry of a directory, by name.
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {
         let mut found = Vec::new();
@@ -276,7 +299,11 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     /// The bytes of every file under a location (one file: its size), for a quota: an error when there are more files
     /// than `walk` counts, each counted as it is read.
     fn tree_size(&self, location: &str, walk: &mut moqui_lib::resource::SizeWalk) -> Result<u64, Error> {
-        crate::context::tree_size_by_walk(self, location, walk)
+        crate::context::tree_total_by_walk(self, location, walk, |stat| stat.size)
+    }
+    /// How many files are under a location (1 for a file), counted as [`Self::tree_size`] does.
+    fn tree_file_count(&self, location: &str, walk: &mut moqui_lib::resource::SizeWalk) -> Result<u64, Error> {
+        crate::context::tree_total_by_walk(self, location, walk, |_| 1)
     }
     /// Write a file as it was in `version_name` back as its newest version, with a note; the new version's name. `git`
     /// puts back a directory with everything under it too, in one commit.
@@ -350,6 +377,11 @@ impl NativeRegistry {
         crate::service::http_fixtures::register(&mut registry)?;
         crate::notify::capture::register(&mut registry)?;
         crate::resource::malware::stand_in::register(&mut registry)?;
+        // disk:// locations, which the conf's resource-reference installs on each factory
+        registry.resource(
+            crate::resource::disk::DISK_RESOURCE_CLASS,
+            crate::resource::disk::construct,
+        )?;
         for extension in crate::extension::linked() {
             (extension.register_native)(&mut registry)?;
         }

@@ -32,8 +32,10 @@ use moqui_lib::object::Value;
 use moqui_lib::resource::SizeWalk;
 
 use super::{join_location, scheme_of, strip_hash, DbSnap, Error, ResourceChangeInfo, ResourceFacade, ResourceVersion};
-use crate::context::{ResourceEntry, ResourceStat};
+use crate::context::{ErrorKind, ResourceEntry, ResourceStat};
+use crate::entity::EntityFacade;
 use crate::native::ResourceProvider;
+use crate::resource::walk::{self, FolderRead, WalkPage, WalkProblem, WalkRequest, WalkSource, WalkedFile};
 
 /// One change of a change set. Paths are relative to the change set's root, `/`-separated.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +117,10 @@ pub(crate) trait ChangeTarget {
     fn list(&self, location: &str) -> Result<Vec<ResourceEntry>, Error>;
     fn write_noted(&self, location: &str, bytes: &[u8], note: Option<&str>) -> Result<(), Error>;
     fn delete(&self, location: &str) -> Result<bool, Error>;
+    /// Delete a file, or a directory after everything under it.
+    fn delete_tree(&self, location: &str) -> Result<bool, Error> {
+        delete_recursive(self, location, 0)
+    }
     fn make_directory(&self, location: &str) -> Result<(), Error>;
     fn rename(&self, location: &str, new_location: &str) -> Result<(), Error>;
 }
@@ -133,6 +139,9 @@ impl<P: ResourceProvider + ?Sized> ChangeTarget for ProviderTarget<'_, P> {
     }
     fn delete(&self, location: &str) -> Result<bool, Error> {
         self.0.delete(location)
+    }
+    fn delete_tree(&self, location: &str) -> Result<bool, Error> {
+        self.0.delete_tree(location)
     }
     fn make_directory(&self, location: &str) -> Result<(), Error> {
         self.0.make_directory(location)
@@ -174,7 +183,7 @@ impl ChangeTarget for FacadeTarget<'_> {
 }
 
 /// Delete a file, or a directory after everything under it.
-fn delete_recursive(target: &dyn ChangeTarget, location: &str, depth: usize) -> Result<bool, Error> {
+fn delete_recursive<T: ChangeTarget + ?Sized>(target: &T, location: &str, depth: usize) -> Result<bool, Error> {
     let Some(stat) = target.stat(location)? else {
         return Ok(false);
     };
@@ -187,6 +196,11 @@ fn delete_recursive(target: &dyn ChangeTarget, location: &str, depth: usize) -> 
         }
     }
     target.delete(location)
+}
+
+/// [`ResourceProvider::delete_tree`] of a storage that deletes a file or an empty directory at a time.
+pub(crate) fn delete_provider_tree<P: ResourceProvider + ?Sized>(provider: &P, location: &str) -> Result<bool, Error> {
+    delete_recursive(&ProviderTarget(provider), location, 0)
 }
 
 /// Apply `changes` under `root` one at a time, in order: what a storage without change sets of its own does. A change
@@ -210,7 +224,7 @@ fn apply_each(
     for change in changes {
         let applied = match change {
             ResourceChange::Write { path, bytes } => target.write_noted(&join_location(root, path), bytes, message),
-            ResourceChange::Delete { path } => delete_recursive(target, &join_location(root, path), 0).map(|_| ()),
+            ResourceChange::Delete { path } => target.delete_tree(&join_location(root, path)).map(|_| ()),
             ResourceChange::MakeDirectory { path } => target.make_directory(&join_location(root, path)),
             ResourceChange::Move { from, to } => {
                 let (from_location, to_location) = (join_location(root, from), join_location(root, to));
@@ -314,11 +328,12 @@ pub fn millis_of(value: &Value) -> Option<i64> {
     }
 }
 
-/// The bytes of every file under a location, by walking it as far as `walk` lets.
-pub(crate) fn tree_size_by_walk<P: ResourceProvider + ?Sized>(
+/// The sum of what `of` takes from each file under a location, by walking it as far as `walk` lets.
+pub(crate) fn tree_total_by_walk<P: ResourceProvider + ?Sized>(
     provider: &P,
     location: &str,
     walk: &mut SizeWalk,
+    of: impl Fn(&ResourceStat) -> u64,
 ) -> Result<u64, Error> {
     let mut total = 0u64;
     let mut pending = vec![(location.to_string(), 0usize)];
@@ -328,7 +343,7 @@ pub(crate) fn tree_size_by_walk<P: ResourceProvider + ?Sized>(
             continue;
         };
         if stat.is_file {
-            total = total.saturating_add(stat.size);
+            total = total.saturating_add(of(&stat));
         } else if depth <= 64 {
             pending.extend(
                 provider
@@ -468,6 +483,49 @@ impl ResourceFacade {
         Ok(found)
     }
 
+    /// A page of the files under a location, each with its size, date, version and tag, in the order and by the cursor of
+    /// [`crate::resource::walk`]: of the whole tree, or on `git://` of what changed since a version. Files and folders whose
+    /// names start with a dot, links and submodules are left out. Storage of `dbresource://`, `git://` and `disk://`.
+    ///
+    /// # Errors
+    ///
+    /// When no folder is at the location, when its storage is not available here ([`ErrorKind::Unavailable`]), and for
+    /// other storage. What is refused in the middle of the walk is in [`WalkPage::problems`].
+    pub fn walk_changes(&self, location: &str, request: &WalkRequest) -> Result<WalkPage, Error> {
+        let location = strip_hash(location).trim_end_matches('/');
+        if let Some(provider) = self.provider(location)? {
+            return provider.walk_changes(location, request);
+        }
+        if scheme_of(location) != "dbresource" {
+            return Err(not_walked(location));
+        }
+        // the slashes of the root are its own
+        let location = if location == "dbresource:" {
+            "dbresource://"
+        } else {
+            location
+        };
+        let mut rows = DbRows {
+            entity: self.db_facade()?,
+            location,
+        };
+        walk::walk_tree(&mut rows, request)
+    }
+
+    /// What [`Self::list`] leaves out of a directory, each with why, at most `most`: on `disk://` what is hidden, a link, a
+    /// special file or has a name that is not UTF-8. None on other storage, which lists all it has.
+    ///
+    /// # Errors
+    ///
+    /// When the directory cannot be read.
+    pub fn unlisted(&self, location: &str, most: usize) -> Result<Vec<(String, &'static str)>, Error> {
+        let location = strip_hash(location);
+        match self.provider(location)? {
+            Some(provider) => provider.unlisted(location, most),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// The versions under a location, newest first, at most `limit`: on `git://` every commit that changed the file
     /// or anything under the directory, with the paths it changed; on `dbresource://` a file's versions, or for a
     /// directory the versions of the files under it (the first 500 files) merged by date.
@@ -560,7 +618,10 @@ impl ResourceFacade {
     pub fn tree_file_count(&self, location: &str) -> Result<u64, Error> {
         let location = strip_hash(location);
         let walk = &mut SizeWalk::default();
-        if self.provider(location)?.is_none() && scheme_of(location) == "dbresource" {
+        if let Some(provider) = self.provider(location)? {
+            return provider.tree_file_count(location, walk);
+        }
+        if scheme_of(location) == "dbresource" {
             return self
                 .db_facade()?
                 .db_resource_file_count(location, walk)
@@ -589,5 +650,56 @@ impl ResourceFacade {
             }
         }
         Ok(total)
+    }
+}
+/// The error of a location whose storage has no walk.
+pub(crate) fn not_walked(location: &str) -> Error {
+    Error::of_kind(
+        ErrorKind::BadRequest,
+        format!("the files of this storage are not walked: {location}"),
+    )
+}
+
+/// A `dbresource://` directory to walk.
+struct DbRows<'a> {
+    entity: EntityFacade,
+    location: &'a str,
+}
+
+impl DbRows<'_> {
+    fn at(&self, folder: &str) -> String {
+        format!("{}/{folder}", self.location.trim_end_matches('/'))
+    }
+}
+
+impl WalkSource for DbRows<'_> {
+    fn read_folder(&mut self, read: &mut FolderRead<'_>) -> Result<bool, Error> {
+        let folder = self.at(read.path());
+        Ok(self
+            .entity
+            .db_resource_names(&folder, &mut |name, is_file| read.name(name, is_file))?)
+    }
+
+    fn describe(
+        &mut self,
+        folder: &str,
+        names: &[String],
+        problems: &mut Vec<WalkProblem>,
+    ) -> Result<Vec<WalkedFile>, Error> {
+        let Some(files) = self.entity.db_resource_files_named(&self.at(folder), names)? else {
+            problems.push(walk::gone(folder));
+            return Ok(Vec::new());
+        };
+        Ok(files
+            .into_iter()
+            .map(|(name, change, tag)| WalkedFile {
+                path: walk::below(folder, &name),
+                size: change.size,
+                date: change.date,
+                version_name: change.version_name,
+                tag: Some(tag),
+                is_deleted: false,
+            })
+            .collect())
     }
 }

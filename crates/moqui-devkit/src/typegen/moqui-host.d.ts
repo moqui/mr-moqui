@@ -957,8 +957,30 @@ interface MoquiResourceFacade {
     /** How many files are under a location; more than are counted (a million) throw. */
     getTreeFileCount(location: string): number;
     /** What the storage names a file's content by (`location#versionName`: that version's), to pin a revision: the tag
-     * and size to give sendPinnedResourceResponse. Null for a file on disk or nothing there. */
-    getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest"; id: string; size: number; tag: string } | null;
+     * and size to give sendPinnedResourceResponse. On disk:// its size and modification time. Null for a file:// one or
+     * nothing there. */
+    getContentAddress(location: string): { kind: "git-lfs" | "git-object" | "content-blob" | "digest" | "file-time"; id: string; size: number; tag: string } | null;
+    /** A page of the files under a location (dbresource://, git://, disk://), a folder's files before its folders, by name in
+     * the order of their UTF-8 bytes. `after` of a page asks for the next one, and only a null `after` is the end: a page may
+     * be short or empty. `limit` is 500 and at most 5000. With `sinceVersion` on git:// (the `versionName` of an earlier
+     * walk) only what changed since, deleted files marked; `wholeTreeNeeded` says to begin a walk without it. Links, names
+     * that start with a dot, and what is in `problemList` are not in `fileList`, so take no such path for deleted. */
+    walkChanges(location: string, options?: { after?: string | null; limit?: number | null; sinceVersion?: string | null } | null): {
+        fileList: { path: string; size: number | null; date: number | null; versionName: string | null; tag: string | null; isDeleted: boolean }[];
+        problemList: { path: string; isFolder: boolean; reason: string }[];
+        after: string | null; versionName: string | null; isWholeTree: boolean; wholeTreeNeeded: boolean;
+    };
+    /** What a listing of a folder leaves out, at most `most` (100): on disk:// hidden names, links, special files and names
+     * that are not UTF-8. Empty on other storage. */
+    getUnlisted(location: string, most?: number | null): { name: string; reason: string }[];
+    /** Whether the storage behind a location can be reached from this server, with the words for a user when not, and whether
+     * the conf lets it be changed: a disk:// root this server lacks, or whose folder is not mounted, is not available, and
+     * reading there throws. It says nothing of the location's own file. Other storage is always available. */
+    getStorageStatus(location: string): { available: boolean; readOnly: boolean; message: string | null };
+    /** The readOnly of getStorageStatus from the conf alone, without a look at the disk. */
+    isStorageReadOnly(location: string): boolean;
+    /** The folders of the server that disk:// locations are in (the conf's resource-facade/disk-root), without their paths. */
+    getDiskRoots(): { name: string; location: string; readOnly: boolean; available: boolean }[];
     /** A version written back as the newest; the new version's name. */
     restoreVersion(location: string, versionName: string, note?: string | null): string | null;
     getVersionBytes(location: string, versionName: string): Uint8Array | null;

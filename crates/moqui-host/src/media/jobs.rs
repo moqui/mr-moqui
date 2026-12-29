@@ -14,22 +14,26 @@
 
 //! A media job from its source to its stored output (plans/archive/Media.md §2.2 "Files in and out"): a helper held first (a
 //! caller refused `busy` or waiting in the queue copies nothing, so the disk the jobs take is bounded by the workers),
-//! then the job's directories made under that helper's root with the free disk space checked, the source copied in, the
-//! command run, the output the helper names checked and handed to the caller's store under the kind its bytes say it
-//! is, and the directories removed, done or failed. No framework here: the source is a local file or a reader, the
-//! store a closure, so the tests run it on the fake helper.
+//! then the job's directories made under that helper's root with the free disk space checked, the source given to the
+//! helper in windows ([`super::window`]; copied in for one that reads none), the command run, the output the helper names
+//! checked and handed to the caller's store under the kind its bytes say it is, and the directories removed, done or
+//! failed. No framework here: the source is a [`ByteSource`], the store a closure, so the tests run it on the fake
+//! helper.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
+use moqui_core::resource::source::ByteSource;
 use moqui_media::proto::{
     Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Thumbnail, Thumbnailed, Transcode,
-    TranscodeParams, Waveform,
+    TranscodeParams, Waveform, MAX_WINDOW,
 };
 
 use super::jobdir::{too_large, JobDir};
-use super::pool::{JobError, Pool, ProgressFn, Turn};
+use super::pool::{Held, JobError, Pool, ProgressFn, Turn};
+use super::window::LocalFile;
 
 /// The disk a job leaves free beyond its input, for its output and the server's own.
 pub(crate) const DISK_MARGIN: u64 = 256 * 1024 * 1024;
@@ -52,17 +56,22 @@ pub(crate) fn composed_most(total_ms: u64) -> u64 {
         .saturating_add(1024 * 1024 * 1024)
 }
 
-/// A job's source.
-pub(crate) enum SourceInput {
-    /// A local file, copied into the job's directory.
-    File(PathBuf),
-    /// Bytes read through the resource facade, copied into the job's directory: its size when known, and its
-    /// extension (the helper's demuxers read the content, the extension is a hint).
-    Stream {
-        reader: Box<dyn Read>,
-        size: Option<u64>,
-        extension: String,
-    },
+/// A job's source: its bytes, one version of them, and its extension (the helper's demuxers read the content, the
+/// extension is a hint).
+pub(crate) struct SourceInput {
+    pub source: Arc<dyn ByteSource>,
+    pub extension: String,
+}
+
+impl SourceInput {
+    /// The local file at `path`, as it is now ([`LocalFile`]).
+    pub(crate) fn file(path: &Path) -> Result<SourceInput, JobError> {
+        let extension = path.extension().unwrap_or_default().to_string_lossy();
+        Ok(SourceInput {
+            source: Arc::new(LocalFile::open(path)?),
+            extension: extension.into_owned(),
+        })
+    }
 }
 
 /// The free bytes of the file system `path` is on, where it can be read (Unix); none elsewhere, and the check is
@@ -84,7 +93,7 @@ pub(crate) fn free_bytes(path: &Path) -> Option<u64> {
 pub(crate) struct Jobs<'a> {
     pub pool: &'a Pool,
     pub base: &'a Path,
-    /// The most bytes of a source.
+    /// The most bytes of a source that is copied, for a helper that reads no windows.
     pub max_input: u64,
     /// The longest a caller waits in the queue for a helper.
     pub queue_wait: Duration,
@@ -98,40 +107,47 @@ pub(crate) struct Jobs<'a> {
 }
 
 impl Jobs<'_> {
-    /// Runs the command `command` builds from the job's directory and its source's path, its source copied in under
-    /// the held helper's root: the job's directory (removed when dropped) and the helper's answer. The job writes at most
-    /// what `most` says of the source's size.
+    /// Runs the command `command` builds from the job's directory and its source's path, its source given in windows, or
+    /// copied in under the held helper's root for a helper that reads none: the job's directory (removed when dropped)
+    /// and the helper's answer. The job writes at most what `most` says of the source's size, one over `max_input` counted
+    /// as that.
     fn run(
         &self,
         input: SourceInput,
         most: impl FnOnce(u64) -> u64,
         command: impl FnOnce(&JobDir, String) -> Command,
     ) -> Result<(JobDir, FromHelper), JobError> {
-        let size = match &input {
-            SourceInput::File(file) => std::fs::metadata(file).ok().map(|meta| meta.len()),
-            SourceInput::Stream { size, .. } => *size,
+        let size = input.source.len();
+        let copies = |windows: bool| {
+            if !windows && size > self.max_input {
+                return Err(too_large(self.max_input));
+            }
+            Ok(())
         };
-        if size.is_some_and(|size| size > self.max_input) {
-            return Err(too_large(self.max_input));
-        }
+        // said before a wait in the queue where it is known, and again of the helper held
+        copies(self.pool.hello().is_none_or(|hello| hello.reads_windows()))?;
         self.pool.run(
             Turn {
                 wait: self.queue_wait,
                 who: self.who.clone(),
             },
             self.base,
-            |root| {
-                let needed = size.unwrap_or(self.max_input).saturating_add(DISK_MARGIN);
-                if (self.free)(root).is_some_and(|free| free < needed) {
+            |held: &Held<'_>| {
+                copies(held.reads_windows)?;
+                let taken = if held.reads_windows {
+                    u64::from(MAX_WINDOW)
+                } else {
+                    size
+                };
+                if (self.free)(held.root).is_some_and(|free| free < taken.saturating_add(DISK_MARGIN)) {
                     return Err(JobError::NoSpace);
                 }
-                let most = most(size.unwrap_or(self.max_input));
-                let dir = JobDir::new(root, self.max_input)?.writing_at_most(most);
-                let path = match input {
-                    SourceInput::File(file) => dir.copy_in(&file)?,
-                    SourceInput::Stream {
-                        mut reader, extension, ..
-                    } => dir.spool(&mut reader, &extension)?,
+                let most = most(size.min(self.max_input));
+                let mut dir = JobDir::new(held.root, self.max_input)?.writing_at_most(most);
+                let path = if held.reads_windows {
+                    dir.give_windows(input)?
+                } else {
+                    dir.copy_in(input, "input")?
                 };
                 let command = command(&dir, path);
                 Ok((dir, command))
@@ -141,19 +157,26 @@ impl Jobs<'_> {
     }
 
     /// What the source is.
+    #[cfg(test)]
     pub(crate) fn probe(&self, input: SourceInput) -> Result<MediaInfo, JobError> {
+        self.probe_told(input).map(|(info, _)| info)
+    }
+
+    /// What the source is, and whether the helper that said so tells all a probe has: one that reads windows also tells the
+    /// tags of an audio stream, and one before it has them not.
+    pub(crate) fn probe_told(&self, input: SourceInput) -> Result<(MediaInfo, bool), JobError> {
+        let whole = std::cell::Cell::new(false);
         let (_dir, answer) = self.run(
             input,
             |_| PICTURE_MOST,
             |dir, path| {
-                Command::Probe(Probe {
-                    dirs: dir.dirs(),
-                    input: path,
-                })
+                let dirs = dir.dirs();
+                whole.set(dirs.windowed.is_some());
+                Command::Probe(Probe { dirs, input: path })
             },
         )?;
         match answer {
-            FromHelper::Probed(probed) => Ok(probed.info),
+            FromHelper::Probed(probed) => Ok((probed.info, whole.get())),
             other => Err(unexpected(&other)),
         }
     }
