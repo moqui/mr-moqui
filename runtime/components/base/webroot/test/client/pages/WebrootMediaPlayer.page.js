@@ -152,6 +152,11 @@ test("a book goes on where it was, or where its source says, and an explicit sta
     media.jump(0);
     await until(() => state.position > 33, "the first again");
     assert.ok(state.position < 35, "where it was");
+    // its own row, while it plays and paused
+    media.jump(0);
+    media.pause();
+    media.jump(0);
+    assert.ok(state.isPlaying && state.position > 33, "it goes on: " + state.position);
     media.setSleep({ at: "track" });
     media.seek(59.8);
     await until(() => !state.isPlaying, "the end of it");
@@ -198,7 +203,8 @@ test("the parts of a book are one, and its progress goes to its path", async () 
         media.skip(-30);
         assert.equal(state.current.id + " " + state.position, "p1 40");
         const seek = await until(() => sent.find((one) => one.event === "seek" && one.id === "p1"), "the place");
-        assert.deepEqual([seek.position, seek.moved, seek.revision], [40, true, 5]);
+        assert.deepEqual([seek.position, seek.moved, seek.revision, seek.tab], [40, true, 5, moqui.tab.id]);
+        assert.ok(sent.every((one, n) => !n || one.at > sent[n - 1].at), "each later than the one before");
         media.setSpeed(2);
         assert.ok(state.items.slice(0, 3).every((entry) => entry.speed === 2));
         media.move(3, 0);
@@ -218,6 +224,16 @@ test("the parts of a book are one, and its progress goes to its path", async () 
         assert.equal(document.querySelectorAll("[data-media-row]").length, 2);
         $("[data-media-row='1'] [data-media-parts]").click();
         await until(() => !$("[data-media-part]"), "the parts to be folded");
+        media.jump(2);
+        media.remove(2);
+        assert.equal(state.items.length + " " + state.current.id, "1 m");
+        // parts of which no length is known: a file is left only past its own end
+        media.play({ items: [0, 1, 2].map((index) => ({ id: "u" + index, kind: "book", group: { id: "unknown", index } })), source: "/apps/x/source" });
+        await until(() => state.position > 0, "the first part");
+        media.seek(45);
+        assert.equal(state.current.id + " " + state.position, "u0 45");
+        media.skip(30);
+        assert.deepEqual([state.current.id, state.position, state.wholePosition], ["u1", 15, 75]);
     } finally { media.clear(); moqui.request = request; moqui.pageParameters = page; }
 });
 
@@ -258,7 +274,7 @@ test("kept over a reload are ids, titles and the place, sealed, for this account
         media.pause();
         assert.ok(!localStorage.getItem(KEY).includes("Track"), "a title is not in the clear");
         const list = JSON.parse(await moqui.openUnsent(localStorage.getItem(KEY)));
-        assert.deepEqual(list.items[1], { id: "t1", kind: "music", title: "Track 1", length: 0, group: null, source: "/apps/x/source", progress: "", page: "", parameters: { householdPartyId: "JONES_HH" }, speed: 0, isSpeedByHand: false });
+        assert.deepEqual(list.items[1], { id: "t1", kind: "music", title: "Track 1", length: 60, group: null, source: "/apps/x/source", progress: "", page: "", parameters: { householdPartyId: "JONES_HH" }, speed: 0, isSpeedByHand: false });
         assert.equal(localStorage.getItem(KEY + ".place"), '{"id":"t1","index":1,"position":30}');
         // as a page that loads, of another household: nothing is here yet
         const stored = ["", ".place"].map((name) => [KEY + name, localStorage.getItem(KEY + name)]);
