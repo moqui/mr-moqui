@@ -33,6 +33,25 @@
         if (!ipc || !ipc.invoke) return Promise.reject(new Error("Not in the MR Moqui app"));
         return ipc.invoke(cmd, args).catch((err) => { throw new Error(String((err && err.message) || err)); });
     };
+    // The sign-in for this page's account at its server (moqui_client_tauri::sign_in_ask): the app shows its own sign-in,
+    // which names the server, and comes back to returnPath (by default this page; a path, query or hash of this origin)
+    // once the person signed in or closed it. reason: session_expired, account_required or unauthorized (any other).
+    // Answers {status}: signin (it shows, in the main window), waiting (it shows already) or later (nothing was shown: one
+    // ended less than half a minute ago, this window is not in front, or the main window is in a call); rejects a
+    // returnPath elsewhere.
+    const signInAsk = (send) => (options) => {
+        const given = options && typeof options === "object" ? options : {};
+        const path = given.returnPath === undefined || given.returnPath === null ? "" : given.returnPath;
+        let url = null;
+        if (typeof path === "string" && !/[\u0000-\u001f\u007f\\]/.test(path) && (path === "" || /^([/?#]|https?:)/i.test(path))) {
+            try { url = new URL(path || location.href, location.href); } catch (err) { url = null; }
+        }
+        if (!url || url.origin !== location.origin || url.pathname.startsWith("//"))
+            return Promise.reject(new Error("Invalid returnPath: must be a path on this server"));
+        // the shell has no path of a server's to come back to unless it names one
+        const returnPath = shell && !path.startsWith("/") ? null : url.pathname + url.search + url.hash;
+        return send("client_require_sign_in", { reason: String(given.reason || ""), returnPath });
+    };
     // The host resolves the active account, authorizes settings in a native prompt and fetches
     // shipment files. The page sends a constrained document reference only.
     const printer = (action, data = {}) => ask("desktop_print", { action, data }).catch((err) => {
@@ -458,7 +477,7 @@
         // a server's page: its sockets, the storage scope of its account (MoquiLib scopedKey), and a comms screen of the
         // main window shown there (an encrypted room: the shell owns the chat crypto device, window.__moquiCryptoInShell)
         window.moquiDesktop = Object.freeze(Object.assign({ printing, socket, outbox, drafts, vault, storageScope: String(window.__moquiStorageScope || ""),
-            openInShell: (path) => ask("open_in_shell", { path: String(path || "") }) }, capture));
+            openInShell: (path) => ask("open_in_shell", { path: String(path || "") }), requireSignIn: signInAsk(ask) }, capture));
         return;
     }
     window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands, {
@@ -492,6 +511,9 @@
         // the account menu's Updates (moqui_client_tauri::release): status, check, on or off
         release: (action) => shellAsk("client_release", { action: String(action || "status") }),
         addAccount: () => shellAsk("client_add_account"),
+        requireSignIn: signInAsk(shellAsk),
+        // the person closed the sign-in a page asked for (state's signInAsked): the shell and the page's window again
+        signInClosed: () => shellAsk("client_sign_in_closed"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),
         // the comms screen the host keeps for the shell to show (an OS mailto:, a notification), once

@@ -29,6 +29,7 @@
 //! - [`speech`]: dictation and reading aloud on the device (plans/archive/Machine-Learning.md §2.10, M9): the shell's
 //!   `speech_transcribe`, `speech_speak` (and `speech_speak_stream`, `speech_speak_stop`) and `speech_models`, on `moqui_client::speech` with the `speech` feature, and
 //!   answering that the build has none without it.
+//! - [`sign_in_ask`]: a page's ask for its account's sign-in (`moquiDesktop.requireSignIn`).
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).
 //! - [`mesh`]: the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): the shell's setting, link and status, and
 //!   what came by it for the pages; [`lan`]: the account's local addresses entered for a routed network (§4.8).
@@ -44,6 +45,7 @@ pub mod packages;
 pub mod release;
 pub mod scheme;
 pub mod shell_load;
+pub mod sign_in_ask;
 pub mod sockets;
 #[cfg(feature = "speech")]
 pub mod speech;
@@ -76,6 +78,7 @@ pub use outbox::{
 pub use packages::{
     packages_addresses, packages_cancel, packages_delete, packages_download, packages_list, packages_status,
 };
+pub use sign_in_ask::{client_require_sign_in, client_sign_in_closed};
 pub use sockets::{socket_close, socket_open, socket_send};
 pub use speech::{speech_models, speech_speak, speech_speak_stop, speech_speak_stream, speech_transcribe};
 pub use vault::{vault_call, vault_memory};
@@ -102,6 +105,21 @@ pub trait ShellHost: Send + Sync {
     ///
     /// Returns why it did not open.
     fn open_remote(&self, path: &str) -> Result<(), String>;
+
+    /// Whether the sign-in that the server page `page` asks for may show now ([`sign_in_ask`]): the desktop, whose main
+    /// window shows it over the page's own, says no while the page's window is not the one in front or the shell is in
+    /// a call.
+    fn may_show_sign_in(&self, page: &str) -> bool {
+        let _ = page;
+        true
+    }
+
+    /// The person closed the sign-in that the server page `page` asked for: the shell again, and the page. On the
+    /// desktop the page's window is still there; the mobile app opens the page at `path`, in the shell's place.
+    fn back_to_page(&self, page: &str, path: &str) {
+        let _ = (page, path);
+        self.show_shell(&shell_url(None, None));
+    }
 
     /// Open `url` in the system browser.
     fn open_external(&self, url: &Url);
@@ -258,6 +276,8 @@ pub struct ClientState {
     /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after. A sign-in keeps
     /// it only for the account that was current when it came, signed out: another account's sign-in drops it.
     open_pending: Mutex<Option<String>>,
+    /// A page's ask for its account's sign-in, which the shell shows ([`sign_in_ask`]).
+    sign_in_ask: Mutex<sign_in_ask::SignInAsk>,
     /// The token of the shell's last load by the host with a query ([`Self::load_shell`]), which the shell's
     /// `client_state` answers once: the shell takes its query (signIn, failed, server) only from such a load.
     load_token: Mutex<Option<String>>,
@@ -287,6 +307,7 @@ impl ClientState {
             checking: AtomicBool::new(false),
             sso: Mutex::new(None),
             open_pending: Mutex::new(None),
+            sign_in_ask: Mutex::default(),
             load_token: Mutex::new(None),
             vault_pages: Mutex::new(HashMap::new()),
             vault_asking: Arc::new(vault::MemoryAsking::default()),

@@ -75,9 +75,12 @@ fn an_app_window_has_the_outbox_but_none_of_the_shells_commands() {
         assert!(APP_PERMISSIONS.contains(&permission), "{permission}");
         assert!(SHELL_PERMISSIONS.contains(&permission), "{permission}");
     }
-    assert!(APP_PERMISSIONS
-        .iter()
-        .all(|permission| !permission.starts_with("allow-client-")));
+    // but the ask for its account's sign-in, which the shell shows and the person answers
+    let of_the_shell: Vec<&str> = APP_PERMISSIONS
+        .into_iter()
+        .filter(|permission| permission.starts_with("allow-client-"))
+        .collect();
+    assert_eq!(of_the_shell, ["allow-client-require-sign-in"]);
     // what a shared sign-out would delete is the shell's to ask
     assert!(!APP_PERMISSIONS.contains(&"allow-outbox-unsent"));
 }
@@ -336,11 +339,19 @@ fn the_shells_commands_carry_the_nonce_of_its_current_load() {
     let bridge = include_str!("../bridge.js");
     let unchecked: Vec<&str> = bridge
         .match_indices("\"client_")
-        .filter(|(at, _)| !bridge[..*at].ends_with("shellAsk("))
+        // the ask for a sign-in is the app windows' too, and is made for each by the way it sends (below)
+        .filter(|(at, _)| {
+            !bridge[..*at].ends_with("shellAsk(") && !bridge[*at..].starts_with("\"client_require_sign_in\"")
+        })
         .map(|(at, _)| &bridge[at..at + bridge[at..].find(',').unwrap_or(20).min(40)])
         .collect();
     assert!(unchecked.is_empty(), "shell commands sent with no nonce: {unchecked:?}");
     assert!(bridge.matches("shellAsk(\"client_").count() >= 12);
+    let (windows, shell) = bridge
+        .rsplit_once("window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands")
+        .unwrap();
+    assert!(shell.contains("requireSignIn: signInAsk(shellAsk)"));
+    assert!(windows.contains("requireSignIn: signInAsk(ask)") && !windows.contains("signInClosed"));
 }
 
 /// The runtime marks a window's own document under the name the client's scheme reads, and takes off a copy a page

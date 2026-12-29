@@ -68,6 +68,12 @@ Chromium's. An event stream is answered 503.
   scheme is registered with the OS as the app's (beside `mailto:` and the others; on Linux by an AppImage or development
   run when it starts a sign-in; on macOS by the app's bundle, checked on the installed app only) and is not claimed by
   "Make default". A hand-back the app is not waiting for is passed over.
+- <a id="a-page-that-asks-for-a-sign-in"></a>**A page that asks for a sign-in:** an app window's page may ask for its
+  own account's sign-in (`moquiDesktop.requireSignIn`, as on the phone:
+  [Mobile-Client](Mobile-Client.md#a-page-that-asks-for-a-sign-in)). It shows in the main window, only while the
+  page's window is in front and the main window is in no call; else the page is answered `later`. Cancel goes back to
+  the window, which stayed as it was; a sign-in closes the account's windows, as every sign-in does, and opens the
+  page again.
 - **Sign-out and revocation:** Sign out revokes the key (`/rest/logout` with `revokeLoginKey`). A 401, or `/notws`
   closing for authentication, has the host check the key and, if it no longer signs in, forget it and show the
   sign-in. What is kept then depends on the device mode (below).

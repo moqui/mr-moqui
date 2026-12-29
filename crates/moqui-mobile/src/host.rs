@@ -986,6 +986,14 @@ impl ShellHost for MobileHost {
         Ok(())
     }
 
+    /// The page went as the shell's sign-in took its place: it is opened again, where Back goes to the shell.
+    fn back_to_page(&self, _page: &str, path: &str) {
+        if let Err(err) = self.open_remote(path) {
+            log::warn!("The page that asked for a sign-in did not open again: {err}");
+            self.show_shell(&moqui_client_tauri::shell_url(None, None));
+        }
+    }
+
     fn open_external(&self, url: &Url) {
         crate::open_externally(url);
     }

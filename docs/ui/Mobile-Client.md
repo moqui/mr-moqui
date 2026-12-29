@@ -353,6 +353,31 @@ device. In memory they take less than their files, as their linear weights are h
 tables at bf16: on the emulator about 2.4 GB resident at a dictation's peak and 2.2 GB at a reading's, so both run on a
 6 GB phone ([Built-In-Models, On Android](../ai/Built-In-Models.md#on-android)).
 
+## A page that asks for a sign-in
+
+A server page whose session ended, or that has something for a signed-in user alone, calls
+`moquiDesktop.requireSignIn({ reason, returnPath })` (`client_require_sign_in`,
+`crates/moqui-client-tauri/src/sign_in_ask.rs`; the desktop's app windows have it too,
+[Desktop-Client](Desktop-Client.md#a-page-that-asks-for-a-sign-in)). The app shows the shell's sign-in in the page's
+place.
+
+- **Whose.** The account the page was opened for, at the server the app has for it: both are filled in, and the
+  sign-in says which server asks ("erp.example.com asks you to sign in."), by the address the person once entered. The
+  page gives no address, no name and no words: `reason` is `session_expired`, `account_required` or `unauthorized`
+  (also for any other), and the sign-in has the words. The page learns nothing of the sign-in or of other accounts.
+- **What it answers.** `{ status }`: `signin` (the sign-in shows, and the page goes), `waiting` (it shows already) or
+  `later` (nothing was shown). It rejects a `returnPath` that is not a path, query or hash on the page's own origin,
+  and a page whose account is not the current one.
+- **Afterwards.** Signed in as that account, the person is back at `returnPath`, by default the page as it was.
+  Another account's sign-in opens its own shell and forgets the path. Cancel, or Android's back, opens the page again
+  with nothing changed; an account whose key the server no longer takes is signed out, so there is no Cancel for it.
+- **Not again and again.** One sign-in shows at a time, and for half a minute after it ended (signed in or closed) the
+  account's pages are answered `later`. A page then says so itself, with a button that asks once more. A call answered
+  or a notification opened while the sign-in shows opens in the shell, in its place.
+- **What was typed.** The page is loaded again, so it keeps an unsent text itself. What it put in
+  `moquiDesktop.drafts` stays in any case. Its browser storage stays while the key was still good, and is cleared when
+  the server had ended the key, as at every sign-out.
+
 ## The release check
 
 At its start and when it comes back to the front, the app checks the release repository's latest `v*` tag once a day
@@ -1279,7 +1304,10 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   sealed key store, the schemes' redirect and `fetch` handling, the build's conf, the bridge's split by origin, live
   location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
   and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
-- `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
+- `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network, and a page's ask for a sign-in
+  (`sign_in_ask_tests.rs`: whose it is, one at a time, the pause, the way back).
+- `node --test crates/moqui-mobile/test/bridge-signin.test.mjs`: both apps' `requireSignIn` and the sign-in it shows
+  (`./moq verify-js` runs it too).
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone,moqui-mobile/speech`: the phone
   APK's host (`sim.rs`, `screening.rs`) and the plugin crates, and speech on the device (`speech_tests.rs`: the model
   scripts staged from the app's files once and again when they change, a fake script's dictation from them only while

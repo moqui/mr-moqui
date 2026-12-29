@@ -61,38 +61,11 @@
             else home();
         }, (err) => { console.info("No link taken from the app", err); home(); });
     };
-    const PENDING_SIGN_IN_KEY = "moqui.shell.pendingSignIn";
-    const normalizeReturnPath = (raw) => {
-        if (typeof raw !== "string") return "";
-        const trimmed = raw.trim();
-        if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed) || trimmed.startsWith("//")) return "";
-        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return "";
-        if (!trimmed.startsWith("/") && !trimmed.startsWith("#") && !trimmed.startsWith("?")) return "";
-        return trimmed;
-    };
-    const takePendingSignIn = () => {
-        try {
-            const raw = window.sessionStorage && window.sessionStorage.getItem(PENDING_SIGN_IN_KEY);
-            if (!raw) return null;
-            window.sessionStorage.removeItem(PENDING_SIGN_IN_KEY);
-            const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== "object") return null;
-            return {
-                reason: String(parsed.reason || "").trim().slice(0, 200),
-                returnPath: normalizeReturnPath(parsed.returnPath)
-            };
-        } catch (err) { return null; }
-    };
-    let lastState = { accounts: [] };
+    // the account's state behind a sign-in that a page asked for (state.signInAsked), while that shows: a link or a call the
+    // host opens then (its poke) shows the account's shell, which takes it, in the sign-in's place
+    let behindAsk = null;
     window.moquiShell = Object.freeze({
-        poke: () => takeOpen(false),
-        requireSignIn: (opts) => {
-            const given = opts && typeof opts === "object" ? opts : {};
-            const reason = String(given.reason || "").trim().slice(0, 200);
-            const returnPath = normalizeReturnPath(given.returnPath);
-            signIn(lastState, "", true, "", reason, returnPath);
-            return { status: "signin", reason, returnPath };
-        }
+        poke: () => { if (behindAsk) openAccount(behindAsk, 0); else takeOpen(false); }
     });
 
     // A Vue app of a bundled screen, with Quasar and the client's components, mounted on #shell (the one mounted before
@@ -103,6 +76,7 @@
         const root = typeof name === "string" ? moqui.bundledComponent(name) : name;
         if (!root) throw new Error("The shell screen " + name + " is not bundled");
         if (mounted) { mounted.unmount(); mounted = null; rootVm = null; }
+        behindAsk = null;
         showing = root;
         const app = window.Vue.createApp(root, props);
         const quasarOptions = {
@@ -145,16 +119,12 @@
 
     // Each start's retries stop when another start, a sign-in or the shell's own mount takes over.
     let attempt = 0;
-    const signIn = (state, failed, asked, retryServer, reason, returnPath) => {
+    // state.signInAsked: a page of the account asked for its sign-in (moquiDesktop.requireSignIn), which the host keeps
+    const signIn = (state, failed, asked, retryServer) => {
         attempt++;
-        return mount("Shell/SignIn", {
-            state,
-            failed: failed || "",
-            asked: !!asked,
-            retryServer: retryServer || "",
-            reason: reason || "",
-            returnPath: normalizeReturnPath(returnPath)
-        }, null);
+        const vm = mount("Shell/SignIn", { state, failed: failed || "", asked: !!asked, retryServer: retryServer || "" }, null);
+        if (state.signInAsked && state.signedIn) behindAsk = Object.assign({}, state, { signInAsked: null });
+        return vm;
     };
 
     // The last settings and apps the server gave this account (MoquiLib scopedKey): a server that restarts or does not
@@ -234,33 +204,22 @@
         let asked = null;
         let failedBefore = "";
         let retryServer = "";
-        let reason = "";
-        let returnPath = "";
         let state = { accounts: [] };
-        const pending = takePendingSignIn();
-        if (pending) {
-            reason = pending.reason;
-            returnPath = pending.returnPath;
-            asked = true;
-        }
         // the browser storage of accounts the host deleted goes first (a shared device's account signed out)
         host.state().then((given) => (host.clearScopes ? host.clearScopes(given && given.clearScopes) : Promise.resolve()).then(() => given)).then((given) => {
             state = given || state;
-            lastState = state;
             // the page's query only from the host's own load of it (its token, answered once by its state): the sign-in it
             // asks for, why the last one failed (an SSO sign-in that did not finish), and its server
             const token = params.get("load");
             if (token && token === state.loadToken) {
-                asked = params.get("signIn") || asked;
+                asked = params.get("signIn");
                 failedBefore = params.get("failed") || "";
                 retryServer = params.get("server") || "";
-                reason = params.get("reason") || reason;
-                returnPath = normalizeReturnPath(params.get("returnPath")) || returnPath;
             }
             // what this page keeps in the browser's storage is the account's (MoquiLib scopedKey)
             moqui.storageScope = state.current || "";
-            if (!state.current || !state.signedIn || asked) {
-                signIn(state, failedBefore, asked, retryServer, reason, returnPath);
+            if (!state.current || !state.signedIn || asked || state.signInAsked) {
+                signIn(state, failedBefore, asked, retryServer);
                 return null;
             }
             return openAccount(state, 0);

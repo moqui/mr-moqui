@@ -53,7 +53,7 @@ pub async fn blocking<T: Send + 'static>(
 }
 
 /// The client's state, for a page that is the shell.
-fn shell_state<'a>(
+pub(crate) fn shell_state<'a>(
     app: &'a AppHandle,
     webview: &Webview,
     nonce: Option<&str>,
@@ -81,7 +81,8 @@ fn online_state<'a>(
 /// The accounts (each with its device mode), the current one, whether it is signed in, the key store (`os` or `file`),
 /// whether the device has a secure lock screen (null where the app cannot tell), the newest `clientApi` this app knows
 /// the build's device mode (`choose` has the sign-in ask) and its start screen (`startPath`, null for none and on a host
-/// that ignores it: [`crate::ShellHost::opens_start_path`]). No key.
+/// that ignores it: [`crate::ShellHost::opens_start_path`]), and the sign-in a page asked for (`signInAsked`:
+/// [`crate::sign_in_ask`]). No key.
 pub fn state_json(state: &ClientState) -> Value {
     // the accounts as they are now, read without holding them while the keys are looked up
     let (current, accounts) = {
@@ -114,6 +115,7 @@ pub fn state_json(state: &ClientState) -> Value {
         "deviceSecure": state.shell.device_secure(),
         "clientApi": moqui_client::login::CLIENT_API,
         "deviceMode": state.core.conf().device_mode.as_str(),
+        "signInAsked": state.sign_in_asked(),
         "startPath": state.shell.opens_start_path().then(|| state.core.conf().start_path.clone()).flatten(),
     })
 }
@@ -142,6 +144,8 @@ pub fn client_state(app: AppHandle, webview: Webview, nonce: Option<String>) -> 
 #[tauri::command(async)]
 pub fn client_take_open(app: AppHandle, webview: Webview, nonce: Option<String>) -> Result<Option<String>, String> {
     let state = shell_state(&app, &webview, nonce.as_deref())?;
+    // the shell shows its account, so no sign-in a page asked for shows any more
+    state.end_sign_in_ask();
     let open = moqui_lib::sync::lock(&state.open_pending).take();
     Ok(open)
 }
@@ -252,16 +256,23 @@ pub(crate) fn signed_in_in(
         device_mode: None,
         ..Default::default()
     };
-    state.core.keys().set(&account.id, key).map_err(|err| err.to_string())?;
     let id = account.id.clone();
+    let held = state.core.keys().get(&id).is_some();
+    state.core.keys().set(&id, key).map_err(|err| err.to_string())?;
     // a link kept while signed out is for the account that was current then: its own sign-in shows it, another's
     // drops it
     let same = moqui_lib::sync::lock(state.core.accounts())
         .current()
         .is_some_and(|current| current.id == id);
     let kept_link = moqui_lib::sync::lock(&state.open_pending).take().filter(|_| same);
-    // The old account's pages and origin must be unavailable before this one is current.
-    state.shell.clear_page_storage();
+    // the page that asked for this sign-in comes back, for its own account alone
+    let asked = state.end_sign_in_ask().filter(|asked| asked.account == id);
+    let kept_link = kept_link.or_else(|| asked.and_then(|asked| asked.path));
+    // The old account's pages and origin must be unavailable before this one is current. An account signed in again
+    // while it is signed in keeps what its own pages stored, a text not sent yet among it.
+    if !(same && held) {
+        state.shell.clear_page_storage();
+    }
     state.shell.close_remotes(None);
     let told = {
         let mut accounts = moqui_lib::sync::lock(state.core.accounts());
@@ -497,6 +508,7 @@ pub async fn client_sign_out(
     let Some((account, key)) = state.core.current() else {
         return Ok(());
     };
+    state.end_sign_in_ask();
     if let Some(key) = key {
         revoke(&state, &account, key).await;
     }
@@ -544,6 +556,7 @@ pub fn switch_account(state: &ClientState, id: &str) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn client_add_account(app: AppHandle, webview: Webview, nonce: Option<String>) -> Result<(), String> {
     let state = shell_state(&app, &webview, nonce.as_deref())?;
+    state.end_sign_in_ask();
     state.load_shell(Some("signIn=1"));
     Ok(())
 }
@@ -596,6 +609,12 @@ pub async fn client_remove_account(
 /// logged and its error answered after the rest is deleted (the account is gone from the list in memory all the same).
 /// The device key is the caller's.
 fn remove_account(state: &ClientState, id: &str) -> Result<(), String> {
+    if moqui_lib::sync::lock(&state.sign_in_ask)
+        .open()
+        .is_some_and(|asked| asked.account == id)
+    {
+        state.end_sign_in_ask();
+    }
     let saved = {
         let mut accounts = moqui_lib::sync::lock(state.core.accounts());
         accounts.remove(id);
@@ -689,6 +708,7 @@ fn switched_keeping(state: &ClientState, link: Option<String>) {
     // no account's vault stays open behind another's pages
     state.core.vault().lock_all();
     *moqui_lib::sync::lock(&state.sso) = None;
+    state.end_sign_in_ask();
     // a link kept for the other account's shell, set before the shell loads and asks for it
     *moqui_lib::sync::lock(&state.open_pending) = link;
     state.core.mirror().cancel();

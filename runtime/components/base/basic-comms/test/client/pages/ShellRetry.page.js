@@ -237,4 +237,29 @@ test("Sign in again on Connecting opens the sign-in, and the shell stops asking"
     assert.ok(signInShown(), "the sign-in stays");
     server.down = 0;
 });
+
+test("a sign-in that a page asked for shows in the shell's place, names the server, and a link from the host shows the shell again", async () => {
+    let closed = 0;
+    window.moquiDesktop.signInClosed = () => { closed++; return Promise.resolve(); };
+    shellState.signInAsked = { account: "a1", server: "s.example.com", reason: "session_expired" };
+    shellState.accounts[0].signedIn = true;
+    try {
+        await start();
+        await until(signInShown, "the sign-in, though the account is signed in");
+        const said = document.querySelector("#shell .m-shell-sign-in-reason").textContent;
+        assert.ok(said.includes("s.example.com asks you to sign in.") && said.includes("Your session expired."), said);
+        assert.deepEqual(Array.from(document.querySelectorAll("#shell .m-shell-sign-in input")).slice(0, 3).map((el) => el.value),
+            ["https://s.example.com", "ann", ""], "the account's own fields");
+        Array.from(document.querySelectorAll("#shell .m-shell-sign-in button")).find((el) => el.textContent.trim() === "Cancel").click();
+        assert.ok(moqui.back.pop(), "Android's Back closes it too");
+        assert.equal(closed, 2, "the host is told, and goes back to the page");
+        window.moquiShell.poke();
+        await until(rootShown, "the shell, which takes the host's link");
+        assert.ok(!signInShown());
+    } finally {
+        shellState.signInAsked = null;
+        delete shellState.accounts[0].signedIn;
+        delete window.moquiDesktop.signInClosed;
+    }
+});
 })();

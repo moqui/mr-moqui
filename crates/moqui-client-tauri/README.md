@@ -12,6 +12,8 @@ as the apps are, so Tauri stays out of the server builds.
 - `scheme`: the app schemes' answer (the shell's files, the rest forwarded with the key, kept and answered offline), the
   worker threads, and `SchemeHooks` for what an app does with an answer (the desktop saves downloads, Android takes no
   redirect status).
+- `sign_in_ask`: a page's ask for its own account's sign-in (`client_require_sign_in`, `moquiDesktop.requireSignIn`),
+  one at a time, and the shell's word that the person closed it (`client_sign_in_closed`).
 - `vault`: the page's `moquiDesktop.vault` (`vault_call`, `vault_memory`), the vault module run natively for the calling
   page, which must be a vault screen's document (the schemes see each page's loads); the schemes refuse the server's
   copy of the module.
