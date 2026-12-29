@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- What the example mod (mod/example-yard) reads for the town of mr-three. The sources are on the root screen of the app (screen/ExampleYard.xml,
+    world-source), each with the page that guards it, so whoever may not open that page is not even asked. A source is an ordinary service: it knows nothing of
+    mr-three, and where that is not installed nobody calls it. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="get" noun="OpenWork" allow-remote="false" authz-action="view">
+        <description>How many examples are open, and the first of them, as a door, a room and a mod's part of the page take a reading. It is counted as the
+            list that it leads to is found, or the number would be of other rows than those the person then sees.</description>
+        <out-parameters>
+            <parameter name="readings" type="List"><description>One Map. All take key, label, state (ok, zero, missing or failed), value and parameters. A door
+                takes the page as screen, and a room as path, with kind, unit and rows.</description></parameter>
+            <parameter name="refreshSeconds" type="Integer"><description>After how long it is worth asking again.</description></parameter>
+        </out-parameters>
+        <actions>
+            <entity-find entity-name="moqui.example.Example" list="openList" limit="3">
+                <econdition field-name="statusId" operator="not-in" value="EXST_COMPLETE,EXST_CANCELLED"/>
+                <select-field field-name="exampleId,exampleName"/><order-by field-name="exampleDate,exampleId"/>
+            </entity-find>
+            <entity-find-count entity-name="moqui.example.Example" count-field="openCount">
+                <econdition field-name="statusId" operator="not-in" value="EXST_COMPLETE,EXST_CANCELLED"/>
+            </entity-find-count>
+            <script><![CDATA[
+                const page = 'exampleYard/Work', parameters = {isOpen: 'Y'}, value = Number(openCount)
+                readings = [{
+                    key: 'open', kind: 'stack', label: ec.l10n.localize('Open examples'), unit: 'count',
+                    state: value ? 'ok' : 'zero', value, screen: page, path: page, parameters,
+                    rows: Array.from(openList, ({exampleId, exampleName}) => ({title: exampleName, path: 'exampleYard/Piece', parameters: {exampleId}}))
+                }]
+                refreshSeconds = 60
+            ]]></script>
+        </actions>
+    </service>
+</services>

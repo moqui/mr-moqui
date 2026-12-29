@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The app of the example mod (mod/example-yard/mod.json): two pages over the records of the gallery. A building in the town of mr-three opens an app and has
+    no pages of its own, so a mod that brings a building needs one. The gallery has a building there already, so this is a second one, at
+    /qapps/exampleYard, for administrators as the gallery is (data/ExampleYardData.xml). It works the same without mr-three. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="true" default-menu-title="Example Yard" menu-image="sym_o_carpenter" menu-image-type="icon">
+    <subscreens default-item="Work">
+        <subscreens-item name="Work" menu-title="Work" menu-index="1" location="component://example/screen/ExampleYard/Work.xml"/>
+        <subscreens-item name="Piece" menu-include="false" location="component://example/screen/ExampleYard/Piece.xml"/>
+    </subscreens>
+    <!-- What the town may read here. A name is app.place.what: `door` is what waits at the door, `room` what a station says, and `hud` what the mod's own
+        part of the page asks for, which mod.json names too. screen is the page that guards it: a source without one is refused -->
+    <shell-providers>
+        <world-source name="exampleyard.door.open" service="example.YardServices.get#OpenWork" screen="exampleYard/Work" sequence="10"/>
+        <world-source name="exampleyard.room.open" service="example.YardServices.get#OpenWork" screen="exampleYard/Work" sequence="20"/>
+        <world-source name="exampleyard.hud.open" service="example.YardServices.get#OpenWork" screen="exampleYard/Work" sequence="30"/>
+    </shell-providers>
+    <widgets><subscreens-panel id="example-yard-panel" type="popup"/></widgets>
+</screen>
