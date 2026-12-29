@@ -798,7 +798,7 @@ fn one_from_outside_is_told_by_the_name_they_chose_or_none() {
         (&json!("Full Name"), &json!("a.username"), None)
     );
     let tabs = ["a3f20b11c9d8", "9b7e0b11c9d8"];
-    let chosen = visitor(json!(" Vic\u{202e} Lee "));
+    let chosen = visitor(json!(" Vic\u{202e} \u{a0}\u{a0} Lee "));
     let vic = tabs.map(|tab| world.join_tab("chose-vic", tab, [3.0, 4.0], &chosen));
     let ids = [&vic[0], &vic[1]].map(|page| world.member(page, |member| member.person.id));
     let card = |id: u32, name: Json| json!({ "id": id, "name": name, "figure": { "body": "a" }, "status": "available", "outside": true });
@@ -926,6 +926,12 @@ fn a_whole_list_of_words_is_all_there_is() {
     assert_eq!(heard(&mut world, &vic, &ada, &said), ["wave null", "bell null"]);
     let directed = [("wave", json!({ "to": hers })), ("bell", json!({ "to": hers }))];
     assert!(heard(&mut world, &vic, &ada, &directed).is_empty());
+    // a place that goes with it counts where they may be themselves, and in the back it is said without one
+    for (at, told) in [(json!([3, 4]), json!([300, 400])), (json!([3, 11]), Json::Null)] {
+        world.now += Duration::from_secs(1);
+        world.say(&vic, "wave", &json!({ "at": at }));
+        assert_eq!(of(&world.told(&ada), "say")[0]["at"], told);
+    }
     // the others may wave to them, and what is not on their list they are not told
     let mut said = said.to_vec();
     said.push(("wave", json!({ "to": his })));

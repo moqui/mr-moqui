@@ -157,14 +157,22 @@ fn figures<'a>(people: impl Iterator<Item = &'a Person>) -> Vec<&'a Person> {
     last.into_values().collect()
 }
 
-/// A name as others are told it: its first letters, and nothing that turns the text around it or cannot be seen.
+/// A name as others are told it: its first letters, one space for each gap, and nothing that turns the text around it or
+/// cannot be seen.
 fn plain(name: &str) -> String {
     let odd = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
     };
-    let mut letters = name.trim().chars().filter(|c| !odd(*c));
+    let words: String = name
+        .chars()
+        .filter(|c| !odd(*c) || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut letters = words.chars();
     let mut plain: String = letters.by_ref().take(NAME).collect();
     if letters.next().is_some() {
         plain.push('…');
@@ -710,6 +718,14 @@ impl Held {
             Some(_) => return,
             None => None,
         };
+        // of a word at nobody in particular a place counts only where they may be themselves
+        let at = at.filter(|_| {
+            !rule.undirected
+                || given("at")
+                    .and_then(point)
+                    .and_then(|(x, z)| member.rights.zone_at(x, z))
+                    .is_some_and(|zone| zone.enters)
+        });
         let text = match given("text").map(Json::as_str) {
             Some(Some(text)) if text.chars().count() <= TEXT => {
                 let text: String = text.chars().filter(|c| !c.is_control()).collect();
