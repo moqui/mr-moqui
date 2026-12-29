@@ -14,7 +14,9 @@
 
 use std::io;
 
-use moqui_helper::process::{CommandSpawn, HelperChild, HelperProcess};
+#[cfg(unix)]
+use moqui_helper::process::CommandSpawn;
+use moqui_helper::process::{HelperChild, HelperProcess};
 use serde_json::json;
 
 use super::*;
