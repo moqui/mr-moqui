@@ -19,7 +19,7 @@
 //! `heic` feature: heic and heif, the first image of a sequence too ([`heic`], plans/archive/Media.md §2.1); a HEIC is never
 //! the format written, which is then jpg, or png for an image with alpha. Java also had wbmp, and SVG input through
 //! batik; those are not here. An image is read upright: as its EXIF orientation says, and for a HEIC as its `irot` and
-//! `imir` say.
+//! `imir` say. It is read in sRGB, by its color profile ([`color`]), as what is written of it has no profile.
 //!
 //! `convert#Image` reads `inputImageStream` (the bytes) or `inputLocation`, and writes each output that is given: the
 //! original, then the large, medium, small and thumbnail widths, keeping the aspect ratio with a triangle filter (Java's
@@ -41,6 +41,7 @@ use super::util::param_text;
 
 use ::image::codecs::jpeg::JpegEncoder;
 use ::image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use ::image::codecs::tiff::TiffDecoder;
 use ::image::codecs::webp::WebPEncoder;
 use ::image::imageops::FilterType;
 use ::image::metadata::Orientation;
@@ -52,6 +53,7 @@ use crate::context::{Error, ExecutionContext, Opened, ResourceFacade};
 use crate::entity::EntityFacade;
 use crate::resource::source::SourceReader;
 use crate::web::multipart::UploadedFile;
+use color::Colors;
 
 /// The file suffixes of the formats written, each of which is read too.
 const SUFFIXES: [&str; 8] = ["jpg", "jpeg", "png", "gif", "tif", "tiff", "webp", "bmp"];
@@ -234,26 +236,29 @@ pub(crate) fn decode_at(resources: &ResourceFacade, location: &str) -> Result<Op
     Ok(bytes.and_then(|bytes| decode(&bytes).ok()).map(|(image, _)| image))
 }
 
-/// Decode an image, upright (its EXIF orientation applied; a HEIC's `irot` and `imir` too), and the name of its format
-/// as a file suffix. A HEIC or HEIF goes to [`heic`].
+/// Decode an image, upright (its EXIF orientation applied; a HEIC's `irot` and `imir` too) and in sRGB (its color profile
+/// applied), and the name of its format as a file suffix. A HEIC or HEIF goes to [`heic`].
 ///
 /// In a process of its own where there is one ([`crate::apart`]).
 pub(super) fn decode(bytes: &[u8]) -> Result<(DynamicImage, String), LibError> {
     if crate::apart::on() {
-        let mut picture = away::picture(bytes)?;
+        let mut picture = away::picture(bytes, Colors::Srgb)?;
         picture.image.apply_orientation(picture.orientation);
         return Ok((picture.image, picture.suffix));
     }
     if is_heif(bytes) {
-        let (image, suffix) = heic::decode(bytes, MAX_INPUT_SIDE, MAX_INPUT_PIXELS)?;
+        let (image, suffix, _) = heic::decode(bytes, MAX_INPUT_SIDE, MAX_INPUT_PIXELS, Colors::Srgb)?;
         return Ok((image, suffix.to_string()));
     }
     let Decoded {
         mut image,
         format,
         orientation,
-        ..
+        icc_profile,
     } = decode_with_metadata(bytes)?;
+    if let Some(profile) = icc_profile {
+        color::to_srgb(&mut image, &profile);
+    }
     image.apply_orientation(orientation);
     Ok((image, suffix_of(format).to_string()))
 }
@@ -368,12 +373,14 @@ fn decode_with_metadata_here(bytes: &[u8]) -> Result<Decoded, LibError> {
     input_limits().reserve(decoder.total_bytes()).map_err(read_error)?;
     // an orientation or profile that does not parse is left out: the pixels are what is checked
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let icc_profile = decoder
-        .icc_profile()
-        .ok()
-        .flatten()
-        .filter(|profile| !profile.is_empty());
+    let icc_profile = match format {
+        // under limits this decoder refuses a profile of over a 32nd of the picture's bytes; without, it holds one to its own
+        ImageFormat::Tiff => TiffDecoder::new(Cursor::new(bytes)).and_then(|mut decoder| decoder.icc_profile()),
+        _ => decoder.icc_profile(),
+    };
+    let icc_profile = icc_profile.ok().flatten();
     let image = DynamicImage::from_decoder(decoder).map_err(read_error)?;
+    let icc_profile = icc_profile.filter(|profile| !profile.is_empty() && color::fits(profile, &image));
     Ok(Decoded {
         image,
         format,
@@ -1030,6 +1037,8 @@ fn write_image_service(
 
 #[path = "images_apart.rs"]
 mod away;
+#[path = "images_color.rs"]
+mod color;
 pub(crate) use away::{work_apart, APART};
 #[cfg(feature = "heic")]
 #[path = "images_heic.rs"]

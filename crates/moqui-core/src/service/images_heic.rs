@@ -26,9 +26,10 @@
 //!   starts detached threads that would outlive the image slot.
 //! - heifer applies `clap`, `irot` and `imir`. The EXIF orientation applies only when the image has no `irot` or
 //!   `imir`, as Apple's ImageIO does (iOS 11 files); recent iPhone files carry both, and are not turned twice.
-//! - The pixels come as coded and go to sRGB through the file's ICC profile with moxcms (Display P3 on an iPhone), not
+//! - The pixels come as coded and go to sRGB through the file's ICC profile ([`super::color`]; Display P3 on an iPhone), not
 //!   heifer's `decode_srgb*`, which misrenders Samsung files with no colour box (M0a). With no profile they are taken
-//!   as sRGB. The HDR gain map is ignored: the SDR base image is shown.
+//!   as sRGB. A copy of the photo ([`super::photo_jpeg`]) takes them as coded, with the profile. The HDR gain map is
+//!   ignored: the SDR base image is shown.
 //! - Memory: a still image is decoded to 8-bit RGBA (4 bytes a pixel), turned to sRGB in place a row block at a time,
 //!   and an opaque one packed to RGB in place, so the peak past heifer's own decode is the one canvas (an orientation
 //!   that turns it copies it once). A sequence's frame comes at 16 bits (8 bytes a pixel) and is converted to 8 bits,
@@ -40,19 +41,24 @@ use ::image::metadata::Orientation;
 use ::image::{DynamicImage, RgbImage, RgbaImage};
 use heifer_isobmff::boxes::Property;
 use moqui_lib::error::Error as LibError;
-use moxcms::{ColorProfile, Layout, TransformOptions};
+
+use super::color::{rgba_to_srgb, Colors};
 
 /// The threads a still image's grid tiles decode on: two, so the two image slots take at most four cores.
 const STILL_THREADS: usize = 2;
-/// The pixels moxcms transforms at a time, so the transform needs a small buffer, not a second canvas.
-const ICC_BLOCK_PIXELS: usize = 16 * 1024;
+
+/// A picture, its suffix, and its color profile when that is not applied.
+pub(super) type Read = (DynamicImage, &'static str, Option<Vec<u8>>);
 
 /// The primary image of a HEIC or HEIF in `bytes` (the first image of a sequence when it has none), and its suffix
-/// (`heic`, or `heif` for a generic one): refused before any decode when a side is past `max_side` or its pixels past
-/// `max_pixels`. A panic anywhere in the reading is this image's error.
-pub(super) fn decode(bytes: &[u8], max_side: u32, max_pixels: u64) -> Result<(DynamicImage, &'static str), LibError> {
-    std::panic::catch_unwind(AssertUnwindSafe(|| decode_unguarded(bytes, max_side, max_pixels)))
-        .unwrap_or_else(|_| Err(LibError::new("Could not read image: the HEIC decoder failed on it")))
+/// (`heic`, or `heif` for a generic one), and with [`Colors::Stored`] its color profile when it has one: refused before any
+/// decode when a side is past `max_side` or its pixels past `max_pixels`. A panic anywhere in the reading is this image's
+/// error.
+pub(super) fn decode(bytes: &[u8], max_side: u32, max_pixels: u64, colors: Colors) -> Result<Read, LibError> {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        decode_unguarded(bytes, max_side, max_pixels, colors)
+    }))
+    .unwrap_or_else(|_| Err(LibError::new("Could not read image: the HEIC decoder failed on it")))
 }
 
 /// heifer's options for a decode within `max_pixels`. The memory limit is what the largest accepted image needs in
@@ -67,7 +73,7 @@ fn decode_options(max_pixels: u64, sequence: bool) -> heifer::Options {
         .with_max_threads(threads)
 }
 
-fn decode_unguarded(bytes: &[u8], max_side: u32, max_pixels: u64) -> Result<(DynamicImage, &'static str), LibError> {
+fn decode_unguarded(bytes: &[u8], max_side: u32, max_pixels: u64, colors: Colors) -> Result<Read, LibError> {
     let info = heifer::read_info(bytes).map_err(read_error)?;
     let (width, height) = (info.width, info.height);
     if width == 0 || height == 0 {
@@ -104,8 +110,11 @@ fn decode_unguarded(bytes: &[u8], max_side: u32, max_pixels: u64) -> Result<(Dyn
     let metadata = still
         .as_ref()
         .and_then(|file| heifer::item_metadata(file, file.primary_id).ok());
-    if let Some(profile) = metadata.as_ref().and_then(|metadata| metadata.icc_profile.as_deref()) {
-        to_srgb(&mut rgba, profile);
+    let mut profile = metadata.as_ref().and_then(|metadata| metadata.icc_profile.clone());
+    if colors == Colors::Srgb {
+        if let Some(profile) = profile.take() {
+            rgba_to_srgb(&mut rgba, &profile);
+        }
     }
     let wrong = || LibError::new("Could not read image: the HEIC decoder gave the wrong number of samples");
     let mut image = if has_alpha {
@@ -128,7 +137,8 @@ fn decode_unguarded(bytes: &[u8], max_side: u32, max_pixels: u64) -> Result<(Dyn
             image.apply_orientation(orientation);
         }
     }
-    Ok((image, suffix))
+    let profile = profile.filter(|profile| super::color::fits(profile, &image));
+    Ok((image, suffix, profile))
 }
 
 /// RGBA samples packed to RGB in their own buffer, the alpha dropped (an opaque image).
@@ -140,35 +150,6 @@ fn rgba_to_rgb(mut rgba: Vec<u8>) -> Vec<u8> {
     rgba.truncate(pixels * 3);
     rgba.shrink_to_fit();
     rgba
-}
-
-/// `rgba` taken from the colour space of the ICC `profile` to sRGB, a block of [`ICC_BLOCK_PIXELS`] at a time. A
-/// profile moxcms cannot read or transform (a grey one on color samples) leaves the samples as coded.
-fn to_srgb(rgba: &mut [u8], profile: &[u8]) {
-    let transform = ColorProfile::new_from_slice(profile).and_then(|source| {
-        source.create_transform_8bit(
-            Layout::Rgba,
-            &ColorProfile::new_srgb(),
-            Layout::Rgba,
-            TransformOptions::default(),
-        )
-    });
-    let transform = match transform {
-        Ok(transform) => transform,
-        Err(err) => {
-            tracing::debug!("A HEIC's color profile was not applied: {err}");
-            return;
-        }
-    };
-    let mut converted = vec![0u8; ICC_BLOCK_PIXELS * 4];
-    for block in rgba.chunks_mut(ICC_BLOCK_PIXELS * 4) {
-        let out = &mut converted[..block.len()];
-        if let Err(err) = transform.transform(block, out) {
-            tracing::debug!("A HEIC's color profile was not applied: {err}");
-            return;
-        }
-        block.copy_from_slice(out);
-    }
 }
 
 fn read_error(err: heifer::Error) -> LibError {
