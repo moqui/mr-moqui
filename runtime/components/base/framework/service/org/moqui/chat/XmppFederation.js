@@ -119,6 +119,12 @@ function policyOf(userId) {
 /** Whether `userId` is a guarded account, whose people of other servers are those it has a conversation with already. */
 const isGuarded = (userId) => ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js').guardedAmong([userId]).size > 0
 
+/** The refusal of a guarded account that would add somebody of another server, or null for whoever may: an item it has already is no addition. */
+function refusedContact(userId, jid) {
+  return !isContact(rosterItem(userId, jid)) && isGuarded(userId)
+    ? refuse('notAllowed', 'This account adds no contact on another server') : null
+}
+
 /** The federation bridge, made the first time. */
 function federationBridge() {
   const bridge = one(BRIDGE, { chatBridgeId: FEDERATION })
@@ -615,6 +621,8 @@ function inviteRemoteMember(p) {
   if (!access.isMember) return refuse('notFound', 'Chat room not found')
   if (!federatedRoom(p.chatRoomId)) return refuse('notFederated', 'The room is not open to other servers')
   if (domainBlocked(domainOf(jid))) return refuse('domainBlocked', 'That server is blocked here')
+  const refusal = refusedContact(ec.user.userId, jid)
+  if (refusal) return refusal
   const member = memberOfJid(p.chatRoomId, jid)
   if (member?.leftDate && member.removedByUserId) {
     if (!access.canModerate) return refuse('notAllowed', 'Only a moderator or owner may let someone who was taken out come back')
@@ -904,6 +912,8 @@ function remoteRoster() {
 function storeRosterItem(p) {
   const jid = bare(p.jid)
   if (!jid || jid.length > 250 || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
+  const refusal = refusedContact(ec.user.userId, jid)
+  if (refusal) return refusal
   const existing = rosterItem(ec.user.userId, jid)
   if (!isContact(existing) && rosterFull(ec.user.userId)) return refuse('rosterFull', 'The roster is full')
   putRosterItem(ec.user.userId, jid, { name: blank(p.name) ? null : String(p.name).trim().slice(0, 200), requestOnly: 'N' })
@@ -922,9 +932,8 @@ function noteSubscription(p) {
   if (!jid || localDomains().includes(domainOf(jid))) return refuse('badJid', 'Not a JID of another server')
   const item = rosterItem(ec.user.userId, jid)
   const subscription = item ? item.subscription || 'none' : 'none'
-  if (['subscribe', 'subscribed'].includes(p.type) && !isContact(item) && isGuarded(ec.user.userId)) {
-    return refuse('notAllowed', 'This account adds no contact on another server')
-  }
+  const refusal = ['subscribe', 'subscribed'].includes(p.type) ? refusedContact(ec.user.userId, jid) : null
+  if (refusal) return refusal
   switch (p.type) {
     case 'subscribe':
       if (!isContact(item) && rosterFull(ec.user.userId)) return refuse('rosterFull', 'The roster is full')

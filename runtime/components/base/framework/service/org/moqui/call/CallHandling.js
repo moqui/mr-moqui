@@ -1274,7 +1274,8 @@ function checkSchedule(p) {
 
 /**
  * Numbers and people to call for a text: the recipient-source providers' people with numbers (each source its own page),
- * else the framework's users with a number that rings them; and what was typed, when it is a number.
+ * else the framework's users with a number that rings them, but those the user may not call (ChatServices get#RefusedUsers); and what was
+ * typed, when it is a number.
  */
 function searchDialable(p) {
   const me = ec.user.userId
@@ -1304,8 +1305,13 @@ function searchDialable(p) {
       const cf = ec.entity.conditionFactory
       const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'contains', text, false, true),
         cf.makeCondition('userFullName', 'contains', text, false, true)], 'or')).limit(50).list())
+      // the dialer calls this with authorization disabled; it is asked for the user all the same
+      const found = accounts.map((account) => account.userId)
+      const refused = new Set(Array.from(ec.service.sync().name('org.moqui.chat.ChatServices.get#RefusedUsers')
+        .parameters({ userIdList: found, hook: 'call-target', answerWithAuthzOff: true }).disableAuthz().call()?.refusedUserIdList || found))
       for (const account of accounts) {
         if (resultList.length >= limit) break
+        if (refused.has(account.userId)) continue
         const numbers = rows(NUMBER, { routeTypeEnumId: 'PnrUser', routeId: account.userId }).map((n) => n.phoneNumber)
         if (!numbers.length || account.userId === me || !ec.user.accountOpen(account.username)) continue
         resultList.push({ sourceId: 'framework.users', itemId: account.userId, userId: account.userId,

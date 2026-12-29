@@ -611,13 +611,13 @@ function recordingChange(callSessionId, change, callLegId) {
  * somebody in it is now a guarded account with no models around it (docs/ai/Guarded-Accounts.md): its voice agents and
  * presenters leave, and its captions stop with their transcript and Assist,
  * in this transaction, before the leg has media. Asked only when there is one of these. `session` is the caller's, locked. A
- * fault is logged and the rest goes on; the media node is told of the captions first.
+ * fault is logged and the rest goes on; the media node is told of the captions first. `guardedIn` answers the guarded accounts in it.
  */
-function guardedJoined(session) {
+function guardedJoined(session, guardedIn = guardedCalls.inCall) {
   const callSessionId = session.callSessionId
   const agents = rows(LEG, { callSessionId, statusId: 'ClsAnswered' }).filter((leg) => isAgentLeg(leg) || isBrowserLeg(leg))
   const captioned = find('moqui.call.CallCaptions').condition({ callSessionId, captionsOn: 'Y' }).count() > 0
-  if ((!agents.length && !captioned) || !guardedCalls.inCall(callSessionId).length) return
+  if ((!agents.length && !captioned) || !guardedIn(callSessionId).length) return
   ec.message.pushErrors()
   const tolerant = (label, act) => {
     try {
@@ -647,8 +647,8 @@ function guardedJoined(session) {
 
 /**
  * recheck#GuardedCalls (AccountPolicy.js): an account became a guarded one, or its policy changed. In each running call of the user,
- * or with no user in every one, the agents and captions stop when one of the people in it now has none around them. Each call stands
- * alone: a fault is logged and the rest goes on.
+ * or with no user in every one, the agents and captions stop when one of the people in it now has none around them, by the rows as they were
+ * committed. Each call stands alone: a fault is logged and the rest goes on.
  */
 function recheckGuarded(p) {
   let running = find(SESSION).condition('statusId', '!=', 'CssEnded')
@@ -662,7 +662,7 @@ function recheckGuarded(p) {
     try {
       ec.transaction.runRequireNew(null, 'Could not ask a call again for its guarded accounts', () => {
         const session = lockSession(callSessionId)
-        if (session && session.statusId !== 'CssEnded') guardedJoined(session)
+        if (session && session.statusId !== 'CssEnded') guardedJoined(session, guardedCalls.inCallByRows)
       })
     } catch (err) {
       ec.logger.error(`Call ${callSessionId} was not asked again for its guarded accounts: ${err && err.message ? err.message : err}`)

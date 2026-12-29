@@ -51,11 +51,21 @@ const make = (entityName, fields) => sys(() => ec.entity.makeValue(entityName).s
 const rows = (entityName, fields) => sys(() => Array.from(ec.entity.find(entityName).condition(fields).list()))
 const remove = (entityName, field, ids) => sys(() => ec.entity.find(entityName).condition(field, "in", ids).deleteAll())
 const past = () => new Date(Date.now() - 60000)
-/** userId is a guarded account from now on. */
-const guard = userId =>
-    ec.transaction.runUseOrBegin(null, "Error guarding an account", () =>
+/** userId is a guarded account from now on; meanwhile runs once it is written and before that is committed. */
+const guard = (userId, meanwhile = () => {}) =>
+    ec.transaction.runUseOrBegin(null, "Error guarding an account", () => {
         make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: past()})
-    )
+        meanwhile()
+    })
+/** Another request asks who is a guarded account, as each message and call does. */
+const askedElsewhere = userId =>
+    parallel(
+        1,
+        (thread, {name, id}) =>
+            Array.from(ec.service.sync().name(name).parameter("userIdList", [id]).disableAuthz().call().guardedUserIdList || [])
+                .length,
+        {name: CHAT + "get#GuardedUsers", id: userId}
+    )[0]
 /** What Carol, who looks after Sam, allows Sam. */
 const allow = policy =>
     answer(CAROL, () => sys(() => call("org.moqui.agent.AccountPolicyServices.store#AccountPolicy", Object.assign({userId: SAM}, policy))))
@@ -110,6 +120,7 @@ function clean() {
     remove("moqui.llm.LlmFeatureBinding", "modelId", ["gpolicy-spec-stt"])
     remove("moqui.llm.LlmModel", "modelId", ["gpolicy-spec-stt"])
     remove("moqui.call.CallMediaNode", "instanceId", [NODE])
+    remove("moqui.call.PhoneNumber", "routeId", USERS)
 }
 
 spec({
@@ -196,13 +207,14 @@ feature("agents and captions are around a guarded account where that is allowed,
             // and somebody in a call becomes a guarded account
             const bobs = callWith(BOB)
             const before = bobs.now()
-            guard(BOB)
+            let asked = null
+            guard(BOB, () => (asked = askedElsewhere(BOB)))
             const became = bobs.now()
             for (const one of [sams, bobs]) as(CAROL, CALL + "end#Call", one.theCall)
-            return {sams, allowed, hosts, turnedOff, before, became}
+            return {sams, allowed, hosts, turnedOff, before, asked, became}
         })
     },
-    then({sams, allowed, hosts, turnedOff, before, became}) {
+    then({sams, allowed, hosts, turnedOff, before, asked, became}) {
         sams.member.errors == ""
         sams.agent.errors == ""
         sams.captions.errors == ""
@@ -211,6 +223,8 @@ feature("agents and captions are around a guarded account where that is allowed,
         hosts == [true, false]
         turnedOff == {agents: 0, captions: "N", people: 2}
         before == {agents: 1, captions: "Y", people: 2}
+        // who asks before the change is there hears no, and the call is asked by the change
+        asked == 0
         became == {agents: 0, captions: "N", people: 2}
     }
 })
@@ -322,13 +336,26 @@ feature("a guarded account and somebody it shares no chat room with do not reach
         const before = {sam: refused(SAM), eve: refused(EVE), carol: refused(CAROL)}
         const wrote = [write(SAM, EVE), write(EVE, SAM), write(SAM, CAROL), write(EVE, BOB)]
         const nobody = write(EVE, P + "NOBODY")
+        USERS.forEach((userId, at) =>
+            make("moqui.call.PhoneNumber", {phoneNumber: "+1555012340" + at, routeTypeEnumId: "PnrUser", routeId: userId})
+        )
+        const dials = me =>
+            Array.from(
+                as(me, "org.moqui.call.CallHandlingServices.search#Dialable", {text: "Policy spec"}).resultList || [],
+                row => row.userId
+            )
+                .filter(id => id !== AGENT)
+                .sort()
+        const dialed = {sam: dials(SAM), eve: dials(EVE), carol: dials(CAROL)}
         room(CAROL, "Club", [SAM, EVE])
-        return {before, wrote, nobody, together: {sam: refused(SAM), eve: refused(EVE)}}
+        return {before, wrote, nobody, dialed, together: {sam: refused(SAM), eve: refused(EVE)}}
     },
-    then({before, wrote, nobody, together}) {
+    then({before, wrote, nobody, dialed, together}) {
         before.sam == {chat: [BOB, EVE], call: [BOB, EVE]}
         before.eve == {chat: [SAM], call: [SAM]}
         before.carol == {chat: [], call: []}
+        // the dialer's search finds whom one may call
+        dialed == {sam: [CAROL], eve: [BOB, CAROL], carol: [BOB, EVE, SAM]}
         wrote[0].includes("not found")
         wrote[1] == nobody.replace(P + "NOBODY", SAM)
         wrote[1].includes("not found")
@@ -358,15 +385,28 @@ feature("a guarded account keeps its conversations on other XMPP servers, and no
                 sys(() => call(XMPP + "ensure#RemoteRoom", {userId: EVE, localJid: username(EVE) + "@moqui.local", remoteJid})).chatRoomId
             make("moqui.security.UserPreference", {userId: EVE, preferenceKey: "CHAT_XMPP_REMOTE", preferenceValue: "anyone"})
             const before = [message(friend, "m1"), ask(friend)]
+            const openRoom = room(EVE, "Open to others", [])
+            sys(() => ec.entity.find("moqui.chat.ChatRoom").condition({chatRoomId: openRoom}).updateAll({federationEnabled: "Y"}))
+            // a contact by store#RosterItem, which an app sends before it asks; by the subscription; by an invitation into a room
+            const adds = jid => [
+                as(EVE, XMPP + "store#RosterItem", {jid, name: "Pal"}).reasonCode || null,
+                as(EVE, XMPP + "note#RosterSubscription", {jid, type: "subscribe"}).reasonCode || null,
+                as(EVE, XMPP + "invite#RemoteMember", {chatRoomId: openRoom, remoteJid: jid}).reasonCode || null
+            ]
+            const added = adds(friend)
             guard(EVE)
+            const contacts = [adds(friend), adds(stranger)]
             const strangers = [message(stranger, "m2"), ask(stranger)]
             const friends = [message(friend, "m3"), ask(friend)]
             const started = answer(EVE, () => ({chatRoomId: start(stranger)}))
-            return {before, strangers, friends, started}
+            return {before, added, contacts, strangers, friends, started}
         })
     },
-    then({before, strangers, friends, started}) {
+    then({before, added, contacts, strangers, friends, started}) {
         before == ["accepted", "route"]
+        added == [null, null, null]
+        // those it has stay its contacts, and no other becomes one
+        contacts == [added, ["notAllowed", "notAllowed", "notAllowed"]]
         strangers == ["refused", "refused"]
         friends[0] == "accepted"
         started.errors != ""

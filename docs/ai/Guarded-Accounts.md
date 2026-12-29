@@ -76,8 +76,8 @@ receiving. Whoever turns the switch off ends those too where that is meant.
 
 ## People
 
-A guarded account and somebody it shares no chat room with do not reach each other: neither finds the other in the people search,
-writes a first message, calls, or puts the other in a room, and each is answered as if the other did not exist
+A guarded account and somebody it shares no chat room with do not reach each other: neither finds the other in the people search
+or the dialer's, writes a first message, calls, or puts the other in a room, and each is answered as if the other did not exist
 (`service/org/moqui/chat/RoomReach.js`, asked by `ChatServices.get#RefusedUsers` and the calls' `refusedTargets`). A room that both
 are in now counts, of any kind, and a direct room also after one of them left it.
 
@@ -85,8 +85,8 @@ The framework knows rooms and nothing else, so an application says who else may 
 its `chat-target` or `call-target` provider ([Comms](../tools/Comms.md#for-app-authors)) names them in `allowedUserIdList`. Being left out
 of `refusedUserIdList` is not enough. A person whom the provider's own suite, or a provider of no suite, refuses stays refused.
 
-On other XMPP servers a guarded account keeps the conversations it has. It starts none, takes no first message and adds no contact
-there, whatever it chose in its settings.
+On other XMPP servers a guarded account keeps the conversations it has. It starts none, takes no first message, adds no contact
+there and invites nobody but its contacts into a room, whatever it chose in its settings.
 
 ## Embeddings
 
@@ -112,5 +112,10 @@ An account locked for a while after failed sign-ins is still open. A server that
 - A business job that runs as an account of its own (a trigger, an email classification) works on the records it is for.
 - An account whose membership in the group of guarded accounts starts at a later time: a call it is in at that time goes on with
   its captions until the next person joins, though no caption is kept from then on. A mark that counts at once stops them at once.
-- Somebody else's public room, record room or invite link, through which people come to share a room.
+- Somebody else's public room or record room, and an invite link of somebody the account reaches: by these people come to share a
+  room. An invite link of somebody it does not reach opens nothing for it, and its own opens nothing for them.
 - A text that comes in to an outside number the account was given, and a bridge to another network that an administrator set up.
+- A file it sends from a chat app over XMPP: the file has an address that opens without an account
+  ([XMPP](../interfaces/XMPP.md)), whatever `allowLinks` says.
+- What it writes in a room that an adult gave a text member: it goes to that outside number as the adult's text, whatever
+  `allowOutsideCalls` says.

@@ -53,7 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
             reach, counted each), contacts and links a share; a group with more than four times location@max-audience
             current membership rows is refused before its members are written. Refused with a reasonCode: BAD_UNTIL,
             TOO_LONG, BAD_PRECISION, BAD_TRAIL_DAYS, AUDIENCE_EMPTY, BAD_AUDIENCE, USER_NOT_FOUND, GROUP_NOT_ALLOWED,
-            XMPP_OFF, XMPP_NOT_CONTACT, ONE_LINK, AUDIENCE_TOO_LARGE, TOO_MANY_SHARES, GROUP_CHECK_FAILED,
+            XMPP_OFF, XMPP_NOT_CONTACT, ONE_LINK, LINK_NOT_ALLOWED (a guest link of a guarded account that may give none,
+            docs/ai/Guarded-Accounts.md), AUDIENCE_TOO_LARGE, TOO_MANY_SHARES, GROUP_CHECK_FAILED,
             SHARE_LOCK_FAILED (the owner's lock row could not be made or locked). The share is sent from the device whose
             key signed this request in (userLoginKeyId, ec.user.loginKeyId: the Android app's), or from no device (a
             browser page, which sends while it is open); a share with a device takes that device's reports only, and one
