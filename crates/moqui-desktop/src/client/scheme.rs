@@ -15,8 +15,7 @@
 //! The app schemes of the client (plans/archive/Mobile-Desktop.md §4 "One transport seam"), answered by
 //! `moqui_client_tauri::scheme` on a worker thread: the shell's files, and the rest forwarded to the account's server
 //! with its key, kept in the store and answered from it offline. What only the desktop does is its hook: an attachment
-//! or a large file a window opens is saved by the host, streamed (`crate::download`), as the body is whole as CEF
-//! takes it; a small download goes through Chromium's (bridge.rs `on_download`), which asks the scheme again.
+//! or a large file a window opens is saved by the host, streamed (`crate::download`), and so is an attachment that is too large for a page (`moqui_client::ranges`); a small download goes through Chromium's (bridge.rs `on_download`), which asks the scheme again.
 
 use moqui_client::proxy::Upstream;
 use moqui_client_tauri::scheme::{answered, run, SchemeHooks};
@@ -31,7 +30,9 @@ struct Downloads<'a>(&'a AppHandle);
 
 impl SchemeHooks for Downloads<'_> {
     fn take(&self, document: bool, upstream: Upstream, path: &str) -> Result<Response<Vec<u8>>, Box<Upstream>> {
-        let Some(name) = crate::download::saved_by_host(document, upstream.status, &upstream.headers, path) else {
+        let Some(name) =
+            crate::download::saved_by_host(document, upstream.status, &upstream.headers, upstream.length, path)
+        else {
             return Err(Box::new(upstream));
         };
         crate::download::save(self.0, name, move |out| {

@@ -299,7 +299,8 @@ networks" choice, the phone's alone.
 - **The offline screen** in the one webview: the drawer's Maps opens Maps' Browse (the server's page, in the webview)
   when the server answers and the shell's offline Maps screen when it does not; a place saved there waits in the
   outbox, and `FlushWorker` sends it when the network is back.
-- **Android's WebView and ranges:** the patched `RustWebViewClient.kt` hands a 206 body on as it starts at its range,
+- **Android's WebView and ranges** (a map's here; a page's media comes in parts of at most 4 MiB,
+  [Desktop-Client](Desktop-Client.md#media-in-parts)): the patched `RustWebViewClient.kt` hands a 206 body on as it starts at its range,
   and reads an intercepted body's length as an Int32, so no member past 2 GiB less a byte is unpacked (on every device,
   so a package is the same everywhere); the server's `maps@package-max-bytes` (2 GiB) keeps packages under it.
 

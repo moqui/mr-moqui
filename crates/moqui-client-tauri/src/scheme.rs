@@ -15,7 +15,8 @@
 //! The app schemes of the client (plans/archive/Mobile-Desktop.md §4 "One transport seam"). The webview calls a handler on the
 //! main thread; each request goes to a worker thread ([`run`]), which reads the shell's file or forwards the request
 //! to the account's server with its key (`moqui_client::proxy`), and answers from there ([`answer`]). The body is
-//! whole, as the runtimes take it; what an app does with an answer before the page has it (the desktop saves an
+//! whole, as the runtimes take it, so a media file is asked for and answered in parts, and an answer over a limit is
+//! refused (`moqui_client::ranges`). What an app does with an answer before the page has it (the desktop saves an
 //! attachment itself, Android's WebView takes no redirect) is its [`SchemeHooks`].
 //!
 //! The shell's settings, apps and counts, and the comms app's chat and mail transitions, are kept in the account's
@@ -38,6 +39,7 @@ use moqui_client::account::Account;
 use moqui_client::assets;
 use moqui_client::offline::{self, Kind};
 use moqui_client::proxy::{header, Request, Upstream};
+use moqui_client::ranges;
 use tauri::http::{HeaderMap, Response, StatusCode};
 use tauri::AppHandle;
 
@@ -381,7 +383,7 @@ fn answer_by_path(
     let store_key_device = (request.method() == tauri::http::Method::POST && bare == STORE_KEY_PATH)
         .then(|| store_key_device(request.body()))
         .flatten();
-    let forwarded = Request {
+    let mut forwarded = Request {
         method: request.method().as_str().to_string(),
         path,
         headers: request
@@ -391,6 +393,9 @@ fn answer_by_path(
             .collect(),
         body: request.into_body(),
     };
+    if get {
+        ranges::bound(&mut forwarded.headers);
+    }
     let sent = if state.shell.network_ready() {
         state
             .core
@@ -447,14 +452,12 @@ fn answer_by_path(
     };
     let status = upstream.status;
     let over_lan = upstream.lan;
-    let headers = upstream.headers.clone();
-    let body = match upstream.body() {
+    let (mut headers, length) = (upstream.headers.clone(), upstream.length);
+    let body = match ranges::read(status, &mut headers, length, &mut *upstream.into_reader()) {
         Ok(body) => body,
-        Err(err) => {
-            return plain(
-                StatusCode::BAD_GATEWAY,
-                &format!("The server's answer was cut off: {err}"),
-            )
+        Err(refused) => {
+            tracing::info!("{}: {refused}", account.server);
+            return plain(StatusCode::BAD_GATEWAY, &refused.to_string());
         }
     };
     if status == 401 && key.is_some() {

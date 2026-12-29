@@ -18,8 +18,8 @@
 //! scheme answers the window 204, which leaves its page as it is, and the host asks where to save with the save dialog,
 //! streams the body to a `.part` file beside it, renames it when done, and says so in a notification.
 //!
-//! A page's own fetch of a file (one it saves as a blob) is answered whole as before; so is a small file a page links
-//! to without an attachment disposition.
+//! A page's own fetch of a file (one it saves as a blob) is answered whole up to a limit (`moqui_client::ranges`); so is a small file a page
+//! links to without an attachment disposition, and one behind a link with `download`. An attachment over that limit is saved here whoever asked for it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,19 +30,25 @@ use tauri_plugin_notification::NotificationExt;
 /// A document answer with no attachment disposition is saved by the host past this size (`Content-Length`).
 pub(crate) const STREAM_OVER: u64 = 16 * 1024 * 1024;
 
-/// The name to save an answer as when the host saves it: a window's (or frame's) request whose answer is an
-/// attachment, or larger than [`STREAM_OVER`] and not a page. `None` for an answer the window takes itself.
-pub(crate) fn saved_by_host(document: bool, status: u16, headers: &[(String, String)], path: &str) -> Option<String> {
-    if !document || status != 200 {
+/// The name to save an answer of `length` as when the host saves it: a window's (or frame's) request whose answer is an
+/// attachment, or larger than [`STREAM_OVER`] and not a page; and any request whose answer is an attachment that a page is not given whole
+/// ([`moqui_client::ranges::WHOLE_MOST`]). `None` for an answer the window takes itself.
+pub(crate) fn saved_by_host(
+    document: bool,
+    status: u16,
+    headers: &[(String, String)],
+    length: Option<u64>,
+    path: &str,
+) -> Option<String> {
+    if status != 200 || !(document || length.is_some_and(|length| length > moqui_client::ranges::WHOLE_MOST)) {
         return None;
     }
     let header = |name: &str| moqui_client::proxy::header(headers, name);
     if let Some(name) = header("content-disposition").and_then(moqui_client::proxy::attachment_name) {
         return Some(name);
     }
-    let length = header("content-length").and_then(|text| text.trim().parse::<u64>().ok())?;
     let page = header("content-type").is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/html"));
-    if length <= STREAM_OVER || page {
+    if !document || page || length.is_none_or(|length| length <= STREAM_OVER) {
         return None;
     }
     let bare = path.split_once('?').map_or(path, |(bare, _)| bare);

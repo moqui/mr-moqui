@@ -19,10 +19,12 @@
 //!
 //! What a page sends is passed on but for what only the host may say: the cookies, the host, the forwarded-for and edge
 //! link headers, and the encodings (the host hands the page a whole, plain body). A request another site started is
-//! refused, but for a window's navigation. An attachment or a large file the window opens is saved by the host (`crate::download`); an event stream
+//! refused, but for a window's navigation. An attachment or a large file the window opens is saved by the host (`crate::download`), and a media file is
+//! answered in parts (`moqui_client::ranges`); an event stream
 //! cannot pass a scheme that answers whole bodies, and is refused, so the page uses its catch-up instead.
 
 use moqui_client::proxy::{cross_site, header, response_headers};
+use moqui_client::ranges;
 use moqui_host::in_process::InProcess;
 use tauri::http::{Response, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder};
@@ -161,6 +163,9 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
         headers.push(("Cookie".to_string(), cookie));
     }
     let method = request.method().as_str().to_string();
+    if method == "GET" {
+        ranges::bound(&mut headers);
+    }
     let answer = match node.request(&method, &path, &headers, request.into_body()) {
         Ok(answer) => answer,
         Err(err) => return plain(StatusCode::SERVICE_UNAVAILABLE, &err.to_string()),
@@ -184,7 +189,10 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
             "No event streams in the app; the page catches up instead",
         );
     }
-    if let Some(name) = crate::download::saved_by_host(document, answer.status, &answer.headers, &bare) {
+    let length = answer
+        .header("content-length")
+        .and_then(|text| text.trim().parse().ok());
+    if let Some(name) = crate::download::saved_by_host(document, answer.status, &answer.headers, length, &bare) {
         crate::download::save(app, name, move |out| answer.copy_to(out).map_err(|err| err.to_string()));
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
@@ -192,15 +200,10 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
             .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Not answered"));
     }
     let status = answer.status;
-    let shown = page_headers(&answer.headers);
-    let body = match answer.bytes() {
+    let mut shown = page_headers(&answer.headers);
+    let body = match ranges::read(status, &mut shown, length, &mut answer.into_reader()) {
         Ok(body) => body,
-        Err(err) => {
-            return plain(
-                StatusCode::BAD_GATEWAY,
-                &format!("The node's answer was cut off: {err}"),
-            )
-        }
+        Err(refused) => return plain(StatusCode::BAD_GATEWAY, &refused.to_string()),
     };
     let html = header(&shown, "content-type").is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/html"));
     let mut response = Response::builder().status(status);
@@ -225,7 +228,11 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
         response = response.header("Permissions-Policy", PAGE_PERMISSIONS_POLICY);
     }
     // the node's own CSP but its script policy, in meta tags (SEC-CLI-04)
-    let body = if page { upgraded_page(body, &page_policies(&dropped)) } else { body };
+    let body = if page {
+        upgraded_page(body, &page_policies(&dropped))
+    } else {
+        body
+    };
     response
         .body(body)
         .unwrap_or_else(|_| plain(StatusCode::BAD_GATEWAY, "The node's answer could not be passed on"))

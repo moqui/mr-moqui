@@ -56,6 +56,19 @@ server asks for the password in the app first ([Terminal](Terminal.md#the-deskto
 **Downloads.** An attachment or a large file is saved by the host, streamed, as for the node in process; a small one is
 Chromium's. An event stream is answered 503.
 
+<a id="media-in-parts"></a>**Media in parts** (`moqui_client::ranges`, for the desktop's schemes, the node in process among them, and
+the phone's). The runtimes take an answer whole, so no page is given more of a file at a time than the app may hold:
+
+- `<video>` and `<audio>` ask from a place to the end (`Range: bytes=N-`). The server is asked for at most 4 MiB from
+  there, with the page's `If-Range` and the account's key, and the page is given 206 with the `Content-Range` of what it has; it asks
+  again from there. Over a slow connection a part ends after a second, with at least 256 KiB, so playing begins
+  soon. A connection that breaks on the way gives what came. A range that the server refuses stays its 416.
+- Any other answer is given whole up to 64 MiB, and over that refused in plain words (502). That is also a file that
+  changed under an `If-Range`, and one of a server that gives no parts. A script that asks for a range reads the
+  `Content-Range`, as it may be given less than it asked for.
+- An attachment over 64 MiB is saved by the desktop's host whoever asked for it; the phone's host saves what the page goes to or links to
+  with `download` ([Mobile-Client](Mobile-Client.md)).
+
 ## Accounts, keys and sign-in
 
 - **Accounts:** `client/accounts.json` in the app's config directory. Switching closes the other account's windows and
