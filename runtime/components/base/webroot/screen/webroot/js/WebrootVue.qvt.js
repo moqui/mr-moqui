@@ -228,25 +228,29 @@
     // For a script that opens an address itself: go opens it, at once but for a guarded account and another site.
     moqui.askOutside = (href, go) => {
         const host = guarded() ? qvt.outsideHost(href, root.location) : "";
-        if (host) askToLeave(new URL(href, root.location.href).href, host, go);
-        else go();
+        if (!host) { go(); return; }
+        // from a notification the page may be behind another window
+        root.focus();
+        askToLeave(new URL(href, root.location.href).href, host, go);
     };
     // Every way a link of the page is followed: a click, the keyboard's too, the middle button, and for a guarded account also the browser's
     // own menu of a link and a link dragged out, which open it in a new tab.
     qvt.onOutsideClick = (event) => {
         const guard = guarded();
-        const press = event.type === "click" || (event.type === "auxclick" && event.button === 1);
-        if (event.defaultPrevented || !(guard ? press || event.type !== "auxclick" : press && moqui.config && moqui.config.leaveNotice)) return;
+        if (event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
         const from = event.target && event.target.closest ? event.target : event.target && event.target.parentElement;
         const link = from && from.closest ? from.closest("a[href], area[href]") : null;
-        const href = link ? link.getAttribute("href") : "";
+        if (!link) return;
+        // where no link opens at all, for anybody and in any of these ways, as in a chat room in Spam
+        if (link.closest("[data-links-off]")) { event.preventDefault(); return; }
+        if (!guard && !(/click$/.test(event.type) && moqui.config && moqui.config.leaveNotice)) return;
+        const href = link.getAttribute("href");
         const host = href ? qvt.outsideHost(href, root.location) : "";
         // Assist asks itself for a link that carries data, and shows all of its address
         if (!host || (!guard && link.classList && link.classList.contains("m-assist-external-data"))) return;
         event.preventDefault();
         event.stopPropagation();
-        // where no link opens at all, as in a chat room in Spam
-        if (event.type === "dragstart" || link.closest("[data-links-off]")) return;
+        if (event.type === "dragstart") return;
         const own = !link.getAttribute("target") || link.getAttribute("target") === "_self";
         const here = !guard && own && event.type === "click" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
         const url = new URL(href, root.location.href).href;

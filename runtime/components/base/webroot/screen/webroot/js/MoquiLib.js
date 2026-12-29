@@ -1245,7 +1245,7 @@
                 const link = moqui.followableLink(jsonObj.link);
                 const open = () => root.open(link, "_blank", "noopener");
                 // a guarded account is asked before another site, in the page (WebrootVue.qvt.js)
-                if (link) notif.onclick = () => { if (moqui.askOutside) { root.focus(); moqui.askOutside(link, open); } else open(); };
+                if (link) notif.onclick = () => { if (moqui.askOutside) moqui.askOutside(link, open); else open(); };
                 if (moqui.webrootVue) moqui.webrootVue.addNotify(jsonObj.title, jsonObj.type);
             };
             if (Notification && Notification.permission === "granted") show();

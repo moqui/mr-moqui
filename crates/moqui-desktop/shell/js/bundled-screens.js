@@ -7219,7 +7219,7 @@ const messageTemplate = `
                         <q-tooltip>{{room.isVideo(file) ? room.t('Play') : room.t('Download')}} {{file.fileName}}</q-tooltip></q-chip>
                 </template>
             </div>
-            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px">
+            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-card v-for="preview in item.linkPreviews" :key="preview.url" flat bordered class="row no-wrap q-pa-sm q-mb-xs m-chat-link-preview">
                     <div class="self-stretch bg-primary q-mr-sm" style="width:3px;border-radius:2px"></div>
                     <div class="col" style="min-width:0">
@@ -7411,7 +7411,7 @@ const calCardTemplate = `
             <div class="text-weight-medium m-chat-cal-title" :class="{ 'text-strike': cal.cancelled }" style="overflow-wrap:anywhere">{{cal.title}}</div>
             <div class="text-body2 m-chat-cal-when">{{when}}</div>
             <div v-if="zoneNote" class="text-caption m-muted m-chat-cal-zone">{{zoneNote}}</div>
-            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place">
+            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-icon name="sym_o_location_on" size="16px" class="q-mr-xs"></q-icon>
                 <a :href="placeUrl" target="_blank" rel="noopener noreferrer" class="ellipsis" :title="room.t('Find it on the map')" @click.stop>{{cal.place}}</a></div>
         </div>
@@ -7712,7 +7712,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div v-if="state === 'live'" class="row q-mt-xs" style="gap:4px">
-        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(position)"></q-btn>
+        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(position)"></q-btn>
         <q-btn v-if="position" flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(position)"></q-btn>
         <template v-if="view.owner">
             <q-btn v-if="!sentFrom" flat dense no-caps size="sm" color="primary" class="m-chat-live-here" :label="nativeApp ? room.t('Send from this device') : room.t('Send from here')" @click.stop="sendHere"></q-btn>
@@ -7731,7 +7731,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div class="row q-mt-xs" style="gap:4px">
-        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(place)"></q-btn>
+        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(place)"></q-btn>
         <q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(place)"></q-btn>
     </div>
 </q-card>`;
@@ -9115,7 +9115,7 @@ const roomTemplate = `
             <div v-else-if="side === 'links'" class="col scroll m-chat-tab" style="min-height:0" data-pane="links" @scroll="onTabScroll">
                 <div v-if="sealed" class="q-pa-sm m-muted text-caption m-chat-links-sealed" role="note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('The server cannot read the links of an encrypted room: these are the links of the messages opened on this device.')}}</div>
                 <q-linear-progress v-if="tabs.links.loading" indeterminate color="primary"></q-linear-progress>
-                <q-list dense separator>
+                <q-list dense separator :data-links-off="filtered === 'spam' || undefined">
                     <q-item v-for="link in tabs.links.list" :key="link.eventSeq + ':' + link.url" class="m-chat-link" :data-seq="link.eventSeq">
                         <q-item-section avatar><q-avatar size="40px" rounded class="m-tonal text-primary" icon="sym_o_link"></q-avatar></q-item-section>
                         <q-item-section style="min-width:0">
@@ -11667,7 +11667,7 @@ const chatRoom = {
             if (!link) return;
             const href = link.getAttribute('href') || '';
             event.preventDefault();
-            // a room in Spam: its links do not open (Not spam first)
+            // a room in Spam: its links do not open (Not spam first), here and, by data-links-off, wherever else a message has one
             if (this.filtered === 'spam') return;
             const origin = window.location.origin;
             const local = href.indexOf(origin + '/qapps') === 0 ? href.slice(origin.length) : href;
@@ -12051,6 +12051,7 @@ const chatRoom = {
             return !item.mine && this.canPost && !this.roomBridges.some((bridge) => bridge.outbound !== false) && !(this.room && this.room.roomTypeEnumId === 'CrtExternal');
         },
         tapSuggestion(item, one, index, cardIndex) {
+            if (this.filtered === 'spam' && (one.type === 'url' || one.type === 'dial')) return;
             if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) moqui.askOutside(one.url, () => window.open(one.url, '_blank', 'noopener,noreferrer')); return; }
             if (one.type === 'dial') { if (/^\+[1-9]\d{3,14}$/.test(one.phone || '')) window.open('tel:' + one.phone, '_self'); return; }
             if (!this.canTap(item, one)) return;
@@ -18205,7 +18206,8 @@ module.exports = {
                                             : _createCommentVNode("", true),
                                           _createVNode(_component_q_list, {
                                             dense: "",
-                                            separator: ""
+                                            separator: "",
+                                            "data-links-off": _ctx.filtered === 'spam' || undefined
                                           }, {
                                             default: _withCtx(() => [
                                               (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.tabs.links.list, (link) => {
@@ -18290,7 +18292,7 @@ module.exports = {
                                               }), 128))
                                             ]),
                                             _: 1
-                                          }),
+                                          }, 8, ["data-links-off"]),
                                           (_ctx.tabs.links.loaded && !_ctx.tabs.links.loading && !_ctx.tabs.links.list.length && _ctx.tabs.links.next == null)
                                             ? (_openBlock(), _createElementBlock("div", {
                                                 key: 2,
@@ -23134,7 +23136,8 @@ module.exports = {
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 16,
                                     class: "q-mt-xs",
-                                    style: {"max-width":"440px"}
+                                    style: {"max-width":"440px"},
+                                    "data-links-off": _ctx.room.filtered === 'spam' || undefined
                                   }, [
                                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.item.linkPreviews, (preview) => {
                                       return (_openBlock(), _createBlock(_component_q_card, {
@@ -23199,7 +23202,7 @@ module.exports = {
                                         _: 2
                                       }, 1024))
                                     }), 128))
-                                  ]))
+                                  ], 8, ["data-links-off"]))
                                 : _createCommentVNode("", true),
                               (_ctx.item.records.length)
                                 ? (_openBlock(), _createElementBlock("div", {
@@ -23679,7 +23682,8 @@ module.exports = {
                               (_ctx.cal.place)
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 1,
-                                    class: "row no-wrap items-center text-body2 m-chat-cal-place"
+                                    class: "row no-wrap items-center text-body2 m-chat-cal-place",
+                                    "data-links-off": _ctx.room.filtered === 'spam' || undefined
                                   }, [
                                     _createVNode(_component_q_icon, {
                                       name: "sym_o_location_on",
@@ -23694,7 +23698,7 @@ module.exports = {
                                       title: _ctx.room.t('Find it on the map'),
                                       onClick: _withModifiers(() => {}, ["stop"])
                                     }, _toDisplayString(_ctx.cal.place), 9, ["href", "title", "onClick"])
-                                  ]))
+                                  ], 8, ["data-links-off"]))
                                 : _createCommentVNode("", true)
                             ]),
                             _createVNode(_component_q_btn, {
@@ -24200,8 +24204,9 @@ module.exports = {
                                       icon: "sym_o_map",
                                       class: "m-chat-location-open",
                                       label: _ctx.room.t('Open in maps'),
+                                      disable: _ctx.room.filtered === 'spam',
                                       onClick: _withModifiers($event => (_ctx.room.openPlace(_ctx.position)), ["stop"])
-                                    }, null, 8, ["label", "onClick"]))
+                                    }, null, 8, ["label", "disable", "onClick"]))
                                   : _createCommentVNode("", true),
                                 (_ctx.position)
                                   ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -24314,8 +24319,9 @@ module.exports = {
                               icon: "sym_o_map",
                               class: "m-chat-location-open",
                               label: _ctx.room.t('Open in maps'),
+                              disable: _ctx.room.filtered === 'spam',
                               onClick: _withModifiers($event => (_ctx.room.openPlace(_ctx.place)), ["stop"])
-                            }, null, 8, ["label", "onClick"]),
+                            }, null, 8, ["label", "disable", "onClick"]),
                             _createVNode(_component_q_btn, {
                               flat: "",
                               dense: "",

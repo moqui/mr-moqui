@@ -137,3 +137,161 @@ feature("Recordings, a voicemail, one's greeting and a board: sounds, films, pic
         addresses == "exportFile:H1,recordingFile:H1,recordingFile:H1,recordingVariant:H1,audio:H1,greeting:H1,image:H1"
     }
 })
+
+feature("where the app that mounts Chat leaves public rooms out, neither a new room nor a room's settings offer one", {
+    when() {
+        return page.evaluate(async () => {
+            const room = (hide, visibilityEnumId) =>
+                screenOf("Chat.qvue", {hide, room: {roomTypeEnumId: "CrtPrivate", visibilityEnumId}}, "chat-room")
+            const values = async (hide, visibility) =>
+                (await room(hide, visibility)).visibilityOptions.map(one => one.value).join()
+            // the screen's own dialog of a new room, and the choice in it
+            const text = await (await fetch("/files/component/basic-comms/screen/BasicComms/Chat.qvue")).text()
+            const choice = /<q-btn-toggle v-if="([^"]*)" v-model="newRoom.type"/.exec(text)[1]
+            const field = /<m-drop-down v-if="([^"]*)" v-model="settings.visibility"/.exec(text)?.[1] || "true"
+            const says = (expression, scope) =>
+                !!new Function("scope", "with (scope) { return " + expression.replace("&amp;&amp;", "&&") + " }")(scope)
+            const offers = (loaded, hide) => says(choice, {loaded, mount: {hide}})
+            const asks = async (hide, visibility) =>
+                says(field, {visibilityOptions: (await room(hide, visibility)).visibilityOptions})
+            return {
+                home: await values({publicRooms: true}, "CrvMembers"),
+                work: await values({}, "CrvMembers"),
+                // one that is public already says so
+                open: await values({publicRooms: true}, "CrvUsers"),
+                newRoom: [offers(true, {publicRooms: true}), offers(false, {}), offers(true, {})].join(),
+                settings: [
+                    await asks({publicRooms: true}, "CrvMembers"),
+                    await asks({}, "CrvMembers"),
+                    await asks({publicRooms: true}, "CrvUsers")
+                ].join()
+            }
+        })
+    },
+    then({home, work, open, newRoom, settings}) {
+        home == "CrvMembers"
+        work == "CrvMembers,CrvUsers"
+        open == "CrvMembers,CrvUsers"
+        newRoom == "false,false,true"
+        settings == "false,true,true"
+    }
+})
+
+feature(
+    "no link of a message in Spam opens or is asked about, whoever presses it; out of Spam a child is asked and a grown-up goes",
+    {
+        when() {
+            return page.evaluate(async () => {
+                const OUT = "https://school.example/lessons"
+                const text = await (await fetch("/files/component/basic-comms/screen/BasicComms/Chat.qvue")).text()
+                const module = {}
+                new Function("module", text.slice(text.indexOf("<script>") + 8, text.lastIndexOf("</script>")))(module)
+                const chatRoom = module.exports.components["chat-room"]
+                // a room as far as a message asks it: its Spam mark, what it does with a press, and nothing for the rest
+                const known = {
+                    filtered: null,
+                    state: "ready",
+                    t: text => text,
+                    $root: {setUrl() {}},
+                    isEditing: () => false,
+                    canTap: () => true
+                }
+                const room = new Proxy(known, {
+                    get: (at, name) => (name in at || typeof name !== "string" || name.startsWith("__v") ? at[name] : () => "")
+                })
+                for (const name of ["bodyClick", "tapSuggestion", "openPlace"]) known[name] = chatRoom.methods[name].bind(room)
+                moqui.chat = {place: {osmUrl: () => OUT, coordinatesText: () => "1, 2"}}
+                moqui.l10n = {localize: text => text, formatZoned: () => "1", formatTimestamp: () => "1"}
+                const message = (event, more) => ({
+                    eventSeq: 1,
+                    senderName: "Lee",
+                    event,
+                    linkPreviews: [],
+                    attachments: [],
+                    reactions: [],
+                    readers: [],
+                    records: [],
+                    ...more
+                })
+                const link = `<p><a href="${OUT}">Lessons</a></p>`
+                const items = {
+                    text: [message({}, {bodyHtml: link}), ".m-rich-text-content a"],
+                    forwarded: [message({}, {forwardOf: {body: link}}), ".m-chat-forward a"],
+                    preview: [message({}, {linkPreviews: [{url: OUT, title: "Lessons"}]}), ".m-chat-link-preview a"],
+                    button: [
+                        message({rich: {kind: "text", text: "", suggestions: [{type: "url", url: OUT, text: "Go"}]}}),
+                        ".m-chat-chip"
+                    ],
+                    call: [
+                        message({
+                            rich: {kind: "text", text: "", suggestions: [{type: "dial", phone: "+15550123456", text: "Call"}]}
+                        }),
+                        ".m-chat-chip"
+                    ],
+                    event: [message({calEvent: {title: "Fair", place: "School", start: 0}}), ".m-chat-cal-place a"],
+                    place: [message({location: {latitude: 1, longitude: 2}}), ".m-chat-location-open"]
+                }
+                // the list of links beside the room, as the room's own template has it
+                const list = /<q-list dense separator :data-links-off[\s\S]*?<\/q-list>/.exec(chatRoom.template)[0]
+                const links = {
+                    template: list,
+                    data: () => ({filtered: known.filtered, tabs: {links: {list: [{eventSeq: 1, url: OUT}]}}}),
+                    methods: {t: text => text, hostOf: () => "", nameOf: () => "", shortWhen: () => "", showFileInChat() {}}
+                }
+                const at = document.body.appendChild(document.createElement("div"))
+                const press = async (filtered, item, selector, type) => {
+                    known.filtered = filtered
+                    const app = Vue.createApp({
+                        render: () => (item ? Vue.h(chatRoom.components["chat-message"], {item, room}) : Vue.h(links))
+                    })
+                    app.use(Quasar)
+                    Object.entries(moqui.qvt.components).forEach(([name, component]) => app.component(name, component))
+                    app.config.warnHandler = () => {}
+                    app.mount(at)
+                    await Vue.nextTick()
+                    asked = []
+                    const event = new MouseEvent(type, {bubbles: true, cancelable: true, button: type === "click" ? 0 : 1})
+                    // so that the last listener sees also what a card keeps from the message around it
+                    event.stopPropagation = () => {}
+                    at.querySelector(selector).dispatchEvent(event)
+                    app.unmount()
+                    return asked.length > 0
+                }
+                moqui.webrootVue = null
+                window.confirm = () => (asked.push("asked"), false)
+                moqui.qvt.watchOutside(document)
+                const last = event => {
+                    if (!event.defaultPrevented && event.target.closest("a")) asked.push("followed")
+                    event.preventDefault()
+                }
+                const ways = ["click", "auxclick", "contextmenu", "dragstart"]
+                for (const type of ways) window.addEventListener(type, last)
+                const all = {...items, list: [null, ".m-chat-link a"]}
+                // the names of what did something when it was pressed
+                const pressed = async (filtered, type) => {
+                    const out = []
+                    for (const [name, [item, selector]] of Object.entries(all))
+                        if (await press(filtered, item, selector, type)) out.push(name)
+                    return out.join()
+                }
+                const told = {}
+                for (const [who, guardedAccount] of [
+                    ["child", {allowOutsideSites: true}],
+                    ["grownUp", null]
+                ]) {
+                    moqui.config = {guardedAccount}
+                    const spam = []
+                    for (const type of ways) spam.push(await pressed("spam", type))
+                    told[who] = {spam: spam.join(""), other: await pressed(null, "click")}
+                }
+                return told
+            })
+        },
+        then({child, grownUp}) {
+            child.spam == ""
+            grownUp.spam == ""
+            child.other == "text,forwarded,preview,button,call,event,place,list"
+            grownUp.other == "text,forwarded,preview,button,call,event,place,list"
+        }
+    }
+)
