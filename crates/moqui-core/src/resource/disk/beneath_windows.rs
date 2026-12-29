@@ -19,7 +19,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::fs::{FileExt as _, OpenOptionsExt as _};
+use std::os::windows::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -134,14 +134,42 @@ impl Folder {
     }
 
     pub(in super::super) fn folder(&self, name: &str) -> io::Result<Self> {
-        Self::held(self.at(name)?, Some(Arc::clone(&self.held)))
+        let folder = Self::held(self.at(name)?, Some(Arc::clone(&self.held)))?;
+        // held by now, so its name stays the one that is looked at
+        if !self.is_long_name(name)? {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        Ok(folder)
     }
 
-    /// What has the name; `None` for nothing.
+    /// Whether `name` is the long name of what a path with it opens, and not the short one (`TRASH~1`) Windows may give a
+    /// file beside it: that would be another name for what is hidden. In any case of its letters, as Windows takes it.
+    fn is_long_name(&self, name: &str) -> io::Result<bool> {
+        let real = std::fs::canonicalize(self.at(name)?)?;
+        let real = real.file_name().map(|real| real.to_string_lossy().to_lowercase());
+        Ok(real == Some(name.to_lowercase()))
+    }
+
+    /// What tells this folder from another: when it was made, as the standard library does not give its number.
+    pub(in super::super) fn identity(&self) -> io::Result<(u64, u64)> {
+        Ok((0, self.held.folder.metadata()?.creation_time()))
+    }
+
+    /// A new file has the rights of its folder here, as the one before it.
+    pub(in super::super) fn take_mode(&self, _name: &str, _file: &File) {}
+
+    /// What has the name; `None` for nothing. What has it as its short name only is there and is nothing a caller opens, nor
+    /// writes over.
     pub(in super::super) fn meta(&self, name: &str) -> io::Result<Option<Meta>> {
         let Ok(path) = self.at(name) else { return Ok(None) };
         match std::fs::symlink_metadata(path) {
-            Ok(meta) => Ok(Some(meta_of(&meta))),
+            Ok(meta) => {
+                let mut meta = meta_of(&meta);
+                if meta.kind != Kind::Other && !self.is_long_name(name)? {
+                    meta.kind = Kind::Other;
+                }
+                Ok(Some(meta))
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
         }
@@ -163,7 +191,7 @@ impl Folder {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(self.at(name)?)?;
         let meta = Self::file_meta(&file)?;
-        Ok((meta.kind == Kind::File).then_some((file, meta)))
+        Ok((meta.kind == Kind::File && self.is_long_name(name)?).then_some((file, meta)))
     }
 
     /// What an open file is now.

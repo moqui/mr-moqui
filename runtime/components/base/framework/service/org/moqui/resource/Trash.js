@@ -79,6 +79,51 @@ function deleteTree(location) {
   ref.delete()
 }
 
+/**
+ * Move items of a drive into its trash with `apply`, which answers the outcome of the change set, and keep their rows, each of
+ * planned {value: its ResourceTrash with all fields set, path, trashPath}. On a folder of the server (disk://) a move is done
+ * at once and no rollback takes it back, so there the rows are committed first, in a transaction of their own: whatever ends
+ * the caller's transaction, or the server, what is in the trash is listed there. The row of one that did not move is taken
+ * away again. Answers the failures, by trashPath.
+ */
+function moveWithRows(root, planned, apply) {
+  const onDisk = root.startsWith('disk:')
+  const apart = (work) => ec.transaction.runRequireNew(null, 'Trash rows not written', work)
+  if (onDisk) apart(() => { for (const row of planned) row.value.create() })
+  const failed = {}
+  try {
+    for (const failure of apply().failures) failed[failure.path] = failure.error
+  } catch (err) {
+    // what of it moved before it ended stays in the trash, with its row
+    if (onDisk) dropRows(planned.filter((row) => ec.resource.getLastChange(`${root}/${row.trashPath}`) == null), apart)
+    throw err
+  }
+  if (onDisk) dropRows(planned.filter((row) => failed[row.trashPath] != null), apart)
+  else for (const row of planned) if (failed[row.trashPath] == null) row.value.create()
+  return failed
+}
+
+function dropRows(rows, apart) {
+  if (rows.length) apart(() => { for (const row of rows) find(TRASH).condition('trashId', row.value.trashId).deleteAll() })
+}
+
+/**
+ * Why the trash copy of an item of a disk:// drive cannot be deleted now, or null when it can, or is truly gone. Where a disk is
+ * not mounted its folder may be there and empty, so a copy that is not found says nothing of itself: only when the drive's
+ * trash folder is there, or something at the path the item had, is it the storage that has it no more.
+ */
+function trashNotHere(trash) {
+  const from = String(trash.trashLocation || '')
+  if (!from.startsWith('disk:') || !from.includes('/.trash/')) return null
+  const status = ec.resource.getStorageStatus(from)
+  if (!status.available) return status.message
+  const holder = from.slice(0, from.lastIndexOf('/'))
+  const trashFolder = parentOf(holder)
+  if (ec.resource.getLastChange(holder) != null || ec.resource.getLastChange(trashFolder) != null) return null
+  if (trash.path && ec.resource.getLastChange(`${parentOf(trashFolder)}/${trash.path}`) != null) return null
+  return ec.l10n.localize('The trash of this drive is not there now, so nothing of it was deleted')
+}
+
 /** trash#Location: move a dbresource:// file or folder, or one of a drive on disk://, to its trash; delete one of other
  * storage. */
 function trashLocation(p) {
@@ -107,22 +152,19 @@ function trashLocation(p) {
     if (p.requiredDriveKindEnumId && drive?.kind !== p.requiredDriveKindEnumId) {
       refuse('This file is outside the drive that keeps its trash')
     }
-    let trashLocation
-    if (drive != null) {
-      // as FileServices.trash#Resource: a change set on the drive's root, so its locks and paths are the drive's
-      const trashPath = `.trash/${trash.trashId}/${name}`
-      const result = ec.resource.makeChangeSet(drive.root).move(drive.path, trashPath).commit(`Delete ${drive.path}`)
-      if (result.failures.length) throw new Error(result.failures[0].error)
-      trashLocation = `${drive.root}/${trashPath}`
-    } else {
-      trashLocation = `${ROOT_TRASH}/${trash.trashId}/${name}`
-      ec.resource.getLocationReference(dbLocation).move(trashLocation)
-    }
+    const trashPath = `.trash/${trash.trashId}/${name}`
+    const trashLocation = drive != null ? `${drive.root}/${trashPath}` : `${ROOT_TRASH}/${trash.trashId}/${name}`
     trash.setFields({driveId: drive ? drive.driveId : null, path: drive ? drive.path : dbLocation,
       isDirectory: change.isFile ? 'N' : 'Y', trashedDate: ec.user.nowTimestamp, trashedByUserId: ec.user.userId || null,
       size: size, trashLocation: trashLocation}, true, null, null)
-    trash.create()
-    if (drive != null) {
+    if (drive == null) {
+      ec.resource.getLocationReference(dbLocation).move(trashLocation)
+      trash.create()
+    } else {
+      // as FileServices.trash#Resource: a change set on the drive's root, so its locks and paths are the drive's
+      const failed = moveWithRows(drive.root, [{value: trash, trashPath}], () =>
+        ec.resource.makeChangeSet(drive.root).move(drive.path, trashPath).commit(`Delete ${drive.path}`))
+      if (failed[trashPath] != null) throw new Error(failed[trashPath])
       ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').trashed(drive.driveId, drive.path, trash.trashId)
       ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles')
         .parameters({driveId: drive.driveId, removePathList: [drive.path]}).disableAuthz().call()
@@ -200,6 +242,8 @@ function restoreItem(p) {
 /** Delete the trash copy of a row (its <trash>/<trashId> folder) and the row. */
 function deleteCopy(trash) {
   const from = String(trash.trashLocation || '')
+  const notHere = trashNotHere(trash)
+  if (notHere) throw new Refusal(notHere)
   if (keepsTrash(from) && from.includes('/.trash/')) {
     const holder = from.slice(0, from.lastIndexOf('/'))
     const result = ec.resource.makeChangeSet(parentOf(holder)).delete(nameOf(holder)).commit(null)
@@ -294,4 +338,4 @@ function execute(op, parameters) {
   }
 }
 
-;({execute})
+;({execute, moveWithRows, trashNotHere})

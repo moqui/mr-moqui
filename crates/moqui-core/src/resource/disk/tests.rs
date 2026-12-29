@@ -397,14 +397,104 @@ fn a_walk_gives_the_files_that_are_shown() {
         (Some(11), Some(address.tag))
     );
     assert!(page.files[0].date.is_some());
-    assert!(walk("disk://box/films", Some(".hidden/"))
-        .unwrap()
-        .files
-        .iter()
-        .all(|file| !file.path.contains("hidden")));
+    // a cursor somebody made up: what is hidden is no folder of the walk
+    let mark = first_mark(resources, "disk://box/films");
+    let made_up = walk("disk://box/films", Some(&format!("{mark}:.hidden/"))).unwrap();
+    assert!(made_up.files.iter().all(|file| !file.path.contains("hidden")));
+    assert_eq!(
+        walk("disk://box/films", Some("a/")).unwrap_err().kind(),
+        ErrorKind::BadRequest
+    );
     assert_eq!(walk("disk://box/none", None).unwrap_err().kind(), ErrorKind::NotFound);
     assert_eq!(
         walk("disk://away/films", None).unwrap_err().kind(),
         ErrorKind::Unavailable
     );
+}
+
+/// The mark before the place in the cursors of a walk.
+#[cfg(unix)]
+fn first_mark(resources: &ResourceFacade, location: &str) -> String {
+    let request = crate::resource::walk::WalkRequest {
+        limit: Some(1),
+        ..Default::default()
+    };
+    let after = resources.walk_changes(location, &request).unwrap().after.unwrap();
+    after.split_once(':').unwrap().0.to_string()
+}
+
+/// A walk goes on only in the folder it began in: with another in its place, as when a disk is mounted there or taken away,
+/// it is an error that says so, and never a walk at its end.
+#[cfg(unix)]
+#[test]
+fn a_walk_does_not_go_on_in_another_folder() {
+    use crate::resource::walk::WalkRequest;
+    let scratch = Scratch::new("remounted");
+    for path in ["films/a/1.mp4", "films/a/2.mp4", "films/b/1.mp4"] {
+        scratch.put(path, path);
+    }
+    let context = world(&scratch);
+    let resources = context.factory().resource();
+    let walk = |after: Option<&String>| {
+        let request = WalkRequest {
+            after: after.cloned(),
+            limit: Some(1),
+            ..WalkRequest::default()
+        };
+        resources.walk_changes("disk://box/films", &request)
+    };
+    let first = walk(None).unwrap();
+    assert_eq!(first.files[0].path, "a/1.mp4");
+    // a folder of it that goes away is told
+    std::fs::rename(scratch.at("films/a"), scratch.at("films/0")).unwrap();
+    let page = walk(first.after.as_ref()).unwrap();
+    assert_eq!(
+        (page.problems[0].path.as_str(), page.problems[0].is_folder),
+        ("a", true)
+    );
+    // its storage, or the folder itself: what is there now is empty, and is not what was walked
+    for place in [scratch.at(""), scratch.at("films")] {
+        std::fs::rename(&place, scratch.0.join("away")).unwrap();
+        std::fs::create_dir_all(scratch.at("films")).unwrap();
+        let err = walk(first.after.as_ref()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unavailable, "{err}");
+        std::fs::remove_dir_all(&place).unwrap();
+        std::fs::rename(scratch.0.join("away"), &place).unwrap();
+    }
+    assert!(walk(first.after.as_ref()).is_ok());
+}
+
+/// A file that takes the place of another is open to those the other was, and an old draft goes with the next write.
+#[cfg(unix)]
+#[test]
+fn a_write_keeps_the_mode_and_takes_old_drafts_away() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("mode");
+    scratch.put("a.txt", "one");
+    scratch.put(".moqui-write-old", "left");
+    scratch.put(".moqui-write-new", "being written");
+    scratch.put(".other", "not ours");
+    let mode = |path: &str| std::fs::metadata(scratch.at(path)).unwrap().permissions().mode() & 0o777;
+    std::fs::set_permissions(scratch.at("a.txt"), std::fs::Permissions::from_mode(0o640)).unwrap();
+    let past = std::time::SystemTime::now() - DRAFT_AGE - Duration::from_secs(60);
+    for path in [".moqui-write-old", ".other"] {
+        let file = File::options().write(true).open(scratch.at(path)).unwrap();
+        file.set_modified(past).unwrap();
+    }
+    let context = world(&scratch);
+    let resources = context.factory().resource();
+    resources.write_bytes("disk://box/a.txt", b"two").unwrap();
+    assert_eq!(
+        (std::fs::read(scratch.at("a.txt")).unwrap(), mode("a.txt")),
+        (b"two".to_vec(), 0o640)
+    );
+    let mut left: Vec<_> = std::fs::read_dir(scratch.at(""))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, [".moqui-write-new", ".other", "a.txt"]);
+    let mut unlisted = resources.unlisted("disk://box", 10).unwrap();
+    unlisted.sort();
+    assert_eq!(unlisted, [(".other".to_string(), "a hidden name")]);
 }

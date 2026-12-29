@@ -69,9 +69,11 @@ mod with_media {
     /// How long a lasting failure is answered again with no job.
     pub(crate) const FAILED_FOR: Duration = Duration::from_secs(6 * 3600);
 
-    /// A probe's result as it is kept: the whole answer and its figures, camel case.
-    pub(crate) fn encode(result: &ProbeResult) -> Vec<u8> {
+    /// A probe's result as it is kept: the whole answer and its figures, camel case, and whether the helper that made it
+    /// tells all a probe has now ([`super::super::jobs::Jobs::probe_told`]).
+    pub(crate) fn encode(result: &ProbeResult, whole: bool) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
+            "whole": whole,
             "info": result.info,
             "durationMs": result.duration_ms,
             "hasVideo": result.has_video,
@@ -100,6 +102,12 @@ mod with_media {
             width: small("width"),
             height: small("height"),
         })
+    }
+
+    /// Whether a kept probe has all a probe tells now.
+    fn is_whole(bytes: &[u8]) -> bool {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .is_ok_and(|json| json.get("whole").and_then(serde_json::Value::as_bool) == Some(true))
     }
 
     /// Where what is made as `what` of `version` is kept under `root` (`media@variant-location`), named with `key`,
@@ -240,7 +248,9 @@ mod with_media {
     }
 
     /// The probe kept at `<base>.json`, or made by `probe` and kept there; requests for one being made share its job.
-    /// The result, and whether this call ran the probe.
+    /// The result, and whether this call ran the probe. `probe` says with its result whether it is whole
+    /// ([`encode`]): one of an older helper is kept as what it is, and made again once `tells_more` says that the helper
+    /// has been replaced. Where that fails the kept one is answered.
     ///
     /// # Errors
     ///
@@ -250,13 +260,17 @@ mod with_media {
         base: &str,
         store: &dyn VariantStore,
         scratch: &Path,
-        probe: impl FnOnce() -> Result<ProbeResult, JobError>,
+        probe: impl Fn() -> Result<(ProbeResult, bool), JobError>,
+        tells_more: impl FnOnce() -> bool,
     ) -> Result<(ProbeResult, bool), JobError> {
         let mut made = None;
+        let make = || {
+            let (probed, whole) = probe()?;
+            put_bytes(store, &format!("{base}.json"), scratch, &encode(&probed, whole))?;
+            Ok(probed)
+        };
         let (got, location) = variants.get_or_make(base, &["json"], store, || {
-            let probed = probe()?;
-            put_bytes(store, &format!("{base}.json"), scratch, &encode(&probed))?;
-            made = Some(probed);
+            made = Some(make()?);
             Ok("json".to_string())
         })?;
         if let (Got::Made, Some(probed)) = (got, made) {
@@ -265,6 +279,12 @@ mod with_media {
         let bytes = store.read(&location)?.ok_or(JobError::NotFound)?;
         let probed =
             decode(&bytes).ok_or_else(|| JobError::Failed("the kept media probe could not be read".to_string()))?;
+        if !is_whole(&bytes) && tells_more() {
+            match make() {
+                Ok(probed) => return Ok((probed, true)),
+                Err(error) => tracing::warn!("A media probe of an older helper is not made again: {error}"),
+            }
+        }
         Ok((probed, false))
     }
 }

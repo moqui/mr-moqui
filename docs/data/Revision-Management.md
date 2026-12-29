@@ -69,7 +69,7 @@ own delete does, and Files lists and restores it ([Drives](#drives)). Elsewhere 
 `moqui.resource.ResourceTrash` row (no `driveId` for the root trash, `path` its whole location). The
 `purge_ResourceTrash_daily` job (`purge#Trash`) deletes what has been in any trash, the root's or a drive's, longer than
 `resource-facade` `trash-days` (30; 0 keeps it until emptied). A `disk://` location under a drive goes to that drive's
-`.trash` in the same way. A location of other storage is deleted (a `git://` one in a commit, which the history keeps).
+`.trash` in the same way; while its storage, or the drive's `.trash` folder, is not there its row stays and nothing is purged. A location of other storage is deleted (a `git://` one in a commit, which the history keeps).
 
 The deletes users make go there: a wiki page and its files (`WikiServices.delete#WikiPage`, `delete#WikiPageAttachment`;
 the page's records do not come back with a restore), a record's file (mr-boss `remove#RecordFile`, into the records
@@ -218,7 +218,8 @@ and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
   refused. The exception is `.trash`, which is not listed but can be opened, for a drive's trash.
 - **No versions.** `supportsVersion()` is false; a change takes the place of the file. A write goes to a hidden file beside it
   (`.moqui-write-...`), is flushed, and is renamed into place, so one that fails leaves the old file. A crash in the middle can
-  leave the hidden file. A change set is applied one change after another and is not undone with the transaction.
+  leave the hidden file; the next write in that folder a day later takes it away. The new file keeps the permissions of the
+  one it replaces, and belongs to the server's user. A change set is applied one change after another and is not undone with the transaction.
 - **Its content address** is the size and the modification time, as fine as the file system keeps it: `kind` `file-time`, `tag`
   `disk-<bytes>-<nanoseconds>`. An open file is checked against it at each window read, so a file that changes while it is sent
   ends the response, and `ec.web.sendPinnedResourceResponse` answers 409 for a changed one, of the same size too. A
@@ -231,6 +232,7 @@ and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
 | From a script | |
 |---|---|
 | `ec.resource.getStorageStatus(location)` | `{available, readOnly, message}` of the storage behind a location, not of its file; `message` is for the user, null when it is available. Other storage is always available |
+| `ec.resource.getUnlisted(location, most)` | What a listing of a folder leaves out, `[{name, reason}]`, at most `most` (100): hidden names, links, special files, names that are not UTF-8. Empty on other storage |
 | `ec.resource.isStorageReadOnly(location)` | Its `readOnly`, from the conf alone: it does not wait on a disk that does not answer |
 | `ec.resource.getDiskRoots()` | `[{name, location, readOnly, available}]`, by name, with no path |
 
@@ -316,18 +318,29 @@ do {
 - **Order.** The files of a folder by name, then its folders by name, each with everything under it before the next. Names are
   compared by their UTF-8 bytes, so `Z.txt` is before `a.txt`, and `b.txt` before `a/1.txt`.
 - **Cursor.** `after` is a place in that order, not a count: `a/b/c.jpg` goes on after that file, `a/b/` with that folder. On
-  `git://` the commit is before it (`<commit>:a/b/c.jpg`), and every page is of that commit. It can be kept and used later, by
-  another server too. Elsewhere than on git the tree may change during a walk: a file put before the place is missed until the
-  next walk, and none is given twice.
+  `git://` the commit is before it (`<commit>:a/b/c.jpg`), and every page is of that commit. On `disk://` a mark of the folder
+  is (its file system and number, and the root's): when another folder is at the location, because its disk was mounted or
+  taken away or the folder was made anew, the call throws "not available here", and the walk is begun again. That can also
+  follow a restart of the server that mounts the disk. A cursor of `dbresource://` and `git://` can be kept and used later, by
+  another server too.
+- **What a finished walk says.** Every file that was at its path all the time from the first page to the last was given, or is
+  under a path of a `problemList`. **It does not say that a file it did not give is gone.** Elsewhere than on git the tree
+  may change meanwhile: a file or a folder moved from after the place to before it is given by neither path, a new file before
+  the place is missed, and one moved the other way is given twice. So before a file is taken for gone: the walk ended with a null
+  `after`; no path of any page's `problemList` is the file's or a folder above it; `getLastChange` of its location, asked
+  then, is null and does not throw; and, on `disk://`, after those questions the storage is still the one that was walked (ask
+  for a file that the walk did give: a disk that went away may leave an empty folder, where everything is null).
 - **The end** is a page whose `after` is null, and no other. A page has at most `limit` files (500, at most 5000), and ends after
   about five seconds too, so it may be short or empty and still have an `after`.
 - **A file** has its `path` from the location, `size`, `date` (milliseconds of its last change), `versionName`, and `tag`, which is
   the tag of `getContentAddress`: another tag is another content. On `disk://` there is no `versionName`; on `git://` it and the
   date are of the last commit that changed the file, null while the path index of a long history is still being made.
 - **Left out** are names that start with a dot, links and submodules. A folder that cannot be read, and a name no location can
-  say (one with `#`, or not UTF-8), are in `problemList` as `{path, isFolder, reason}` (at most 100 names of a folder): **what is in
-  there is not deleted, only not seen.** When the storage is not available, or the location itself is gone, the call
-  throws.
+  say (one with `#`, or not UTF-8), are in `problemList` as `{path, isFolder, reason}` (at most 100 names of a folder), and so is a
+  folder that was listed, or that the cursor names, and is no longer there when it is read: **what is in there is not deleted,
+  only not seen.** When the storage is not available, or the location itself is gone, the call throws. A disk mounted
+  in a folder below the location, and taken away before that folder is read, looks like an empty folder: give it a
+  `disk-root` of its own.
 - **`sinceVersion`** on `git://` is the `versionName` of an earlier walk: the pages then have only the files that differ between that
   commit and the head, in the same order, one that is gone with `isDeleted` true, and `isWholeTree` is false. A file changed and
   changed back is not among them. `wholeTreeNeeded` true (and no files) says that this cannot be told, as the commit is unknown or
@@ -384,7 +397,8 @@ web variant by `make#DriveMediaVariant`, one call a file once the upload commits
 `get#TextDiff` also gives without a save; a file that has the same text already counts as saved; the
 file is not locked, so of two saves in the same instant both may pass, the first then an earlier version),
 `create#Folder`, `rename#Resource`, `move#Resource` and `copy#Resource` (within a drive one
-change set; a move across drives is a copy and a trash; at most 100,000 files and folders, 32 folders deep and 4 GB at
+change set; a move across drives is a copy and a trash, and an item with something in it that cannot be copied, which
+`copy#Resource` names in `leftOutList`, is not moved; at most 100,000 files and folders, 32 folders deep and 4 GB at
 once, and what is left of the quota, else nothing is copied), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
@@ -397,7 +411,7 @@ per version on a service worker when `start` asks, never in the request; the ori
 (asynchronous: the text of PDFs, spreadsheets and text files into `runtime://tmp/file-text`, which `index#DriveFiles`
 reads for the search document's `extractedText`). Trash: `trash#Resource` (on the
 database tree the item moves with its history into the drive's hidden `.trash/<trashId>/`, on a folder of the server likewise, on the
-same disk; on git it is deleted in one
+same disk, its row committed first and apart, as a rollback does not move the file back; on git it is deleted in one
 commit and `ResourceTrash.versionName` is the version before), `list#Trash`, `restore#Resource`,
 `delete#TrashForever`, `empty#Trash`; `TrashServices.purge#Trash` deletes what has been there longer than
 `resource-facade` `trash-days` ([Trash](#trash)). Versions: `get#Versions`, `get#VersionDiff`, `restore#Version`. Sharing:

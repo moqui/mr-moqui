@@ -264,6 +264,10 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
     fn last_change(&self, location: &str) -> Result<Option<ResourceChangeInfo>, Error> {
         crate::context::last_change_by_stat(self, location)
     }
+    /// What [`Self::list`] leaves out of a directory, each with why, at most `most`: none on a storage that lists all it has.
+    fn unlisted(&self, _location: &str, _most: usize) -> Result<Vec<(String, &'static str)>, Error> {
+        Ok(Vec::new())
+    }
     /// A page of the files under a directory ([`crate::context::ResourceFacade::walk_changes`]): refused by a storage that
     /// does not say how it is walked.
     fn walk_changes(&self, location: &str, _request: &WalkRequest) -> Result<WalkPage, Error> {

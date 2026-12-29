@@ -116,7 +116,8 @@ impl CommitTree<'_> {
             let hidden = file.path.split('/').any(|name| name.starts_with('.'));
             !hidden && (place.is_empty() || walk_order(&file.path, place).is_gt())
         });
-        changed.sort_by(|left, right| walk_order(&left.path, &right.path));
+        // of two that have the same path in words, the one that is a file's comes first, as a cursor goes on after both
+        changed.sort_by(|left, right| walk_order(&left.path, &right.path).then(right.is_exact.cmp(&left.is_exact)));
         let limit = request.page_size();
         let mut page = WalkPage::default();
         if changed.len() > limit {
@@ -126,15 +127,24 @@ impl CommitTree<'_> {
         let mut found = Vec::new();
         for file in changed {
             let blob = |side: Option<(EntryMode, ObjectId)>| side.filter(|(mode, _)| is_blob(*mode));
-            if file.path.contains('#') {
+            let after = blob(file.new);
+            if after.is_none() && blob(file.old).is_none() {
+                continue;
+            }
+            if !file.is_exact || file.path.contains('#') {
+                // one that is gone was never given
+                if after.is_none() {
+                    continue;
+                }
                 page.problems.push(WalkProblem {
                     path: file.path,
                     is_folder: false,
-                    reason: "a name with # in it is not read, as no location can say it".to_string(),
+                    reason: "a name with # in it, or that is not UTF-8, is not read, as no location can say it"
+                        .to_string(),
                 });
-            } else if let Some((_, id)) = blob(file.new) {
+            } else if let Some((_, id)) = after {
                 found.push((file.path, id));
-            } else if blob(file.old).is_some() {
+            } else {
                 page.files.push(WalkedFile {
                     path: file.path,
                     is_deleted: true,

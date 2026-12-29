@@ -41,6 +41,12 @@ impl Folder {
     pub(in super::super) fn meta(&self, _name: &str) -> io::Result<Option<Meta>> {
         match *self {}
     }
+    pub(in super::super) fn identity(&self) -> io::Result<(u64, u64)> {
+        match *self {}
+    }
+    pub(in super::super) fn take_mode(&self, _name: &str, _file: &File) {
+        match *self {}
+    }
     pub(in super::super) fn own_meta(&self) -> io::Result<Meta> {
         match *self {}
     }

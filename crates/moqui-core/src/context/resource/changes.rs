@@ -512,6 +512,20 @@ impl ResourceFacade {
         walk::walk_tree(&mut rows, request)
     }
 
+    /// What [`Self::list`] leaves out of a directory, each with why, at most `most`: on `disk://` what is hidden, a link, a
+    /// special file or has a name that is not UTF-8. None on other storage, which lists all it has.
+    ///
+    /// # Errors
+    ///
+    /// When the directory cannot be read.
+    pub fn unlisted(&self, location: &str, most: usize) -> Result<Vec<(String, &'static str)>, Error> {
+        let location = strip_hash(location);
+        match self.provider(location)? {
+            Some(provider) => provider.unlisted(location, most),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// The versions under a location, newest first, at most `limit`: on `git://` every commit that changed the file
     /// or anything under the directory, with the paths it changed; on `dbresource://` a file's versions, or for a
     /// directory the versions of the files under it (the first 500 files) merged by date.
@@ -670,9 +684,12 @@ impl WalkSource for DbRows<'_> {
         &mut self,
         folder: &str,
         names: &[String],
-        _problems: &mut Vec<WalkProblem>,
+        problems: &mut Vec<WalkProblem>,
     ) -> Result<Vec<WalkedFile>, Error> {
-        let files = self.entity.db_resource_files_named(&self.at(folder), names)?;
+        let Some(files) = self.entity.db_resource_files_named(&self.at(folder), names)? else {
+            problems.push(walk::gone(folder));
+            return Ok(Vec::new());
+        };
         Ok(files
             .into_iter()
             .map(|(name, change, tag)| WalkedFile {

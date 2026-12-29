@@ -173,9 +173,10 @@ fn a_probe_is_kept_by_version_and_requests_at_once_share_one_job() {
             &scratch.0.join(format!("scratch-{n}.json")),
             || {
                 jobs(&pool, &job_base)
-                    .probe(input_of(&source))
-                    .map(|info| probe_result(&info))
+                    .probe_told(input_of(&source))
+                    .map(|(info, whole)| (probe_result(&info), whole))
             },
+            || true,
         )
     };
     // two at once (a preview and its thumbnail): one probe
@@ -214,9 +215,43 @@ fn a_probe_is_kept_by_version_and_requests_at_once_share_one_job() {
         &store,
         &scratch.0.join("s.json"),
         || Err(JobError::Busy),
+        || true,
     );
     assert_eq!(failed, Err(JobError::Busy));
     assert!(!store.exists("test://variants/cd/other.json").unwrap());
+}
+
+/// A probe of a helper that tells less is answered while that helper is there, and made again once a newer one is.
+#[test]
+fn a_probe_of_an_older_helper_is_made_again_by_a_newer_one() {
+    let scratch = Scratch::new("older");
+    let source = scratch.0.join("song.ogg");
+    std::fs::write(&source, b"not really media").unwrap();
+    let store = DirStore(scratch.0.join("kept"));
+    let variants = Variants::default();
+    let job_base = scratch.0.join("jobs");
+    let ask = |protocol: u32| {
+        let fake = FakeMedia::new(FakeMediaConfig {
+            protocol,
+            ..FakeMediaConfig::default()
+        });
+        let pool = pool(&fake);
+        let (_, ran) = cached(
+            &variants,
+            "test://variants/ab/older",
+            &store,
+            &scratch.0.join("s.json"),
+            || {
+                jobs(&pool, &job_base)
+                    .probe_told(input_of(&source))
+                    .map(|(info, whole)| (probe_result(&info), whole))
+            },
+            || pool.hello().is_some_and(|hello| hello.reads_windows()),
+        )
+        .unwrap();
+        ran
+    };
+    assert_eq!([2, 2, 3, 3, 2].map(ask), [true, false, true, false, false]);
 }
 
 #[test]
@@ -329,7 +364,7 @@ fn a_listings_names_are_those_a_probe_writes_and_the_sweep_takes_them() {
         width: None,
         height: None,
     };
-    assert_eq!(decode(&encode(&result)), Some(result));
+    assert_eq!(decode(&encode(&result, true)), Some(result));
     assert_eq!(decode(b"[1, 2]"), None);
     assert_eq!(decode(b"{\"durationMs\": 3}"), None);
 }

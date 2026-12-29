@@ -1,6 +1,6 @@
 // A drive on a folder of the server (disk://name/folder, the conf's resource-facade/disk-root; docs/data/Revision-Management.md,
 // "Folders of the server"): only an administrator makes one, on a root this server has; uploads, versions, quota, the trash
-// and its purge; a read-only root; and a storage that is not here told from an empty folder. The storage itself is in
+// and its purge, also when a transaction rolls back or the disk is away; a copy and a move of what it does not list; a read-only root; and a storage that is not here told from an empty folder. The storage itself is in
 // crates/moqui-core/src/resource/disk/tests.rs, WebDAV and SFTP on such a drive in crates/moqui-dav/src/dav/tests.rs.
 // Run: ./moq test framework --spec DiskDrive
 const F = "org.moqui.resource.FileServices."
@@ -67,7 +67,7 @@ spec({
         for (const name of ["UserGroupMember", "UserGroup"])
             ec.entity.find("moqui.security." + name).condition("userGroupId", "SPEC_DISK").deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
-        ec.resource.makeChangeSet("runtime://tmp").delete("spec-disk").commit(null)
+        ec.resource.makeChangeSet("runtime://tmp").delete("spec-disk").delete("spec-disk-empty").commit(null)
     }
 })
 
@@ -180,5 +180,77 @@ feature("a read-only storage is read and refuses changes, and one that is not he
         away.list.error.includes("not available here: specdisk") && away.info.error.includes("not available here: specdisk")
         !away.info.error.includes("spec-not-mounted")
         status.available == true && status.readOnly == false && status.message == null
+    }
+})
+
+feature("what a listing leaves out is told by a copy, and keeps a folder from being moved to another drive", {
+    when() {
+        const from = drive("disk://specdisk/from").driveId
+        const to = drive(null, {driveName: "Spec other", storage: "folder"}).driveId
+        ec.resource.getLocationReference("disk://specdisk/from/whole/a.txt").putText("a")
+        ec.resource.getLocationReference("disk://specdisk/from/album/sub/b.txt").putText("b")
+        // as another program keeps beside its files; the spec's own location of the folder writes it
+        ec.resource.getLocationReference(DISK + "/from/album/sub/.edits").putText("edits")
+        const copied = invoke(F + "copy#Resource", {driveId: from, path: "album", toDriveId: to}).copiedList
+        const moved = invoke(F + "move#Resource", {driveId: from, pathList: ["whole", "album"], toDriveId: to, toPath: ""}).movedList
+        const movedAlone = invoke(F + "move#Resource", {driveId: from, path: "album", toDriveId: to, conflictPolicy: "keepBoth"}).movedList
+        return {copied, moved, movedAlone, there: names(to).sort(), left: names(from), edits: onDisk("from/album/sub/.edits"), unlisted:
+            ec.resource.getUnlisted("disk://specdisk/from/album/sub")}
+    },
+    then({copied, moved, movedAlone, there, left, edits, unlisted}) {
+        copied[0].outcome == "copied" && copied[0].leftOutList.length == 1 && copied[0].leftOutList[0].path == "album/sub/.edits"
+        moved.find(row => row.path == "whole").outcome == "moved"
+        movedAlone[0].outcome == "failed" && movedAlone[0].error.includes("cannot be moved")
+        there.join() == "album,whole" && left.join() == "album" && edits == "edits"
+        unlisted.length == 1 && unlisted[0].name == ".edits"
+    }
+})
+
+feature("a file in the trash of a disk is listed there whatever becomes of the transaction, and one that did not move is not", {
+    when() {
+        const {driveId} = drive("disk://specdisk/kept")
+        const to = drive(null, {driveName: "Spec target", storage: "folder"}).driveId
+        for (const name of ["a.txt", "b.txt", "c.txt"]) ec.resource.getLocationReference("disk://specdisk/kept/" + name).putText(name)
+        const rolledBack = work => {
+            try { ec.transaction.runRequireNew(null, "rolled back by the spec", () => { work(); throw new Error("rolled back") }) }
+            catch (e) { ec.message.clearErrors() }
+        }
+        rolledBack(() => invoke(F + "trash#Resource", {driveId, path: "a.txt"}))
+        rolledBack(() => invoke(F + "move#Resource", {driveId, path: "b.txt", toDriveId: to}))
+        rolledBack(() => invoke(T + "trash#Location", {location: "disk://specdisk/kept/c.txt"}))
+        const listed = invoke(F + "list#Trash", {driveId}).trashList
+        const target = names(to)
+        const restored = listed.map(row => invoke(F + "restore#Resource", {trashId: row.trashId}).error).join("")
+        const none = withConf(ROOT + "read-only", "true", () => invoke(T + "trash#Location", {location: "disk://specdisk/kept/a.txt"}))
+        return {listed: listed.map(row => row.path).sort(), target, restored, back: names(driveId).sort(), none,
+            after: invoke(F + "list#Trash", {driveId}).trashList}
+    },
+    then({listed, target, restored, back, none, after}) {
+        listed.join() == "a.txt,b.txt,c.txt" && target.length == 0
+        restored == "" && back.join() == "a.txt,b.txt,c.txt"
+        none.error.includes("read only") && after.length == 0
+    }
+})
+
+feature("a trash that is not there keeps its rows, and one that has the item no more lets its row go", {
+    when() {
+        const {driveId} = drive("disk://specdisk/gone")
+        for (const name of ["a.txt", "b.txt"]) ec.resource.getLocationReference("disk://specdisk/gone/" + name).putText(name)
+        const [a, b] = invoke(F + "trash#Resource", {driveId, pathList: ["a.txt", "b.txt"]}).trashList
+        // an empty folder where the disk was mounted
+        ec.resource.makeChangeSet("runtime://tmp").mkdir("spec-disk-empty/gone").commit(null)
+        const out = withConf(ROOT + "path", ec.factory.getRuntimePath() + "/tmp/spec-disk-empty", () => ({
+            forever: invoke(F + "delete#TrashForever", {trashId: a.trashId}).error,
+            item: invoke(T + "delete#Item", {trashId: a.trashId}).error,
+            emptied: invoke(F + "empty#Trash", {driveId}).deletedCount}))
+        out.kept = invoke(F + "list#Trash", {driveId}).trashList.length
+        ec.resource.makeChangeSet(DISK + "/gone/.trash").delete(b.trashId).commit(null)
+        out.after = [a, b].map(item => invoke(F + "delete#TrashForever", {trashId: item.trashId}).error)
+        out.left = invoke(F + "list#Trash", {driveId}).trashList.length
+        return out
+    },
+    then({forever, item, emptied, kept, after, left}) {
+        forever.includes("not there now") && item.includes("not there now") && emptied == 0 && kept == 2
+        after.join("") == "" && left == 0
     }
 })

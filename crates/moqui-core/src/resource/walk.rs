@@ -20,9 +20,13 @@
 //!
 //! **Cursor.** [`WalkPage::after`] is a place in that order: `a/b/c.jpg` goes on after that file, and `a/b/` with the
 //! folder `a/b`. It holds no state of a server, so another process, or this one days later, goes on from it: files put
-//! before the place meanwhile are missed until the next walk, those after it are found, and none is given twice. Only a
-//! page with no `after` ends the walk. A page may be short, or have no file at all, and still name a place, as each also
+//! before the place meanwhile are missed until the next walk, and those after it are found. Only a page with no `after`
+//! ends the walk. A page may be short, or have no file at all, and still name a place, as each also
 //! ends by time.
+//!
+//! **What a finished walk says.** Each file that was at its path from the first page to the last was given, or is under a
+//! path of [`WalkPage::problems`]. A file that was not given may still be there: one that was moved meanwhile, itself or
+//! with a folder above it, from after the place to before it. So a caller asks for such a file before it takes it for gone.
 //!
 //! **Memory.** Of a folder only the names of one page are held, the smallest after the cursor, so a folder is read again
 //! for each page of it; of its folders [`FOLDERS_AT_ONCE`].
@@ -236,7 +240,8 @@ pub trait WalkSource {
     /// Any other is told as a problem of that folder, and the walk goes on beside it.
     fn read_folder(&mut self, read: &mut FolderRead<'_>) -> Result<bool, Error>;
 
-    /// The files `names` of `folder`, in their order. One that is no longer there is left out.
+    /// The files `names` of `folder`, in their order. One that is no longer there is left out; when it is the folder that is
+    /// not, that is a problem ([`gone`]).
     ///
     /// # Errors
     ///
@@ -329,8 +334,9 @@ fn walk_until(source: &mut dyn WalkSource, request: &WalkRequest, until: Instant
         ..WalkPage::default()
     };
     let (mut frames, mut folder, mut after) = place_of(request.after.as_deref().unwrap_or_default())?;
-    // the folder that is walked is the first of the frames, read again before the walk ends, so one that went away
-    // meanwhile is an error and never a walk at its end
+    // a folder that was listed, or that the cursor names, and is not there when it is read is a problem of the page, and
+    // the folder that is walked an error; a source whose storage can be taken away looks itself, at each read, whether it
+    // is still the one the walk began in, as an empty folder is what a disk leaves behind
     loop {
         loop {
             let first = after.is_none();
@@ -420,6 +426,16 @@ fn next_folder(
     }
 }
 
+/// What a page says of the folder `path` that was there when it was listed, or when the cursor in it was made.
+#[must_use]
+pub fn gone(path: &str) -> WalkProblem {
+    WalkProblem {
+        path: path.to_string(),
+        is_folder: true,
+        reason: "the folder is no longer there".to_string(),
+    }
+}
+
 struct Names {
     files: Vec<String>,
     more_files: bool,
@@ -427,7 +443,7 @@ struct Names {
     more_folders: bool,
 }
 
-/// Names of a folder; `None` when it is not there, or cannot be read, which is then a problem of the page. For the
+/// Names of a folder; `None` when it is not there or cannot be read, which is a problem of the page. For the
 /// folder that is walked both are errors.
 fn read(
     source: &mut dyn WalkSource,
@@ -451,7 +467,10 @@ fn read(
         Ok(false) if path.is_empty() => {
             return Err(Error::of_kind(ErrorKind::NotFound, "there is no such folder to walk"));
         }
-        Ok(false) => return Ok(None),
+        Ok(false) => {
+            page.problems.push(gone(path));
+            return Ok(None);
+        }
         Err(err) if path.is_empty() || err.kind() == ErrorKind::Unavailable => return Err(err),
         Err(err) => {
             page.problems.push(WalkProblem {

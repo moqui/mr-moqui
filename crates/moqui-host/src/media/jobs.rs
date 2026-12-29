@@ -157,19 +157,26 @@ impl Jobs<'_> {
     }
 
     /// What the source is.
+    #[cfg(test)]
     pub(crate) fn probe(&self, input: SourceInput) -> Result<MediaInfo, JobError> {
+        self.probe_told(input).map(|(info, _)| info)
+    }
+
+    /// What the source is, and whether the helper that said so tells all a probe has: one that reads windows also tells the
+    /// tags of an audio stream, and one before it has them not.
+    pub(crate) fn probe_told(&self, input: SourceInput) -> Result<(MediaInfo, bool), JobError> {
+        let whole = std::cell::Cell::new(false);
         let (_dir, answer) = self.run(
             input,
             |_| PICTURE_MOST,
             |dir, path| {
-                Command::Probe(Probe {
-                    dirs: dir.dirs(),
-                    input: path,
-                })
+                let dirs = dir.dirs();
+                whole.set(dirs.windowed.is_some());
+                Command::Probe(Probe { dirs, input: path })
             },
         )?;
         match answer {
-            FromHelper::Probed(probed) => Ok(probed.info),
+            FromHelper::Probed(probed) => Ok((probed.info, whole.get())),
             other => Err(unexpected(&other)),
         }
     }

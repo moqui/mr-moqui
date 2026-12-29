@@ -28,15 +28,17 @@
 //!   response can be pinned to it. An open file is compared with its tag at each window that is read. A program that
 //!   writes a file and puts back its time and size is not seen.
 //! - **Writes** go to a new hidden file in the same folder, which then takes the name, so a write that fails leaves the
-//!   file as it was. They are no part of a transaction: a rollback does not take them back.
+//!   file as it was. They are no part of a transaction: a rollback does not take them back. What a server that ended in
+//!   the middle of a write left is taken away a day later, by the next write in that folder.
 
 mod beneath;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use moqui_lib::node::MNode;
 use moqui_lib::resource::SizeWalk;
@@ -61,6 +63,12 @@ const TRASH: &str = ".trash";
 
 /// What the file of a write is called until it is whole: hidden, and never opened by a location.
 const WRITING: &str = ".moqui-write-";
+
+/// How long a draft is left alone after its last byte, and a folder before it is looked through again for one.
+const DRAFT_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// The most folders kept as looked through for old drafts.
+const MAX_SWEPT: usize = 1_000;
 
 /// How deep the folders are that one delete takes away.
 const CLEAR_DEPTH: usize = 128;
@@ -158,6 +166,14 @@ fn failed(location: &str, err: &io::Error) -> Error {
         _ => (ErrorKind::General, err.to_string()),
     };
     Error::of_kind(kind, format!("{location}: {why}"))
+}
+
+/// The error of a walk whose folder is another than the one it began in.
+fn another(name: &str) -> Error {
+    Error::of_kind(
+        ErrorKind::Unavailable,
+        format!("This storage is not available here as it was when the walk began, begin again: {name}"),
+    )
 }
 
 fn missing(location: &str) -> Error {
@@ -286,12 +302,15 @@ impl ByteSource for DiskSource {
 #[derive(Debug)]
 struct DiskProvider {
     factory: Weak<ExecutionContextFactory>,
+    /// The folders looked through for old drafts, and when ([`DiskProvider::sweep_drafts`]).
+    swept: Mutex<HashMap<String, std::time::Instant>>,
 }
 
 /// The provider for `factory`, made when the conf names the scheme.
 pub(crate) fn construct(factory: &Arc<ExecutionContextFactory>) -> Result<Arc<dyn ResourceProvider>, Error> {
     Ok(Arc::new(DiskProvider {
         factory: Arc::downgrade(factory),
+        swept: Mutex::default(),
     }))
 }
 
@@ -370,7 +389,10 @@ impl DiskProvider {
 
     /// The folder at `parts` below the root; `None` when there is none.
     fn folder(at: &Located, parts: &[String], location: &str) -> Result<Option<Folder>, Error> {
-        let mut folder = Self::open_root(at)?;
+        Self::folder_below(Self::open_root(at)?, parts, location)
+    }
+
+    fn folder_below(mut folder: Folder, parts: &[String], location: &str) -> Result<Option<Folder>, Error> {
         for part in parts {
             folder = match folder.folder(part) {
                 Ok(below) => below,
@@ -495,7 +517,10 @@ impl DiskProvider {
             return Err(refused());
         }
         let draft = format!("{WRITING}{}", moqui_lib::private_fs::random_suffix().map_err(io)?);
+        self.sweep_drafts(&at.root.name, above, &folder);
         let mut file = folder.create(&draft).map_err(io)?;
+        // before anything is in it: who may not read the file may not read the new one
+        folder.take_mode(name, &file);
         let written = (|| {
             let count = io::copy(input, &mut file).map_err(io)?;
             if size.is_some_and(|size| size != count) {
@@ -520,6 +545,46 @@ impl DiskProvider {
             folder.sync();
         }
         written
+    }
+
+    /// Take away the drafts a write left in this folder when its server ended in the middle of it, at the first write there
+    /// of this process and then once a day: a folder is read for it.
+    fn sweep_drafts(&self, root: &str, parts: &[String], folder: &Folder) {
+        let now = std::time::Instant::now();
+        {
+            let mut swept = moqui_lib::sync::lock(&self.swept);
+            swept.retain(|_, at| now.duration_since(*at) < DRAFT_AGE);
+            if swept.len() >= MAX_SWEPT {
+                swept.clear();
+            }
+            if swept.insert(format!("{root}/{}", parts.join("/")), now).is_some() {
+                return;
+            }
+        }
+        let mut drafts = Vec::new();
+        let listed = folder.names(|name| {
+            if name.kind == Kind::File && name.whole && name.text.starts_with(WRITING) {
+                drafts.push(name.text);
+            }
+            true
+        });
+        if let Err(err) = listed {
+            tracing::warn!("a folder of storage {root} is not looked through for old drafts: {err}");
+        }
+        let age = i128::try_from(DRAFT_AGE.as_nanos()).unwrap_or(i128::MAX);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| i128::try_from(now.as_nanos()).unwrap_or(0));
+        for draft in drafts {
+            // one that is being written has a time of now
+            if !matches!(folder.meta(&draft), Ok(Some(meta)) if now.saturating_sub(meta.modified) > age) {
+                continue;
+            }
+            match folder.remove_file(&draft) {
+                Ok(()) => tracing::info!("the draft {draft} of a write that never ended is taken away, storage {root}"),
+                Err(err) => tracing::warn!("the draft {draft} of storage {root} is not taken away: {err}"),
+            }
+        }
     }
 
     /// The sum of what `of` takes from each file under a location, as far as `walk` lets. The trash at its top is
@@ -573,23 +638,50 @@ impl DiskProvider {
 struct DiskTree<'a> {
     at: Located,
     location: &'a str,
+    /// The folder the walk began in ([`DiskTree::mark`]); every read is of the same one.
+    mark: String,
 }
 
 impl DiskTree<'_> {
+    /// What tells the folder that is walked, and the storage it is in, from others: another when a disk is mounted there or
+    /// taken away.
+    fn mark(root: (u64, u64), top: (u64, u64)) -> String {
+        format!("{:x}.{:x}.{:x}.{:x}", root.0, root.1, top.0, top.1)
+    }
+
+    /// The folder that is walked, with its mark; `None` when it is not there.
+    fn top(at: &Located, location: &str) -> Result<Option<(Folder, String)>, Error> {
+        let identity = |folder: &Folder| folder.identity().map_err(|err| failed(location, &err));
+        let root = DiskProvider::open_root(at)?;
+        let root_identity = identity(&root)?;
+        let Some(top) = DiskProvider::folder_below(root, &at.parts, location)? else {
+            return Ok(None);
+        };
+        let mark = Self::mark(root_identity, identity(&top)?);
+        Ok(Some((top, mark)))
+    }
+
     /// The folder `path` below the one that is walked, with its location.
     fn folder(&self, path: &str) -> Result<(Option<Folder>, String), Error> {
-        let mut parts = self.at.parts.clone();
-        parts.extend(path.split('/').filter(|part| !part.is_empty()).map(str::to_string));
+        let parts: Vec<String> = path
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
         let location = if path.is_empty() {
             self.location.to_string()
         } else {
             join(self.location, path)
         };
+        let top = match Self::top(&self.at, self.location)? {
+            Some((top, mark)) if mark == self.mark => top,
+            _ => return Err(another(&self.at.root.name)),
+        };
         // a cursor somebody made up names what is hidden
         if !parts.iter().all(|part| is_open_name(part)) {
-            return DiskProvider::open_root(&self.at).map(|_| (None, location));
+            return Ok((None, location));
         }
-        Ok((DiskProvider::folder(&self.at, &parts, &location)?, location))
+        Ok((DiskProvider::folder_below(top, &parts, &location)?, location))
     }
 }
 
@@ -619,6 +711,7 @@ impl WalkSource for DiskTree<'_> {
         problems: &mut Vec<WalkProblem>,
     ) -> Result<Vec<WalkedFile>, Error> {
         let (Some(folder), location) = self.folder(path)? else {
+            problems.push(walk::gone(path));
             return Ok(Vec::new());
         };
         let mut found = Vec::with_capacity(names.len());
@@ -810,7 +903,51 @@ impl ResourceProvider for DiskProvider {
         if at.hidden {
             return Self::open_root(&at).and_then(|_| Err(missing(location)));
         }
-        walk::walk_tree(&mut DiskTree { at, location }, request)
+        let (_, mark) = DiskTree::top(&at, location)?.ok_or_else(|| missing(location))?;
+        // a cursor has the mark of the folder it is of before its place
+        let mut request = request.clone();
+        if let Some(after) = &request.after {
+            let (began, place) = after
+                .split_once(':')
+                .ok_or_else(|| Error::of_kind(ErrorKind::BadRequest, format!("no walk goes on after {after:?}")))?;
+            if began != mark {
+                return Err(another(&at.root.name));
+            }
+            request.after = Some(place.to_string());
+        }
+        let mut tree = DiskTree { at, location, mark };
+        let mut page = walk::walk_tree(&mut tree, &request)?;
+        page.after = page.after.map(|place| format!("{}:{place}", tree.mark));
+        Ok(page)
+    }
+
+    fn unlisted(&self, location: &str, most: usize) -> Result<Vec<(String, &'static str)>, Error> {
+        let at = self.located(location)?;
+        if at.hidden {
+            return Self::open_root(&at).map(|_| Vec::new());
+        }
+        let Some(folder) = Self::folder(&at, &at.parts, location)? else {
+            return Err(missing(location));
+        };
+        let mut found = Vec::new();
+        folder
+            .names(|name| {
+                let why = if name.kind == Kind::Other {
+                    "a link or a special file"
+                } else if name.text.starts_with(WRITING) {
+                    return true;
+                } else if name.text.starts_with('.') {
+                    "a hidden name"
+                } else if !name.whole {
+                    "a name that is not UTF-8"
+                } else {
+                    return true;
+                };
+                found.push((name.text, why));
+                found.len() < most
+            })
+            .map_err(|err| failed(location, &err))?;
+        Ok(found)
     }
 
     fn child_changes(&self, location: &str) -> Result<Vec<(String, ResourceChangeInfo)>, Error> {

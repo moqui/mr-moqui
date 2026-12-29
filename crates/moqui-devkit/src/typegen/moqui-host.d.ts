@@ -970,6 +970,9 @@ interface MoquiResourceFacade {
         problemList: { path: string; isFolder: boolean; reason: string }[];
         after: string | null; versionName: string | null; isWholeTree: boolean; wholeTreeNeeded: boolean;
     };
+    /** What a listing of a folder leaves out, at most `most` (100): on disk:// hidden names, links, special files and names
+     * that are not UTF-8. Empty on other storage. */
+    getUnlisted(location: string, most?: number | null): { name: string; reason: string }[];
     /** Whether the storage behind a location can be reached from this server, with the words for a user when not, and whether
      * the conf lets it be changed: a disk:// root this server lacks, or whose folder is not mounted, is not available, and
      * reading there throws. It says nothing of the location's own file. Other storage is always available. */

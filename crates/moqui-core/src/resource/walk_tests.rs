@@ -158,6 +158,12 @@ fn a_walk_goes_on_from_its_place_in_a_changed_tree() {
     // the folder it was in is gone
     tree.files.retain(|path| !path.starts_with("a/"));
     let rest = walk_tree(&mut tree, &request(Some("a/3.txt".to_string()), 500)).unwrap();
+    let told: Vec<_> = rest
+        .problems
+        .iter()
+        .map(|told| (told.path.as_str(), told.is_folder))
+        .collect();
+    assert_eq!(told, [("a", true)]);
     assert_eq!(paths(&[rest]), ["a-b/1.txt", "b/x/1.txt", "c/1.txt"]);
 }
 

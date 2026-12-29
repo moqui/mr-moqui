@@ -32,6 +32,7 @@
 //!                                          -> {fileList: [{path, size, date, versionName, tag, isDeleted}],
 //!                                              problemList: [{path, isFolder, reason}], after, versionName,
 //!                                              isWholeTree, wholeTreeNeeded}: a page of the files under a location
+//! ec.resource.getUnlisted(location, most)  -> [{name, reason}]: what a listing of the folder leaves out
 //! ec.resource.getStorageStatus(location)   -> {available, readOnly, message}: of the storage behind it, not of its file
 //! ec.resource.isStorageReadOnly(location)  -> boolean, from the conf alone
 //! ec.resource.getDiskRoots()               -> [{name, location, readOnly, available}] of the conf's disk-root elements
@@ -126,6 +127,7 @@ macro_rules! files_js {
         return host.filesWalkChanges(String(location), after == null ? null : String(after),
             Number(limit == null ? 0 : limit), sinceVersion == null ? null : String(sinceVersion));
     };
+    ec.resource.getUnlisted = (location, most) => host.filesUnlisted(String(location), Number(most == null ? 100 : most));
     ec.resource.getStorageStatus = (location) => host.filesStorageStatus(String(location));
     ec.resource.isStorageReadOnly = (location) => host.filesStorageReadOnly(String(location));
     ec.resource.getDiskRoots = () => host.filesDiskRoots();
@@ -198,6 +200,7 @@ pub(super) static METHODS: &[Method] = &[
         [Text, NullableText, Number, NullableText],
         files_walk_changes
     ),
+    method!("tools", "filesUnlisted", [Text, Number], files_unlisted),
     method!("tools", "filesStorageStatus", [Text], files_storage_status),
     method!("tools", "filesStorageReadOnly", [Text], files_storage_read_only),
     method!("tools", "filesDiskRoots", [], files_disk_roots),
@@ -634,6 +637,23 @@ fn files_walk_changes(call: &mut Call<'_>) -> Result<Ret, HostError> {
         ("isWholeTree", Value::Bool(page.is_whole_tree)),
         ("wholeTreeNeeded", Value::Bool(page.whole_tree_needed)),
     ])))
+}
+
+/// `getUnlisted(location, most)`: what a listing of the folder leaves out (`ResourceFacade::unlisted`).
+fn files_unlisted(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let most = call.number(1).unwrap_or(0.0).clamp(1.0, 10_000.0) as usize;
+    let found = with_resources(|resources| resources.unlisted(&location, most))?;
+    let list = found
+        .into_iter()
+        .map(|(name, reason)| {
+            let mut map = indexmap::IndexMap::default();
+            map.insert("name".to_string(), Value::string(name));
+            map.insert("reason".to_string(), Value::string(reason));
+            Value::Map(map)
+        })
+        .collect();
+    Ok(Ret::Value(Value::List(list)))
 }
 
 /// `getStorageStatus(location)`: whether the storage behind a location can be reached from this server

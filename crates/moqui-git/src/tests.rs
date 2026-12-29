@@ -1886,3 +1886,49 @@ fn a_walk_is_of_one_commit_and_gives_what_changed_since_another() {
         .unwrap_err();
     assert_eq!(err.kind(), moqui_core::context::ErrorKind::NotFound);
 }
+
+/// A name that is not UTF-8 has no location: what changed since a commit tells it as a problem, as the whole tree does, and
+/// a file whose name does have the replacement character is given.
+#[test]
+fn a_name_that_no_location_says_is_a_problem_of_the_walk() {
+    use gix::objs::tree::{Entry, EntryKind};
+    use gix::objs::WriteTo as _;
+    use moqui_core::resource::walk::WalkRequest;
+    let fixture = fixture("walk-names");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "NAMES", "db", None, None);
+    let resources = fixture.context.factory().resource();
+    let provider = crate::provider(fixture.context.factory()).expect("git provider");
+    resources.write_bytes("git://NAMES/lib/ok.txt", b"ok").unwrap();
+    let since = provider.branch_head("NAMES").unwrap();
+    let repo = provider.repo("NAMES").unwrap();
+    let blob = repo.store.write(gix::objs::Kind::Blob, b"named").unwrap();
+    let entries = [&b"\xef\xbf\xbd.txt"[..], b"\xff.txt"].map(|name| Entry {
+        mode: EntryKind::Blob.into(),
+        filename: name.into(),
+        oid: blob,
+    });
+    let mut tree = Vec::new();
+    gix::objs::Tree {
+        entries: entries.to_vec(),
+    }
+    .write_to(&mut tree)
+    .unwrap();
+    let tree = repo.store.write(gix::objs::Kind::Tree, &tree).unwrap();
+    let put = super::Edit::Put(vec!["lib".to_string(), "new".to_string()], EntryKind::Tree, tree);
+    provider
+        .commit(&repo, |_| Ok(Some((vec![put.clone()], "names".to_string()))))
+        .unwrap();
+    for (since, given) in [
+        (None, vec!["ok.txt", "new/\u{FFFD}.txt"]),
+        (since, vec!["new/\u{FFFD}.txt"]),
+    ] {
+        let request = WalkRequest {
+            since_version: since,
+            ..WalkRequest::default()
+        };
+        let page = resources.walk_changes("git://NAMES/lib", &request).unwrap();
+        let paths: Vec<_> = page.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!((paths, page.problems.len()), (given, 1));
+    }
+}

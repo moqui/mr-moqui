@@ -439,8 +439,12 @@ pub fn probe(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<
                 || {
                     let pool = ready_pool(factory, &settings)?;
                     let input = resources::source_of_version(factory, source, &version)?;
-                    let info = jobs_of(&pool, &scratch_dir, &settings, source).probe(input)?;
-                    Ok(probe_result(&info))
+                    let (info, whole) = jobs_of(&pool, &scratch_dir, &settings, source).probe_told(input)?;
+                    Ok((probe_result(&info), whole))
+                },
+                || {
+                    let hello = ready_pool(factory, &settings).ok().and_then(|pool| pool.hello());
+                    hello.is_some_and(|hello| hello.reads_windows())
                 },
             )
         },

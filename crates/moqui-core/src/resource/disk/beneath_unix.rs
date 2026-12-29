@@ -81,6 +81,22 @@ impl Folder {
         }))
     }
 
+    /// What tells this folder from another, also from what is at its path once a disk is mounted there or taken away: the
+    /// file system and the number in it.
+    #[allow(clippy::unnecessary_cast, clippy::cast_sign_loss)] // another integer on each system
+    pub(in super::super) fn identity(&self) -> io::Result<(u64, u64)> {
+        let stat = rustix::fs::fstat(&self.0)?;
+        Ok((stat.st_dev as u64, stat.st_ino as u64))
+    }
+
+    /// Let `file` be read and written by those who may do so with the one of that name. A file system without modes stays as
+    /// it is.
+    pub(in super::super) fn take_mode(&self, name: &str, file: &File) {
+        if let Ok(stat) = rustix::fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW) {
+            let _ = rustix::fs::fchmod(file, Mode::from_raw_mode(stat.st_mode & 0o777));
+        }
+    }
+
     /// What this folder is itself.
     pub(in super::super) fn own_meta(&self) -> io::Result<Meta> {
         let stat = rustix::fs::fstat(&self.0)?;

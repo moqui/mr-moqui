@@ -43,6 +43,9 @@ struct Row {
     stamp: Option<i64>,
 }
 
+/// A file of a directory: its name, its last change, and the tag its content is sent with.
+pub type TaggedChange = (String, ResourceChangeInfo, String);
+
 fn is_file_row(row: &EntityValue) -> bool {
     text_of(row.get("isFile")).is_some_and(|flag| flag.eq_ignore_ascii_case("Y"))
 }
@@ -174,15 +177,18 @@ impl EntityFacade {
 
     /// The last change of the files `names` of the directory at `location`, as [`Self::db_resource_child_changes`] has it,
     /// each with the tag its content is sent with (`sha256-<hex>`), in the order of the names; one that is not there is
-    /// left out.
+    /// left out, and `None` when the directory is not.
     pub fn db_resource_files_named(
         &self,
         location: &str,
         names: &[String],
-    ) -> Result<Vec<(String, ResourceChangeInfo, String)>, Error> {
+    ) -> Result<Option<Vec<TaggedChange>>, Error> {
         self.ensure_db_tables()?;
+        let Some(parents) = self.directory_copies(location)? else {
+            return Ok(None);
+        };
         let mut rows: Vec<Row> = Vec::with_capacity(names.len());
-        for parent in self.directory_copies(location)?.unwrap_or_default() {
+        for parent in parents {
             for chunk in names.chunks(IN_CHUNK) {
                 let find = self
                     .under(parent.as_deref())?
@@ -208,11 +214,8 @@ impl EntityFacade {
             });
         }
         let changes = self.changes_of(rows, &files)?;
-        Ok(changes
-            .into_iter()
-            .zip(tags)
-            .map(|((name, change), tag)| (name, change, tag))
-            .collect())
+        let tagged = changes.into_iter().zip(tags);
+        Ok(Some(tagged.map(|((name, change), tag)| (name, change, tag)).collect()))
     }
 
     /// The ids of the directories that are at `location`, the oldest first (`None`: the root); `None` when none is.

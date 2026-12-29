@@ -1988,7 +1988,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="move" noun="Resource">
         <description>Move files and folders (path, or pathList) into a folder (toPath) of the same drive as one change set
             (one commit on a git drive), their shares, favorites and tags following; or into another drive (toDriveId) as
-            a copy and a trash of the source, the history staying with the source drive. A name already in the target is
+            a copy and a trash of the source, the history staying with the source drive; a folder with something in it that
+            cannot be copied (a hidden file, a link, a name with a #) stays where it is, whole. A name already in the target is
             refused for that item (keepBoth gives it a free name instead). movedList has each item's path, newPath and
             outcome. Edit permission on both.</description>
         <in-parameters>
@@ -2027,7 +2028,7 @@ along with this software (see the LICENSE.md file). If not, see
                 })
                 if (!leaving.length) { movedList = kept; return }
                 const copied = ec.service.sync().name('org.moqui.resource.FileServices.copy#Resource').parameters({driveId: driveId,
-                    pathList: leaving, toDriveId: toDriveId, toPath: toPath, conflictPolicy: conflictPolicy === 'keepBoth' ? 'keepBoth' : 'refuse'}).call()
+                    pathList: leaving, onlyWhole: true, toDriveId: toDriveId, toPath: toPath, conflictPolicy: conflictPolicy === 'keepBoth' ? 'keepBoth' : 'refuse'}).call()
                 if (ec.message.hasError()) return
                 const done = copied.copiedList.filter((row) => row.outcome === 'copied')
                 if (done.length) ec.service.sync().name('org.moqui.resource.FileServices.trash#Resource').parameters({driveId: driveId,
@@ -2089,7 +2090,10 @@ along with this software (see the LICENSE.md file). If not, see
             (toDriveId), as one change set in the target. A name already there gets a free name ("name (2).ext") with
             conflictPolicy keepBoth (the default), else that item is refused. One copy takes at most 100000 files and
             folders, 32 folders deep, and 4 GB, and what is left of the target's quota: past one of them nothing is copied.
-            copiedList has each item's path, newPath and outcome. View permission on the source, edit on the target.</description>
+            copiedList has each item's path, newPath and outcome, and where something in a folder could not be copied, as a
+            folder of the server leaves out of its listing what is hidden or a link and no location says a name with a #,
+            leftOutList with the path and reason of each (the first 100). With onlyWhole such an item is not copied at all: its
+            outcome is failed. View permission on the source, edit on the target.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path"/>
@@ -2097,6 +2101,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="toDriveId"/>
             <parameter name="toPath"/>
             <parameter name="conflictPolicy" default-value="keepBoth"/>
+            <parameter name="onlyWhole" type="Boolean" default-value="false"/>
         </in-parameters>
         <out-parameters><parameter name="copiedList" type="List"/></out-parameters>
         <actions><script><![CDATA[
@@ -2153,6 +2158,10 @@ along with this software (see the LICENSE.md file). If not, see
                 taken.add(target)
                 // a records drive below the manage level: the folders of records the user may not see stay behind
                 const gated = access.drive.driveKindEnumId === 'RdkRecords' && access.level < 3
+                // put into the change set once the whole of the item is known, so of one that fails nothing is copied
+                const changes = []
+                const leftOut = []
+                const leaveOut = (sourcePath, reason) => { if (leftOut.length < 100) leftOut.push({path: sourcePath, reason: reason}) }
                 const copyTree = (sourcePath, targetPath, isFile, depth) => {
                     if (++entries > 100000) refuse(ec.l10n.localize('Copy refused: one copy takes at most 100000 files and folders'))
                     if (isFile) {
@@ -2162,7 +2171,7 @@ along with this software (see the LICENSE.md file). If not, see
                         const refused = quota.refusal(targetAccess.drive, bytes, fileCount, 'Copy refused: it would pass the quota of drive', used)
                         if (refused) refuse(refused)
                         if (bytes > 4294967296) refuse(ec.l10n.localize('Copy refused: one copy takes at most 4 GB'))
-                        changeSet.write(targetPath, ref.openStream())
+                        changes.push({path: targetPath, ref: ref})
                         return
                     }
                     if (depth > 32) refuse(ec.l10n.localize('Copy refused: one copy takes folders at most 32 deep'))
@@ -2172,11 +2181,12 @@ along with this software (see the LICENSE.md file). If not, see
                             pathList: children.map((child) => `${sourcePath}/${child.name}`)}).call()?.pathInfoList || []
                         children = children.filter((child, index) => infos[index] != null && infos[index].visible === true)
                     }
-                    if (!children.length) changeSet.mkdir(targetPath)
+                    for (const entry of ec.resource.getUnlisted(`${sourceRoot}/${sourcePath}`)) leaveOut(`${sourcePath}/${entry.name}`, entry.reason)
+                    if (!children.length) changes.push({path: targetPath})
                     for (const child of children) {
                         if (child.name === '.gitkeep') continue
                         if (!reachable(child)) {
-                            ec.message.addMessage(`Not copied: ${sourcePath}/${child.name}: a name with # in it`, 'warning')
+                            leaveOut(`${sourcePath}/${child.name}`, 'a name with # in it')
                             continue
                         }
                         copyTree(`${sourcePath}/${child.name}`, `${targetPath}/${child.name}`, child.isFile, depth + 1)
@@ -2186,7 +2196,15 @@ along with this software (see the LICENSE.md file). If not, see
                 catch (e) {
                     if (refusal != null) { ec.message.addError(refusal); copiedList = []; return }
                     copiedList.push({path: item, outcome: 'failed', error: String(e)}); continue }
-                planned.push({path: item, newPath: target})
+                if (leftOut.length && onlyWhole) {
+                    copiedList.push({path: item, outcome: 'failed', error: 'some files in this folder cannot be moved', leftOutList: leftOut}); continue
+                }
+                for (const change of changes) {
+                    if (change.ref) changeSet.write(change.path, change.ref.openStream())
+                    else changeSet.mkdir(change.path)
+                }
+                for (const entry of leftOut.slice(0, 20)) ec.message.addMessage(`Not copied: ${entry.path}: ${entry.reason}`, 'warning')
+                planned.push(leftOut.length ? {path: item, newPath: target, leftOutList: leftOut} : {path: item, newPath: target})
             }
             if (!planned.length) return
             const result = changeSet.commit(planned.length === 1 ? `Copy ${planned[0].path} to ${planned[0].newPath}` : `Copy ${planned.length} items`)
@@ -2253,17 +2271,18 @@ along with this software (see the LICENSE.md file). If not, see
                 planned.push(row)
             }
             if (!planned.length) return
-            const result = changeSet.commit(planned.length === 1 ? `Delete ${planned[0].path}` : `Delete ${planned.length} items`)
-            const failed = {}
-            for (const failure of result.failures) failed[failure.path] = failure.error
+            for (const row of planned) row.value.setFields({driveId: driveId, path: row.path, isDirectory: row.isDirectory ? 'Y' : 'N', trashedDate: ec.user.nowTimestamp,
+                    trashedByUserId: ec.user.userId || null, versionName: row.versionName, size: row.size,
+                    trashLocation: row.trashPath ? `${root}/${row.trashPath}` : null}, true, null, null)
+            const apply = () => changeSet.commit(planned.length === 1 ? `Delete ${planned[0].path}` : `Delete ${planned.length} items`)
+            let failed = {}
+            if (isGit) for (const failure of apply().failures) failed[failure.path] = failure.error
+            else failed = ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').moveWithRows(root, planned, apply)
             const removed = []
             for (const row of planned) {
                 const key = isGit ? row.path : row.trashPath
                 if (failed[key] != null) { trashList.push({path: row.path, outcome: 'failed', error: failed[key]}); continue }
-                row.value.setFields({driveId: driveId, path: row.path, isDirectory: row.isDirectory ? 'Y' : 'N', trashedDate: ec.user.nowTimestamp,
-                    trashedByUserId: ec.user.userId || null, versionName: row.versionName, size: row.size,
-                    trashLocation: row.trashPath ? `${root}/${row.trashPath}` : null}, true, null, null)
-                row.value.create()
+                if (isGit) row.value.create()
                 ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').trashed(driveId, row.path, row.trashId)
                 trashList.push({path: row.path, trashId: row.trashId, outcome: 'trashed'})
                 removed.push(row.path)
@@ -2364,6 +2383,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize('Only a manager of the drive changes this folder')); return
             }
             const root = access.drive.rootLocation.replace(/\/+$/, '')
+            const notHere = ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').trashNotHere(trash)
+            if (notHere) { ec.message.addError(notHere); return }
             if (!root.startsWith('git:') && trash.trashLocation && String(trash.trashLocation).startsWith(root + '/')) {
                 const from = String(trash.trashLocation).slice(root.length + 1)
                 const result = ec.resource.makeChangeSet(root).delete(from.slice(0, from.lastIndexOf('/'))).commit(null)
