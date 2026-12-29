@@ -367,6 +367,11 @@ fn a_storage_that_is_not_here_is_told_from_a_file_that_is_not_there() {
         shown,
         [("away", false, false), ("box", false, true), ("shelf", true, true)]
     );
+    assert_eq!(roots[0].space, None);
+    #[cfg(unix)]
+    assert!(roots[1]
+        .space
+        .is_some_and(|space| space.total > 0 && space.total >= space.available));
     // the conf is read again after a reload
     context.factory().replace_conf("<moqui-conf/>".to_string());
     assert!(resources.stat("disk://box/a/b.txt").is_err());
