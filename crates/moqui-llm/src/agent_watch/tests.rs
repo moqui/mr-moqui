@@ -545,6 +545,17 @@ fn a_watch_promises_a_turn_only_where_a_change_may_start_one() {
         set(field, before);
         assert!(may(), "{field}");
     }
+    // nor for a user the agent is not offered to
+    let offer = |permission: Value| {
+        let mut row = bed.facade.make_value("moqui.agent.AgentDefinition").unwrap();
+        row.set("agentId", Value::string("assist"));
+        row.set("usePermissionId", permission);
+        row.update(&bed.facade).unwrap();
+    };
+    offer(Value::string("TestOffer"));
+    assert!(!may(), "usePermissionId");
+    offer(Value::Null);
+    assert!(may(), "usePermissionId");
     set("parentRunId", &started.run_id);
     begun("c2");
     let started = turn(&bed, "Once more", Some(conversation));

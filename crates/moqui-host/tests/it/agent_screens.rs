@@ -1497,7 +1497,9 @@ fn an_agent_kept_to_a_screen_is_told_nothing_of_others(factory: &Arc<ExecutionCo
             call("k2", json!({"go": kept})),
             call("k3", json!({"do": "Look elsewhere"})),
             call("k4", json!({"go": kept})),
-            call("k5", json!({"key": "Ctrl+K"})),
+            // no screen at all, which is not said either
+            call("k5", json!({"go": format!("{PATH}/Nowhere")})),
+            call("k6", json!({"key": "Ctrl+K"})),
             fake::Reply::text("That is all."),
         ],
     );
@@ -1524,8 +1526,8 @@ fn an_agent_kept_to_a_screen_is_told_nothing_of_others(factory: &Arc<ExecutionCo
         .filter(|message| message["role"] == "tool")
         .map(|message| message["text"].as_str().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(results.len(), 5, "{results:?}");
-    for at in [0, 2, 4] {
+    assert_eq!(results.len(), 6, "{results:?}");
+    for at in [0, 2, 4, 5] {
         assert!(
             results[at].contains("works only in the screens under /qapps/agentscreens/Kept"),
             "{at}: {results:?}"

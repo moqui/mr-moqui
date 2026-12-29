@@ -1312,6 +1312,44 @@ fn agent_apps_answers_one_command_per_exec() {
     assert_eq!(out.matches("--- ok").count(), 4, "{out}");
     assert!(out.contains("focus dialog"), "{out}");
     assert!(out.trim_end().ends_with("closed\n--- ok"), "{out}");
+
+    // One whose account is from outside by its next line gets no more answers.
+    let (handle, mut channel, mut seen) = moqui_host::edge::block_on(async move {
+        let handle = apps::connect(address, "shell.only", "moqui").await.expect("logs in");
+        let mut channel = handle.channel_open_session().await.unwrap();
+        channel.exec(true, "agent-apps").await.unwrap();
+        let mut seen = Vec::new();
+        apps::read_until(&mut channel, &mut seen, "--- ok", false)
+            .await
+            .unwrap();
+        (handle, channel, seen)
+    })
+    .unwrap();
+    {
+        let context = gate.server.factory().new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = gate.server.factory().entity().unwrap();
+        let mut member = facade
+            .find("moqui.security.UserGroupMember")
+            .unwrap()
+            .eq("userId", moqui_lib::object::Value::string("SHELL_ONLY"))
+            .one()
+            .unwrap()
+            .expect("shell.only is in a group");
+        member.set("thruDate", moqui_core::user::now_value());
+        member.update(&facade).unwrap();
+    }
+    let (out, status) = moqui_host::edge::block_on(async move {
+        apps::send(&channel, b"look\nclose\n").await;
+        let status = apps::exit_status(&mut channel, &mut seen).await;
+        drop(handle);
+        (String::from_utf8_lossy(&seen).into_owned(), status)
+    })
+    .unwrap();
+    assert_eq!(status, Some(2), "{out}");
+    assert_eq!(out.matches("--- ok").count(), 1, "{out}");
+    assert!(out.contains("not open to this account"), "{out}");
 }
 
 /// The login dialog over SSH: a client with no key is let in with no user (keyboard-interactive, no questions), gets
