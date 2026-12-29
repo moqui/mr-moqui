@@ -355,8 +355,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="All" type="span" style="text-weight-bold q-px-sm" condition="!shownOutcome"/>
                 <link url="." text="${missedText}" condition="shownOutcome != 'missed'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="missed"/></link>
                 <label text="${missedText}" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'missed'"/>
-                <link url="." text="Placed" condition="shownOutcome != 'placed'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="placed"/></link>
-                <label text="Placed" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'placed'"/>
+                <link url="." text="Outgoing" condition="shownOutcome != 'placed'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="placed"/></link>
+                <label text="Outgoing" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'placed'"/>
                 <link url="." text="Answered" condition="shownOutcome != 'answered'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="answered"/></link>
                 <label text="Answered" type="span" style="text-weight-bold q-px-sm" condition="shownOutcome == 'answered'"/>
                 <link url="." text="${voicemailText}" icon="sym_o_voicemail" condition="voicemailShown &amp;&amp; shownOutcome != 'voicemail'" btn-type="default" parameter-map="{folder:'', heard:'', pageIndex:''}"><parameter name="outcome" value="voicemail"/></link>
