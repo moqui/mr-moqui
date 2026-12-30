@@ -16,6 +16,9 @@
 //!
 //! `update-in-place` on a screen that is server-static for qvt does nothing in the browser ([`static_screen`]).
 //!
+//! A `parameter` with `value=""` is read as one with no value, which has the value of the context by its name, so an answer or
+//! a link that was to take the parameter away keeps it ([`empty_parameters`]).
+//!
 //! A bulk action (a form of a list's `row-selection`) whose field has the name of a `parameter` of its screen, where the
 //! transition answers with the screen (`url="."` or none), has the list shown for the value typed: the answer's address takes
 //! the screen's parameters from the request ([`across`]; mr-boss's Cases posted `assigneePartyId`, and then showed that
@@ -88,6 +91,40 @@ pub(crate) fn static_screen(root: &MNode) -> Option<(u32, String)> {
                 ),
             )
         })
+}
+
+/// The elements whose `parameter` is read from the context by its name when it has neither a `from` nor a `value`.
+const WITH_PARAMETERS: &[&str] = &[
+    "default-response",
+    "conditional-response",
+    "error-response",
+    "link",
+    "image",
+    "dynamic-container",
+    "dynamic-dialog",
+];
+
+/// The parameters of an answer or a link that are written with `value=""` and no `from`, as line and detail.
+pub(crate) fn empty_parameters(root: &MNode) -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    for child in root.children() {
+        let is_empty = child.has_name("parameter")
+            && WITH_PARAMETERS.contains(&root.name().as_str())
+            && child.attribute("value").is_some_and(|value| value.is_empty())
+            && child.attribute("from").is_none_or(|from| from.is_empty());
+        if is_empty {
+            let name = child.attribute("name").unwrap_or_default();
+            found.push((
+                child.line(),
+                format!(
+                    "<{}> parameter {name}: value=\"\" is no value, so it is {name} from the context; from=\"null\" takes it away",
+                    root.name()
+                ),
+            ));
+        }
+        found.extend(empty_parameters(&child));
+    }
+    found
 }
 
 /// A field of a form: its line, and whether the user fills it.

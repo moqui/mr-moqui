@@ -300,6 +300,9 @@ pub struct FileReport {
     /// Fields of a list's bulk actions with the name of a parameter of the screen ([`crate::in_place_lint`]): the transition's
     /// answer (`url="."`) then shows the list for the value typed. A failure.
     pub bulk_parameters: Vec<(u32, String)>,
+    /// Parameters of an answer or a link with `value=""`, which have the context's value by their name
+    /// ([`crate::in_place_lint::empty_parameters`]). A failure.
+    pub empty_parameters: Vec<(u32, String)>,
     /// What the check of [`Self::bulk_parameters`] reads of the file.
     pub(crate) bulk: crate::in_place_lint::Bulk,
     /// Declared actions and panels that are not valid ([`moqui_core::screen::ext::problems`]): the load logs each and leaves
@@ -438,6 +441,7 @@ impl ScreenLintReport {
                 .iter()
                 .chain(&file.page_keys)
                 .chain(&file.bulk_parameters)
+                .chain(&file.empty_parameters)
                 .chain(&file.ext_items)
             {
                 out.push(format!("{}:{line} {detail}", file.path.display()));
@@ -854,6 +858,7 @@ fn scan_screen_text(
         .map(|(line, problem)| (line, format!("{problem}; the screen leaves it out")))
         .collect();
     scan_form_field_names(&root, &mut file);
+    file.empty_parameters = crate::in_place_lint::empty_parameters(&root);
     file.written_defaults = crate::form_defaults::written_defaults(&root);
     file.form_contradictions = crate::form_defaults::contradictions(&root);
     scan_list_priorities(&root, &mut file);
