@@ -1352,35 +1352,89 @@
             return kept;
         },
         isVersion,
-        // The page is about to be drawn in place: the row of a list that has the focus, or whose button or link has it, by its record. The
-        // function it gives puts the focus there again once that is done, as Enter, Space or e would act on the record that is at its number by
-        // then. A record that is gone leaves it where it is; a field keeps the cursor with what is typed in it (carry).
+        // What the row of a list (its element, or that of a form that is one of several with a number) sends of its record, but for versions:
+        // of the forms in it, of those its buttons send, and of a form for all rows its part; and the first link in it. Null: nothing.
+        rowRecord(box) {
+            const all = watch.forms().filter((form) => form.$el && form.$el.contains && form.$options.name === "mForm");
+            const multi = all.find((form) => form.fields._isMulti === "true" && form.$el !== box && form.$el.contains(box));
+            const sent = Array.from(box.querySelectorAll("button[form]"), (one) => one.form).filter((one) => one);
+            const own_ = all.filter((form) => form !== multi && (box.contains(form.$el) || (inRow(nameOf(form)) && form.$el.contains(box)) || sent.some((one) => form.$el === one || form.$el.contains(one))));
+            const is = watch.sends(own_, []);
+            if (multi) {
+                const at = Array.from(box.querySelectorAll("[name]"), (one) => (/_\d+$/.exec(one.getAttribute("name")) || [])[0]).find((one) => one);
+                if (at) watch.rowNames(multi, at).forEach((name) => { if (!isVersion(name) && !/operationKey/i.test(name) && !watch.control(multi, name + at)) is["row " + name] = watch.stored(multi, name + at); });
+            }
+            const link = Array.from(box.querySelectorAll("a[href]"))[0];
+            if (link) {
+                const [path, search] = link.getAttribute("href").split("?");
+                is.link = path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&");
+            }
+            return Object.keys(is).some((name) => !/ action$/.test(name)) ? is : null;
+        },
+        // the rows beside a row, itself too: those of its list, or the forms with the same name but for the number
+        rowsBeside(box) {
+            if (box.matches(".tbody .tr")) return Array.from(box.parentElement.children).filter((one) => one.classList.contains("tr"));
+            const form = watch.forms().find((one) => one.$el === box);
+            return form ? watch.forms().filter((one) => rowless(nameOf(one)) === rowless(nameOf(form)) && boxOf(one) === boxOf(form)).map((one) => one.$el) : [box];
+        },
+        // The page is about to be drawn in place: which record the row is of that has the focus, on itself or in a field, a button or a link of
+        // it, and which rows are of what while a drop-down or a calendar is open. The function it gives is called once that is done. The focus
+        // goes with its record, in a field with the cursor, as what is typed on, Enter or e would be for the record that is at its number by
+        // then; a field whose record is gone loses it. What is open in a row that is of another record is closed.
         focusStays() {
-            const el = root.document && root.document.activeElement;
-            const row = el && el.closest ? el.closest(".tbody .tr") : null;
-            if (!row || !row.parentElement || (el !== row && !el.matches("button, a[href], [role=button]"))) return null;
-            const formIn = (one) => watch.forms().find((form) => form.$el && form.$el.contains && inRow(nameOf(form)) && (one.contains(form.$el) || form.$el.contains(one)));
-            const link = (one) => {
-                const first = one.querySelector("a[href]");
-                const [path, search] = first ? first.getAttribute("href").split("?") : [""];
-                return path && path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&");
-            };
-            const CONTROLS = "button, a[href], [role=button]";
-            const [form, href, at] = [formIn(row), link(row), Array.from(row.querySelectorAll(CONTROLS)).indexOf(el)];
-            const key = form && watch.rowKey(form, "");
-            if (!key && !href) return null;
+            const doc = root.document;
+            const CONTROLS = 'input:not([type="hidden"]), textarea, select, button, a[href], [role=button], [contenteditable=true]';
+            const el = doc && doc.activeElement;
+            const form = el && el.closest ? watch.forms().find((one) => inRow(nameOf(one)) && one.$el && one.$el.contains && one.$el.contains(el)) : null;
+            const box = el && el.closest ? el.closest(".tbody .tr") || (form ? form.$el : null) : null;
+            const was = box ? watch.rowRecord(box) : null;
+            const isField = !!box && el !== box && !el.matches("button, a[href], [role=button]");
+            const bare = (one) => (one.getAttribute("name") || "").replace(/_\d+$/, "");
+            const at = box ? Array.from(box.querySelectorAll(CONTROLS)).indexOf(el) : -1;
+            const caret = {};
+            if (isField) try { Object.assign(caret, { from: el.selectionStart, to: el.selectionEnd }); } catch (_) { /* a control without a caret */ }
+            const same = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((name) => a[name] === b[name]);
+            // by its IDs alone, as another value of the record may have been saved
+            const ids = (is) => Object.fromEntries(Object.entries(is || {}).filter(([name, value]) => value && /id$/i.test(name) && !/(?:status|type|enum)id$/i.test(name)));
+            const sameId = (a, b) => Object.keys(ids(a)).length > 0 && same(ids(a), ids(b));
+            const isOpen = !!doc && !!doc.querySelector(".q-menu, .q-dialog");
+            const rows = isOpen ? watch.forms().filter((one) => one.$options.name === "mForm" && one.$el && one.$el.querySelectorAll && (inRow(nameOf(one)) || one.fields._isMulti === "true")).map((one) => {
+                const boxes = one.fields._isMulti === "true" ? Array.from(one.$el.querySelectorAll(".tbody .tr")) : [one.$el];
+                return { form: one, boxes: boxes.map((part) => ({ part, is: watch.rowRecord(part) })) };
+            }) : [];
             return () => {
-                if (root.document.activeElement !== el && root.document.activeElement !== root.document.body && root.document.activeElement) return;
-                const rows = row.isConnected ? Array.from(row.parentElement.children).filter((one) => one.classList.contains("tr")) : [];
-                const isIt = (one) => { const its = key && formIn(one); return !!its && nameOf(its) !== "" && watch.holds(its, "", key); };
-                const found = rows.filter(isIt);
-                const there = found.length ? found : href ? rows.filter((one) => link(one) === href) : [];
-                if (there.length !== 1 || there[0] === row) return;
-                const to = el === row ? there[0] : there[0].querySelectorAll(CONTROLS)[at];
-                if (!to || !to.focus) return;
-                if (moqui.listKeys && moqui.listKeys.rowOf(there[0])) moqui.listKeys.rove(there[0]);
-                to.focus({ preventScroll: true });
+                rows.forEach((one) => {
+                    if (!one.form.$.isUnmounted && one.boxes.some(({ part, is }) => is && part.isConnected && !same(is, watch.rowRecord(part)))) watch.closeIn(one.form);
+                });
+                const now = doc && doc.activeElement;
+                if (!was || !box.isConnected || (now !== el && now && now !== doc.body) || same(was, watch.rowRecord(box))) return;
+                const beside = watch.rowsBeside(box).map((part) => ({ part, is: watch.rowRecord(part) }));
+                const exact = beside.filter(({ is }) => same(was, is));
+                const there = exact.length ? exact : beside.filter(({ is }) => sameId(was, is));
+                const to = there.length === 1 ? there[0].part : null;
+                if (to === box) return;
+                const controls = to ? Array.from(to.querySelectorAll(CONTROLS)) : [];
+                const named = isField && bare(el) ? controls.filter((one) => bare(one) === bare(el)) : [];
+                const target = !to ? null : el === box ? to : named.length === 1 ? named[0] : controls[at];
+                if (!target || (isField && target.tagName !== el.tagName)) { if (isField) el.blur(); return; }
+                if (moqui.listKeys && moqui.listKeys.rowOf(to)) moqui.listKeys.rove(to);
+                target.focus({ preventScroll: true });
+                // what was typed is put in its row's form (carry), which moves the cursor
+                if (typeof caret.from === "number") setTimeout(() => { if (doc.activeElement === target) try { target.setSelectionRange(caret.from, caret.to); } catch (_) { /* as above */ } }, 0);
             };
+        },
+        // the drop-downs and calendars open in a form
+        closeIn(form) {
+            const look = (node) => {
+                if (!node) return;
+                if (node.component) {
+                    const { proxy, type, subTree } = node.component;
+                    if (type.name === "QSelect" && proxy.hidePopup) proxy.hidePopup();
+                    else if ((type.name === "QMenu" || type.name === "QPopupProxy") && proxy.hide) proxy.hide();
+                    look(subTree);
+                } else if (Array.isArray(node.children)) node.children.forEach(look);
+            };
+            look(form.$.subTree);
         },
         // the open menu that a form is in (a link that posts, of a row or the page), or null
         menuOf(form) {
@@ -1396,7 +1450,8 @@
         sends(forms, keys, all) {
             const is = {};
             forms.forEach((form) => {
-                const of = rowless(nameOf(form)) + " ";
+                // List_3, or List_actions_3_remove of a link that posts
+                const of = nameOf(form).replace(/_[tc]?\d+(?=_|$)/g, "_") + " ";
                 const has = {};
                 const put = (name, value) => { if (!/operationKey/i.test(name) && (all || !isVersion(name))) has[name] = value; };
                 hiddenIn(form).forEach((el) => { if (!/^moqui|^pageIndex$|^orderByField$|^_/i.test(el.name)) put(el.name, el.value); });

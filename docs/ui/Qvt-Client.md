@@ -1909,8 +1909,9 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
-- The row of a list that the row keys act on, and a button or link of a row that has the focus, stay with their record as the rows move
-  (`moqui.watch.focusStays`).
+- The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with
+  its cursor, so that what is typed on goes there too. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
+  is closed when the row is another record's (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
   has the present one.
