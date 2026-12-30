@@ -168,8 +168,8 @@ answered nothing themselves, the errors are the answer, as JSON with their statu
 choices that are refused say why.
 
 A response to a screen has that screen's declared parameters from the same context, besides those it names. For `url="."` after a
-link in a row, which posts the row's values of them, one that is still as posted and that neither the link nor the response names
-has the value the page was opened with ([Practices-App-Dev](Practices-App-Dev.md), "A link in a row"). The link posts those values as
+link in a row, which posts the row's values of them, one that is still as posted and that the response does not name has the value
+the page was opened with, whether the link names it or not ([Practices-App-Dev](Practices-App-Dev.md), "A link in a row"). The link posts those values as
 `moquiPageValues`, which is no request parameter: `ec.web.parameters`, a service and the saved parameters do not have it.
 
 A transition with no `service-call` and no `actions` is read-only: a link, not a post.

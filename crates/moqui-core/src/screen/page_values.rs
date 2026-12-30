@@ -19,10 +19,11 @@
 //! status, which the transition may read. An answer `url="."` then named the row's values as the page's, so the list was
 //! limited to that row's status, or a detail page opened another record.
 //!
-//! So such a link says what the page itself was opened with, for each declared parameter where that is another value and
-//! the link does not name it: [`PARAMETER`] is a query string of them, a name with no value for one the page had none of.
-//! The answer `url="."` has the page's own value where the transition left the row's as it was and the response does not
-//! name the parameter ([`own`]).
+//! So such a link says what the page itself was opened with, for each declared parameter where that is another value, also
+//! for one that the link names: it names what its transition needs, not where to go. [`PARAMETER`] is a query string of them,
+//! a name with no value for one the page had none of. The answer `url="."` has the page's own value where the transition left
+//! the row's as it was and the response does not name the parameter ([`own`]). A link to a transition of a screen that is not
+//! on the page's path says nothing: its answer is that other screen, opened for what the link posts.
 //!
 //! The name is taken out of the request where it is read ([`take`]), so it is no parameter of anything: no script,
 //! service, saved find, history or log has it. Anybody may send one. All it does is choose what the answer's own address

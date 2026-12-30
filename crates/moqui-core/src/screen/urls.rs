@@ -67,7 +67,7 @@ pub struct UrlInstance {
     pub is_transition: bool,
     /// The HTTP method of the transition, lower case, empty for a screen.
     pub transition_method: String,
-    /// The parameters the screens of the path declare that a row gave their values, not named by the link itself
+    /// The parameters the screens of the path declare that have a value of a row, or that a link in a row names
     /// ([`page_values`]).
     pub(super) row_parameters: Vec<String>,
     /// The resolved path, shared with the URL cache: its screens and the transition it ends on, for `getDisableLink`.
@@ -191,8 +191,14 @@ impl UrlInstance {
         if !posts || self.row_parameters.is_empty() {
             return None;
         }
-        super::with_current_render(|state| page_values::of_link(state, &self.row_parameters, &self.parameters))
-            .flatten()
+        // a transition of another screen answers with that screen, which is opened for what the link posts
+        let screen = &self.info.as_deref()?.pre_transition_path;
+        super::with_current_render(|state| {
+            let here = state.url_info.pre_transition_path.starts_with(screen);
+            here.then(|| page_values::of_link(state, &self.row_parameters, &self.parameters))
+                .flatten()
+        })
+        .flatten()
     }
 
     /// [`Self::url_with_params`] of [`Self::post_parameters`], for a client that posts what the query says.
@@ -359,6 +365,17 @@ impl UrlInstance {
             return;
         }
         self.parameters.insert(name.to_string(), l10n::sent_text(value));
+    }
+
+    /// A link in a row names `name`: for the transition, as an implicit one is, so the page keeps its own ([`page_values`]).
+    fn named_in_row(&mut self, name: &str) {
+        let declared = self
+            .info
+            .as_deref()
+            .is_some_and(|info| info.parameter_items.contains_key(name) && !info.has_page_parameter(name));
+        if declared && script::context_in_row() && !self.row_parameters.iter().any(|given| given == name) {
+            self.row_parameters.push(name.to_string());
+        }
     }
 
     pub fn remove_parameter(&mut self, name: &str) {
@@ -987,12 +1004,15 @@ pub fn make_url_by_type(
             if let Some(mut alias) = alias_url(state, &info)? {
                 // The url's own query (`list?enumTypeId=X`) goes to the screen the alias names, as it went to the
                 // transition; it was lost with the transition's url.
-                for (name, value) in inline {
+                for (name, value) in inline.drain(..) {
                     alias.parameters.insert(name, value);
                 }
                 url = alias;
             }
         }
+    }
+    for (name, _) in &inline {
+        url.named_in_row(name);
     }
     if let Some(parent) = parameter_parent {
         let map_expr = parent.attr("parameter-map");
@@ -1001,7 +1021,7 @@ pub fn make_url_by_type(
                 for (key, value) in map {
                     if key != "context" {
                         url.add_parameter(&key, &value);
-                        url.row_parameters.retain(|name| *name != key);
+                        url.named_in_row(&key);
                     }
                 }
             }
@@ -1017,7 +1037,7 @@ pub fn make_url_by_type(
             if !is_empty(&value) || !value.is_null() {
                 url.add_parameter(name, &value);
             }
-            url.row_parameters.retain(|given| given != name);
+            url.named_in_row(name);
         }
     }
     Ok(url)

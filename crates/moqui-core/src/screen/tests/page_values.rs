@@ -43,17 +43,20 @@ const PAYMENT: &str = r#"<screen>
     <transition name="look" read-only="true"><actions><set field="done" value="Y"/></actions><default-response url="."/></transition>
     <actions><script>rows = [{key: 'A', paymentId: 'P2', statusId: 'Open'}, {key: 'B', paymentId: 'P1', statusId: null}]</script></actions>
     <widgets>
-        <link url="unapply" text="Page"/>
+        <link url="unapply" text="Page"><parameter name="statusId" value="Page"/></link>
         <form-list name="Rows" list="rows" skip-form="true">
             <field name="key"><default-field><display/></default-field></field>
             <field name="act"><default-field>
                 <link url="unapply" text="Row ${key}"/>
-                <link url="unapply" text="Says ${key}" parameter-map="{statusId: statusId}"><parameter name="paymentId"/></link>
+                <link url="unapply" text="Names ${key}" parameter-map="{statusId: statusId, other: 'x'}"><parameter name="paymentId"/></link>
                 <link url="look" text="Look ${key}"/>
+                <link url="../Other/open" text="Other ${key}" parameter-map="{statusId: statusId}"/>
             </default-field></field>
         </form-list>
         <section-iterate name="Cards" list="rows" entry="card"><actions><set field="paymentId" from="card.paymentId"/></actions><widgets>
             <link url="unapply" text="Card ${card.key}"/>
+            <link url="unapply" text="Says ${card.key}"><parameter name="statusId" from="card.statusId"/></link>
+            <link url="unapply?statusId=${card.key}" text="Asks ${card.key}"/>
         </widgets></section-iterate>
     </widgets>
 </screen>"#;
@@ -77,6 +80,7 @@ impl Site {
         )
         .unwrap();
         std::fs::write(dir.join("Root/Payment.xml"), PAYMENT).unwrap();
+        std::fs::write(dir.join("Root/Other.xml"), PAYMENT.replace("\"unapply\"", "\"open\"")).unwrap();
         let world = World::open("");
         world.user("ann", None);
         let root = dir.join("Root.xml").to_string_lossy().into_owned();
@@ -206,10 +210,15 @@ fn a_rows_link_says_what_the_page_was_opened_with_where_that_differs() {
         );
         // the row has what the page has, so there is nothing to say
         assert_eq!(link("Row B"), fields(&[("paymentId", "P1")]), "{mode}");
-        // what the link names itself is what it is for
+        // a value that the link names is for the transition as well; a name the screen does not declare is not the page's
         assert_eq!(
-            link("Says A"),
-            fields(&[("paymentId", "P2"), ("statusId", "Open")]),
+            link("Names A"),
+            fields(&[
+                ("paymentId", "P2"),
+                ("statusId", "Open"),
+                ("other", "x"),
+                (PARAMETER, "paymentId=P1&statusId=")
+            ]),
             "{mode}"
         );
         // an entry of a section-iterate is a row; a link of the page itself is in none
@@ -218,7 +227,25 @@ fn a_rows_link_says_what_the_page_was_opened_with_where_that_differs() {
             fields(&[("paymentId", "P2"), (PARAMETER, "paymentId=P1")]),
             "{mode}"
         );
-        assert_eq!(link("Page"), fields(&[("paymentId", "P1")]), "{mode}");
+        for (text, status) in [("Says A", "Open"), ("Asks A", "A")] {
+            let said = (PARAMETER, "paymentId=P1&statusId=");
+            assert_eq!(
+                link(text),
+                fields(&[("paymentId", "P2"), ("statusId", status), said]),
+                "{mode}"
+            );
+        }
+        // a transition of another screen answers with that one, opened for the row's record
+        assert_eq!(
+            link("Other A"),
+            fields(&[("paymentId", "P2"), ("statusId", "Open")]),
+            "{mode}"
+        );
+        assert_eq!(
+            link("Page"),
+            fields(&[("paymentId", "P1"), ("statusId", "Page")]),
+            "{mode}"
+        );
         // a link that opens an address has no place for it: the one to `look` is the only GET here
         let look = page
             .find("/look")
@@ -289,7 +316,7 @@ fn the_answer_for_the_same_screen_has_the_pages_values_and_not_the_rows() {
     // a screen named by its path is opened for what the link posted
     let (parameters, _) = site.answer("leave", &row);
     assert_eq!(parameters, serde_json::json!({ "paymentId": "P2", "statusId": "Open" }));
-    // nothing said, as from a link that names its parameters or from another program: as before
+    // nothing said, as from a link of the page itself or from another program: as before
     let (parameters, _) = site.answer("unapply", &fields(&[("paymentId", "P2")]));
     assert_eq!(parameters, serde_json::json!({ "paymentId": "P2" }));
 }
