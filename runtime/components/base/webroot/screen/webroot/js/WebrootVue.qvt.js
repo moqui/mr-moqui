@@ -17757,7 +17757,7 @@
     // of no form (a component's own) that was typed into and is not empty again.
     const PAGE = "#m-canvas, .q-dialog";
     const typedInto = new Set();
-    root.document.addEventListener("input", (event) => {
+    if (root.document && root.document.addEventListener) root.document.addEventListener("input", (event) => {
         const el = event.target;
         if (el && el.closest && el.closest(PAGE)) typedInto.add(el);
     }, true);
