@@ -769,11 +769,9 @@ archived plan:
   opted out ([Qvt-Client](../docs/ui/Qvt-Client.md), Pages updated in place). Left:
   - **Server-static screens** with saves of their own (about 23) load anew, as their template does not have the values: their data would
     have to be asked for by itself.
-  - **Opted out** are 23 screens. Nineteen show something once and stay so. Three were not tried drawn in place, and could be:
+  - **Opted out** are 22 screens. Nineteen show something once and stay so. Three were not tried drawn in place, and could be:
     basic-comms' `JmpCommands` (needs a JMP number), tools' `EdgeNode/Pair/Connect` (needs two servers) and mr-boss's
-    `ProductionCostClose` (needs a work order with a cost close). mr-home's `Household/Settings` is
-    opted out only for what a row's action sent after the password was given, which is compared now; it can be drawn in place once it is
-    tried so.
+    `ProductionCostClose` (needs a work order with a cost close).
   - **Not checked** against the page loaded anew, for want of a record or an outside service: about 30 screens. Another 280 were compared
     with other data put in them, and not with a save of their own.
   - **A `.qvue` page or panel** with no `shellRefresh()` loads anew (mr-boss's "Post update" over the Backlog and the Timeline).
