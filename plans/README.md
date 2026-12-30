@@ -26,8 +26,9 @@ component's `plan/` folder a space of its own ([Folder spaces](../docs/data/Revi
 
 **Security review**
 - [Security-Review2.md](Security-Review2.md) is the last security review before 0.1.0, under way: its scripted runs and its reading
-  are done, every finding above Low is fixed and the organization filter rules are built (2026-12-24); pass P7, the open
-  Low findings and the final pin are left.
+  are done, every finding above Low of its own reading is fixed and the organization filter rules are built (2026-12-24); pass P7,
+  unit E8 and the final pin are left. [Security-Review2-Low.md](Security-Review2-Low.md) lists the open Low findings of an outside
+  scan checked on 2026-12-29, whose High and Medium ones are being fixed first.
 
 **UI review plans**
 

@@ -522,10 +522,9 @@ Local models, mesh and Agent Code fit `AI`, `COM` and `AI`. Findings in the four
 what they reach: the GPL helper's under `OUT` (its radio link under `COM`, its build and dependencies under `SUP`),
 localized text and wiki seed data under `SCR`, agent cast files under `AI`.
 
-**Open Low findings** (decided by the owner, 2026-12-23): a Low finding that is open is listed here only as a count of
-its area. Its details stay private, are given to whoever takes it up, and become its row here, with the next free
-number of its area, once the fix is in master. The same holds for [Remaining-Work](Remaining-Work.md) and for the
-evidence.
+**Open Low findings** (decided by the owner, 2026-12-29): an open Low finding is listed in the open, with its place and its
+fix, in [Security-Review2-Low](Security-Review2-Low.md). From 2026-12-23 until then it was listed here only as a count of its area,
+with its details private; that no longer holds, here or for [Remaining-Work](Remaining-Work.md) and the evidence.
 
 ## Order of work
 
@@ -586,6 +585,16 @@ Decided on 2026-12-22, with the results of the scripted runs. Decision 1's scope
 
 Decided on 2026-12-28: mr-home and mr-three are in the 0.1.0 release, so decision 1's scope is nine repositories again
 and unit E8 is open. It has not been started.
+
+Decided on 2026-12-29, with the check of an outside scan of the code of December 25 (its 598 entries rated high or medium):
+
+| # | Point | Decided 2026-12-29 | Where |
+| --- | --- | --- | --- |
+| 20 | How much of the scan the first pass fixes | The High, the Medium, and the Low ones in the same code | The rows that name the scan |
+| 21 | Open Low findings | Listed in the open, in a file of their own | [Security-Review2-Low](Security-Review2-Low.md) |
+| 22 | Who changes the files of a request | A customer their own, staff any | SEC-MAR-206 |
+| 23 | What a payroll line for another payee says of the employee | The name and the payee's reference, no identification number | SEC-BOS-255 |
+| 24 | A drop-ship facility that several organizations use | Its integration is not changed while an organization outside the user's own uses it | SEC-BAP-238 |
 
 ### How two of the answers fit the rest
 
@@ -1539,7 +1548,8 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-None. The 171 that were open on December 24 were taken up in 16 batches, each read by agents that did not write it, and
+The 154 entries of [Security-Review2-Low](Security-Review2-Low.md), from the outside scan checked on 2026-12-29. Of this
+review's own, none: the 171 that were open on December 24 were taken up in 16 batches, each read by agents that did not write it, and
 have their rows above, but for a row that needs more time before it is public.
 
 ### Info findings of December 23
