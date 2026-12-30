@@ -56,9 +56,12 @@ feature("a save while a board shows draws the page in place: its cards have what
         page.waitFor(() => text("Title") === "Second")
         const same = page.evaluate(() => [asked.join(), board(), !!document.querySelector(".m-board").mine, went.length])
         same.push(remark(page, "T2"))
-        // the first card is moved and goes from the page: the second has its number then
-        page.evaluate(() => { list().moveCard(0, "done"); return true })
+        // the first card is moved, and the cards are read again for an edit; it goes from the page: the second has its number then
+        page.evaluate(() => { asked.length = 0; order.name = "Moved"; list().moveCard(0, "done"); return true })
         page.waitFor(() => asked.includes("POST /move") && !list().posts)
+        page.evaluate(() => { list().rowsChanged("list"); return true })
+        page.waitFor(() => idle() && board().includes("Two of Moved"))
+        same.push(remark(page, "T2"))
         page.evaluate(() => { asked.length = 0; tasks.shift(); type("Edit", "Third"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => text("Title") === "Third")
@@ -66,7 +69,7 @@ feature("a save while a board shows draws the page in place: its cards have what
     },
     then({ before, same, gone }) {
         before == "todo:One of First,Two of First done:"
-        same == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:One of Second,Two of Second done:", true, 0, "half a remark"]
+        same == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:One of Second,Two of Second done:", true, 0, "half a remark", "half a remark"]
         gone == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:Two of Third done:", "half a remark"]
     }
 })

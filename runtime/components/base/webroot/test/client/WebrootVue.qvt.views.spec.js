@@ -200,7 +200,7 @@ feature("the rows of a view read on their own are read again when Entity Watch t
     },
 })
 
-feature("while a menu of a card is open its cells stay those of its record, whole, also when another record is at its place by then", {
+feature("while a menu of a card is open its cells stay as they are, whole, with their record, also when another is at its place by then", {
     expect() {
         const page = viewsPage()
         const run = (fn) => { page.evaluate(fn) }
@@ -214,11 +214,15 @@ feature("while a menu of a card is open its cells stay those of its record, whol
         run(() => { const menu = document.createElement("div"); menu.className = "q-menu"; menu.id = "Open"; document.body.appendChild(menu) })
         run(() => { moqui.watch.apply({ lists: true }); Array.from(moqui.watch.parts.values())[0].vm.watchTake() })
         page.waitFor(() => answers.length === 2)
-        run(() => answers[1](cards(["Two"])))
-        page.waitFor(() => !document.querySelector(".m-board").textContent.includes("One") || new Promise((done) => setTimeout(() => done(true), 700)))
-        assert.deepEqual(page.evaluate(() => look().cards), ["One cell"])
+        page.evaluate(() => { document.querySelector(".m-board-card").firstElementChild.mine = true; return true })
+        run(() => answers[1](cards(["Two", "One"])))
+        page.waitFor(() => look().cards.length === 2)
+        const mine = () => page.evaluate(() => look().cards.join() + " " + Array.from(document.querySelectorAll(".m-board-card"), (card) => !!card.firstElementChild.mine).join())
+        page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 700)))
+        const open = mine()
         run(() => document.getElementById("Open").remove())
-        page.waitFor(() => look().cards.join() === "Two cell")
+        page.waitFor(() => !Array.from(document.querySelectorAll(".m-board-card")).some((card) => card.firstElementChild.mine))
+        assert.deepEqual([open, mine()], ["Two cell,One cell false,true", "Two cell,One cell false,false"])
     },
 })
 

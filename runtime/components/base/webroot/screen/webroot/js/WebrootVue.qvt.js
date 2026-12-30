@@ -9996,8 +9996,6 @@
                 // the queue of the lanes or the tree reads them, with the changes it has
                 const queued = !!this.laneQueue && this.changesShown();
                 if (!keeps || !queued) this.freshen();
-                // what is typed in the cards goes on in those made in their place
-                if (this.ask) this.ask.keeps = true;
                 if (!this.laneQueue) return;
                 const { laneQueue } = this;
                 const page = inPlace.around(this);
@@ -10132,8 +10130,8 @@
                 const { ask, coming } = this;
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
-                // the rows again, for the tree or the lanes with a change of them or for the page drawn anew: what is typed in their forms stays
-                if ((ask.done || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
+                // the rows of the view shown again, after a change or a save: what is typed in their forms stays
+                if (this.kindOf(this.current) === kind && moqui.watch) moqui.watch.draws(this, ask.here);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
                     board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 if (ask.done) { ask.done(true); ask.done = null; }
