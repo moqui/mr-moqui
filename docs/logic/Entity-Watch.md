@@ -58,7 +58,8 @@ Apply shows the page as it is now and keeps what was typed:
   to, or that a link loaded in a container. When the page itself gives a container another record, the text goes with the
   container.
 - The row the user looks at stays where it is on the screen when rows come in above it.
-- An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed. A row's dialog
+- An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
+  A change of the user's own waits while a row's dialog is open, as a row that comes in above would close it. A row's dialog
   is known by the row's number: it closes when the row is another record's by then, also where its own record only has another place, and
   what was typed in it is offered to be copied. So is one of an entry of a `section-iterate`. A page that is made anew opens it again where
   its record is.

@@ -2091,12 +2091,15 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   closes when its page is left (Back), and nothing is sent. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
-- An entry of a `section-iterate` is in no list, so its dialog goes by what it sends, else by what it says. A page made anew opens a row's dialog
+- An entry of a `section-iterate` is in no list, so its dialog goes by what it sends, else by what it says; so does that of an entry within a row, as
+  the list's key fields tell only the row. A page made anew opens a row's dialog
   again where its record is, and that of an entry not (`moqui.watch.reopens`).
 - A card of a board, like a step or a row of the tree, is its record's where the key fields are known, so its cells and what is open over it
   go with it when its number is another.
 - The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with
-  its cursor, so that what is typed on goes there too. The record is known in the same way, or by its IDs where no other row has the same. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
+  its cursor, so that what is typed on goes there too. The record is known in the same way, or where no other row has the same by what lasts in it: its IDs, each value named like a key
+  (a sequence, a line, a date) and where it is sent, so another item of the same order is not it. A field whose record is gone loses it, and so does a
+  button when the page is drawn for a change made elsewhere (in a list the row there now has it). An entry of a `section-iterate` within a row goes by itself and not by the row. A drop-down or a calendar that is open in a row
   is closed when the row is another record's (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
