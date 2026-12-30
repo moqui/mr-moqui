@@ -595,6 +595,7 @@ Decided on 2026-12-29, with the check of an outside scan of the code of December
 | 22 | Who changes the files of a request | A customer their own, staff any | SEC-MAR-206 |
 | 23 | What a payroll line for another payee says of the employee | The name and the payee's reference, no identification number | SEC-BOS-255 |
 | 24 | A drop-ship facility that several organizations use | Its integration is not changed while an organization outside the user's own uses it | SEC-BAP-238 |
+| 25 | The 20 open Low findings that asked for a decision (2026-12-30) | 17 are to be fixed as their entries now say, 3 are accepted | [Security-Review2-Low](Security-Review2-Low.md) |
 
 ### How two of the answers fit the rest
 
@@ -1567,7 +1568,7 @@ beside it, and have their rows above (SEC-BAP-213, SEC-COM-253).
 
 ### Open Low findings
 
-The entries of [Security-Review2-Low](Security-Review2-Low.md) that do not say `fixed`, from the outside scan checked on 2026-12-29
+The entries of [Security-Review2-Low](Security-Review2-Low.md) that do not say `fixed` or `accepted`, from the outside scan checked on 2026-12-29
 and the reviews of its fixes. Of this
 review's own, none: the 171 that were open on December 24 were taken up in 16 batches, each read by agents that did not write it, and
 have their rows above, but for a row that needs more time before it is public.
