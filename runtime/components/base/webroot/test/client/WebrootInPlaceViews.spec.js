@@ -71,11 +71,11 @@ feature("a save while a board shows draws the page in place: its cards have what
     }
 })
 
-feature("a view whose rows were read on their own is read again when the page was drawn in place: a board, and a tree", {
+feature("a view whose rows were read on their own is read again when the page was drawn in place: a tree, and a board, whose cards are their records' and not their numbers'", {
     when() {
         const page = viewsPage("window.shown='list';")
         const seen = []
-        for (const view of ["board", "tree"]) {
+        for (const view of ["tree", "board"]) {
             page.evaluate((view) => { list().setView(view); return true }, view)
             page.waitFor((view) => document.getElementById("Tasks_views").dataset.view === view && idle(), { arg: view })
             remark(page, "T2", "half a remark")
@@ -84,10 +84,16 @@ feature("a view whose rows were read on their own is read again when the page wa
             page.waitFor((view) => idle() && Array.from(document.querySelectorAll(".cell")).every((el) => el.textContent.endsWith("After " + view)), { arg: view })
             seen.push(page.evaluate(() => asked.slice(1).map((one) => one.replace(/\?.*(Tasks)|\?.*/, " $1").trim()).join()), remark(page, "T2"))
         }
-        return { seen }
+        // the cells of a card stay while a dialog is open: with their record, not with its number
+        page.evaluate(() => { asked.length = 0; named("Why").click(); tasks.unshift({ id: "T0", name: "Zero", stage: "todo" }); type("Edit", "Below"); return true })
+        pressed(page, "Save", 4)
+        page.waitFor(() => document.querySelectorAll(".m-board-card").length === 3)
+        const cards = page.evaluate(() => Array.from(document.querySelectorAll(".m-board-card"), (card) => list().boardItems[card.dataset.index].row.id + " " + card.querySelector(".cell").dataset.task).join())
+        return { seen, cards }
     },
-    then({ seen }) {
-        seen == ["Order.qvt,Panel.qvt,Order.qvt Tasks.board", "half a remark", "Order.qvt,Panel.qvt,Order.qvt Tasks.tree", "half a remark"]
+    then({ seen, cards }) {
+        cards == "T0 T0,T1 T1,T2 T2"
+        seen == ["Order.qvt,Panel.qvt,Order.qvt Tasks.tree", "half a remark", "Order.qvt,Panel.qvt,Order.qvt Tasks.board", "half a remark"]
     }
 })
 

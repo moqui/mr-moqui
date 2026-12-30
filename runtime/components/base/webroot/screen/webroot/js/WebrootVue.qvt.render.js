@@ -12599,7 +12599,7 @@
               ], 10, ["data-moves"]))
             }
         } },
-        "m-list-views": { hash: "5fbafcaa", make: function (Vue) {
+        "m-list-views": { hash: "d0510a12", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, normalizeClass: _normalizeClass, renderSlot: _renderSlot, createElementVNode: _createElementVNode, createSlots: _createSlots, withModifiers: _withModifiers, normalizeStyle: _normalizeStyle, resolveDynamicComponent: _resolveDynamicComponent } = Vue
 
             return function render(_ctx, _cache) {
@@ -12931,7 +12931,7 @@
                               }, [
                                 (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(column.items, (item) => {
                                   return (_openBlock(), _createElementBlock("div", {
-                                    key: item.index,
+                                    key: _ctx.cardKeys[item.index],
                                     class: _normalizeClass(["m-board-card", {'m-board-card--selected': _ctx.peekShown && !!_ctx.peekKey && _ctx.peekKey === _ctx.peekKeyOf(item.row)}]),
                                     "data-index": item.index,
                                     onClick: $event => (_ctx.openCard($event, item))

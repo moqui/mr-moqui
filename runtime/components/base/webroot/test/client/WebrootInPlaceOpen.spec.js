@@ -110,8 +110,8 @@ feature("an open dialog of a row never becomes another record's when the page is
 })
 
 // each row has a menu with a link that posts, a dialog that loads a screen of its own, and a button that asks before it posts
-const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];")
-    .replace("'<m-dynamic-container id=\"Panel\"", `rows.map(([id],at)=>{const link=(name,label,more)=>'<m-form id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
+const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';")
+    .replace("'<m-dynamic-container id=\"Panel\"", `rows.map(([id],at)=>{const link=(name,label,more)=>'<m-form id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><input type="hidden" name="moquiPageValues" value="tab='+opened+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
             return '<div class="tr"><q-btn-dropdown label="More '+id+'"><div>'+link('Pause','Pause')+'</div></q-btn-dropdown><m-dynamic-dialog id="Own_'+at+'" url="/apps/Row?rowId='+id+'&version='+version+'" button-text="Open '+id+'"></m-dynamic-dialog>'+link('Drop','Drop',' data-confirm="Drop this?"')+'</div>';}).join('')+'<m-dynamic-container id="Panel"`)
     .replace("'/apps/Panel.qvt':", "'/apps/Row.qvt':()=>'<m-form id=\"Own\" name=\"Own\" action=\"/own\" :fields-initial=\"{note:\\'\\'}\" v-slot=\"f\">'+line('note','Note')+'</m-form>','/apps/Panel.qvt':")
     .replace("'/hold':()=>{", "'/pause':()=>{posted.push('pause '+window.body.get('rowId')+' '+window.body.get('version'));return '/apps/Order?orderId=O1';},'/drop':()=>{posted.push('drop '+window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
@@ -131,7 +131,8 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, and
         }
         const out = {}
         click("More R1", ".q-menu form")
-        out.menuSame = drawn(() => true)
+        // what the page was opened with is another, which says nothing of the row
+        out.menuSame = drawn(() => { opened = "lines"; return true })
         out.menuMoved = drawn(() => { rows.unshift(["R0", "New"]); return true })
         click("More R1", ".q-menu form")
         out.menuVersion = drawn(() => { version = 2; return true })
@@ -148,6 +149,7 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, and
         agree()
         out.asked = page.evaluate(() => posted.join() + "|" + document.body.innerText.includes("This page was changed after you opened the dialog."))
         click("Drop R1", ".q-dialog")
+        drawn(() => { opened = "notes"; return true })
         agree()
         out.again = page.evaluate(() => posted.join())
         return out

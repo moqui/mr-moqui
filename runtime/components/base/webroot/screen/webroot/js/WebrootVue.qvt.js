@@ -142,7 +142,8 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
-    // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form
+    // What the form of a button sends, as text: hidden inputs of a link that posts, or the fields of a form. Not its operation key, nor what
+    // the page was opened with (moquiPageValues), which say nothing of the record.
     const postedBy = (control) => {
         // in a list the button may be outside the form it sends
         const el = control.form || (control.closest && control.closest("form"));
@@ -150,7 +151,7 @@
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
         const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
-        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey/i.test(one[0])));
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey|^moquiPageValues/i.test(one[0])));
     };
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
@@ -3716,7 +3717,7 @@
     //   form (also their _op, _not, _ic, _from, _thru and period companions).
     // - selection: {form, ids} or null, the values of the selected rows of the selection-form list (its m-checkbox-set,
     //   or the rows of an m-form-list with selection, as rows).
-    const META_FIELDS = ["moquiFormName", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
+    const META_FIELDS = ["moquiFormName", "moquiPageValues", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
     const FIND_SUFFIXES = ["_op", "_not", "_ic", "_from", "_thru", "_period", "_poffset", "_pdate"];
     moqui.screenFormsContext = (vms, dom, parameters, selectionForm) => {
         const page = dom || { hasTable: () => false, holds: () => false };
@@ -9491,7 +9492,7 @@
                             '<span v-if="conf.board.sumField" class="m-board-col-sum m-muted">{{sumText(column.sum)}}</span>' +
                         '</div>' +
                         '<div class="m-board-cards col" :data-value="column.value">' +
-                            '<div v-for="item in column.items" :key="item.index" class="m-board-card" :data-index="item.index" @click="openCard($event, item)"' +
+                            '<div v-for="item in column.items" :key="cardKeys[item.index]" class="m-board-card" :data-index="item.index" @click="openCard($event, item)"' +
                                     ' :class="{\'m-board-card--selected\': peekShown && !!peekKey && peekKey === peekKeyOf(item.row)}">' +
                                 '<m-list-view-slot v-if="reads.card" :from="reads.card.slots" :name="\'card_\' + item.index" :with="item"><div class="m-card-title">{{cardTitle(item.row)}}</div></m-list-view-slot>' +
                                 '<slot v-else :name="\'card_\' + item.index" :index="item.index" :row="item.row"><slot name="card" :index="item.index" :row="item.row">' +
@@ -9650,6 +9651,15 @@
             groupLabel() { const found = this.groupOptions.find((option) => option.field === this.boardView.groupField); return found ? found.label : ""; },
             allOn() { return !!(this.conf.board && this.conf.board.allRows && this.conf.board.rowsUrl); },
             boardItems() { return this.allOn && this.all.lists ? moqui.listViews.rangeItems(this.items, this.all.lists, this.conf.board.keyFields) : this.items; },
+            // The keys of the cards by their numbers: a card is its record's, whose number is another once the rows are others, so what is open
+            // over it goes with it. Where the key fields are not known, or two rows have the same, it is the number.
+            cardKeys() {
+                const names = moqui.listViews.list(this.conf.board && this.conf.board.keyFields);
+                const keyOf = ({ row }) => (names.length && names.every((name) => row[name] !== undefined) ? this.rowId(row) : "");
+                const count = {};
+                this.boardItems.forEach((item) => { const key = keyOf(item); count[key] = (count[key] || 0) + 1; });
+                return Object.fromEntries(this.boardItems.map((item) => { const key = keyOf(item); return [item.index, key && count[key] === 1 ? key : item.index]; }));
+            },
             // ---- peek (form-list peek-url): from 1280 px ----
             peekAvailable() { return !!(this.peek && this.peek.url) && !!(this.$q && this.$q.screen && this.$q.screen.width >= 1280); },
             peekShown() { return this.peekAvailable && this.peekOn; },

@@ -529,7 +529,7 @@ test("the forms of the screen context: forms with their fields, lists with rows 
         form("EditEnum", "mForm", { enumId: "A", description: "One", moquiFormName: "EditEnum" }),
         form("EnumList_header", "mFormLink", { description: "", description_op: "contains", enumTypeId: "", pageIndex: "0" }),
         form("EnumList_0", "mForm", { enumId: "A", sequenceNum: "1" }),
-        form("EnumList_1", "mForm", { enumId: "B", sequenceNum: "2", moquiSessionToken: "t" }),
+        form("EnumList_1", "mForm", { enumId: "B", sequenceNum: "2", moquiSessionToken: "t", moquiPageValues: "statusId=" }),
         form("FindOrders", "mFormLink", { orderId: "", statusId: "" }),
         form("MultiList", "mForm", { enumId_0: "A", enumId_1: "B", sequenceNum_0: "1", _isMulti: "true" }),
         { $options: { name: "mFormList" }, name: "ClientList", rowList: [{ a: 1, b: 2 }, { a: 3 }], selectedRows() { return [this.rowList[1]]; } },
