@@ -1077,6 +1077,13 @@ impl Watches {
         self.index.shrink();
     }
 
+    /// How many lists of pages were read without the authorization of their user since the start, by the full names of their
+    /// entities, the most first: a row that comes into one is told to nobody.
+    #[must_use]
+    pub fn lists_without_authz(&self) -> Vec<(Arc<str>, u64)> {
+        self.lists.not_own()
+    }
+
     #[must_use]
     pub fn stats(&self) -> Stats {
         let limit = read_lock(&self.in_force).limits.records;

@@ -302,9 +302,20 @@ pub(crate) fn own() -> bool {
     READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.user == user))
 }
 
-/// Whether a list found now is watched: for a page of a tab, by a find held to its user's own authorization.
-pub(crate) fn wants_lists() -> bool {
-    on() && READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.most_lists > 0)) && own()
+/// Whether a list of `name` found now is watched: for a page of a tab, by a find held to its user's own authorization. Any other of
+/// a page is counted by its entity: its user is not told of a row that comes into it.
+pub(crate) fn wants_lists(facade: &EntityFacade, name: &str) -> bool {
+    let of_page = |reading: &Reading| reading.most_lists > 0 && reading.user.is_some();
+    if !on() || !READING.with(|slot| slot.borrow().as_ref().is_some_and(of_page)) {
+        return false;
+    }
+    let is_own = own();
+    if !is_own {
+        if let Some(full_name) = listed_name(facade, name) {
+            facade.watches().lists.count_not_own(full_name);
+        }
+    }
+    is_own
 }
 
 /// The lists of the page made on this thread are not held while it lives; its records are.

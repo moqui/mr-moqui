@@ -24,7 +24,7 @@ use super::super::{Record, ScopeNews, TabNews};
 use super::{create, limited, live, open, part, session, tab, text, Seen, THING};
 use crate::entity::watch::Watches;
 use crate::entity::{EntityFacade, EntityFind};
-use crate::hooks::viewer::as_user;
+use crate::hooks::viewer::{as_user, without_authz};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
 
@@ -641,6 +641,32 @@ fn a_distinct_find_keeps_to_the_filter() {
     change_thing(&facade, "T1", "ownerId", text("ann"));
     change_task(&facade, "K1", "label", text("three"));
     assert_eq!(asked(), ["ann"]);
+}
+
+#[test]
+fn a_list_read_without_the_authorization_of_the_user_is_not_watched_but_counted() {
+    let facade = open();
+    task(&facade, "K1", "Open");
+    let groups = || find(&facade, TASK_COUNT).use_cache(false).list().unwrap();
+    without_authz(|| open_tasks(&facade));
+    page(&facade, "ann", || {
+        without_authz(|| {
+            open_tasks(&facade);
+            open_tasks(&facade);
+            groups();
+            find(&facade, TASK).eq("taskId", text("K1")).one().unwrap();
+            find(&facade, THING).list().unwrap();
+        });
+        groups();
+    });
+    let watches = facade.watches();
+    assert_eq!((watches.stats().lists, watches.stats().of_lists.left_out), (0, 0));
+    let counted = watches.lists_without_authz();
+    assert_eq!(counted, [(Arc::from(TASK), 2), (Arc::from(THING), 1)]);
+    task(&facade, "K2", "Open");
+    assert_eq!(told(&facade), nobody(), "a new row is not told");
+    change_task(&facade, "K1", "label", text("two"));
+    assert_eq!(told(&facade), ["ann"], "one that it has is");
 }
 
 #[test]

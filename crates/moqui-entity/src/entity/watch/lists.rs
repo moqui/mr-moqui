@@ -347,6 +347,8 @@ struct Counts {
     silent: [AtomicU64; Silent::ALL.len()],
     late: AtomicU64,
     ended: AtomicU64,
+    /// Of pages, by the full names of their entities ([`Lists::not_own`]).
+    not_own: Mutex<HashMap<Arc<str>, u64>>,
 }
 
 #[derive(Default)]
@@ -535,6 +537,20 @@ impl Lists {
     pub(super) fn leave_out(&self, name: &str, why: LeftOut) {
         tracing::debug!("A list of {name} is not watched by its condition: {}", why.name());
         self.counts.left_out[why as usize].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// A page has a list of `entity` that was read without the authorization of its user. Nobody can say of a new row whether they
+    /// would be shown it, so it is not watched.
+    pub(super) fn count_not_own(&self, entity: Arc<str>) {
+        *lock(&self.counts.not_own).entry(entity).or_insert(0) += 1;
+    }
+
+    /// How many of those there were since the start, those of the entity with the most first.
+    pub(super) fn not_own(&self) -> Vec<(Arc<str>, u64)> {
+        let counts = lock(&self.counts.not_own);
+        let mut counts: Vec<(Arc<str>, u64)> = counts.iter().map(|(name, count)| (Arc::clone(name), *count)).collect();
+        counts.sort_unstable_by(|(name, count), (other, more)| more.cmp(count).then_with(|| name.cmp(other)));
+        counts
     }
 
     pub(super) fn count_late(&self, more: usize) {

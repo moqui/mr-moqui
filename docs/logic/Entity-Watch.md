@@ -429,8 +429,13 @@ as it is in the end. It is told as any other change: that the page may have chan
 - **Distinct finds** are lists too. Where their rows do not have the key of a record, a change of a field that they show is told as a row that comes. A
   row that only doubles one that is there costs a look that finds nothing.
 - **What is no list:** `one` and `count` finds, those of groups (a view with an aggregate, a `having` condition or `distinct` in its own condition), of a view made in a script,
-  nearest-vector finds, and any that is not made with the user's own authorization. Those of a request that is no page of a tab (REST,
+  nearest-vector finds, and any that is not made with the user's own authorization (next). Those of a request that is no page of a tab (REST,
   an export) leave nothing behind, nor do those of a page that fails.
+- **A list that a service reads without the user's own authorization** (`disableAuthz()`, `runAsSystem`, `find` and `rows` of the
+  [script library](../dev/JS-Globals.md#the-script-library)): its rows are told when they change or go, as records of the page. A *new* row is not,
+  until the page is read again: only the service knows who may see it. Read the list with `checkedFind` or `checkedRows`, where the user has the
+  right to the entity, and it is followed as any other. How many such lists pages had is in the system status (`EntityWatch`, `ListsWithoutAuthz`, and by
+  entity `ListsWithoutAuthzBy`), apart from those that a limit left out.
 - **In a cluster** lists are told of what every server wrote ([how](#in-a-cluster)), but for those of a page that another server rendered than the one
   that has the tab's socket.
 
