@@ -7,7 +7,7 @@ MR Moqui 0.1.0 is the first release of the Moqui Framework rebuilt in Rust. The 
 and templates and an embedded Postgres, in one binary that serves the web client, the terminal UI and the desktop and
 Android apps. It is released with the MR series of components, each at 0.1.0: mr-mantle, mr-marble, mr-boss, mr-pass,
 mr-home, mr-three and mr-l10n, and the mr-gpl-helper program. mr-home has the first of its apps, Today, Household,
-Commons, Comms, Home Lab and Maps; the rest of it is design. mr-three is built: [its release notes](https://github.com/moqui/mr-three/blob/master/ReleaseNotes.md)
+Commons, Comms, Home Lab, Maps and Media; the rest of it is design. mr-three is built: [its release notes](https://github.com/moqui/mr-three/blob/master/ReleaseNotes.md)
 say what to set up and what is off. No security review has read these two.
 
 What this release includes is recorded in these files, starting with the README's feature overview:
@@ -101,7 +101,7 @@ On by default:
 - **The build** takes Rust crates only from the sources `deny.toml` names, and the Chromium an instance downloads for its PDFs
   and browser tests is a pinned one, checked by its sum (`./moq chromium-download`; `--stable` takes the newest).
 
-Off until you set it: a [malware scanner](docs/Run-Deploy.md#malware-scan), a second factor for everyone, the most hours a
+Off until you set it: folders of the server's own disks as drives ([`disk-root`](docs/Run-Deploy.md#folders-of-the-server)), a [malware scanner](docs/Run-Deploy.md#malware-scan), a second factor for everyone, the most hours a
 session lasts ([session limits](docs/Run-Deploy.md#session-limits)), limits on each client, a list of the hosts the server may
 call, limits on a user's files, a model's answers to
 [questions of people from outside](docs/ai/Outside-Answers.md), how long old mail, voicemail and files are kept, whether a sign-in code may come by
