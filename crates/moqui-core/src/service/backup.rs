@@ -261,27 +261,24 @@ fn kept_counts(parameters: &BTreeMap<String, Value>) -> [u32; 4] {
     ]
 }
 
-/// Whether a run with these parameters keeps at least the archives that a stored job does which writes to the same directory
-/// or the same mirror; where there is none, at least the default counts.
+/// Whether a run with these parameters keeps at least the archives that the stored jobs leave in each place it writes to, its
+/// directory and its mirror: of each count the lowest one of the jobs that write there, as every job's run removes the older
+/// ones; where no job writes, the default count.
 fn keeps_enough(parameters: &BTreeMap<String, Value>, jobs: &[BTreeMap<String, Value>]) -> bool {
-    let place = |of: &BTreeMap<String, Value>| {
-        ["backupDir", "systemMessageRemoteId"].map(|name| param_text(of, name).trim().to_string())
-    };
-    let [dir, mirror] = place(parameters);
     let kept = kept_counts(parameters);
-    let at_least = |floor: [u32; 4]| kept.iter().zip(floor).all(|(kept, floor)| *kept >= floor);
-    let mut floors = jobs
-        .iter()
-        .filter(|job| {
-            let [job_dir, job_mirror] = place(job);
-            job_dir == dir || (!mirror.is_empty() && job_mirror == mirror)
-        })
-        .map(kept_counts)
-        .peekable();
-    if floors.peek().is_none() {
-        return at_least(kept_counts(&BTreeMap::new()));
-    }
-    floors.any(at_least)
+    ["backupDir", "systemMessageRemoteId"].into_iter().all(|name| {
+        let place = param_text(parameters, name).trim().to_string();
+        if name == "systemMessageRemoteId" && place.is_empty() {
+            return true;
+        }
+        let floor = jobs
+            .iter()
+            .filter(|job| param_text(job, name).trim() == place)
+            .map(kept_counts)
+            .reduce(|low, counts| std::array::from_fn(|index| low[index].min(counts[index])))
+            .unwrap_or_else(|| kept_counts(&BTreeMap::new()));
+        kept.iter().zip(floor).all(|(kept, floor)| *kept >= floor)
+    })
 }
 
 /// Why this call may not send its archives where it says or keep as few as it says, or None. A call with authorization

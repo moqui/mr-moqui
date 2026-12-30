@@ -127,6 +127,32 @@ fn a_run_keeps_at_least_what_the_stored_job_or_the_defaults_do() {
         ("dailyCount", "7"),
     ]);
     assert!(!super::keeps_enough(&mirror, &jobs));
+
+    // two jobs with one mirror, each to a directory of its own: a run is held to its own directory's job, and in the mirror
+    // to the lower of the two
+    let two = [
+        params(&[("systemMessageRemoteId", "JobMirror"), ("dailyCount", "30")]),
+        params(&[
+            ("backupDir", "short"),
+            ("systemMessageRemoteId", "JobMirror"),
+            ("dailyCount", "3"),
+        ]),
+    ];
+    assert!(
+        two.iter().all(|job| super::keeps_enough(job, &two)),
+        "a run of either job"
+    );
+    let long = |daily: &str| params(&[("systemMessageRemoteId", "JobMirror"), ("dailyCount", daily)]);
+    assert!(!super::keeps_enough(&long("3"), &two), "the directory's job keeps 30");
+    let short = |daily: &str| {
+        params(&[
+            ("backupDir", "short"),
+            ("systemMessageRemoteId", "JobMirror"),
+            ("dailyCount", daily),
+        ])
+    };
+    assert!(super::keeps_enough(&short("5"), &two));
+    assert!(!super::keeps_enough(&short("2"), &two), "both places keep 3");
 }
 
 #[test]
