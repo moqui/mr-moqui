@@ -66,6 +66,21 @@ const FIND: &str = r#"<screen default-menu-title="Find">
     </widgets>
 </screen>"#;
 
+/// A page of one room, whose links leave the room or name another.
+const ROOM: &str = r#"<screen default-menu-title="Room">
+    <parameter name="roomId"/><parameter name="tab"/>
+    <transition name="leave"><actions><set field="isLeft" value="Y"/></actions><default-response url="." parameter-map="{roomId:null}"/></transition>
+    <transition name="rooms"><default-response url="../Room" parameter-map="{roomId:null, tab:'list'}"/></transition>
+    <actions><set field="next" from="null"/></actions>
+    <widgets>
+        <link id="Stay" url="." text="Stay" link-type="anchor" parameter-map="{tab:'about'}"/>
+        <link id="Leave" url="." text="Leave" link-type="anchor" parameter-map="{roomId:null, tab:'left', houseId:null}"/>
+        <link id="Next" url="." text="Next" link-type="anchor" parameter-map="{roomId:next?.roomId, tab:'next'}"/>
+        <link id="Named" url="." text="Named" link-type="anchor" parameter-map="{tab:'named'}"><parameter name="roomId" from="next"/></link>
+        <link id="Rooms" url="rooms" text="Rooms" link-type="anchor"/>
+    </widgets>
+</screen>"#;
+
 struct Site {
     dir: PathBuf,
     root: String,
@@ -85,6 +100,7 @@ impl Site {
         );
         write("Root/apps/houses.xml", HOUSES);
         write("Root/apps/houses/Find.xml", FIND);
+        write("Root/apps/houses/Room.xml", ROOM);
         // another app: what a page of the houses was opened for is nothing to it
         write(
             "Root/apps/plain.xml",
@@ -412,4 +428,39 @@ fn the_forms_clear_and_saved_finds_of_a_page_carry_what_it_was_opened_for() {
     let tui = tui.body_text();
     assert!(tui.contains(r#""hidden":[{"name":"houseId","value":"H2"}]"#), "{tui}");
     assert!(tui.contains(saved_find) && tui.contains(clear_find), "{tui}");
+}
+
+/// A null in a link's `parameter-map` takes the parameter off, in each render mode, in a link through a transition that
+/// only names a screen and in a response. A name that the map does not have is filled from the context, and so is a
+/// `<parameter>` element that has no value. What the page is of stays in a link.
+#[test]
+fn a_null_in_a_parameter_map_takes_the_parameter_off() {
+    let site = Site::new("nulls");
+    let asked = [("houseId", "H2"), ("roomId", "R1")];
+    for path in ["Room", "Room.qvt", "Room.tui"] {
+        let page = site.get(&format!("/apps/houses/{path}"), &asked, None).body_text();
+        let page = page.replace("&amp;", "&");
+        let query_of = |tab: &str| {
+            let end = format!("tab={tab}");
+            let found = page
+                .split('"')
+                .find(|text| text.contains("/Room?") && text.contains(&end))
+                .unwrap_or_else(|| panic!("{path} {tab}: {page}"));
+            let mut names: Vec<&str> = found.split_once('?').unwrap().1.split('&').collect();
+            names.sort_unstable();
+            names.join("&")
+        };
+        assert_eq!(query_of("about"), "houseId=H2&roomId=R1&tab=about", "{path}");
+        assert_eq!(query_of("left"), "houseId=H2&tab=left", "{path}");
+        assert_eq!(query_of("next"), "houseId=H2&tab=next", "{path}");
+        assert_eq!(query_of("named"), "houseId=H2&roomId=R1&tab=named", "{path}");
+        assert_eq!(query_of("list"), "houseId=H2&tab=list", "{path}");
+    }
+
+    let mut post = form_post("/apps/houses/Room/leave", "houseId=H2&roomId=R1");
+    post.set_header("accept", "application/json");
+    let answer: Json = serde_json::from_str(&site.send("bob", post, None).body_text()).unwrap();
+    let shown = &answer["screenParameters"];
+    assert_eq!(shown["houseId"], "H2", "{answer}");
+    assert_eq!(shown["roomId"].as_str().unwrap_or(""), "", "{answer}");
 }

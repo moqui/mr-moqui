@@ -727,7 +727,8 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string">
             <xs:annotation><xs:documentation>Just like the parameter subelement can be used to specify parameters to
-                pass with the redirect.</xs:documentation></xs:annotation>
+                pass with the redirect. A null value takes the parameter off, which else has its value from the
+                context.</xs:documentation></xs:annotation>
         </xs:attribute>
         <!-- deferred for future version, pending finding a good reason that it is needed:
         <xs:attribute name="save-last-screen" default="false" type="boolean">
@@ -1618,7 +1619,8 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="height" type="xs:string" default="600"/>
         <xs:attribute name="transition" type="xs:string" use="required"/>
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>A Map to get parameter
-            names and values from in addition to the parameter sub-elements.</xs:documentation></xs:annotation></xs:attribute>
+            names and values from in addition to the parameter sub-elements. A null value takes the parameter off, which
+            else has its value from the context.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"/>
         <xs:attribute name="type" type="color-context-expandable" default="primary"/>
         <xs:attribute name="icon" type="xs:string"><xs:annotation><xs:documentation>
@@ -1653,7 +1655,8 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="id" type="xs:string" use="required"/>
         <xs:attribute name="transition" type="xs:string" use="required"/>
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>A Map to get parameter
-            names and values from in addition to the parameter sub-elements.</xs:documentation></xs:annotation></xs:attribute>
+            names and values from in addition to the parameter sub-elements. A null value takes the parameter off, which
+            else has its value from the context.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <xs:element name="button-menu" substitutionGroup="StandaloneFields"><xs:complexType>

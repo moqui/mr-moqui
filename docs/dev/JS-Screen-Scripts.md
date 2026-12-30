@@ -166,7 +166,7 @@ The response is chosen after the actions (`pick_response`):
 3. Else the `default-response`.
 
 The response's `url` is a `${}` template, and its `parameter` elements and `parameter-map` are evaluated in the
-context the actions left. A `type="none"` response sends nothing: the actions answered. When they left errors and
+context the actions left; a null in the map takes a parameter off ([What a link carries](#widget-expressions)). A `type="none"` response sends nothing: the actions answered. When they left errors and
 answered nothing themselves, the errors are the answer, as JSON with their status (400 for a refusal): a drop-down's
 choices that are refused say why.
 
@@ -340,6 +340,25 @@ for each section, and that function evaluates the attributes when it runs (`scre
 | `from`, `in-map`, `parameter-map`, `text-map`, `map` of a form-single, `list` of a `section-iterate`, a form-list, a `list-options` or a `tree-sub-node` | A JavaScript expression |
 | Any other attribute with `${...}`, such as `text`, `url`, `title`, `style` | Text, expanded as a template literal. `ec.resource.expand` localizes text shorter than 256 characters before it expands it |
 | `<text template="true">` body | A trusted fancy template ([JS-Fancy-Templates](JS-Fancy-Templates.md)) |
+
+**What a link carries.** A link, a dialog or container that loads by itself, a drop-down's transition and any other
+element with a `parameter-map` takes the parameters that its target declares from the context, then those of the map, then its
+`parameter` elements. A name that the map has with a null (or undefined) value takes the parameter off; a name that it does not
+have stays as the context has it:
+
+```xml
+<!-- on the page of attendanceDayId=100: --><link url="." text="Reload"/>                    <!-- the same day -->
+<link url="." text="Back to attendance" parameter-map="{attendanceDayId:null}"/>          <!-- none -->
+<link url="." text="Ended rules" parameter-map="{includeEnded:includeEnded === 'Y' ? null : 'Y'}"/>
+```
+
+So a map with an expression that may be null, as `{facilityId:asset?.facilityId}`, never has the page's own in its place: write
+`asset?.facilityId ?? facilityId` where that is meant. A response's `parameter-map` has the same rule. An empty text (`''`) is a
+value: a post sends it, and an address leaves it out. A `parameter` element with no value changes nothing. In a link the
+[page parameters](../ui/Qvt-Client.md#page-parameters) of an app root stay whatever the map says, as the page is still of them; a
+response with a null leaves them. With `pass-through-parameters` those of the request come last, over the map. In a
+form's `hidden-parameters` a null only adds nothing. A script's `addParameter(name, null)` changes nothing either: it has
+`removeParameter`.
 
 ```xml
 <section name="NotFound" condition="!enumeration"><widgets>

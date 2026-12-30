@@ -156,7 +156,8 @@ The root's always-actions settle the value and check that the user may have it; 
 (`crates/moqui-core/src/screen/root_parameters.rs`). An app root that declares an optional one is in the shell and the app list as any
 other, and one with a `required` parameter is in neither.
 
-- **Links and forms of the server.** A link to a screen under the root has the parameter, as it has each a screen of its path declares.
+- **Links and forms of the server.** A link to a screen under the root has the parameter, as it has each a screen of its path declares; a null
+  in its `parameter-map`, which takes any other parameter off, leaves it.
   In qvt, html and tui a single form, a list's header form, its Clear, its columns form, its row forms and its saved finds have it too,
   but for a form with a field of that name, whose value goes. Under a root that checks writes such a field may hold only the page's
   own value: for the choice of another one (the household a record moves to) give the field another name, such as `toPlaceId`. A
