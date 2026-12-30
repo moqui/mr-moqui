@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" style="m-muted" condition="!actorRows.length &amp;&amp; !hempHead.error" id="ActorsEmpty"
                     text="No Actor Definitions yet: add each actor the stories name, with its nature and its primary roles and responsibilities."/>
             <!-- hemp: dev-aide:outline/Actors#e4pbi -->
-            <form-list name="ActorRows" list="actorRows" transition="updateActor" paginate="false">
+            <form-list name="ActorRows" list="actorRows" transition="updateActor" key-fields="actorId" paginate="false">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
                 <field name="actorId" from="id"><default-field><hidden/></default-field></field>
                 <field name="name"><default-field title="Actor"><display style="text-weight-bold"/></default-field></field>

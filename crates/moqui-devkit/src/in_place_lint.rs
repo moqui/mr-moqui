@@ -19,6 +19,9 @@
 //! A `parameter` with `value=""` is read as one with no value, which has the value of the context by its name, so an answer or
 //! a link that was to take the parameter away keeps it ([`empty_parameters`]).
 //!
+//! The `key-fields` of a form-list are what the browser knows a row's record by after a save, so each is a field of the list that the
+//! row posts and the user does not fill ([`key_fields`]).
+//!
 //! A bulk action (a form of a list's `row-selection`) whose field has the name of a `parameter` of its screen, where the
 //! transition answers with the screen (`url="."` or none), has the list shown for the value typed: the answer's address takes
 //! the screen's parameters from the request ([`across`]; mr-boss's Cases posted `assigneePartyId`, and then showed that
@@ -141,6 +144,8 @@ struct Form {
     transition: Option<String>,
     extends: Option<String>,
     fields: BTreeMap<String, Field>,
+    /// It may have fields that are not read here: `auto-fields-...`, or a form it extends that was not found.
+    open: bool,
 }
 
 /// A `section-include`: the section's name, the file it is in, and the sections the include is in.
@@ -164,6 +169,8 @@ pub(crate) struct Bulk {
     forms: BTreeMap<String, Form>,
     /// The forms of the bulk actions, each with the sections it is in.
     actions: Vec<(Form, Vec<String>)>,
+    /// The form-lists of the file with `key-fields`, each with these.
+    keyed: Vec<(Form, Vec<String>)>,
 }
 
 /// What [`across`] reads of one screen file.
@@ -200,6 +207,14 @@ struct Files<'a> {
 }
 
 impl<'a> Files<'a> {
+    fn of(files: &'a [(&'a Path, &'a Bulk)]) -> Self {
+        Self {
+            files,
+            index: files.iter().enumerate().map(|(at, (path, _))| (*path, at)).collect(),
+            components: crate::shortcut_lint::component_dirs(files.iter().map(|(path, _)| *path)),
+        }
+    }
+
     fn at(&self, location: &str) -> Option<usize> {
         let (component, inner) = location.strip_prefix("component://")?.split_once('/')?;
         self.index
@@ -220,17 +235,23 @@ impl<'a> Files<'a> {
     /// The form of the file at `at` with the fields and the transition of the one it extends; those fields have its own line.
     fn whole(&self, at: usize, form: &Form, depth: usize) -> Form {
         let mut form = form.clone();
-        let Some(extends) = form.extends.take().filter(|_| depth < MAX_DEPTH) else {
+        let Some(extends) = form.extends.take() else {
             return form;
         };
+        if depth >= MAX_DEPTH {
+            form.open = true;
+            return form;
+        }
         let (at, name) = match extends.split_once('#') {
             Some((location, name)) => (self.at(location), name),
             None => (Some(at), extends.as_str()),
         };
         let Some((at, base)) = at.and_then(|at| Some((at, self.files[at].1.forms.get(name)?))) else {
+            form.open = true;
             return form;
         };
         let base = self.whole(at, base, depth + 1);
+        form.open |= base.open;
         form.transition = form.transition.or(base.transition);
         for (name, field) in base.fields {
             form.fields.entry(name).or_insert(Field {
@@ -271,11 +292,7 @@ impl<'a> Files<'a> {
 /// The fields of bulk actions with the name of a parameter of their screen: (file index, line, detail). A form in a section that
 /// several screens include is said once.
 pub(crate) fn across(files: &[(&Path, &Bulk)]) -> Vec<(usize, u32, String)> {
-    let files = Files {
-        files,
-        index: files.iter().enumerate().map(|(at, (path, _))| (*path, at)).collect(),
-        components: crate::shortcut_lint::component_dirs(files.iter().map(|(path, _)| *path)),
-    };
+    let files = Files::of(files);
     let mut found: BTreeMap<(usize, u32, String), String> = BTreeMap::new();
     for (at, (path, screen)) in files.files.iter().enumerate() {
         if screen.parameters.is_empty() {
@@ -304,6 +321,31 @@ pub(crate) fn across(files: &[(&Path, &Bulk)]) -> Vec<(usize, u32, String)> {
         .into_iter()
         .map(|((at, line, _), detail)| (at, line, detail))
         .collect()
+}
+
+/// The names in a form-list's `key-fields` that do not tell which record a row is: one that is no field of the list or of one it
+/// extends, and one the user fills. As (file index, line, detail).
+pub(crate) fn key_fields(files: &[(&Path, &Bulk)]) -> Vec<(usize, u32, String)> {
+    let files = Files::of(files);
+    let mut found = Vec::new();
+    for (at, (_, screen)) in files.files.iter().enumerate() {
+        for (list, names) in &screen.keyed {
+            let whole = files.whole(at, list, 0);
+            for name in names {
+                let why = match whole.fields.get(name) {
+                    Some(field) if field.filled => "the user may change it; a key field is hidden or a display",
+                    None if !whole.open => "it is no field of the list, so no row has it",
+                    _ => continue,
+                };
+                found.push((
+                    at,
+                    list.line,
+                    format!("form-list {} key-fields {name}: {why}", list.name),
+                ));
+            }
+        }
+    }
+    found
 }
 
 fn detail(form: &str, field: &str, transition: &str, includer: Option<&str>) -> String {
@@ -420,6 +462,19 @@ fn collect(node: &MNode, within: &mut Vec<String>, bulk: &mut Bulk) {
         if child.has_name("form-single") {
             let form = form_of(&child);
             bulk.forms.insert(form.name.clone(), form);
+        } else if child.has_name("form-list") {
+            let form = form_of(&child);
+            let keys: Vec<String> = child
+                .attribute("key-fields")
+                .unwrap_or_default()
+                .split(',')
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect();
+            if !keys.is_empty() {
+                bulk.keyed.push((form.clone(), keys));
+            }
+            bulk.forms.entry(form.name.clone()).or_insert(form);
         } else if child.has_name("section-include") {
             let location = child.attribute("location").unwrap_or_default();
             let (location, section) = match location.split_once('#') {
@@ -453,14 +508,19 @@ fn form_of(form: &MNode) -> Form {
         line: form.line(),
         transition: form.attribute("transition").filter(|name| !name.is_empty()),
         extends: form.attribute("extends").filter(|name| !name.is_empty()),
+        open: form.child_iter().any(|child| child.name().starts_with("auto-fields")),
         fields: form
             .children_named("field")
             .iter()
             .filter_map(|field| {
-                let filled = field.child_iter().any(|part| {
-                    part.child_iter()
-                        .any(|widget| !NOT_FILLED.contains(&widget.name().as_str()))
-                });
+                // the row's own parts: not those of a list's head, or of its first and last rows
+                let filled = field
+                    .child_iter()
+                    .filter(|part| part.has_name("default-field") || part.has_name("conditional-field"))
+                    .any(|part| {
+                        part.child_iter()
+                            .any(|widget| !NOT_FILLED.contains(&widget.name().as_str()))
+                    });
                 Some((
                     field.attribute("name")?,
                     Field {

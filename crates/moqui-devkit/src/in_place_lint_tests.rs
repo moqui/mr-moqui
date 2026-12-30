@@ -74,8 +74,44 @@ fn a_parameter_of_an_answer_with_an_empty_value_fails() {
     );
 }
 
+/// A name in a list's `key-fields` is a field of the list, or of the one it extends in another file, that the user does not fill. A
+/// field for finding in the list's head does not count as filled; a list with fields of a service is not checked for one it lacks.
+#[test]
+fn a_key_field_that_no_row_is_known_by_fails() {
+    let list = r#"<screen><widgets>
+    <form-list name="Steps" list="steps" key-fields="stepId, note,place"><field name="stepId"><header-field><text-find/></header-field><default-field><hidden/></default-field></field>
+        <field name="note"><default-field><text-line/></default-field></field></form-list>
+    <form-list name="Further" extends="component://acme/template/Forms.xml#Base" list="steps" key-fields="baseId,stepId"/>
+    <form-list name="Gone" extends="component://acme/template/None.xml#Base" list="steps" key-fields="anyId"/>
+    <form-list name="Auto" list="steps" key-fields="autoId"><auto-fields-service service-name="acme.Steps.update#Step"/></form-list>
+</widgets></screen>"#;
+    let forms = r#"<screen><widgets><form-list name="Base" list="steps"><field name="baseId"><default-field><display/></default-field></field></form-list></widgets></screen>"#;
+    let failures = failures_with(
+        "keys",
+        &[("screen/Steps.xml", list), ("template/Forms.xml", forms)],
+        "key-fields",
+    );
+    let found: Vec<&str> = failures
+        .iter()
+        .filter_map(|failure| failure.rsplit_once("Steps.xml:").map(|(_, rest)| rest))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "2 form-list Steps key-fields note: the user may change it; a key field is hidden or a display",
+            "2 form-list Steps key-fields place: it is no field of the list, so no row has it",
+            "4 form-list Further key-fields stepId: it is no field of the list, so no row has it",
+        ]
+    );
+}
+
 /// The bulk action findings of a component `acme` with these files, below its directory.
 fn bulk_failures(test: &str, files: &[(&str, &str)]) -> Vec<String> {
+    failures_with(test, files, "bulk action")
+}
+
+/// The failures that say `what` of a component `acme` with these files.
+fn failures_with(test: &str, files: &[(&str, &str)], what: &str) -> Vec<String> {
     let dir = std::env::temp_dir().join(format!("moqui-bulk-{test}-{}", std::process::id()));
     for (path, text) in files {
         let path = dir.join("acme").join(path);
@@ -87,7 +123,7 @@ fn bulk_failures(test: &str, files: &[(&str, &str)]) -> Vec<String> {
     report
         .failures()
         .into_iter()
-        .filter(|failure| failure.contains("bulk action"))
+        .filter(|failure| failure.contains(what))
         .collect()
 }
 

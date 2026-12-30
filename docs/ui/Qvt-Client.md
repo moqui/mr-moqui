@@ -313,7 +313,7 @@ save adds or removes something before it.
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
   key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
   same record (`moqui.watch.rowKey`), else it is offered to be copied. The row is known by the key fields of its view, or by those the list
-  names (`data-key-fields`) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
+  has (`data-key-fields`: the form-list's `key-fields`, else the key of the entity its rows are values of) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
   `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
   are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
   key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a

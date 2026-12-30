@@ -303,7 +303,10 @@ pub struct FileReport {
     /// Parameters of an answer or a link with `value=""`, which have the context's value by their name
     /// ([`crate::in_place_lint::empty_parameters`]). A failure.
     pub empty_parameters: Vec<(u32, String)>,
-    /// What the check of [`Self::bulk_parameters`] reads of the file.
+    /// Names in a form-list's `key-fields` that do not tell which record a row is ([`crate::in_place_lint::key_fields`]). A
+    /// failure.
+    pub key_fields: Vec<(u32, String)>,
+    /// What the checks of [`Self::bulk_parameters`] and [`Self::key_fields`] read of the file.
     pub(crate) bulk: crate::in_place_lint::Bulk,
     /// Declared actions and panels that are not valid ([`moqui_core::screen::ext::problems`]): the load logs each and leaves
     /// it out, so the item is never shown. A failure.
@@ -442,6 +445,7 @@ impl ScreenLintReport {
                 .chain(&file.page_keys)
                 .chain(&file.bulk_parameters)
                 .chain(&file.empty_parameters)
+                .chain(&file.key_fields)
                 .chain(&file.ext_items)
             {
                 out.push(format!("{}:{line} {detail}", file.path.display()));
@@ -770,7 +774,8 @@ fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
 }
 
 /// The checks that read more than one file: a screen key a screen above on the same page has ([`crate::shortcut_lint::across`]),
-/// and a bulk action's field named as a parameter of the screen that shows it ([`crate::in_place_lint::across`]).
+/// a bulk action's field named as a parameter of the screen that shows it ([`crate::in_place_lint::across`]), and a list's
+/// `key-fields` with those of the list it extends ([`crate::in_place_lint::key_fields`]).
 pub(crate) fn across_files(files: &mut [FileReport]) {
     let found = {
         let keys: Vec<crate::shortcut_lint::ScreenKeys<'_>> = files
@@ -785,12 +790,19 @@ pub(crate) fn across_files(files: &mut [FileReport]) {
             .collect();
         crate::shortcut_lint::across(&keys)
     };
-    let bulk = {
+    let (bulk, key_fields) = {
         let files: Vec<_> = files.iter().map(|file| (file.path.as_path(), &file.bulk)).collect();
-        crate::in_place_lint::across(&files)
+        (
+            crate::in_place_lint::across(&files),
+            crate::in_place_lint::key_fields(&files),
+        )
     };
     for file in files.iter_mut() {
         file.bulk_parameters.clear();
+        file.key_fields.clear();
+    }
+    for (at, line, detail) in key_fields {
+        files[at].key_fields.push((line, detail));
     }
     // in the order of their lines
     for (at, line, detail) in bulk {
@@ -869,6 +881,10 @@ fn scan_screen_text(
         file.bulk = crate::in_place_lint::scan(&root);
         // what the file decides alone; with the others, `across_files` says it again with what they have
         file.bulk_parameters = crate::in_place_lint::across(&[(file.path.as_path(), &file.bulk)])
+            .into_iter()
+            .map(|(_, line, detail)| (line, detail))
+            .collect();
+        file.key_fields = crate::in_place_lint::key_fields(&[(file.path.as_path(), &file.bulk)])
             .into_iter()
             .map(|(_, line, detail)| (line, detail))
             .collect();
