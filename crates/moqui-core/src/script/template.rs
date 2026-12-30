@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use moqui_lib::object::Value;
+use moqui_lib::object::{data_entries, Value};
 use moqui_lib::sync::lock;
 
 use crate::context::{Error, ExecutionContextFactory};
@@ -1455,11 +1455,11 @@ fn write_snapshot_entries(entries: &moqui_lib::object::ValueMap, out: &mut Strin
     };
     out.push('{');
     if entries.keys().is_sorted() {
-        for (index, (key, item)) in entries.iter().enumerate() {
+        for (index, (key, item)) in data_entries(entries).enumerate() {
             write(out, index, key, item);
         }
     } else {
-        let mut sorted: Vec<(&String, &Value)> = entries.iter().collect();
+        let mut sorted: Vec<(&String, &Value)> = data_entries(entries).collect();
         sorted.sort_unstable_by(|left, right| left.0.cmp(right.0));
         for (index, (key, item)) in sorted.into_iter().enumerate() {
             write(out, index, key, item);
@@ -1520,8 +1520,7 @@ pub(crate) fn unwrap_json_with(
         Value::Time(time) => Json::String(time.strftime("%H:%M:%S").to_string()),
         Value::List(items) => Json::Array(items.iter().map(|item| unwrap_json_with(item, decimal)).collect()),
         Value::Map(entries) => Json::Object(
-            entries
-                .iter()
+            data_entries(entries)
                 .map(|(key, item)| (key.clone(), unwrap_json_with(item, decimal)))
                 .collect(),
         ),

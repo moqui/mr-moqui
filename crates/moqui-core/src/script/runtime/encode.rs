@@ -106,8 +106,7 @@ fn js_safe_object(value: &Value) -> String {
 }
 
 pub(crate) fn js_safe_map(entries: &moqui_lib::object::ValueMap) -> String {
-    let parts: Vec<String> = entries
-        .iter()
+    let parts: Vec<String> = moqui_lib::object::data_entries(entries)
         .map(|(key, value)| format!("'{}':{}", encode_html_js_safe(key), js_safe_object(value)))
         .collect();
     format!("{{{}}}", parts.join(","))
@@ -123,6 +122,10 @@ pub(crate) fn flatten_nested_map(value: &Value) -> Value {
             return;
         };
         for (key, item) in entries {
+            // a wrapped object's data goes in the flat map, which is not one
+            if moqui_lib::object::WrapMark::name_of(&item).is_some() {
+                continue;
+            }
             if super::values::value_map(&item).is_some() {
                 flatten(&item, out);
             } else if let Some(items) = super::values::value_items(&item) {

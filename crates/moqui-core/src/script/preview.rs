@@ -345,9 +345,12 @@ const SRI_READS: &[&str] = &[
     "activeInCurrentMenu",
 ];
 
-/// The `tools` members the allowed facades are built on: the context and its shared map, the lock's own question, and
-/// the entity definitions a find reads.
+/// The `tools` members the allowed facades are built on: the context and its shared map, the lock's own question, the
+/// entity definitions a find reads, and the marks of the shim's wrapped objects.
 const TOOLS: &[&str] = &[
+    // the mark of a wrapped object (a definition, a node, a resource reference): it reads nothing, and the object's own
+    // methods are checked by these lists as any other call
+    "wrapMark",
     "authzLocked",
     // authorization's reads, which a trusted parent's menu-include or section condition asks (SEC-AI-102)
     "isPermitted",
@@ -531,6 +534,8 @@ pub(crate) fn allowed(path: &str) -> bool {
         "UrlInstance" => true,
         "sri" => SRI_READS.contains(&name),
         "tools" => TOOLS.contains(&name),
+        // what JSON.stringify asks of the mark in a wrapped object
+        "WrapMark" => name == "toJSON",
         _ => false,
     }
 }

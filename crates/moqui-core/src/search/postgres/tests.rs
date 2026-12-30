@@ -199,6 +199,19 @@ fn body_json_keeps_dates_and_drops_nulls() {
     assert_eq!(json.to_string(), r#"{"placedDate":"2026-01-05T10:00:00Z"}"#);
 }
 
+/// A wrapped object of the scripts (a resource reference here) is its data in a document.
+#[test]
+fn body_json_of_a_wrapped_object_is_its_data() {
+    let mut reference = Document::default();
+    reference.insert("fileName".into(), Value::string("page.md"));
+    let mark = crate::script::host::wrap_mark("Resource").unwrap();
+    reference.insert(moqui_lib::object::WRAP_KEY.into(), mark);
+    assert_eq!(
+        body_json(&Value::Map(reference)).to_string(),
+        r#"{"fileName":"page.md"}"#
+    );
+}
+
 #[test]
 fn semantic_sql_ranks_by_cosine_distance_per_type_with_the_filter() {
     let mut mapping = super::super::telemetry::telemetry_mapping("otel_logs").unwrap();

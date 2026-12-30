@@ -911,7 +911,7 @@ fn check_call(
         )
         .ignored(repaired.ignored.clone())
     })?;
-    let input: BTreeMap<String, Value> = match moqui_lib::json::from_json(&args) {
+    let input: BTreeMap<String, Value> = match moqui_lib::json::parameters_from_json(&args) {
         Value::Map(map) => map.into_iter().collect(),
         _ => BTreeMap::new(),
     };
@@ -1396,7 +1396,7 @@ fn execute(
     if let Err(problem) = super::schema::check_arguments(&view.args, &schema) {
         return invalid(ctx, problem);
     }
-    let input: BTreeMap<String, Value> = match moqui_lib::json::from_json(&view.args) {
+    let input: BTreeMap<String, Value> = match moqui_lib::json::parameters_from_json(&view.args) {
         Value::Map(map) => map.into_iter().collect(),
         _ => BTreeMap::new(),
     };
@@ -1566,7 +1566,7 @@ fn json_of(value: &Value, depth: usize, read: &mut dyn FnMut(&Value) -> Option<V
     }
     match value {
         Value::Map(map) => Json::Object(
-            map.iter()
+            moqui_lib::object::data_entries(map)
                 .map(|(name, item)| (name.clone(), json_of(item, depth + 1, read)))
                 .collect(),
         ),

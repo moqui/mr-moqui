@@ -1034,8 +1034,9 @@ fn spec_peer(index: usize) -> String {
 const IN_SERVER_MAX_WAIT: Duration = Duration::from_secs(30);
 
 /// The host functions a script's thread of a load run in a server may call: the client host's calls and the pure
-/// helpers. Not `System`, `SftpClient`, `ResourceReference`, the `ec` facades, or the spec host's `setProperty`,
-/// `parallel` and the like: in the server those would be the server's own (plans/archive/LoadRunner.md §10).
+/// helpers, with the marks of the objects those make (a mask formatter, a node). Not `System`, `SftpClient`,
+/// `ResourceReference`, the `ec` facades, or the spec host's `setProperty`, `parallel` and the like: in the server those
+/// would be the server's own (plans/archive/LoadRunner.md §10).
 fn in_server_host_call(path: &str) -> bool {
     const PURE: [&str; 5] = [
         "global.",
@@ -1044,7 +1045,8 @@ fn in_server_host_call(path: &str) -> bool {
         "WebUtilities.",
         "ObjectUtilities.",
     ];
-    path == "__moquiTestHost.call" || PURE.iter().any(|prefix| path.starts_with(prefix))
+    matches!(path, "__moquiTestHost.call" | "tools.wrapMark" | "WrapMark.toJSON")
+        || PURE.iter().any(|prefix| path.starts_with(prefix))
 }
 
 /// File output would write into the server's files.
@@ -2112,6 +2114,30 @@ impl SpecHost for ClientHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pure helpers of a load run's script in a server make their objects there: a mask formatter and a node, whose
+    /// methods answer and which `JSON.stringify` writes as their data.
+    #[test]
+    fn a_load_script_in_the_server_uses_the_helpers_objects() {
+        std::thread::spawn(|| {
+            let value = |code: &str| {
+                moqui_core::script::eval_value(code).map(|value| moqui_lib::object::to_plain_string(&value))
+            };
+            // as in a run, whose client prelude restricts the thread once its script runtime has started
+            assert_eq!(value("1 + 1").unwrap(), "2");
+            moqui_core::script::restrict_host_calls(in_server_host_call);
+            assert_eq!(
+                value("StringUtilities.masker('###-##').valueToString('12345')").unwrap(),
+                "123-45"
+            );
+            assert_eq!(
+                value("JSON.parse(JSON.stringify(MNode.make('order', {id: 'A1'}))).attributes.id").unwrap(),
+                "A1"
+            );
+        })
+        .join()
+        .unwrap();
+    }
 
     /// A load run in the server never reaches a link-local or metadata address written out, whatever its target rule
     /// allows (Big-Reviews1 R:A4).

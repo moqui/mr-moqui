@@ -663,7 +663,7 @@ async fn ingest(
             }
             let json: serde_json::Value =
                 serde_json::from_slice(&body).map_err(|_| Refusal::new(400, "invalid annotation JSON"))?;
-            let Value::Map(parameters) = moqui_lib::json::from_json(&json) else {
+            let Value::Map(parameters) = moqui_lib::json::parameters_from_json(&json) else {
                 return Err(Refusal::new(400, "annotation requires an object"));
             };
             ec.shared_map()
