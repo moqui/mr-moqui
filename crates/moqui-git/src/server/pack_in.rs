@@ -170,6 +170,8 @@ pub(crate) fn receive<'a>(
     threads: Option<usize>,
 ) -> Result<Quarantine<'a>, Error> {
     let max_object = limits.max_object;
+    // `dir` may be in the repository's own directory, which is not made anew where a disk was
+    base.still_there()?;
     std::fs::create_dir_all(dir).map_err(|err| pack_error(&format!("cannot create {}", dir.display()), err))?;
     let mut quarantine = Quarantine {
         base,
@@ -502,6 +504,7 @@ impl Quarantine<'_> {
             return Ok(0);
         };
         if let Some(repository) = self.base.disk_path() {
+            self.base.still_there()?;
             let pack_dir = repository.join("objects").join("pack");
             std::fs::create_dir_all(&pack_dir)
                 .map_err(|err| pack_error(&format!("cannot create {}", pack_dir.display()), err))?;

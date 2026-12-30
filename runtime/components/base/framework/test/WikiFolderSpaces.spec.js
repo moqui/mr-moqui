@@ -15,6 +15,9 @@ const FILES = "SPWFILE"
 const GONE = "SPWFGONE"
 // a component's folder, as the docs spaces of the seed data are (DOCS_BOSS on mr-boss's docs/)
 const INSTALLED = "SPWFCOMP"
+// a repository on the server's disk
+const DISK = "SPWFDISK"
+const DISK_DIR = "runtime://git/SPWFDISK"
 function asSystem(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
     try {
@@ -77,6 +80,8 @@ spec({
                 rootPageLocation: "runtime://tmp/spec-wiki-folder-not-there"})
             make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: INSTALLED, description: "Spec component folder",
                 rootPageLocation: "component://framework/docs"})
+            make("moqui.resource.GitRepository", {repositoryId: DISK, repositoryKind: "local", branch: "main", localPath: "git/SPWFDISK.git"})
+            make("moqui.resource.wiki.WikiSpace", {wikiSpaceId: DISK, description: "Spec disk space", rootPageLocation: `git://${DISK}/${DISK}.md`})
         })
         invokeAs("create#WikiSpace", {wikiSpaceId: FILES, description: "Spec file space"})
         // a folder with no page file of its name, in a space whose root is a file: no page
@@ -84,6 +89,8 @@ spec({
     },
     cleanupSpec() {
         removeDir()
+        asSystem(() => ec.service.sync().name("org.moqui.git.GitServices.delete#GitRepository").parameters({repositoryId: DISK}).call())
+        ec.message.clearErrors()
     }
 })
 
@@ -218,5 +225,29 @@ feature("a component's folder is the installed software's: on a production insta
     then(r) {
         r.test.canView && r.test.canUpdate && r.test.storage == "files"
         r.production.canView && !r.production.canUpdate && !r.production.readOnly
+    }
+})
+
+feature("a page keeps its record while the disk of its file is away, and is deleted once it is back", {
+    when() {
+        const move = (from, to) => asSystem(() => ec.resource.getLocationReference(DISK_DIR + from).move(DISK_DIR + to))
+        const page = {wikiSpaceId: DISK, pagePath: "Plans"}
+        const records = () => asSystem(() => ec.entity.find("moqui.resource.wiki.WikiPage").condition(page).useCache(false).count())
+        const saved = [DISK, "Plans"].map(pageName => invokeAs("update#WikiPage", {wikiSpaceId: DISK, pageName, pageText: "# " + pageName}).error)
+        const before = records()
+        move(".git", ".away")
+        let away
+        try {
+            away = {error: invokeAs("delete#WikiPage", page).error, records: records()}
+        } finally {
+            move(".away", ".git")
+        }
+        const back = {error: invokeAs("delete#WikiPage", page).error, records: records()}
+        return {saved, before, away, back}
+    },
+    then({saved, before, away, back}) {
+        saved == ["", ""] && before == 1
+        away.error != "" && away.records == 1
+        back.error == "" && back.records == 0
     }
 })

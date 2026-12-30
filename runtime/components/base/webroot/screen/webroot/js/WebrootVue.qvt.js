@@ -142,17 +142,20 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
-    // What the form of a button sends, as text: hidden inputs of a link that posts, or the fields of a form. Not its operation key, nor what
-    // the page was opened with (moquiPageValues), which say nothing of the record.
+    // What the form of a button (or this form) sends, as text: hidden inputs of a link that posts, or the fields of a form; of a link outside
+    // of a form its address. Not its operation key, the session's token, nor what the page was opened with (moquiPageValues), which say nothing
+    // of the record.
     const postedBy = (control) => {
         // in a list the button may be outside the form it sends
-        const el = control.form || (control.closest && control.closest("form"));
-        if (!el) return "";
+        const el = control.matches("form") ? control : control.form || control.closest("form");
+        if (!el) return String(control.getAttribute("href") || "").replace(/([?&])[^=&#]*(?:operationKey|moquiPageValues)=[^&#]*/gi, "$1");
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
         const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
-        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey|^moquiPageValues/i.test(one[0])));
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey|^moquiPageValues|^moquiSessionToken$/i.test(one[0])));
     };
+    // The page was drawn while the user was asked: the button or the form is of another record or version, or gone, which is not what they agreed to.
+    const tellChanged = () => notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
     qvt.confirmClick = (event, control, message, stillCurrent) => {
@@ -168,11 +171,7 @@
         const posted = postedBy(control);
         moqui.confirmAction(message, control).then((confirmed) => {
             if (!confirmed || (control.isConnected && control.matches(":disabled, [aria-disabled='true']"))) return;
-            // the page was drawn meanwhile: the button is of another record or version, or gone, and that is not what the user agreed to
-            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) {
-                notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
-                return;
-            }
+            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) { tellChanged(); return; }
             const replay = new root.MouseEvent("click", clickOptions);
             if (event.qKeyEvent) replay.qKeyEvent = true;
             confirmedClicks.add(replay);
@@ -4364,12 +4363,21 @@
                     if (this.mWizard) this.mWizard.stepRefused(this);
                     return;
                 }
+                // What it sends as the user pressed its button. After they were asked for their password it sends the same or nothing: a page
+                // that was drawn in place meanwhile may have another record in this form, that of the row which is now in its place.
+                const posts = () => (this.$refs.qForm && this.$refs.qForm.$el ? postedBy(this.$refs.qForm.$el) : null);
+                const pressed = posts();
+                const isSame = () => pressed !== null && !this.$.isUnmounted && posts() === pressed;
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
                 if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
                     if (this.asking) return;
                     this.asking = true;
-                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => this.submitGo(false, true), (err) => {
+                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => {
+                        if (isSame()) return this.submitGo(false, true);
+                        if (this.mWizard) this.mWizard.stepRefused(this);
+                        tellChanged();
+                    }, (err) => {
                         if (this.mWizard) this.mWizard.stepRefused(this);
                         if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
                     });
@@ -4463,7 +4471,12 @@
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
                     // who they are and the form is sent once more; a cancel shows the refusal
                     if (err && err.reauth && !reauthed && moqui.reauth) {
-                        moqui.reauth.confirm().then(() => this.submitGo(true), () => this.submitRefused(err));
+                        moqui.reauth.confirm().then(() => {
+                            if (isSame()) return this.submitGo(true);
+                            moqui.formAnswered(this, { ok: false, json: null, status: err.status });
+                            if (this.mWizard) this.mWizard.stepRefused(this);
+                            tellChanged();
+                        }, () => this.submitRefused(err));
                         return;
                     }
                     this.submitRefused(err);
@@ -15024,8 +15037,11 @@
             if (!ask) { el.click(); return; }
             if (keymap.asking) return;
             keymap.asking = el;
+            const posted = postedBy(el);
             moqui.confirmAction(ask, el).then((confirmed) => {
-                if (confirmed && el.isConnected && !el.disabled && el.getAttribute("data-shortcut-confirm") === ask) el.click();
+                if (!confirmed || (el.isConnected && el.disabled)) return;
+                if (el.isConnected && el.getAttribute("data-shortcut-confirm") === ask && postedBy(el) === posted) el.click();
+                else tellChanged();
             }).catch((error) => console.error("Confirmation failed; action cancelled", error)).finally(() => { keymap.asking = null; });
         },
         // The screen's keys on now (see above), as bindings of the scope "screen". With menus false an open menu is not a

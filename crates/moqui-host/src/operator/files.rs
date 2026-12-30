@@ -15,8 +15,8 @@
 //! `moqui operator` on a runtime's files, with no server (plans/archive/Sealed-Secrets.md §3.3): the commands that need
 //! only `seal.json` (`status`, `init`, `rekey`, `rotate-root`, `export-seal`) run in this process on the keeper of the
 //! runtime in the working directory, under the seal file's lock, by the same handler the operator socket runs
-//! ([`super::commands::run`]), and `end-links`, `secret-accept` and `keyring-reset` work on the runtime's
-//! database ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
+//! ([`super::commands::run`]), and `end-links`, `git-lfs`, `secret-accept` and `keyring-reset` work on the
+//! runtime's database ([`super::end_links::with_stopped`]). The others act on a running server and say so. When a server answers on a socket
 //! of the runtime this client may not send to (its own `db/operator.sock` for root, or the conf's `seal@socket`), the
 //! files are not touched: that server holds the seal, and `--socket` reaches it. What a command changes or gives out is
 //! recorded in the runtime's log files, as a server records it, or for a user who does not own the runtime in the
@@ -142,6 +142,11 @@ impl Files {
             let ask = super::end_links::Ask::of(&request)?;
             self.check_owner()?;
             return super::end_links::stopped(&self.runtime, &self.framework, &ask, uid);
+        }
+        if command == "git-lfs" {
+            let ask = super::git_lfs::Ask::of(&request)?;
+            self.check_owner()?;
+            return super::git_lfs::stopped(&self.runtime, &self.framework, &ask);
         }
         if command == "keyring-reset" {
             if request["force"] != Value::Bool(true) {

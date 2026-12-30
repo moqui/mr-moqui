@@ -18,12 +18,13 @@ use super::*;
 use crate::resource::source::MemorySource;
 
 fn vtt(text: &str) -> String {
-    written(&cues(text))
+    written(&cues(text).unwrap())
 }
 
 /// The text of one cue with this line in it.
 fn text(line: &str) -> String {
     cues(&format!("1\n00:00:01,000 --> 00:00:02,000\n{line}\n"))
+        .unwrap()
         .pop()
         .map_or_else(String::new, |cue| cue.text)
 }
@@ -37,7 +38,7 @@ fn subrip_is_written_as_webvtt() {
     );
     // with no empty line between them, in another order, and one without an end
     let joined = "2\n00:00:05,000 --> 00:00:06,000\nsecond\n1\n00:00:01,000 --> 00:00:02,000\nfirst\n3\n00:00:09,000 --> 00:00:08,000\nnever\n";
-    let said: Vec<String> = cues(joined).into_iter().map(|cue| cue.text).collect();
+    let said: Vec<String> = cues(joined).unwrap().into_iter().map(|cue| cue.text).collect();
     assert_eq!(said, ["first", "second"]);
 }
 
@@ -82,7 +83,7 @@ fn letters_are_read_as_they_were_written() {
     ];
     for (bytes, name) in files {
         let (text, encoding) = decoded(&bytes, "de");
-        assert_eq!((encoding, cues(&text)[0].text.as_str()), (name, "Grüße, Bob"));
+        assert_eq!((encoding, cues(&text).unwrap()[0].text.as_str()), (name, "Grüße, Bob"));
     }
     let russian = WINDOWS_1251.encode("Привет").0.into_owned();
     assert_eq!(decoded(&russian, "ru"), ("Привет".to_string(), "windows-1251"));
@@ -91,9 +92,9 @@ fn letters_are_read_as_they_were_written() {
 #[test]
 fn a_track_of_a_film_is_one_of_those_taken_out() {
     let lines = "{\"s\":2,\"b\":1000,\"e\":2000,\"t\":\"<i>Hello</i>\\nBob\"}\n{\"s\":3,\"b\":1000,\"e\":2000,\"t\":\"Hallo\"}\nno line\n";
-    let made = written(&taken(lines.as_bytes(), 2));
+    let made = written(&taken(lines.as_bytes(), 2).unwrap());
     assert_eq!(made, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<i>Hello</i>\nBob\n");
-    assert!(taken(lines.as_bytes(), 4).is_empty());
+    assert!(taken(lines.as_bytes(), 4).unwrap().is_empty());
 }
 
 #[test]
@@ -105,5 +106,8 @@ fn files_and_cues_have_a_limit() {
     // lines of nothing but beginnings are read in no more time than others
     let begun = "<".repeat(200_000) + &"{\\".repeat(100_000);
     assert!(text(&begun).starts_with("&lt;&lt;"));
-    assert!(cues("no subtitles\n\nat all").is_empty());
+    assert!(cues("no subtitles\n\nat all").unwrap().is_empty());
+    // what is written has one too
+    let one = format!("00:00:01,000 --> 00:00:02,000\n{}\n\n", "&".repeat(MOST_TEXT));
+    assert_eq!(cues(&one.repeat(MOST_WRITTEN / 10_000)), Err(Fault::TooLarge));
 }

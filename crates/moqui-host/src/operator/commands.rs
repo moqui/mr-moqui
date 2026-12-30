@@ -15,7 +15,7 @@
 //! The operator socket's commands (plans/archive/Sealed-Secrets.md §3.3): `status` for any peer; `init`, `unseal`,
 //! `seal`, `rekey`, `recovery-shares` and `recovery-shares-keep`, `rotate-root`, `export-seal` and `secret-put`,
 //! `secret-list`, `secret-rm` and `secret-accept` (S4), `rotate` and `keyring-reset` (S1, S2), `end-links`
-//! ([`super::end_links`]), `factor-recovery` (docs/security/Factor-Recovery.md), and `listeners` and `listener`
+//! ([`super::end_links`]), `git-lfs` ([`super::git_lfs`]), `factor-recovery` (docs/security/Factor-Recovery.md), and `listeners` and `listener`
 //! (plans/archive/Runtime-Config.md §3.6, the ways back with no network listener; with `service`, a service carried
 //! on a listener, §3.8) for root and the operator group ([`super::peer`]). A request is a JSON object with
 //! `command` and that command's fields; the answer is `{"ok": true, ...}` or `{"ok": false, "error"}`. Passphrases,
@@ -38,6 +38,7 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use super::end_links::{self, Ask};
+use super::git_lfs;
 use super::peer::Access;
 
 /// A request as it arrives. No `Debug`: it carries passphrases and shares, which are moved out of the parsed JSON
@@ -85,12 +86,15 @@ struct Request {
     listed: Option<Vec<(String, u64)>>,
     /// `end-links`: what to end, or why the request does not say it.
     end_links: Option<Result<Ask, String>>,
+    /// `git-lfs`: what to check or move, or why the request does not say it.
+    git_lfs: Option<Result<git_lfs::Ask, String>>,
 }
 
 impl Request {
     fn parse(line: &str) -> Result<Self, String> {
         let mut value: Value = serde_json::from_str(line).map_err(|err| format!("not a request: {err}"))?;
         let end_links = (value["command"] == "end-links").then(|| Ask::of(&value).map_err(|err| err.to_string()));
+        let git_lfs = (value["command"] == "git-lfs").then(|| git_lfs::Ask::of(&value).map_err(|err| err.to_string()));
         let mut text = |name: &str| match value.get_mut(name).map(Value::take) {
             Some(Value::String(text)) => Some(text),
             _ => None,
@@ -152,6 +156,7 @@ impl Request {
             confirm_dependents: value["confirm_dependents"] == Value::Bool(true),
             persist: value["persist"] != Value::Bool(false),
             end_links,
+            git_lfs,
         })
     }
 }
@@ -612,6 +617,13 @@ fn command(keeper: &Keeper, uid: u32, request: Request) -> Result<Value, Error> 
                 .unwrap_or_else(|| Err("name the kinds to end".to_string()))
                 .map_err(Error::new)?;
             end_links::serving(&serving(keeper)?, &ask, uid).map_err(|err| Error::new(err.to_string()))
+        }
+        "git-lfs" => {
+            let ask = request
+                .git_lfs
+                .unwrap_or_else(|| Err("name what to do: git-lfs check | git-lfs move".to_string()))
+                .map_err(Error::new)?;
+            git_lfs::serving(&serving(keeper)?, &ask).map_err(|err| Error::new(err.to_string()))
         }
         "factor-recovery" => factor_recovery(keeper, uid, request.name.as_deref().map_or("", str::trim)),
         "factor-recovery-start" => factor_recovery_start(keeper, uid, &request),
