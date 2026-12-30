@@ -151,6 +151,17 @@ pub(super) struct Facet {
     pub(super) keys: Option<Vec<(String, FieldRef)>>,
 }
 
+/// What the hashes of a row's fields, which another member of a cluster sends, say of a list.
+#[derive(Default)]
+pub(super) struct ByHash {
+    /// The fields whose hashes say something.
+    pub(super) fields: Vec<(Arc<str>, Column)>,
+    /// Those of them by which it is said whether its user may see the row.
+    pub(super) seen_by: Vec<Arc<str>>,
+    /// That is not said by hashes alone.
+    pub(super) asks: bool,
+}
+
 /// What a list says of an optional member of its view beside its rows: a row of another member that has none of it, or none
 /// any more, may be in the list for that.
 struct Missing {
@@ -355,6 +366,25 @@ impl Facet {
             }
         }
         out
+    }
+
+    pub(super) fn by_hash(&self) -> ByHash {
+        let mut by = ByHash::default();
+        // of what a filter is made of nobody is told
+        if let Some(filter) = self.filter.as_deref().filter(|_| self.list.ground.is_none()) {
+            by.asks = !filter.whole.hashed(&mut by.fields);
+            by.seen_by = by.fields.iter().map(|(name, _)| Arc::clone(name)).collect();
+        }
+        for node in [&self.own, &self.join].into_iter().flatten() {
+            node.hashed(&mut by.fields);
+        }
+        let of_terms = self.terms.iter().filter_map(|term| Some((&term.field, term.column?)));
+        for (name, column) in of_terms.filter(|(_, column)| column.hashes()) {
+            if !by.fields.iter().any(|(held, _)| held == name) {
+                by.fields.push((Arc::clone(name), column));
+            }
+        }
+        by
     }
 
     /// The fields of the member it is joined from, with those of this that are equal ([`By::Joined`]).

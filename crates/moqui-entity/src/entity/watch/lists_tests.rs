@@ -28,6 +28,8 @@ use crate::hooks::viewer::as_user;
 use crate::testing;
 use crate::transaction::TransactionAttribute;
 
+#[path = "lists_elsewhere_tests.rs"]
+mod elsewhere;
 #[path = "lists_grounds_tests.rs"]
 mod grounds;
 #[path = "lists_limits_tests.rs"]
@@ -852,8 +854,8 @@ fn what_a_document_save_or_the_tab_itself_changed_ends_nothing() {
         },
         fields: Vec::new(),
     };
-    let list = watches.lists.unfiltered(watches.number(TASK));
-    watches.tell_lists(&[(list[0], Arc::new(own))]);
+    let list = watches.lists.unfiltered(watches.number(TASK)).0;
+    watches.tell_lists(&[(list[0], Arc::new(own))], false);
     let scope = super::only(watches.take_news());
     assert!(scope.own && !scope.changed);
     task(&facade, "K1", "Open");

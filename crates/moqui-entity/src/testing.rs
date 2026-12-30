@@ -338,10 +338,24 @@ pub fn open_groups(second: &str) -> EntityFacade {
 
 /// [`open_groups`] with the entities of the component `entity` directories `dirs` after the framework's.
 pub fn open_groups_with_components(second: &str, dirs: &[PathBuf]) -> EntityFacade {
-    let manager = || {
+    let [facade] = open_members(second, dirs);
+    facade
+}
+
+/// The tables of one database in memory, and the lock of its whole.
+type Database = (Arc<Mutex<Tables>>, Arc<Mutex<()>>);
+
+/// So the facades of several members of a cluster, all on the same databases.
+pub fn open_members<const COUNT: usize>(second: &str, dirs: &[PathBuf]) -> [EntityFacade; COUNT] {
+    let databases: [Database; 2] = std::array::from_fn(|_| (Arc::new(Mutex::new(BTreeMap::new())), Arc::default()));
+    std::array::from_fn(|_| open_member(second, dirs, &databases))
+}
+
+fn open_member(second: &str, dirs: &[PathBuf], databases: &[Database; 2]) -> EntityFacade {
+    let manager = |(store, whole): &Database| {
         let driver: Arc<dyn DbDriver> = Arc::new(MemDriver {
-            store: Arc::new(Mutex::new(BTreeMap::new())),
-            whole: Arc::default(),
+            store: Arc::clone(store),
+            whole: Arc::clone(whole),
             tape: None,
             locks: None,
         });
@@ -362,8 +376,8 @@ pub fn open_groups_with_components(second: &str, dirs: &[PathBuf]) -> EntityFaca
         dirs,
         "transactional",
         vec![
-            EntityGroup::new("transactional", "postgres", manager()),
-            EntityGroup::new(second, "postgres", manager()),
+            EntityGroup::new("transactional", "postgres", manager(&databases[0])),
+            EntityGroup::new(second, "postgres", manager(&databases[1])),
         ],
     )
     .expect("entity facade");

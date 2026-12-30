@@ -161,18 +161,14 @@ fn finish(watches: &Watches, notes: Notes, plan: &Plan) {
         watches.publish(&[(Record::AnyOf(plan.entity), any(notes.origin))], plan.entity);
         return;
     }
-    watches.publish(&notes.records, plan.entity);
+    watches.tell(&notes.records);
     let mut news = notes.written.finish(&watches.lists, plan);
+    // all in one, so that no turn sends the one without the other
+    watches.put_out(&notes.records, plan.entity, std::mem::take(&mut news.for_others));
     if news.is_wide {
-        let change = any(notes.origin);
-        for list in watches.lists.unfiltered(plan.entity) {
-            if !news.told.iter().any(|(told, _)| *told == list) {
-                news.told.push((list, Arc::clone(&change)));
-            }
-        }
-        news.silent += 1;
+        watches.add_unfiltered(&mut news, plan.entity, &any(notes.origin));
     }
-    watches.publish_lists(news);
+    watches.publish_lists(news, false);
 }
 
 /// Put in doubt what filters were made of and `notes` may change.

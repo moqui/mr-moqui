@@ -3693,7 +3693,8 @@ cluster certificate), Postgres `LISTEN`/`NOTIFY` (`notify`, for members that can
 server (`ssh`). On the cluster port `cluster-member@protocol` picks gRPC on HTTP/2 (the default) or HTTP/1.1 only (`rest`).
 Members on different settings, or of different builds, still reach each other: the HTTP/1.1 POST is always there. The
 values are in the conf's comments. With `notify` a form is filled in together only by users on one member, as what they type
-is not sent through the database ([Entity-Watch](logic/Entity-Watch.md#in-a-cluster)).
+is not sent through the database, and an open page is not told of a new row on another member where only the database can say whether its user may see it
+([Entity-Watch](logic/Entity-Watch.md#in-a-cluster)).
 
 ### What is shared and what is not
 

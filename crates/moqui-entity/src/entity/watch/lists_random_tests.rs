@@ -16,6 +16,7 @@
 //! while others keep the finds of all maps in doubt, and the questions are few, so that news wait over several transactions.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
@@ -25,7 +26,7 @@ use super::super::super::tabs::LAST_END;
 use super::super::super::NewsOf;
 use super::super::super::{grounds, now, read};
 use super::super::{create, limited, open, text, THING};
-use super::{filtered, find, read_page, show, through_thing, TASK, TASK_THING};
+use super::{elsewhere, filtered, find, read_page, show, through_thing, TASK, TASK_THING};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::transaction::TransactionAttribute;
 
@@ -277,9 +278,25 @@ fn may_hear(page: &Page, wrote: &Wrote, before: &State, after: &State) -> bool {
 
 #[test]
 fn nobody_is_told_of_a_row_they_may_not_see() {
+    // so where another member of the cluster writes than the one with the pages
+    let of_other = rows_at_random(|| {
+        let [facade, writer] = elsewhere::members().map(Arc::new);
+        (facade, writer)
+    });
+    let of_one = rows_at_random(|| {
+        let facade = Arc::new(open());
+        (Arc::clone(&facade), facade)
+    });
+    assert_eq!(of_one, of_other, "the hashes say the same as the values");
+}
+
+/// `open` gives the member with the pages and the one that writes. Answers who is told or is to look again, by run and step.
+fn rows_at_random(open: impl Fn() -> (Arc<EntityFacade>, Arc<EntityFacade>)) -> BTreeSet<(u64, usize, &'static str)> {
+    let mut heard = BTreeSet::new();
     let (mut told, mut ended) = (0, 0);
     for run in 0..12 {
-        let facade = open();
+        let (facade, writer) = open();
+        let is_one = Arc::ptr_eq(&facade, &writer);
         let watches = facade.watches();
         limited(watches, r#"max-user-percent="100" expire-minutes="1000""#);
         let mut rng = Rng(77 + run);
@@ -290,21 +307,34 @@ fn nobody_is_told_of_a_row_they_may_not_see() {
             let pairs = [("thingId", text(id)), ("ownerId", text(owner)), ("label", text(label))];
             create(&facade, THING, &pairs);
         }
+        // another member knows what all these pages go by
+        for _ in 0..30 {
+            make_page(&facade, &mut rng, "ann");
+            if !is_one {
+                elsewhere::settle(&facade, &writer);
+            }
+        }
         let mut old: Vec<EntityValue> = Vec::new();
         for step in 0..40 {
             let pages: Vec<Page> = OWNERS.iter().map(|user| make_page(&facade, &mut rng, user)).collect();
             let before = state(&facade);
             let mut wrote = Wrote::default();
-            let tx = facade.transactions_for(TASK).unwrap();
+            if !is_one {
+                elsewhere::talk(&facade, &writer);
+            }
+            let tx = writer.transactions_for(TASK).unwrap();
             let done = tx.run(TransactionAttribute::ForceNew, None, || {
                 for _ in 0..=rng.below(4) {
-                    write(&facade, &mut rng, &mut old, &mut wrote)?;
+                    write(&writer, &mut rng, &mut old, &mut wrote)?;
                 }
                 if rng.below(8) == 0 {
                     return Err(Error::new("rolled back at will"));
                 }
                 Ok(())
             });
+            if !is_one {
+                elsewhere::talk(&facade, &writer);
+            }
             let after = state(&facade);
             clock += 4 * LAST_END;
             let mut news = Vec::new();
@@ -321,8 +351,12 @@ fn nobody_is_told_of_a_row_they_may_not_see() {
                 ended += scopes.iter().filter(|scope| scope.lapsed).count();
                 let is_told = scopes.iter().any(|scope| scope.changed);
                 let user = page.user;
+                if !scopes.is_empty() {
+                    heard.insert((run, step, user));
+                }
+                // of what another member wrote that one tells the watches
                 assert_eq!(
-                    is_told,
+                    is_told && is_one,
                     watched.contains(user),
                     "run {run}, step {step}: a tab and a watch of {user}"
                 );
@@ -347,6 +381,7 @@ fn nobody_is_told_of_a_row_they_may_not_see() {
         told > 200 && ended > 50,
         "{told} told and {ended} ended are too few to say anything"
     );
+    heard
 }
 
 /// A transaction as it was, and what there was before and after it.
@@ -381,9 +416,31 @@ fn was_given_back(page: &Page, steps: &[Step]) -> bool {
 
 #[test]
 fn nobody_is_told_of_more_while_the_finds_of_maps_are_in_doubt() {
+    doubts_at_random(|| {
+        let facade = Arc::new(open());
+        (Arc::clone(&facade), facade)
+    });
+}
+
+/// So where another member of the cluster writes than the one with the pages.
+#[test]
+fn nobody_is_told_of_more_while_what_another_member_wrote_is_in_doubt() {
+    doubts_at_random(|| {
+        let [facade, writer] = elsewhere::members().map(Arc::new);
+        (facade, writer)
+    });
+}
+
+fn doubts_at_random(open: impl Fn() -> (Arc<EntityFacade>, Arc<EntityFacade>)) {
     let (mut told, mut waited, mut given_back) = (0, 0, 0);
     for run in 0..12 {
-        let facade = open();
+        let (facade, writer) = open();
+        let is_one = Arc::ptr_eq(&facade, &writer);
+        let talk = || {
+            if !is_one {
+                elsewhere::talk(&facade, &writer);
+            }
+        };
         let watches = facade.watches();
         limited(watches, r#"max-user-percent="100" max-turn-asks="2""#);
         let mut rng = Rng(977 + run);
@@ -392,7 +449,15 @@ fn nobody_is_told_of_more_while_the_finds_of_maps_are_in_doubt() {
             let pairs = [("thingId", text(id)), ("ownerId", text(owner)), ("label", text(label))];
             create(&facade, THING, &pairs);
         }
+        if !is_one {
+            // the other member knows what all these pages go by
+            for _ in 0..30 {
+                make_page(&facade, &mut rng, "ann");
+                elsewhere::settle(&facade, &writer);
+            }
+        }
         for round in 0..25 {
+            talk();
             // what is left of the round before is of rows that a page read now shows already: it would be told for nothing
             while watches.asks_wait() {
                 watches.answer_asks(&facade);
@@ -400,25 +465,28 @@ fn nobody_is_told_of_more_while_the_finds_of_maps_are_in_doubt() {
             drop(watches.take_news());
             drop(told_to_watches(&facade));
             let pages: Vec<Page> = OWNERS.iter().map(|user| make_page(&facade, &mut rng, user)).collect();
+            talk();
             let mut heard = BTreeSet::new();
             let mut steps: Vec<Step> = Vec::new();
             for _ in 0..6 {
                 let before = state(&facade);
                 let mut wrote = Wrote::default();
-                let tx = facade.transactions_for(TASK).unwrap();
+                let tx = writer.transactions_for(TASK).unwrap();
                 let done = tx.run(TransactionAttribute::ForceNew, None, || {
-                    write(&facade, &mut rng, &mut Vec::new(), &mut wrote)
+                    write(&writer, &mut rng, &mut Vec::new(), &mut wrote)
                 });
                 done.unwrap();
                 let after = state(&facade);
+                talk();
                 steps.push(Step { wrote, before, after });
                 for _ in 0..rng.below(3) {
                     if rng.below(2) == 0 {
                         // by its key alone: it may be of any find
-                        let mut nobodys = facade.make_value(THING).unwrap();
+                        let mut nobodys = writer.make_value(THING).unwrap();
                         nobodys.set("thingId", text("T99"));
-                        create(&facade, THING, &[("thingId", text("T99")), ("ownerId", text("nobody"))]);
-                        nobodys.delete(&facade).unwrap();
+                        create(&writer, THING, &[("thingId", text("T99")), ("ownerId", text("nobody"))]);
+                        nobodys.delete(&writer).unwrap();
+                        talk();
                     }
                     if rng.below(2) == 0 {
                         watches.answer_asks(&facade);

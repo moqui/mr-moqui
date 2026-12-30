@@ -19,6 +19,9 @@
 //! What a turn has no room for waits for the next one, within a bound, and the users take turns, so that the many lists of one
 //! do not keep those of the others waiting. A question reads in a transaction of its own and ends after [`ONE`].
 //!
+//! A row that another member of a cluster wrote is named by its key, which came sealed: it is opened for the question alone
+//! ([`super::sealed`]).
+//!
 //! The finds that filters were made of are asked again here too ([`super::grounds`]), before the rows, and those first that news
 //! wait for, in turns among the users whose news they are. The rest have a part of each turn as well: they end the pages that
 //! rest on them when they answer otherwise.
@@ -34,10 +37,14 @@ use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::sync::lock;
+use moqui_vault::keys::Key32;
 
+use super::super::cache;
 use super::super::facade::EntityFacade;
 use super::facet::{By, Facet};
+use super::lists::Silent;
 use super::news::{Change, Origin};
+use super::sealed;
 use super::times::at;
 use super::written::Ask;
 use super::{now, Watches};
@@ -53,6 +60,25 @@ const TURN: Duration = Duration::from_secs(2);
 /// How often a failure is logged, in milliseconds.
 const WARN: u64 = 60_000;
 
+/// What the database is asked for a row by.
+#[derive(Clone)]
+pub(super) enum Named {
+    /// The values of the fields that are asked for, in their order.
+    By(Vec<Value>),
+    /// The sealed key of a row that another member of the cluster wrote.
+    Sealed(Arc<SealedKey>),
+}
+
+pub(super) struct SealedKey {
+    /// The key of the message that it came in ([`sealed::of_message`]).
+    pub(super) with: Arc<Key32>,
+    /// The full name of the row's entity.
+    pub(super) entity: Arc<str>,
+    /// The key the record is watched by.
+    pub(super) record: u64,
+    pub(super) sealed: Vec<u8>,
+}
+
 /// Rows a list may have, to be asked for together: those of one writer, as a tab is told who wrote.
 struct Waiting {
     name: Name,
@@ -60,15 +86,16 @@ struct Waiting {
     change: Arc<Change>,
     /// One of those who have the list, whose turn it takes.
     user: Arc<str>,
-    /// The values each is named by, with a hash of them, and those hashes: each row is asked for once.
-    rows: VecDeque<(u64, Vec<Value>)>,
+    is_elsewhere: bool,
+    /// Each with a hash of what names it, and those hashes: each row is asked for once.
+    rows: VecDeque<(u64, Named)>,
     named: HashSet<u64>,
 }
 
 /// What tells the questions that wait apart: the facet, by its place in memory, which the question holds, by what a row is
-/// named, and who wrote.
+/// named, who wrote, and whether that was on another member of the cluster.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Name(usize, By, Origin);
+struct Name(usize, By, Origin, bool);
 
 /// The questions that wait. What a commit adds to them is found by its name and counted as it comes and goes: a writer looks
 /// through none of them.
@@ -88,7 +115,7 @@ pub(super) struct Asks {
 
 impl Waiting {
     /// Add `rows`. Answers how many are left out.
-    fn add(&mut self, rows: impl Iterator<Item = (u64, Vec<Value>)>) -> usize {
+    fn add(&mut self, rows: impl Iterator<Item = (u64, Named)>) -> usize {
         let mut left_out = 0;
         for (hash, row) in rows {
             if self.named.contains(&hash) {
@@ -105,7 +132,7 @@ impl Waiting {
     }
 
     /// The next rows to ask for.
-    fn take(&mut self) -> Vec<Vec<Value>> {
+    fn take(&mut self) -> Vec<Named> {
         let count = self.rows.len().min(ROWS);
         let mut rows = Vec::with_capacity(count);
         for (hash, row) in self.rows.drain(..count) {
@@ -128,11 +155,13 @@ impl Asks {
     /// Keep `ask` for one of those who have its list, as `user_of` finds them by how many each has waiting; one may have
     /// `most`. Answers how many rows are left out.
     fn add(&mut self, ask: Ask, most: usize, user_of: impl FnOnce(&Self) -> Option<Arc<str>>) -> usize {
-        let name = Name(Arc::as_ptr(&ask.facet) as usize, ask.by, ask.change.origin.clone());
-        let hash_of = |row: Vec<Value>| {
+        let origin = ask.change.origin.clone();
+        let name = Name(Arc::as_ptr(&ask.facet) as usize, ask.by, origin, ask.is_elsewhere);
+        let hash_of = |row: Named| {
             let mut hasher = self.hasher.build_hasher();
-            for value in &row {
-                to_plain_string(value).hash(&mut hasher);
+            match &row {
+                Named::By(values) => values.iter().for_each(|value| to_plain_string(value).hash(&mut hasher)),
+                Named::Sealed(key) => key.record.hash(&mut hasher),
             }
             (hasher.finish(), row)
         };
@@ -156,6 +185,7 @@ impl Asks {
             facet: ask.facet,
             change: ask.change,
             user,
+            is_elsewhere: ask.is_elsewhere,
             rows: VecDeque::new(),
             named: HashSet::new(),
         };
@@ -224,7 +254,7 @@ impl Watches {
                 self.lists.user_with_least(key, users, |user| asks.count_of(user))
             });
         }
-        self.lists.count_silent(left_out);
+        self.lists.count_silent(Silent::Limit, left_out);
         self.wake();
     }
 
@@ -253,7 +283,7 @@ impl Watches {
                 break;
             };
             let list = one.facet.list.key;
-            let Some(tabs) = self.askers(list) else {
+            let Some(tabs) = self.askers(list, one.is_elsewhere) else {
                 continue;
             };
             let has_room = |tab: &&u32| turn.of_tab.get(*tab).is_none_or(|count| *count < settings.max_tab_asks);
@@ -268,6 +298,13 @@ impl Watches {
                 *turn.of_tab.entry(tab).or_insert(0) += 1;
             }
             let rows = one.take();
+            let taken = rows.len();
+            let open = |row| match row {
+                Named::By(values) => Some(values),
+                Named::Sealed(key) => self.opened(facade, &one.facet, &key),
+            };
+            let rows: Vec<Vec<Value>> = rows.into_iter().filter_map(open).collect();
+            self.lists.count_silent(Silent::Elsewhere, taken - rows.len());
             let sees = is_there(facade, &one.facet, one.name.1, &rows).unwrap_or_else(|_| {
                 // not with the message, which may name a value
                 self.warn_of("ask for the rows of a list", &one.facet.list.name);
@@ -275,7 +312,7 @@ impl Watches {
             });
             self.lists.count_asked(sees);
             if sees {
-                self.tell_lists(&[(list, one.change)]);
+                self.tell_lists(&[(list, one.change)], one.is_elsewhere);
             } else if !one.rows.is_empty() {
                 later.push((number, one));
             }
@@ -286,11 +323,26 @@ impl Watches {
         }
         for (number, one) in later {
             let left_out = lock(&self.asks).put_back(number, one);
-            self.lists.count_silent(left_out);
+            self.lists.count_silent(Silent::Limit, left_out);
         }
         if self.asks_wait() {
             self.wake();
         }
+    }
+
+    /// The values of the key `key` as the find of `facet` is asked for them. None when it was not sealed for this member and entity.
+    fn opened(&self, facade: &EntityFacade, facet: &Facet, key: &SealedKey) -> Option<Vec<Value>> {
+        let plan = cache::watch_plan(facade, &key.entity).ok()??;
+        let names: Vec<&str> = plan.maker.names().map(|name| &**name).collect();
+        let Some(values) = sealed::open(&key.with, &key.entity, &names, &key.sealed) else {
+            self.warn_of("read the key of a row from another member", &key.entity);
+            return None;
+        };
+        let value = |(name, _): &(String, FieldRef)| {
+            let at = names.iter().position(|held| held == name)?;
+            values.get(at).cloned()
+        };
+        facet.keys.as_ref()?.iter().map(value).collect()
     }
 
     /// Ask again for the finds that filters were made of and that a write may have changed: with half of the turn when rows
@@ -379,7 +431,7 @@ fn is_there(facade: &EntityFacade, facet: &Facet, by: By, rows: &[Vec<Value>]) -
             .map(|(field, _)| field)
             .collect(),
     };
-    if fields.is_empty() {
+    if fields.is_empty() || rows.is_empty() {
         return Ok(false);
     }
     let row = |values: &Vec<Value>| {

@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::Value;
 
 use super::ExecutionContextFactory;
-use crate::entity::watch::{LeftOut, ListCounters};
+use crate::entity::watch::{LeftOut, ListCounters, Silent};
 
 fn map(entries: Vec<(&str, Value)>) -> Value {
     Value::Map(
@@ -126,6 +126,7 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
                 ("Asked", count(watch.of_lists.asked)),
                 ("AskedFound", count(watch.of_lists.found)),
                 ("Silent", count(watch.of_lists.silent)),
+                ("SilentBy", map(silent_by(&watch.of_lists))),
                 ("Late", count(watch.of_lists.late)),
                 ("Ended", count(watch.of_lists.ended)),
             ]),
@@ -141,6 +142,12 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
 /// The lists that Entity Watch does not judge by their conditions, by the name of the limit.
 fn left_out_by(lists: &ListCounters) -> Vec<(&'static str, Value)> {
     let counts = LeftOut::ALL.iter().zip(lists.left_out_by);
+    counts.map(|(why, of)| (why.name(), count(of))).collect()
+}
+
+/// The rows that nobody was told of, as nobody could say who may see them, by why that was.
+fn silent_by(lists: &ListCounters) -> Vec<(&'static str, Value)> {
+    let counts = Silent::ALL.iter().zip(lists.silent_by);
     counts.map(|(why, of)| (why.name(), count(of))).collect()
 }
 

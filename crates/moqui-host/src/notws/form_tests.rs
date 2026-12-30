@@ -531,10 +531,11 @@ fn a_page_older_than_the_record_does_not_say_what_that_has() {
         keys: vec![RECORD],
         ..SharedChange::default()
     };
-    server.facade.watches().receive(&Shared {
+    let shared = Shared {
         changes: vec![change],
-        all: false,
-    });
+        ..Shared::default()
+    };
+    server.facade.watches().receive(&server.facade, &shared);
     let line = json!([["", "one"], [2, [[3, 0, " six"]], "p"]]);
     note(&server, &bob, line.clone(), json!({ "shows": 0 }));
     let told = bob.told();

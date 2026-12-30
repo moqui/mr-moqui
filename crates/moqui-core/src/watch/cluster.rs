@@ -14,18 +14,24 @@
 //! Entity Watch in a cluster. Each member keeps the watches of the tabs whose sockets it has. A member with tabs says so
 //! to the others, who then send it the keys of what is committed on them, joined into one message at each turn; with no
 //! tabs anywhere else nothing is sent. A request of a tab whose socket is on another member sends what its render read
-//! there. No message holds a record's values.
+//! there. No message holds a record's values, but for the key of a row, sealed, where the member that has a list of it may have to
+//! ask its database whether a user may see it.
+//!
+//! With its word that it has tabs a member says what the lists of their pages go by ([`Wanted`]): the names of fields, whose keyed
+//! hashes the others then send with each row they write.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD_NO_PAD as BASE64;
+use base64::Engine as _;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
-    Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Person, Present, Shared, SharedChange, TabKey,
-    Watches,
+    Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Person, Present, Shared, SharedChange,
+    SharedRow, SharedRows, TabKey, Wanted, Watches,
 };
 use crate::cluster;
 use crate::context::ExecutionContextFactory;
@@ -49,6 +55,8 @@ struct Others {
     said: Option<(bool, Instant)>,
     /// The addresses of the live members as of the last turn.
     peers: Vec<String>,
+    /// Those of `with_tabs` whose last word this member may have missed.
+    unheard: HashSet<String>,
 }
 
 /// Kept with the factory, as its listener is.
@@ -129,9 +137,12 @@ pub fn turn(factory: &ExecutionContextFactory) {
             watches.share(false);
             left(watches, gone.with_tabs.keys(), true);
         }
+        watches.among_others(false);
         return;
     };
     let tabs = watches.has_tabs();
+    watches.among_others(tabs);
+    let is_private = cluster::is_private_way(&peers);
     let (say, joins) = {
         let mut others = lock(&sharing.others);
         let unheard = |heard: &Instant| heard.elapsed() >= HEARD_WITHIN;
@@ -157,17 +168,60 @@ pub fn turn(factory: &ExecutionContextFactory) {
         }
         (say, joins)
     };
-    if say {
+    // what the lists of a page go by that nobody else had yet is said at once
+    let wants = watches.wants(say);
+    if say || wants.is_some() {
         let mut word = json!({ "from": own, "tabs": tabs });
+        if let Some(wants) = wants {
+            word["lists"] = wants_json(&wants);
+        }
         if joins {
             // the others may hold it for the one it was before it was started again, so it asks who has tabs
             word["asks"] = json!(true);
         }
         publish(&facade, word);
     }
-    if let Some(shared) = watches.take_shared() {
+    if let Some(shared) = watches.take_shared(is_private) {
         publish(&facade, shared_body(&own, &shared));
     }
+}
+
+/// This member missed some messages of others: it asks again who has tabs and what their lists go by, and has those look again,
+/// for which it may have written something meanwhile without knowing that.
+pub(crate) fn missed_some(factory: &ExecutionContextFactory) {
+    if let Some(sharing) = sharing(factory) {
+        let mut others = lock(&sharing.others);
+        if others.with_tabs.is_empty() {
+            // one that is heard of for the first time has its tabs look again anyway
+            return;
+        }
+        others.said = None;
+        others.unheard = others.with_tabs.keys().cloned().collect();
+    }
+}
+
+fn wants_json(wants: &[Wanted]) -> Json {
+    let names = |names: &[Arc<str>]| names.iter().map(|name| Json::from(&**name)).collect::<Vec<Json>>();
+    let wants = wants
+        .iter()
+        .map(|one| json!([&*one.entity, names(&one.fields), names(&one.seen_by), one.asks]));
+    wants.collect()
+}
+
+fn wants_of(list: &[Json]) -> Vec<Wanted> {
+    let names = |value: Option<&Json>| {
+        let names = value.and_then(Json::as_array).into_iter().flatten();
+        names.filter_map(Json::as_str).map(Arc::from).collect()
+    };
+    let wants = list.iter().filter_map(|one| {
+        Some(Wanted {
+            entity: Arc::from(one.get(0)?.as_str()?),
+            fields: names(one.get(1)),
+            seen_by: names(one.get(2)),
+            asks: one.get(3).and_then(Json::as_bool).unwrap_or_default(),
+        })
+    });
+    wants.collect()
 }
 
 /// The members `gone` have no tabs any more; with none left nobody is told who is here.
@@ -330,11 +384,71 @@ fn shared_body(own: &str, shared: &Shared) -> Json {
                 "user": origin.user.as_deref(), "tab": origin.tab.as_deref(), "document": origin.document.as_deref(),
                 "run": origin.run.as_deref(), "loginKey": origin.login_key.as_deref(),
                 "fields": names(fields), "keys": one.keys, "entities": names(&one.entities),
-                "written": names(&one.written),
+                "written": names(&one.written), "unknown": names(one.unknown.as_deref().unwrap_or_default()),
+                "rows": one.rows.iter().map(rows_json).collect::<Vec<Json>>(),
             })
         })
         .collect();
-    json!({ "from": own, "all": shared.all, "changes": changes })
+    let salt = shared.salt.as_ref().map(|salt| BASE64.encode(salt));
+    json!({ "from": own, "all": shared.all, "changes": changes, "salt": salt })
+}
+
+/// A row takes a place for its record's key, one for what was done to it, the hashes, and its own key where that is sent. A hash that
+/// is not sure is in a list of its own.
+fn rows_json(of: &SharedRows) -> Json {
+    let names = |names: &[Arc<str>]| names.iter().map(|name| Json::from(&**name)).collect::<Vec<Json>>();
+    let hash = |hash: &Option<(u64, bool)>| match hash {
+        None => Json::Null,
+        Some((hash, true)) => json!(hash),
+        Some((hash, false)) => json!([hash]),
+    };
+    let hashes = |of: &[Option<(u64, bool)>]| of.iter().map(hash).collect::<Vec<Json>>();
+    let row = |row: &SharedRow| {
+        let done = u8::from(row.made) | (u8::from(row.gone) << 1);
+        let mut out = json!([row.record, done, hashes(&row.is), hashes(&row.was)]);
+        if let (Some(key), Json::Array(out)) = (&row.key, &mut out) {
+            out.push(Json::from(BASE64.encode(key)));
+        }
+        out
+    };
+    json!({
+        "entity": &*of.entity, "written": of.written.as_deref().map(names), "fields": names(&of.fields),
+        "rows": of.rows.iter().map(row).collect::<Vec<Json>>(),
+    })
+}
+
+fn rows_of(body: &Json) -> Option<SharedRows> {
+    let hash = |hash: &Json| match hash {
+        Json::Array(one) => one.first().and_then(Json::as_u64).map(|hash| (hash, false)),
+        hash => hash.as_u64().map(|hash| (hash, true)),
+    };
+    let hashes = |of: Option<&Json>| {
+        let of = of.and_then(Json::as_array).into_iter().flatten();
+        of.map(hash).collect()
+    };
+    let rows = list(body, "rows").iter().filter_map(|row| {
+        let done = row.get(1)?.as_u64()?;
+        Some(SharedRow {
+            record: row.get(0)?.as_u64()?,
+            made: done & 1 != 0,
+            gone: done & 2 != 0,
+            is: hashes(row.get(2)),
+            was: hashes(row.get(3)),
+            key: row
+                .get(4)
+                .and_then(Json::as_str)
+                .and_then(|key| BASE64.decode(key).ok()),
+        })
+    });
+    Some(SharedRows {
+        entity: text(body, "entity")?,
+        written: body
+            .get("written")
+            .filter(|names| names.is_array())
+            .map(|_| names(body, "written")),
+        fields: names(body, "fields"),
+        rows: rows.collect(),
+    })
 }
 
 fn text(body: &Json, name: &str) -> Option<Arc<str>> {
@@ -377,7 +491,8 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
             let mut others = lock(&sharing.others);
             if tabs {
                 let heard = (Instant::now(), watches.take_interest());
-                let new = others.with_tabs.insert(from.to_string(), heard).is_none();
+                let is_unheard = others.unheard.remove(&*from);
+                let new = others.with_tabs.insert(from.to_string(), heard).is_none() || is_unheard;
                 watches.share(true);
                 if new {
                     watches.announce_people(true);
@@ -390,13 +505,18 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
                 false
             }
         };
+        // of one of an earlier version nothing is known
+        if tabs {
+            watches.wanted_by(facade, &from, wants_of(list(body, "lists")));
+        }
         let own = cluster::member_id(facade).unwrap_or_default();
         if new || (tabs && asks) {
             // what was committed here before its word came was kept for nobody
             answer(facade, &from, json!({ "from": own, "all": true }));
         }
         if asks && watches.has_tabs() {
-            answer(facade, &from, json!({ "from": own, "tabs": true }));
+            let wants = wants_json(&watches.wanted());
+            answer(facade, &from, json!({ "from": own, "tabs": true, "lists": wants }));
         }
         return;
     }
@@ -419,11 +539,15 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
         entities: names(one, "entities"),
         // none from a member of an earlier version
         written: names(one, "written"),
+        rows: list(one, "rows").iter().filter_map(rows_of).collect(),
+        unknown: one.get("unknown").map(|_| names(one, "unknown")),
     });
-    watches.receive(&Shared {
+    let shared = Shared {
         changes: changes.collect(),
+        salt: text(body, "salt").and_then(|salt| BASE64.decode(&*salt).ok()),
         all: body.get("all").and_then(Json::as_bool).unwrap_or_default(),
-    });
+    };
+    watches.receive(facade, &shared);
 }
 
 /// Register what a render on another member read for a tab whose socket is here.

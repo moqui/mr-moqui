@@ -23,6 +23,7 @@ use super::index::{ByKey, Index};
 use super::lists::{Basis, Hold};
 use super::news::{Focus, ScopeNews};
 use super::people::Presence;
+use super::wanted::SETTLE;
 
 /// How long a tab without a socket is kept: one that reloads or loses its connection for a moment is still there.
 pub(super) const SOCKETLESS: u64 = 60_000;
@@ -245,12 +246,16 @@ pub(super) enum Why {
     Rights,
     /// What its filters were made of is.
     Grounds,
+    /// The other members of the cluster did not know yet what its lists go by ([`super::wanted`]).
+    Unsaid,
 }
 
 /// The time within which a part of a page is told to be read again, in milliseconds, at a random moment for each, however many
 /// they are: when somebody is told says nothing of when that was written which their filter was made of, and pages of many do
 /// not all come at once.
 pub(super) const LAST_END: u64 = 60_000;
+/// So of one that the other members of a cluster did not know yet, after they do.
+const UNSAID_END: u64 = 5_000;
 /// How long a tab is left alone after it was told so, for rights that move again and for filters.
 pub(super) const RIGHTS_AGAIN: u64 = 10_000;
 pub(super) const GROUNDS_AGAIN: u64 = 60_000;
@@ -509,11 +514,15 @@ impl Tabs {
             let Some(held) = self.sets.get_mut(*set).filter(|held| held.ends.is_none()) else {
                 continue;
             };
-            let mut at = now + random.hash_one(held.serial) % (LAST_END + 1);
+            let random = random.hash_one(held.serial);
+            let mut at = match why {
+                Why::Rights | Why::Grounds => now + random % (LAST_END + 1),
+                Why::Unsaid => now + SETTLE + random % (UNSAID_END + 1),
+            };
             let last = self.tabs.get(held.tab).map_or(0, |tab| tab.ended);
             let again = match why {
                 Why::Rights => RIGHTS_AGAIN,
-                Why::Grounds => GROUNDS_AGAIN,
+                Why::Grounds | Why::Unsaid => GROUNDS_AGAIN,
             };
             if last > 0 {
                 at = at.max(last + again);

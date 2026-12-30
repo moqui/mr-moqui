@@ -28,7 +28,7 @@ use std::sync::Arc;
 use moqui_lib::sync::{lock, read as read_lock};
 
 use super::facet::List;
-use super::lists::{Basis, Hold};
+use super::lists::{Basis, Hold, Silent};
 use super::news::Change;
 use super::ring::{Mark, Record};
 use super::standing::{told, NewsOf, StandingNews};
@@ -166,7 +166,7 @@ impl Pages {
             };
             let again = match why {
                 Why::Rights => RIGHTS_AGAIN,
-                Why::Grounds => GROUNDS_AGAIN,
+                Why::Grounds | Why::Unsaid => GROUNDS_AGAIN,
             };
             let at = now + random.hash_one(watch) % (LAST_END + 1);
             let at = self.ended.get(watch).map_or(at, |last| at.max(last + again));
@@ -202,6 +202,8 @@ impl Watches {
         let ends = now() + self.in_force_expire();
         // one that was let go meanwhile keeps none, and one that is let go now finds them
         let held = read_lock(&self.standing.held);
+        let mut lists = lists;
+        lists.lists.iter_mut().for_each(Hold::stands);
         let keys: Vec<u64> = lists.lists.iter().map(|hold| hold.list.key).collect();
         let wide: Vec<u32> = lists
             .lists
@@ -251,7 +253,7 @@ impl Watches {
             .filter(|(key, change, at)| !pages.tell(&watch, *key, change, *at));
         let lost = lost.count();
         drop(pages);
-        self.lists.count_silent(lost);
+        self.lists.count_silent(Silent::Limit, lost);
         // it may have been read by what holds no more already
         self.lists.note_moved();
         self.wake();
@@ -276,7 +278,7 @@ impl Watches {
             }
         }
         drop(pages);
-        self.lists.count_silent(lost);
+        self.lists.count_silent(Silent::Limit, lost);
         is_any
     }
 
@@ -290,7 +292,7 @@ impl Watches {
             .filter(|watch| !pages.tell(watch, None, change, at))
             .count();
         drop(pages);
-        self.lists.count_silent(lost);
+        self.lists.count_silent(Silent::Limit, lost);
     }
 
     /// Say what the watches that stand may hear of their lists by now, and to whom that is to look again. `is_moved` is whether

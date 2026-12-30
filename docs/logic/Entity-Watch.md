@@ -315,6 +315,33 @@ The servers name a record to each other by a hash, which is the same on all of t
 from the cluster's stored secret when it joins. A server that cannot read the secret then says so in its log: its tabs are told of
 the changes made on it only.
 
+The [lists](#lists) of a tab's page are told of what another server wrote too. With its word that it has tabs a server says what their lists go by:
+for each entity the names of fields, and no value. The others then send with each row that they write the hash of each of those fields, as it was and as it
+is. The server with the tabs judges the row by them as it judges its own, and the finds that filters are made of are in doubt only where the hashes meet
+them. Hashes answer an equality (`equals`, `in`, `is-null` and their opposites); by a range or a text that is searched for the tab looks for itself.
+
+Where a user's filter goes by more than that, only the database can say whether they may see the row, and to ask it the server needs the row's
+key. That is sent only for such rows, only where a server said that it has such a filter, sealed with a key that the servers derive from their
+secret for that message alone, and opened as the question is asked. How the servers reach each other
+([Transports](../Run-Deploy.md#transports)) says whether it goes at all:
+
+| `cluster-member@transport` | The key of a row |
+|---|---|
+| the cluster port (the default) | Is sent: TLS with the cluster's certificate at both ends |
+| `ssh` | Is sent: each end proves that it has the cluster's key, and nothing is stored on the way |
+| `notify` | Is not sent, as a message may be stored in the database, and not to any server while one is reached so. Such a list is then not told of the row, which is counted (`SilentBy`, `cluster-member`). Lists with no filter, and those whose filter goes by equalities of the row's own fields, are told all the same |
+
+The key is never sent of an entity whose key is a secret (its name says token, secret or password, or it is encrypted) or that generic access may not read.
+
+- **What is new to the others.** They know what a page's filter goes by a moment after it is made. So a page whose filter goes by something that no page of
+  the server had in the last hour is told to be read again some seconds later, whether anything was written or not.
+- **Very many rows.** Of a transaction that wrote more than 500 rows of an entity, or once a message has 40,000 hashes of fields, the others are told
+  only that the entity changed: as of [more than 5,000](#lists) on the server itself.
+- **A server of another version**, or one that missed messages, costs looks that find nothing.
+- **Rights.** A right that is taken away on one server ends the pages on the others up to a second later, and in that time news may still go to them. They say only that
+  something changed: what the page then shows is by the rights of that moment.
+- **A page that another server rendered** than the one with the tab's socket is not told of its lists, only of its records.
+
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
 own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all,
 with which texts of each page are in it and what the record has, so a page that comes to another server goes on there.
@@ -388,7 +415,8 @@ as it is in the end. It is told as any other change: that the page may have chan
   steps for a commit (most often far less than a millisecond, a tenth of a second at the worst that was measured), whatever is searched for and however many lists there are: a long text counts by its length. Past it, or for
   more than 8 MB of values, it is as for one of very many rows, below.
 - **What is not told.** A row that was deleted or left the list, where the values do not say that the user could see it: nobody can say it
-  any more. A row past the limits for questions. Both are counted (`Silent`). Not counted, as nobody can tell:
+  any more (`before`). A row past the limits for questions (`max-turn-asks`). One of very many (`rows`). One of another server whose key is not sent
+  (`cluster-member`). They are counted in the system status (`EntityWatch`, `Silent` and by these names `SilentBy`). Not counted, as nobody can tell:
   - A row that comes into a list or leaves it because the *other* record of a filter with `_exists` changed (a part someone has in a task). Only a
     write of the row itself is judged, so write it too where that matters.
   - A row that such a filter hides after the write, and did not before: the database is asked and does not find it.
@@ -403,8 +431,8 @@ as it is in the end. It is told as any other change: that the page may have chan
 - **What is no list:** `one` and `count` finds, those of groups (a view with an aggregate, a `having` condition or `distinct` in its own condition), of a view made in a script,
   nearest-vector finds, and any that is not made with the user's own authorization. Those of a request that is no page of a tab (REST,
   an export) leave nothing behind, nor do those of a page that fails.
-- **On this server only.** The lists of tabs on another member of a cluster are not told yet, nor are those of a page that another
-  member rendered than the one that has the tab's socket.
+- **In a cluster** lists are told of what every server wrote ([how](#in-a-cluster)), but for those of a page that another server rendered than the one
+  that has the tab's socket.
 
 Equal conditions of equal filters are held once, however many tabs show them, and "now" in a date filter is the same condition at any time.
 One takes about 3 KB with a short condition. The filter of a user is held once for all of their lists of an entity: one that names what they
@@ -464,9 +492,9 @@ nothing more but that it is to be read again, never why.
 - **At some moment of a minute.** Each page is told so at a random moment within a minute, also when it is the only one: when it comes says nothing of
   when something was written, and many pages do not all read at once. For its filters a tab is told that once a minute at most. A page that nobody used
   for five minutes reads again only when it is used, and is told of nothing more until then.
-- **In a cluster** a change of rights ends the pages on every member. Of an entity that another member wrote it is not known which rows, so
-  the maps that read it are asked for again: when something waits for them, and else within ten seconds. A turn asks for at most `max-turn-asks`
-  of them.
+- **In a cluster** a change of rights ends the pages on every server, up to a second later. What a map read is asked for again when a row that
+  another server wrote may be of it; where it is not known which rows those were, when something waits for it and else within ten seconds. A turn asks
+  for at most `max-turn-asks` of them.
 
 ## What a screen is about
 

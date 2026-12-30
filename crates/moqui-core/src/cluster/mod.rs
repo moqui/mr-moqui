@@ -658,6 +658,7 @@ pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &Entity
     // and so may a change of a record a tab here shows
     facade.watches().all_changed();
     if let Some(factory) = factory {
+        crate::watch::cluster::missed_some(factory);
         // an edge cluster member's host table and what it built from the replicated copies (plans/archive/Edge-Node2.md §4.6)
         crate::edge::cluster_state::recovered(factory, facade);
         match crate::user::session::retire_gone(factory) {
@@ -1331,6 +1332,13 @@ fn cluster_base_url(factory: &ExecutionContextFactory) -> Result<String, Error> 
 /// `cluster-member@base-url` set beside the transport `notify` makes another.
 pub(crate) fn reached_by_notify(factory: &ExecutionContextFactory) -> bool {
     cluster_base_url(factory).is_ok_and(|url| url.starts_with(NOTIFY_BASE_URL))
+}
+
+/// Whether what is sent to the members at `addresses` is read by members alone and is stored nowhere on its way: over TLS with
+/// the cluster's certificate at both ends, or over SSH, where each end of a channel proves that it has the cluster's key.
+pub(crate) fn is_private_way(addresses: &[String]) -> bool {
+    let is_private = |url: &String| url.starts_with("https://") || url.starts_with("ssh://");
+    addresses.iter().all(is_private)
 }
 
 /// Whether a `cluster-member@base-url` keeps the members from the transport `notify`, which is set.

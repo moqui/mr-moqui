@@ -47,12 +47,14 @@ pub mod read;
 pub(crate) mod rights;
 mod ring;
 pub(crate) mod rows;
+mod sealed;
 mod settings;
 mod share;
 mod standing;
 mod standing_lists;
 mod tabs;
 mod times;
+mod wanted;
 pub(crate) mod written;
 
 use std::collections::HashMap;
@@ -62,20 +64,22 @@ use std::time::Instant;
 
 use moqui_lib::node::MNode;
 use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
+use moqui_vault::keys::Key32;
 
 pub use forms::{Form, Shown};
 pub use key::HashKey;
-pub use lists::{LeftOut, ListCounters};
+pub use lists::{LeftOut, ListCounters, Silent};
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
 pub use people::{People, PeopleNews, Person, Present};
 pub use plan::{record_key, shown_record, ShownRecord};
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
-pub use share::{Shared, SharedChange};
+pub use share::{Shared, SharedChange, SharedRow, SharedRows};
 pub use standing::{NewsOf, StandingNews};
 pub use standing_lists::HeldLists;
 pub use tabs::{Counters, Credential, Live, TabKey};
+pub use wanted::Wanted;
 
 use answer::Judging;
 use ask::Asks;
@@ -83,7 +87,7 @@ use facet::List;
 use index::Index;
 use lists::{Basis, Lists, Validity, Waited};
 use ring::{Record, Ring};
-use share::Outgoing;
+use share::{ForOthers, Outgoing};
 use standing::Standing;
 use tabs::{Batch, Limits, NewSet, Tabs, Why};
 use written::ListNews;
@@ -200,6 +204,8 @@ pub struct Watches {
     interest: AtomicUsize,
     /// None: nothing is watched.
     hash_key: OnceLock<Option<HashKey>>,
+    /// What the keys of rows are sealed with for the other members of a cluster ([`sealed`]).
+    seal_key: OnceLock<Key32>,
     entities: RwLock<Entities>,
     index: Index,
     // the order of the locks: tabs, then a shard of the index, the ring or those of the lists; never the other way
@@ -226,6 +232,7 @@ impl Default for Watches {
             in_force: RwLock::new(Arc::new(InForce::new(Settings::default(), None))),
             interest: AtomicUsize::new(0),
             hash_key: OnceLock::new(),
+            seal_key: OnceLock::new(),
             entities: RwLock::default(),
             index: Index::default(),
             tabs: Mutex::default(),
@@ -278,6 +285,16 @@ impl Watches {
 
     fn hash_key(&self) -> Option<HashKey> {
         *self.hash_key.get_or_init(HashKey::random)
+    }
+
+    /// Set the key that the keys of rows are sealed with: one for the cluster, and for nothing else. With none they are not sent.
+    pub fn set_seal_key(&self, key: Key32) {
+        // the first counts
+        let _ = self.seal_key.set(key);
+    }
+
+    fn seal_key(&self) -> Option<&Key32> {
+        self.seal_key.get()
     }
 
     /// What is called when there are news after there were none.
@@ -436,6 +453,7 @@ impl Watches {
             return false;
         }
         let behind = self.lists_behind(&seen);
+        let is_unsaid = self.is_unsaid(&seen);
         let basis = seen.basis.unwrap_or_else(|| Basis {
             user: Arc::clone(&part.key.user),
             // as of when it was read, if the rights are the same since
@@ -514,8 +532,10 @@ impl Watches {
             .is_some_and(|held| self.is_gone(&held.basis).is_some());
         if gone {
             self.lists.note_moved();
+        } else if is_unsaid {
+            self.with_tabs(|tabs| tabs.end_later(&[(set, Why::Unsaid)], now()));
         }
-        if told || gone {
+        if told || gone || is_unsaid {
             self.wake();
         }
         true
@@ -568,18 +588,21 @@ impl Watches {
     }
 
     /// Say what a commit did to the lists of pages: which of them are to be told, and which rows the database is asked for.
-    fn publish_lists(&self, news: ListNews) {
+    /// `is_elsewhere` is whether another member of the cluster made it.
+    fn publish_lists(&self, news: ListNews, is_elsewhere: bool) {
         if !news.prints.is_empty() {
-            // the other members of a cluster are not sent these yet: from here they would be
             lock(&self.ring).push_prints(now(), news.prints);
         }
-        self.lists.count_silent(news.silent);
-        self.tell_lists(&news.told);
+        for (why, count) in Silent::ALL.into_iter().zip(news.silent) {
+            self.lists.count_silent(why, count);
+        }
+        self.tell_lists(&news.told, is_elsewhere);
         self.keep_asks(news.asks);
     }
 
-    /// Tell the tabs that show the lists with these keys, each of its change.
-    fn tell_lists(&self, told_of: &[(u64, Arc<Change>)]) {
+    /// Tell the tabs that show the lists with these keys, each of its change, and the watches that stand of what was committed
+    /// here: every member of a cluster has those, and each tells of its own.
+    fn tell_lists(&self, told_of: &[(u64, Arc<Change>)], is_elsewhere: bool) {
         if told_of.is_empty() {
             return;
         }
@@ -604,7 +627,7 @@ impl Watches {
                     tell_list(tabs, *set, |list| list.key == *key, change) || told
                 })
             });
-        if self.tell_standing_lists(told_of) || told {
+        if (!is_elsewhere && self.tell_standing_lists(told_of)) || told {
             self.wake();
         }
     }
@@ -612,9 +635,9 @@ impl Watches {
     /// Who is to be told when a row of the list `key` is found, with none a page that is still being made: the tabs whose page was
     /// told nothing yet, and that was not read by what is known to hold no more. None when nobody is. Where that is in doubt the
     /// row is asked for all the same, and the news of it wait ([`Self::sayable`]).
-    fn askers(&self, key: u64) -> Option<Vec<u32>> {
+    fn askers(&self, key: u64, is_elsewhere: bool) -> Option<Vec<u32>> {
         let mut sets = Vec::new();
-        let being_made = self.lists.sets(key, &mut sets);
+        let (being_made, stands) = self.lists.sets(key, &mut sets);
         let mut out = Vec::new();
         let tabs = lock(&self.tabs);
         for held in sets.iter().filter_map(|set| tabs.sets.get(*set)) {
@@ -623,14 +646,17 @@ impl Watches {
                 out.push(held.tab);
             }
         }
-        (being_made > 0 || !out.is_empty()).then_some(out)
+        (being_made || (stands && !is_elsewhere) || !out.is_empty()).then_some(out)
     }
 
     /// Say that these records changed, each with its change, after the commit; `entity` is the number of the one written.
     fn publish(&self, changes: &[(Record, Arc<Change>)], entity: u32) {
-        if self.sharing.load(Ordering::Relaxed) {
-            self.put_out(changes, entity);
-        }
+        self.put_out(changes, entity, ForOthers::Unknown);
+        self.tell(changes);
+    }
+
+    /// So to those that are here.
+    fn tell(&self, changes: &[(Record, Arc<Change>)]) {
         self.apply(changes);
         self.tell_standing(changes);
     }
@@ -701,7 +727,7 @@ impl Watches {
             hits.extend(sets.iter().map(|set| (*set, Arc::clone(&change))));
             // those with no filter: of any other it is not known whether its user may see a row of them
             sets.clear();
-            for key in self.lists.unfiltered(entity) {
+            for key in self.lists.unfiltered(entity).0 {
                 self.lists.sets(key, &mut sets);
             }
             lists.extend(sets.iter().map(|set| (*set, entity, Arc::clone(&change))));

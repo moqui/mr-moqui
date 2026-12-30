@@ -56,6 +56,11 @@ impl Outcomes {
         self.0 & one.0 != 0
     }
 
+    /// Whether it can only be one of the three.
+    fn is_one(self) -> bool {
+        self.0.is_power_of_two()
+    }
+
     fn or_also(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
@@ -183,7 +188,7 @@ pub(super) enum Node {
     And(Vec<Node>),
     Or(Vec<Node>),
     Not(Box<Node>),
-    Null(Field),
+    Null(Field, Column),
     /// A record these fields name: with one that has no value there is none, and else there may be.
     Named(Vec<Field>),
     Test {
@@ -244,7 +249,7 @@ impl Node {
             Place::Elsewhere => Self::Is(Outcomes::ANY),
         };
         let null = |field: &FieldRef| match places.place(field) {
-            Place::Field(field, _) => Self::Null(field),
+            Place::Field(field, column) => Self::Null(field, column),
             Place::Elsewhere => Self::Is(Outcomes::EITHER),
         };
         let not = |node: Self| Self::Not(Box::new(node));
@@ -367,7 +372,7 @@ impl Node {
                 any
             }
             Self::Not(inner) => inner.judge(row, moment).not(),
-            Self::Null(field) => match cell(field) {
+            Self::Null(field, _) => match cell(field) {
                 Cell::Unknown => Outcomes::EITHER,
                 Cell::Value(value) => Outcomes::of(value.is_null(), !value.is_null()),
                 Cell::Hash(hash) => Outcomes::of(hash == NULL_HASH, hash != NULL_HASH),
@@ -427,7 +432,7 @@ impl Node {
             Self::Is(_) => {}
             Self::And(parts) | Self::Or(parts) => parts.iter().for_each(|part| part.fields(out)),
             Self::Not(inner) => inner.fields(out),
-            Self::Null(field) | Self::Test { field, .. } => add(field),
+            Self::Null(field, _) | Self::Test { field, .. } => add(field),
             Self::Named(fields) => fields.iter().for_each(add),
             Self::Fields { left, right, .. } => {
                 add(&left.0);
@@ -436,11 +441,37 @@ impl Node {
         }
     }
 
+    /// Add the fields of which a hash says something here, each once, and answer whether hashes of them say all of it.
+    pub(super) fn hashed(&self, out: &mut Vec<(Arc<str>, Column)>) -> bool {
+        let mut add = |field: &Field, column: &Column| {
+            if column.hashes() && !out.iter().any(|(name, _)| *name == field.name) {
+                out.push((Arc::clone(&field.name), *column));
+            }
+            column.hashes()
+        };
+        match self {
+            Self::Is(outcomes) => outcomes.is_one(),
+            Self::And(parts) | Self::Or(parts) => {
+                let of_parts: Vec<bool> = parts.iter().map(|part| part.hashed(out)).collect();
+                of_parts.into_iter().all(|says| says)
+            }
+            Self::Not(inner) => inner.hashed(out),
+            Self::Null(field, column) => add(field, column),
+            Self::Test {
+                field,
+                column,
+                fold: false,
+                test,
+            } if test.goes_by_hash() => add(field, column),
+            Self::Named(_) | Self::Test { .. } | Self::Fields { .. } => false,
+        }
+    }
+
     /// About how much memory it takes beside its own place.
     pub(super) fn bytes(&self) -> usize {
         let of_value = |asked: &Asked| std::mem::size_of::<Asked>() + text_len(&asked.value);
         match self {
-            Self::Is(_) | Self::Null(_) | Self::Fields { .. } => 0,
+            Self::Is(_) | Self::Null(..) | Self::Fields { .. } => 0,
             Self::And(parts) | Self::Or(parts) => {
                 parts.capacity() * std::mem::size_of::<Self>() + parts.iter().map(Self::bytes).sum::<usize>()
             }
@@ -464,7 +495,7 @@ impl Node {
             Self::Is(_) => false,
             Self::And(parts) | Self::Or(parts) => parts.iter().any(Self::names_own),
             Self::Not(inner) => inner.names_own(),
-            Self::Null(field) | Self::Test { field, .. } => !field.joined,
+            Self::Null(field, _) | Self::Test { field, .. } => !field.joined,
             Self::Named(fields) => fields.iter().any(|field| !field.joined),
             Self::Fields { left, right, .. } => !left.0.joined || !right.joined,
         }
@@ -475,8 +506,8 @@ impl Node {
     pub(super) fn terms(&self, only_joined: bool, out: &mut Vec<Term>) {
         match self {
             Self::And(parts) => parts.iter().for_each(|part| part.terms(only_joined, out)),
-            Self::Null(field) | Self::Test { field, .. } if only_joined && !field.joined => {}
-            Self::Null(field) => out.push(Term {
+            Self::Null(field, _) | Self::Test { field, .. } if only_joined && !field.joined => {}
+            Self::Null(field, _) => out.push(Term {
                 field: Arc::clone(&field.name),
                 column: None,
                 hashes: vec![NULL_HASH],
@@ -622,6 +653,15 @@ impl Test {
                 }
             }
             Self::Unsure => Outcomes::EITHER,
+        }
+    }
+
+    /// Whether the hash of a value says what this comes to.
+    fn goes_by_hash(&self) -> bool {
+        match self {
+            Self::Order(wanted, _, hash) => hash.is_some() && [Orders::EQUAL, Orders::UNEQUAL].contains(wanted),
+            Self::In { hashes, .. } => hashes.is_some(),
+            Self::At(..) | Self::Like(_) | Self::Unsure => false,
         }
     }
 

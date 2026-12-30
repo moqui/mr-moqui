@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use moqui_db::model::EntityDefinition;
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_vault::keys::Key32;
 
 pub use moqui_entity::entity::watch::*;
 
@@ -49,6 +50,8 @@ const RECORD_VISIBLE: &str = "org.moqui.chat.ChatServices.check#RecordVisible";
 
 /// The label of the key the records are hashed with, derived from the session cookie's, which a cluster shares.
 const HASH_LABEL: &str = "moqui entity watch v1";
+/// So of the key that the keys of rows are sealed with for the other members.
+const SEAL_LABEL: &str = "moqui entity watch row keys v1";
 
 /// A request's tab, as its header says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +113,10 @@ pub(crate) fn share_hash_key(facade: &EntityFacade) {
         Ok(key) if facade.watches().set_hash_key(HashKey::of_secret(&key)) => {}
         Ok(_) => tracing::error!("Entity Watch works on this server alone: records were hashed before it started"),
         Err(err) => tracing::warn!("Entity Watch works on this server alone: {err}"),
+    }
+    let seal_key = user::session::derived_cookie_key(SEAL_LABEL);
+    if let Some(key) = seal_key.ok().and_then(|key| Key32::from_slice(&key).ok()) {
+        facade.watches().set_seal_key(key);
     }
 }
 
