@@ -48,14 +48,15 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="testConnection" method="post" begin-transaction="false">
         <actions><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <!-- Fix asked for the password: after the test the account's own status says whether it is asked for again (so too below) -->
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="savePassword" method="post" begin-transaction="false">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
                 mailPassword:mailPassword, passwordOnly:true}"/>
         <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="saveServers" method="post" begin-transaction="false">
@@ -64,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
                 smtpHost:smtpHost, smtpPort:smtpPort, smtpSecurity:smtpSecurity, mailUsername:mailUsername, mailPassword:mailPassword,
                 smtpUsername:(smtpUsername ?? null), smtpPassword:(smtpPassword ?? null)}"/>
         <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="saveOptions" method="post">
@@ -173,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 storeAllowPlain:(storeAllowPlain == 'Y' ? 'Y' : 'N'), mailPassword:(mailPassword || null), refuseClearing:['mailPassword']}"/>
         <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="searchUsers" method="get" read-only="true">
