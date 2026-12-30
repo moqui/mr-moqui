@@ -52,6 +52,11 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
+    <!-- where a page would keep a mark: here it is only answered -->
+    <transition name="keep" method="get" read-only="true">
+        <actions><script>ec.web.sendJsonResponse({})</script></actions>
+        <default-response type="none"/>
+    </transition>
     <widgets>
         <render-mode>
             <text type="qvue" location="component://example/screen/Gallery/Book.qvue" template="false"/>

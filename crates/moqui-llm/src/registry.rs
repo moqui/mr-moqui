@@ -276,16 +276,20 @@ impl Registry {
                     continue;
                 }
             };
-            // the conf's key goes only to the conf's host: a row that moves the endpoint elsewhere brings its own
+            // the conf's key goes only to the conf's host: a row that moves the endpoint elsewhere brings its own, and an
+            // address that does not parse is nobody's
             if let Some(url) = &row_url {
                 let keyed = endpoint.api_key.is_some() || endpoint.api_key_env.is_some();
-                if keyed && row_key.is_none() && origin(url) != origin(&endpoint.url) {
+                let (from, to) = (origin(&endpoint.url), origin(url));
+                if keyed && row_key.is_none() && (to.is_none() || to != from) {
                     endpoint.api_key = None;
                     endpoint.api_key_env = None;
+                    let shown =
+                        |origin: Option<String>| origin.unwrap_or_else(|| "an address that is no URL".to_string());
                     self.problems.push(format!(
                         "LlmEndpoint {id} moves the endpoint from {} to {}, so the conf's key is not sent; set a key on the row",
-                        origin(&endpoint.url),
-                        origin(url)
+                        shown(from),
+                        shown(to)
                     ));
                 }
             }
@@ -805,22 +809,15 @@ impl Registry {
     }
 }
 
-/// `scheme://host:port` of a URL, lower case, with no user, path or default port: where a key goes.
-pub fn origin(url: &str) -> String {
-    let url = url.trim();
-    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-    let scheme = scheme.to_ascii_lowercase();
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host)
-        .to_ascii_lowercase();
-    let host = match (scheme.as_str(), host.as_str()) {
-        ("https", host) => host.strip_suffix(":443").unwrap_or(host).to_string(),
-        ("http", host) => host.strip_suffix(":80").unwrap_or(host).to_string(),
-        _ => host,
-    };
-    format!("{scheme}://{host}")
+/// `scheme://host:port` of a URL, lower case, with no user, path or default port: where a key goes, as the HTTP client reads
+/// the URL (`moqui_lib::http::host_and_port` reads it by the same parser). `None` for one that does not parse or has no
+/// host, where nothing is sent.
+pub fn origin(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    let host = parsed.host_str().filter(|host| !host.is_empty())?;
+    // the parser leaves out the scheme's default port
+    let port = parsed.port().map_or_else(String::new, |port| format!(":{port}"));
+    Some(format!("{}://{host}{port}", parsed.scheme()))
 }
 
 fn set_text(slot: &mut String, value: Option<String>) {

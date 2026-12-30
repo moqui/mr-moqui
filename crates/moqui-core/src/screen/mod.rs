@@ -687,8 +687,15 @@ fn run_request(
     let Some(found) = scripts.match_servlet(&request.path) else {
         return Ok(web::json_error(404, "Not found"));
     };
-    web::set_servlet_match(&found.servlet_path, found.path_info.as_deref());
     let filters = scripts.filters_for(&request.path);
+    // a screen with no filter decides for itself (`redirect_to_https`), as some take plain http
+    if matches!(found.servlet.handler, crate::web::servlet::Handler::Script(_)) || !filters.is_empty() {
+        if let Some(refused) = render::script_over_http(factory, request) {
+            user::session::decline_session();
+            return Ok(refused);
+        }
+    }
+    web::set_servlet_match(&found.servlet_path, found.path_info.as_deref());
     if !filters.is_empty() {
         // a filter sees and may change the servlet's whole response
         web::stream::withdraw();

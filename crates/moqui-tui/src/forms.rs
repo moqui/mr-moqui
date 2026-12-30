@@ -297,6 +297,11 @@ pub struct Index {
     pub rows: BTreeMap<(String, usize), RowInfo>,
     /// The dialogs of each list row, by list id and row.
     pub row_dialogs: BTreeMap<(String, usize), Vec<String>>,
+    /// The dialogs a `section-iterate` repeats and the forms outside of them, one for each entry in reading order, by the name
+    /// they share ([`repeated`]). Their ids are numbered (`Edit`, `Edit~2`) and say nothing of the entry.
+    pub repeats: BTreeMap<String, Vec<String>>,
+    /// The same for the links of its entries, also those in the dialogs, and of the rows of a list that are only numbered.
+    pub repeated_links: BTreeMap<String, Vec<String>>,
     pub tabs: Vec<TabInfo>,
     /// The screen actions' keys in reading order; the first of a key in a scope is the one it presses.
     pub shortcuts: Vec<Shortcut>,
@@ -314,6 +319,17 @@ struct At {
     list: Option<String>,
     selection: Option<String>,
     boxes: Vec<String>,
+    /// In an entry of a `section-iterate`; `repeated` not in a dialog of it, which is what is repeated then.
+    repeated: bool,
+    in_entry: bool,
+}
+
+/// What the numbered ids of a repeated dialog, form or link have in common. The `~` keeps it from being an id of the screen.
+pub fn repeated(id: &str) -> String {
+    let own = id
+        .rsplit_once('~')
+        .filter(|(_, number)| number.parse::<usize>().is_ok());
+    format!("{}~", own.map_or(id, |(own, _)| own))
 }
 
 /// A dialog the session adds that is not in a screen: a quick create, the tray, a document.
@@ -349,9 +365,32 @@ impl Index {
         index
     }
 
+    fn repeat(&mut self, id: &str, at: &At) {
+        if at.repeated {
+            self.repeats.entry(repeated(id)).or_default().push(id.to_string());
+        }
+    }
+
+    fn repeat_link(&mut self, id: &str, at: &At) {
+        if at.in_entry {
+            self.repeated_links
+                .entry(repeated(id))
+                .or_default()
+                .push(id.to_string());
+        }
+    }
+
     fn add(&mut self, nodes: &[Node], at: &At) {
         for node in nodes {
             match node {
+                Node::Section { iterate: true, c, .. } => {
+                    let entry = At {
+                        repeated: true,
+                        in_entry: true,
+                        ..at.clone()
+                    };
+                    self.add(c, &entry);
+                }
                 Node::Form {
                     exclude_empty_fields,
                     id,
@@ -372,6 +411,7 @@ impl Index {
                     co_edit,
                     c,
                 } => {
+                    self.repeat(id, at);
                     let mut fields = Vec::new();
                     let mut focus = String::new();
                     walk(c, &mut |inner| {
@@ -434,6 +474,7 @@ impl Index {
                 } => {
                     if let Some(link) = LinkInfo::of_node(node) {
                         self.add_link(link, true);
+                        self.repeat_link(id, at);
                     }
                     // a link disabled for a reason takes focus, to say why (section 1.2's hint line); only one the user may
                     // follow has its key
@@ -456,12 +497,14 @@ impl Index {
                     c,
                 } => {
                     self.dialogs.insert(id.clone(), title.clone());
+                    self.repeat(id, at);
                     self.add_keep_open(id, *keep_open, keep_values);
                     self.push(id, FocusKind::Dialog, at);
                     let label = if button.trim().is_empty() { title } else { button };
                     self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
                     let mut inner = At {
                         scope: Scope::Dialog(id.clone()),
+                        repeated: false,
                         ..at.clone()
                     };
                     if !list.is_empty() {
@@ -490,11 +533,13 @@ impl Index {
                             dialog: true,
                         },
                     );
+                    self.repeat(id, at);
                     self.push(id, FocusKind::Dialog, at);
                     let label = if button.trim().is_empty() { title } else { button };
                     self.add_shortcut(shortcut, id, FocusKind::Dialog, label, at, None);
                     let inner = At {
                         scope: Scope::Dialog(id.clone()),
+                        repeated: false,
                         ..at.clone()
                     };
                     self.add(c, &inner);
@@ -513,6 +558,16 @@ impl Index {
                     let mut links = Vec::new();
                     let mut keys = Vec::new();
                     let items = menu_items(c);
+                    // its items may be the entries, of one menu
+                    let mut has_entries = false;
+                    walk(c, &mut |item| {
+                        has_entries |= matches!(item, Node::Section { iterate: true, .. })
+                    });
+                    let at = &At {
+                        repeated: at.repeated || has_entries,
+                        in_entry: at.in_entry || has_entries,
+                        ..at.clone()
+                    };
                     for item in &items {
                         if let Some(link) = LinkInfo::of_node(item) {
                             if let Node::Link { shortcut, .. } = item {
@@ -521,6 +576,7 @@ impl Index {
                                 }
                             }
                             links.push(link.id.clone());
+                            self.repeat_link(&link.id, at);
                             self.add_link(link, false);
                         }
                     }
@@ -795,6 +851,12 @@ impl Index {
                     match inner {
                         Node::Link { .. } => {
                             if let Some(link) = LinkInfo::of_node(inner) {
+                                // the id of a row without one of its own is its number
+                                let name = link.id.strip_suffix(&format!(".{row_at}"));
+                                if let Some(name) = name.filter(|_| row.id.is_empty() || row.id == row_at.to_string()) {
+                                    let links = self.repeated_links.entry(format!("{name}.~")).or_default();
+                                    links.push(link.id.clone());
+                                }
                                 self.add_link(link, true);
                             }
                         }
@@ -831,6 +893,7 @@ impl Index {
                                 scope: Scope::Dialog(id.clone()),
                                 form: None,
                                 list: None,
+                                repeated: false,
                                 ..at.clone()
                             };
                             self.add(c, &inner_at);
@@ -856,6 +919,7 @@ impl Index {
                                 scope: Scope::Dialog(id.clone()),
                                 form: None,
                                 list: None,
+                                repeated: false,
                                 ..at.clone()
                             };
                             self.add(c, &inner_at);
@@ -914,6 +978,8 @@ impl Index {
             list: Some(list.id.clone()),
             selection: None,
             boxes: at.boxes.clone(),
+            repeated: false,
+            in_entry: false,
         };
         self.add(&list.header_fields, &find);
         self.add(&list.c, at);

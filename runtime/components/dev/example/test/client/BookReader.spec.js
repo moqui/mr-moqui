@@ -104,6 +104,34 @@ feature("a note that is being written stays open as the window gets smaller, unt
     },
 })
 
+feature("a note goes from its field only when the server has it, and one that is saved again is the same mark", {
+    expect() {
+        const written = () => page.evaluate(() => document.querySelector(".m-book-pop-note textarea")?.value ?? null)
+        press("[data-book-search]")
+        page.evaluate(() => {
+            const own = window.fetch
+            window.isAway = true
+            window.fetch = (url, more) => String(url).includes("/Book/keep") && window.isAway ? Promise.reject(new TypeError("no connection")) : own(url, more)
+            document.querySelector(".m-book iframe").focus()
+            return true
+        })
+        page.settle()
+        page.keyboard.press("Tab")
+        page.keyboard.press("Control+A")
+        page.waitFor(() => { const one = document.querySelector("[data-book-note]"); if (one) one.click(); return !!one })
+        page.waitFor(() => document.activeElement.matches(".m-book-pop-note textarea"))
+        page.keyboard.type("Under the bridge")
+        press(".m-book-pop-note [type=submit]")
+        page.waitFor(() => document.querySelector("[data-book-note-problem]")?.innerText.includes("not saved"))
+        written() == "Under the bridge"
+        page.evaluate(() => { window.isAway = false; document.querySelector(".m-book-pop-note [type=submit]").click(); return true })
+        page.waitFor(() => !document.querySelector(".m-book-pop"))
+        press("[data-book-search]")
+        page.waitFor(() => { const one = document.querySelector("[data-book-tab=notes]"); if (one) one.click(); return !!one })
+        page.waitFor(() => Array.from(document.querySelectorAll(".m-book-note"), (el) => el.innerText).join() === "Under the bridge")
+    },
+})
+
 feature("what is asked for while a chapter is laid out waits for it: a turn, and a new size of the text", {
     expect() {
         const lines = (label) => page.waitFor((label) => { const one = Array.from(document.querySelectorAll(".m-book-line")).find((el) => el.innerText === label); if (one) one.click(); return !!one }, { arg: label })

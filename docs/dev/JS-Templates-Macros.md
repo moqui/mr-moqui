@@ -313,7 +313,7 @@ URLs (`host/urls.rs`):
 |---|---|
 | `buildUrl(path)` | The URL of a path from the screen being rendered |
 | `buildUrlFromTarget(path)` | The URL of a path from the request's target screen |
-| `makeUrlByType(url, urlType, element, expandTransitionUrl)` | A URL by its type: `transition` or `screen` is a screen path, any other type is the expanded text as a plain URL, and `content` is an error (not supported). The parameters of `element` (a link's `parameter-map` and `parameter` children) are added. With the string `"true"` last, a transition that only names another screen becomes that screen's URL |
+| `makeUrlByType(url, urlType, element, expandTransitionUrl)` | A URL by its type: `transition` or `screen` is a screen path, any other type is the expanded text as a plain URL, and `content` is an error (not supported). The parameters of `element` (a link's `parameter-map` and `parameter` children) are added, and one that the map has null is taken off. With the string `"true"` last, a transition that only names another screen becomes that screen's URL |
 | `getScreenUrlInstance()`, `getCurrentScreenUrl()` | The URL of the request |
 | `isAnchorLink(element, url)` | Whether a link is a plain anchor (a GET), not a form post. A transition with `read-only="true"` is an anchor even when it has actions |
 | `assetVersion(path)` | The `?v=` of a static file of this site at `path` (`/js/WebrootVue.qvt.js`, from the render's root screen): the first 16 hex digits of its SHA-256, read again only when its size or time changes; empty for a path that is not one (another site's, with a query, nothing there). The server keeps a URL whose `v` is this a year (`immutable`), any other `v` the day. Header.html.fancy and Footer.html.fancy put it on the page's links |

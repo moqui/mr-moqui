@@ -170,7 +170,8 @@ pub(crate) fn rules_for(entity: &EntityFacade, repository_id: &str, ref_name: &s
 }
 
 /// Whether the current user may push this change of a protected ref directly (not through a merge request), by
-/// `rules`; why not. `in_group` says whether the user is in a group.
+/// `rules`; why not. Who may not push to a branch does not delete it either, where the rule allows deletes; that a branch
+/// changes through a merge request says nothing of its deletion. `in_group` says whether the user is in a group.
 pub(crate) fn check_direct(
     rules: &[BranchRule],
     ref_name: &str,
@@ -178,15 +179,21 @@ pub(crate) fn check_direct(
     in_group: &dyn Fn(&str) -> bool,
 ) -> Result<(), String> {
     let short = super::browse::short_name(ref_name);
+    if change == RefChangeKind::Delete {
+        check_delete(rules, ref_name)?;
+    }
     for rule in rules {
         match change {
-            RefChangeKind::Delete if !rule.allow_delete => {
-                return Err(format!("protected branch: {short} may not be deleted"));
-            }
             RefChangeKind::Force if !rule.allow_force_push => {
                 return Err(format!("protected branch: {short} may not be force-pushed"));
             }
-            RefChangeKind::Delete => {}
+            RefChangeKind::Delete => {
+                if rule.push_group.as_deref().is_some_and(|group| !in_group(group)) {
+                    return Err(format!(
+                        "protected branch: only members of the group the branch rule names may delete {short}"
+                    ));
+                }
+            }
             _ => match &rule.push_group {
                 Some(group) if !in_group(group) => {
                     return Err(if rule.require_merge_request {
@@ -204,6 +211,15 @@ pub(crate) fn check_direct(
         }
     }
     Ok(())
+}
+
+/// Whether `rules` allow the deletion of the ref at all; why not. Who may delete it is [`check_direct`]'s.
+pub(crate) fn check_delete(rules: &[BranchRule], ref_name: &str) -> Result<(), String> {
+    if rules.iter().all(|rule| rule.allow_delete) {
+        return Ok(());
+    }
+    let short = super::browse::short_name(ref_name);
+    Err(format!("protected branch: {short} may not be deleted"))
 }
 
 /// What a merge request changes and who approved which head, for the protected paths of its rules.

@@ -774,7 +774,12 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   counts as healthy. A series missing for `pruneAfterMissing` evaluations in a row (10 by default) is removed, with a
   resolved notification if it was not Normal; a rule tracks at most 500 series. Contacts are the `ReportAlert`
   notification topic (or another), email through an `EmailTemplate`, and webhooks (which need `REPORT_CONTACT_ADMIN`;
-  credentials come from server properties, never from the rule). Group wait and repeat are set per contact point.
+  credentials come from server properties, never from the rule, and a webhook that sends any goes over https). A
+  webhook with credential headers and an http address is refused at each send, as at a save, and tried again at the
+  next: Monitor › Logs (and the server's log) has an ERROR line, `alert delivery failed`, that names the rule, the
+  contact and the reason. Correct it where the contact is, in Dashboards › Alerts on the rule or the shared contact
+  point (take it out and add it with an https address, or with no headers); for an address from a server property,
+  change the property. Group wait and repeat are set per contact point.
   Contact points, silences and mute timings are set in the rule or shared as their own definitions (Dashboards ›
   Alerts), which rules name in `contactPointRefs`, `silenceRefs` and `muteTimingRefs`. A shared silence with matchers
   also mutes every rule whose owner may read it (the owner's own, or one shared with their group) and whose series

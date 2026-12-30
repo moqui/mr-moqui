@@ -304,8 +304,10 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Permissions ========== -->
     <moqui.security.UserPermission userPermissionId="AgentUse" description="Use the agents (Assist drawer, chat agents)"/>
-    <moqui.security.UserPermission userPermissionId="AgentAdmin" description="Configure models, agents, skills and quotas"/>
-    <!-- AgentAdmin does not imply it: what other users and people from outside said is read with a permission of its own, and each
+    <moqui.security.UserPermission userPermissionId="AgentAdmin" description="Administrators only: configure models, agents, skills and quotas"/>
+    <!-- AgentAdmin is an administrator's permission: its holder chooses where model calls and their keys go, and what every agent
+        does, one that acts as another account among them (docs/ai/Assist.md, "Agents"). Grant it to no one who is not one.
+        AgentAudit is not implied by it: what other users and people from outside said is read with a permission of its own, and each
         reading is written to AgentAuditLog. To keep it from ADMIN, end this grant with a thru date -->
     <moqui.security.UserPermission userPermissionId="AgentAudit" description="Read other users' agent conversations (logged)"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1285" userGroupId="ADMIN" userPermissionId="AgentAudit" fromDate="0"/>

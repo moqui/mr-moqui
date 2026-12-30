@@ -1182,7 +1182,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repositoryId" required="true"/>
             <parameter name="refPattern" required="true"/>
             <parameter name="allowForcePush" default-value="N"/>
-            <parameter name="allowDelete" default-value="N"/>
+            <parameter name="allowDelete" default-value="N"><description>Y: who may push to the branch may delete it, with
+                the delete right; a merged source branch goes with its merge, whoever merges it</description></parameter>
             <parameter name="requireMergeRequest" default-value="N"/>
             <parameter name="requiredApprovals" type="Integer" default="0"/>
             <parameter name="dismissStaleApprovals" default-value="N"/>

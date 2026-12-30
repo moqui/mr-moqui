@@ -142,20 +142,25 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
-    // What the form of a button (or this form) sends, as text: hidden inputs of a link that posts, or the fields of a form; of a link outside
-    // of a form its address. Not its operation key (moqui.isOneTime), the session's token, nor what the page was opened with (moquiPageValues), which say nothing
-    // of the record.
+    // The user agreed to something, or gave their password for it, and meanwhile the page was drawn with something else there: nothing is sent.
+    const changedSince = () => notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
+    // the question that a button or a link asks before it does something (data-confirm on it, around it or in it): what the user agreed to
+    const askedBy = (control) => {
+        const asks = control && (control.closest("[data-confirm]") || control.querySelector("[data-confirm]"));
+        return asks ? asks.getAttribute("data-confirm") : null;
+    };
+    // What the form of a button sends, as text: hidden inputs of a link that posts, or the fields of a form; of a plain link where it goes. Not
+    // its operation key (moqui.isOneTime), the session's token, nor what the page was opened with (moquiPageValues), which say nothing of the record.
     const postedBy = (control) => {
         // in a list the button may be outside the form it sends
-        const el = control.matches("form") ? control : control.form || control.closest("form");
-        if (!el) return String(control.getAttribute("href") || "").replace(/([?&])[^=&#]*(?:operationKey|moquiPageValues)=[^&#]*/gi, "$1");
+        const el = control.form || (control.closest && control.closest("form"));
+        const href = String(control.getAttribute("href") || "").replace(/([?&])[^=&#]*(?:operationKey|moquiPageValues)=[^&#]*/gi, "$1");
+        if (!el) return href;
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
         const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
-        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !(moqui.isOneTime(one[0]) || /^moquiPageValues|^moquiSessionToken$/i.test(one[0]))));
+        return JSON.stringify([form ? form.action : el.getAttribute("action"), href].concat(inputs, fields).filter((one) => !Array.isArray(one) || !(moqui.isOneTime(one[0]) || /^moquiPageValues|^moquiSessionToken$/i.test(one[0]))));
     };
-    // The page was drawn while the user was asked: the button or the form is of another record or version, or gone, which is not what they agreed to.
-    const tellChanged = () => notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
     qvt.confirmClick = (event, control, message, stillCurrent) => {
@@ -171,7 +176,11 @@
         const posted = postedBy(control);
         moqui.confirmAction(message, control).then((confirmed) => {
             if (!confirmed || (control.isConnected && control.matches(":disabled, [aria-disabled='true']"))) return;
-            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) { tellChanged(); return; }
+            // the page was drawn meanwhile: the button is of another record or version, or gone, and that is not what the user agreed to
+            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) {
+                changedSince();
+                return;
+            }
             const replay = new root.MouseEvent("click", clickOptions);
             if (event.qKeyEvent) replay.qKeyEvent = true;
             confirmedClicks.add(replay);
@@ -188,7 +197,8 @@
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
     // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
-    // the browser follows it. The server checks too, and answers a click in the middle or without this script with its refusal.
+    // the browser follows it, unless by then the link leads elsewhere, asks another question or is gone. The server checks too, and answers a click in the middle or
+    // without this script with its refusal.
     let linkAsking = false;
     qvt.onRecentAuthClick = (event) => {
         const link = event.target.closest && event.target.closest("a[data-recent-auth]");
@@ -196,8 +206,8 @@
         event.preventDefault();
         if (linkAsking) return;
         linkAsking = true;
-        const href = link.href;
-        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => root.location.assign(href), (err) => {
+        const href = link.href, asked = askedBy(link);
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => { if (link.isConnected && link.href === href && askedBy(link) === asked) root.location.assign(href); else changedSince(); }, (err) => {
             if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
         });
     };
@@ -1417,6 +1427,40 @@
         saves: 0,
         // how long an answer waits for a card or an event that is dragged, or whose move is not answered
         WAIT: 15000,
+        // How long it waits for a press to end, and then for its click, which comes after the pointer is up. The browser gives the click to the
+        // element that was pressed, or to the one that is there by then, and either may be another record's once the page is drawn.
+        PRESS: 2000,
+        CLICK: 350,
+        // The press that is on, by pointer or by Space and Enter on a button (byKey): at, ended (0 while it is down), target, left when the window
+        // lost the focus since, and drawn when what it is on was drawn meanwhile.
+        press: null,
+        pressing() {
+            const { press } = inPlace;
+            return !!press && !press.left && (press.ended ? Date.now() - press.ended < inPlace.CLICK : Date.now() - press.at < inPlace.PRESS);
+        },
+        // follows the presses in a document: a click whose page was drawn in place since the press began does nothing, as with a page loaded again
+        followPresses(win) {
+            const on = (name, handler) => win.addEventListener(name, handler, { capture: true, passive: name !== "click" });
+            const begins = (event, byKey) => { inPlace.press = { at: Date.now(), ended: 0, target: event.target, byKey, left: false, drawn: false }; };
+            const ends = (byKey) => { const { press } = inPlace; if (press && press.byKey === byKey) press.ended = Date.now(); };
+            const isKey = (event) => event.key === " " || event.key === "Enter";
+            on("pointerdown", (event) => begins(event, false));
+            on("pointerup", () => ends(false));
+            // the focus stays on the button when its row is gone, and the key's click comes as it goes up
+            on("keydown", (event) => { if (isKey(event) && !event.repeat && event.target.closest && event.target.closest('button, a, [role="button"]')) begins(event, true); });
+            on("keyup", (event) => { if (isKey(event)) ends(true); });
+            // it is a scroll or a drag now
+            on("pointercancel", () => { inPlace.press = null; });
+            // its end may not be told of, but it can still give a click
+            on("blur", (event) => { if (event.target === win && inPlace.press) inPlace.press.left = true; });
+            on("click", (event) => {
+                const { press } = inPlace;
+                // not one of a script: that has no detail, as a key's, which the browser or Quasar's button (qKeyEvent) makes
+                if (!press || !(press.byKey ? event.isTrusted || event.qKeyEvent : event.detail)) return;
+                if (press.drawn && (!press.ended || Date.now() - press.ended < inPlace.CLICK)) { event.preventDefault(); event.stopImmediatePropagation(); }
+                setTimeout(() => { if (inPlace.press === press) inPlace.press = null; }, 0);
+            });
+        },
         // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
         // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now, and
         // so is a part of the record layout (m-record-body), as an alert may come before it.
@@ -1584,6 +1628,9 @@
         // offered to be copied, in a page too (moves). kept: what was typed is kept already (WebrootWatch.js, apply). True when it is drawn in place.
         put(vm, text, unasked, kept) {
             const { take, text: shown } = inPlace.of(vm);
+            const { press } = inPlace;
+            // a dialog or a menu of the page is not in its element
+            if (press && !(vm.$el && vm.$el.nodeType === 1 && !vm.$el.contains(press.target) && !press.target.closest('[id^="q-portal"]'))) press.drawn = true;
             const once = unasked && moqui.watch ? inPlace.shownOnce() : [];
             const moved = vm.moved_ && vm.moved_.of === inPlace.first(vm.activeComponent || vm.curComponent) ? vm.moved_.values : null;
             const others = moved && moqui.watch ? moqui.watch.formsOfOthers(shown(), text, moved) : [];
@@ -1652,6 +1699,7 @@
                 // asked for again since
                 const late = vm.inPlaceAsked_ !== mine;
                 if (!there() || (late && !once)) { over(false); return; }
+                if (next && inPlace.pressing()) { setTimeout(() => take(now), 20); return; }
                 // a card or an event is being dragged, or its save is not answered yet: the page asked for may be from before that
                 if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.sending()))) {
                     since = since || Date.now();
@@ -1775,6 +1823,7 @@
         }
     };
     moqui.inPlace = inPlace;
+    if (root.document && root.addEventListener) inPlace.followPresses(root);
 
     // How a qvt response is turned into a component, by the X-Moqui-Qvt response header. A merged fragment is a server-merged template
     // (the compiler build of Vue compiles it). A static template is a script that registers a render function, and its handler is
@@ -4438,11 +4487,13 @@
             '</fieldset></q-form>',
         computed: { hasFieldsChanged() { return moqui.fieldValuesDiff(this.fields, this.fieldsOriginal); } },
         methods: {
-            submitForm() {
+            submitForm(event) {
                 if (this.disable) return;
-                if (this.noValidate) this.submitGo();
+                // in a list the button may be outside the form
+                const by = event && event.submitter;
+                if (this.noValidate) this.submitGo(by);
                 else this.$refs.qForm.validate().then((success) => {
-                    if (success) this.submitGo();
+                    if (success) this.submitGo(by);
                     else if (this.mWizard) this.mWizard.stepRefused(this);
                 });
             },
@@ -4462,45 +4513,63 @@
                 this.fieldErrors = errors;
                 this.fieldErrorValues = values;
             },
-            // reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
-            submitGo(reauthed, asked) {
-                if (this.disable) return;
-                if (this.coEdit && moqui.together && moqui.together.held(this)) {
-                    notify(Object.assign({}, moqui.notifyOptsInfo, { message: moqui.t("Someone you edit this with is saving it now. Try again in a moment.") }));
-                    if (this.mWizard) this.mWizard.stepRefused(this);
-                    return;
-                }
-                // What it sends as the user pressed its button. After they were asked for their password it sends the same or nothing: a page
-                // that was drawn in place meanwhile may have another record in this form, that of the row which is now in its place.
-                const posts = () => (this.$refs.qForm && this.$refs.qForm.$el ? postedBy(this.$refs.qForm.$el) : null);
-                const pressed = posts();
-                const isSame = () => pressed !== null && !this.$.isUnmounted && posts() === pressed;
+            // What is sent is what the form had as its button was pressed (takes), also where the user is first asked who they are: the page
+            // may be drawn meanwhile with what another person saved, and the row the form is in be another record's.
+            submitGo(by) {
+                if (this.disable || this.asking || this.heldBack()) return;
+                const going = this.takes(by);
+                if (!going) return;
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
-                if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
-                    if (this.asking) return;
-                    this.asking = true;
-                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => {
-                        if (isSame()) return this.submitGo(false, true);
-                        if (this.mWizard) this.mWizard.stepRefused(this);
-                        tellChanged();
-                    }, (err) => {
-                        if (this.mWizard) this.mWizard.stepRefused(this);
-                        if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
-                    });
-                    return;
-                }
-                this.fieldErrors = {};
-                this.answerTold = false;
+                if (!this.recentAuth || !moqui.reauth) { this.send(going); return; }
+                this.sendOnce(moqui.reauth.ensure(), going, false, (err) => {
+                    if (this.mWizard) this.mWizard.stepRefused(this);
+                    if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
+                });
+            },
+            // someone else who has the form open is saving it: the user is told so
+            heldBack() {
+                if (!this.coEdit || !moqui.together || !moqui.together.held(this)) return false;
+                notify(Object.assign({}, moqui.notifyOptsInfo, { message: moqui.t("Someone you edit this with is saving it now. Try again in a moment.") }));
+                if (this.mWizard) this.mWizard.stepRefused(this);
+                return true;
+            },
+            // What the form is sent for, as text: its address, and the record and version it is of (all that the user cannot change in it), the
+            // rows ticked for it, the question its button (by) asked, and of a form that is filled in together what it says, as that may be another's
+            // word. Null: it is gone.
+            sentFor(by) {
+                const el = this.$refs.qForm && this.$refs.qForm.$el;
+                if (this.disable || !el || !el.isConnected) return null;
+                const is = moqui.watch ? moqui.watch.sends([this], [], true).map(({ of, name, value }) => [of + name, value]) : [];
+                const ticked = [];
+                const set = this.parentCheckboxSet;
+                if (set && set.addCheckboxParameters) set.addCheckboxParameters({ set: (name, value) => { ticked.push(...String(value).split(",")); } });
+                return JSON.stringify([this.$root.appRootPath + this.action, this.method, is.sort(([a], [b]) => (a < b ? -1 : 1)), ticked.sort(), askedBy(by), this.coEdit ? this.fields : null]);
+            },
+            // Once the user has confirmed who they are (question), what was taken as the button was pressed is sent. Nothing is where the form
+            // is by then of another record or version, or gone: the user is told, and what was typed is where it was, or is offered (WebrootWatch.js).
+            sendOnce(question, going, reauthed, refused) {
+                this.asking = true;
+                question.finally(() => { this.asking = false; }).then(() => {
+                    const changed = this.sentFor(going.by) !== going.is || (going.by && !going.by.isConnected);
+                    if (!changed && !this.heldBack()) { this.send(going, reauthed); return; }
+                    if (reauthed) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
+                    if (!changed) return;
+                    changedSince();
+                    if (this.mWizard) this.mWizard.stepRefused(this);
+                }, refused);
+            },
+            // The form as it is sent, taken as its button is pressed, or null when it is not to be sent.
+            takes(submitter) {
                 const formEl = this.$refs.qForm.$el;
                 const button = submitButton(formEl, this.buttonClicked);
+                const by = (submitter && submitter.closest && submitter) || button;
                 let btnName = null;
                 let btnValue = null;
                 if (button) {
                     if (button.hasAttribute("name")) { btnName = button.getAttribute("name"); btnValue = button.value; }
                 }
                 this.pressed = button || root.document.activeElement;
-                if (button) disableButton(button);
                 const formData = Object.keys(this.fields).length ? new root.FormData() : new root.FormData(formEl);
                 Object.keys(this.fields).forEach((key) => appendFormValue(formData, key, this.fields[key], true));
                 const sent = Object.assign({}, this.fields);
@@ -4512,23 +4581,31 @@
                 });
                 remove.forEach((name) => formData.delete(name));
                 moqui.sendNumbers(formEl, formData);
-                formData.set("moquiSessionToken", this.$root.moquiSessionToken);
                 if (btnName) formData.set(btnName, btnValue);
                 // A row action posts the selected rows. With none selected it does not post (Java's posted without them).
                 if (this.parentCheckboxSet && this.parentCheckboxSet.addCheckboxParameters && !this.parentCheckboxSet.addCheckboxParameters(formData) && !this.checkboxOptional) {
-                    if (button) enableButton(button);
                     notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.l10n ? moqui.l10n.localize("Select one or more rows first") : "Select one or more rows first" }));
-                    return;
+                    return null;
                 }
-
+                return { button, by, formData, sent, method: this.method.toUpperCase(), target: this.$root.appRootPath + this.action, is: this.sentFor(by),
+                    // A wizard draft acknowledges exactly the submitted values even if its step unmounts before the answer.
+                    acknowledgeDraft: this.mWizard && this.mWizard.captureDraftSubmit ? this.mWizard.captureDraftSubmit(this) : null };
+            },
+            // going: what takes gave. reauthed: sent again once the user confirmed who they are (a refusal for want of a recent sign-in)
+            send(going, reauthed) {
+                const { button, formData, sent, method, acknowledgeDraft } = going;
+                this.fieldErrors = {};
+                this.answerTold = false;
+                if (button) disableButton(button);
+                // the token of now: a confirmed sign-in may have another
+                formData.set("moquiSessionToken", this.$root.moquiSessionToken);
                 // those who fill the form in too are told of the save, and what it saved
                 const shared = this.coEdit && moqui.together ? moqui.together.saving(this) : null;
                 const root_ = this.$root;
                 root_.loading++;
                 if (this.mWizard && this.mWizard.isStepForm(this)) this.mWizard.stepSubmitting(this);
                 let arrived = false;
-                const method = this.method.toUpperCase();
-                let target = this.$root.appRootPath + this.action;
+                let target = going.target;
                 const init = { method, credentials: "same-origin", headers: Object.assign({ Accept: "application/json", "X-CSRF-Token": this.$root.moquiSessionToken }, moqui.tabHeaders()) };
                 if (method === "GET") {
                     // the session's token goes in the header alone: an address is kept in logs and the history
@@ -4536,8 +4613,6 @@
                     const search = new root.URLSearchParams(formData).toString();
                     target += (target.indexOf("?") > 0 ? "&" : "?") + search;
                 } else init.body = formData;
-                // A wizard draft acknowledges exactly the submitted values even if its step unmounts before the answer.
-                const acknowledgeDraft = this.mWizard && this.mWizard.captureDraftSubmit ? this.mWizard.captureDraftSubmit(this) : null;
                 formSending(this, true);
                 root.fetch(target, init).then((response) => {
                     arrived = true;
@@ -4576,14 +4651,13 @@
                     // a refused save: the user fixes it and saves again at once (a good one keeps its button off for 3 s)
                     if (button) enableButton(button);
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
-                    // who they are and the form is sent once more; a cancel shows the refusal
+                    // who they are and the same is sent once more; a cancel shows the refusal
                     if (err && err.reauth && !reauthed && moqui.reauth) {
-                        moqui.reauth.confirm().then(() => {
-                            if (isSame()) return this.submitGo(true);
-                            moqui.formAnswered(this, { ok: false, json: null, status: err.status });
-                            if (this.mWizard) this.mWizard.stepRefused(this);
-                            tellChanged();
-                        }, () => this.submitRefused(err));
+                        this.sendOnce(moqui.reauth.confirm(), going, true, (no) => {
+                            // the page was left at the question: there is nobody to show the refusal to
+                            if (no && no.left) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
+                            else this.submitRefused(err);
+                        });
                         return;
                     }
                     this.submitRefused(err);
@@ -8105,6 +8179,10 @@
     };
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-media-ask", root.Vue.defineAsyncComponent(() => places.ready().then(() => { moqui.loadStylesheet("/css/WebrootMediaPlayer.css"); return places.components["m-media-ask"]; })));
 
+    // The marks and notes of a person in a book or an audiobook (docs/ui/Qvt-Client.md, Marks and notes): loaded by a page that has some
+    const marks = moqui.mediaMarks = moqui.mediaMarks || {};
+    marks.ready = () => moqui.loadScript("/js/WebrootMediaMarks.js", null, () => !!marks.open).then(() => marks);
+
     // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
         loader: () => moqui.loadScript("/js/WebrootBookReader.js", null, () => !!(moqui.bookReader && moqui.bookReader.components)).then(() => moqui.bookReader.ready())
@@ -8144,7 +8222,7 @@
         channel.postMessage({ account: media.account, isOut: true });
         channel.close();
     });
-    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue", "m-media-chapters", "m-media-left", "m-media-tools"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
         media.ready().then(() => media.components[name]))));
 
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
@@ -15154,7 +15232,7 @@
             moqui.confirmAction(ask, el).then((confirmed) => {
                 if (!confirmed || (el.isConnected && el.disabled)) return;
                 if (el.isConnected && el.getAttribute("data-shortcut-confirm") === ask && postedBy(el) === posted) el.click();
-                else tellChanged();
+                else changedSince();
             }).catch((error) => console.error("Confirmation failed; action cancelled", error)).finally(() => { keymap.asking = null; });
         },
         // The screen's keys on now (see above), as bindings of the scope "screen". With menus false an open menu is not a

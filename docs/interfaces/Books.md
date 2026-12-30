@@ -3,7 +3,7 @@
 `org.moqui.media.MediaServices` `read#BookPackage`, `get#BookMember` and `search#Book` read an EPUB for a reader: what the book
 says of itself, one clean member at a time, and the places of some words. They are in `crates/moqui-core/src/service/book/`, in
 every package, and need no helper. MediaServices.xml has each parameter and reason code; this page has what a reader's page
-must know, and why it is so. The text of a book for the search of files and for Assist is another reader's
+must know, and why it is so. `read#PdfInfo` says a little of [a PDF](#what-the-server-says-of-a-pdf). The text of a book for the search of files and for Assist is another reader's
 ([Document-Reading](../../plans/archive/Document-Reading.md)).
 
 ## How a book is read
@@ -137,7 +137,8 @@ too long.
    An id of over 200 characters is not said beside its step. A page that the spine names twice is looked in once, where it is first. An
    answer ends at its `limit` or at some 2 MB, and `after` says where the next goes on.
 
-A cover for a grid: write the bytes of `coverMemberId` to a file and ask `get#DerivedPicture` of it, or show them as they are.
+A cover for a grid: `get#DerivedPicture` of the book itself, which is of the picture that `coverMemberId` names
+([Derived pictures](Media-Helper.md#derived-pictures)), or the bytes of that member as they are.
 
 ## The frames
 
@@ -202,6 +203,14 @@ A PDF is not cleaned on the server: it is pictures of pages, and no page of it i
 | Starts of the workers | 8 in five minutes, then the file is closed |
 
 The list of pages of some files has no parts (many scans are so): pdf.js then looks at each page once when it opens the file, with a small request for each in a large one.
+
+### What the server says of a PDF
+
+The reader draws a PDF itself, from ranges of the file ([Qvt-Client](../ui/Qvt-Client.md#a-pdf)). For a library `read#PdfInfo` answers its title, author and
+language, as whoever made it wrote them, its count of pages, and a `structureTag` of that count, by which a page tells that a place was kept in another edition.
+The title is often that of a draft or of the program, so what a file is called may be better. It is read by the browser that makes PDFs of
+screens ([Run-Deploy](../Run-Deploy.md)), in an isolated page that asks for nothing: without one the answer is `notAvailable`, and a file over
+`screen-facade/pdf@preview-max-size` (25 MB) is `refused`. `get#DerivedPicture` makes a picture of its first page the same way.
 
 ## What is not read
 

@@ -160,6 +160,68 @@ feature("what is typed on in a field of a row goes to its record though the rows
     }
 })
 
+// a press by pointer: the browser gives the click to the element that was pressed, whichever record it is of by then
+const PRESSED = FIELDS.replace("window.asked=[];", "window.asked=[];window.posted=[];").replace("'/hold':()=>{", "'/cut':()=>{posted.push(window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
+feature("a page is not drawn in place while a button in it is pressed, by pointer or key, so the click goes to the record that was pressed; one that was held for longer than the page waits does nothing", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 1000 }, settleAfterAction: false })
+        page.setContent(PRESSED)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            const shown = () => Array.from(document.querySelectorAll("#Bare .tr b"), (el) => el.textContent).join()
+            const button = (at) => document.querySelectorAll("#Bare .tr button")[at]
+            const point = (el, name) => el.dispatchEvent(new PointerEvent(name, { bubbles: true, cancelable: true, pointerType: "mouse" }))
+            const click = (el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }))
+            const key = (el, name) => el.dispatchEvent(new KeyboardEvent(name, { bubbles: true, cancelable: true, key: " ", code: "Space", keyCode: 32 }))
+            const out = {}
+            const step = async (name, end, begin = (el) => point(el, "pointerdown"), gone = 0) => {
+                rows.splice(0, rows.length, ["R1", "One"], ["R2", "Two"], ["R3", "Three"], ["R4", "Four"])
+                moqui.inPlace.reload(vm.activeContainers.Panel)
+                for (let left = 100; left && !(idle() && shown() === "R1,R2,R3,R4"); left--) await wait(10)
+                await wait(30)
+                posted.length = 0
+                const el = button(1)
+                begin(el)
+                rows.splice(gone, 1)
+                const left = rows.map(([id]) => id).join()
+                moqui.inPlace.reload(vm.activeContainers.Panel)
+                await wait(200)
+                const during = shown()
+                await end(el)
+                await wait(60)
+                const after = posted.join()
+                for (let at = 100; at && shown() !== left; at--) await wait(10)
+                out[name] = [during, after, shown()].join(" ")
+            }
+            await step("pressed", async (el) => { point(el, "pointerup"); await wait(5); click(el) })
+            await step("scrolled", async (el) => { point(el, "pointercancel") })
+            await step("noClick", async (el) => { point(el, "pointerup") })
+            // the focus goes with a row that moves, and stays on the button where the row that was pressed is gone
+            const byKey = [(el) => key(el, "keyup"), (el) => { el.focus(); key(el, "keydown") }, 1]
+            await step("key", ...byKey)
+            await step("left", async (el) => { point(el, "pointerup"); await wait(5); click(el) }, (el) => { point(el, "pointerdown"); window.dispatchEvent(new Event("blur")) })
+            moqui.inPlace.PRESS = 60
+            await step("held", async (el) => { point(el, "pointerup"); await wait(5); click(el) })
+            await step("heldKey", ...byKey)
+            point(button(1), "pointerdown"); point(button(1), "pointerup"); click(button(1))
+            await wait(60)
+            out.next = posted.join()
+            return out
+        })
+    },
+    then(out) {
+        out.pressed == "R1,R2,R3,R4 R2 R2,R3,R4"
+        out.scrolled == "R1,R2,R3,R4  R2,R3,R4"
+        out.noClick == "R1,R2,R3,R4  R2,R3,R4"
+        out.key == "R1,R2,R3,R4 R2 R1,R3,R4"
+        out.left == "R2,R3,R4  R2,R3,R4"
+        out.held == "R2,R3,R4  R2,R3,R4"
+        out.heldKey == "R1,R3,R4  R1,R3,R4"
+        out.next == "R3"
+    }
+})
+
 // each row has a link, and dialogs that hide nothing of the row's record: a form that shows its key in a field to read, one that is sent to an
 // address of its own, and a text
 const SHOWN = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];")

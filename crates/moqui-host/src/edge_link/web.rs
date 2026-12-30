@@ -300,23 +300,13 @@ fn offline(page: &str) -> Response {
     response
 }
 
-/// The headers a program's credential or a session's token comes in.
-const CREDENTIAL_HEADERS: [&str; 6] = [
-    "authorization",
-    "api_key",
-    "login_key",
-    "moquisessiontoken",
-    "sessiontoken",
-    "x-csrf-token",
-];
-
 /// Whether a request that came over plain HTTP is sent on to https: a GET or HEAD with no credential in its headers, as the
 /// node itself redirects a screen's (`redirect_to_https`). What kind of route the path is cannot be seen here, so the method
 /// and the credential decide (ASVS 4.1.2): a program that sends its key or a write with the wrong scheme would go on
 /// sending it in the clear and never be told.
 fn reads_with_no_credential<B>(request: &http::Request<B>) -> bool {
     matches!(*request.method(), http::Method::GET | http::Method::HEAD)
-        && CREDENTIAL_HEADERS
+        && moqui_core::web::CREDENTIAL_HEADERS
             .iter()
             .all(|name| !request.headers().contains_key(*name))
 }
