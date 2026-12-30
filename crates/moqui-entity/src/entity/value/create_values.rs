@@ -164,6 +164,7 @@ impl EntityFacade {
                 .collect();
             let key = format!("{full_name}|{dialect_name}|create-rows|{}|", names.join(","));
             let mut done = 0;
+            let mut failed = None;
             while done < sealed.len() {
                 // The largest size that fits, of a few, so the statement cache keeps a few texts of the entity.
                 let size = CREATE_SIZES
@@ -180,13 +181,20 @@ impl EntityFacade {
                 for at in done..done + size {
                     params.extend(bind_columns(&names, bound(at)));
                 }
-                done += size;
-                if deferred {
-                    execute_deferred_tx(&tx, &sql, params, None)?;
+                let sent = if deferred {
+                    execute_deferred_tx(&tx, &sql, params, None)
                 } else {
-                    execute_own_tx(&tx, &sql, &params)?;
+                    execute_own_tx(&tx, &sql, &params).map(|_| ())
+                };
+                if let Err(err) = sent {
+                    failed = Some(err);
+                    break;
                 }
+                done += size;
             }
+            // With no transaction the rows of the statements before one that fails are there to stay, so what follows is
+            // done for them before the failure is returned.
+            plain.truncate(done);
             if tx.lock_track_enabled() {
                 for values in &plain {
                     if let Ok(keys) = self.with_entity(entity_name, |entity, _, _| pk_values(entity, values)) {
@@ -199,12 +207,15 @@ impl EntityFacade {
                     }
                 }
             }
-            load_feed::note_creates(self, entity_name, &plain);
             // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the writes already ran.
             if let Err(err) = cache::on_create_rows(self, entity_name, &plain) {
                 tracing::error!(error = %err, "Could not clear or publish the cache for the creates of {entity_name}");
             }
+            load_feed::note_creates(self, entity_name, &plain);
             after_statement(self, &tx, true);
+            if let Some(err) = failed {
+                return Err(err);
+            }
         }
         Ok(())
     }

@@ -1175,6 +1175,90 @@ fn an_update_eca_rule_sees_the_stored_value_of_a_field_the_value_did_not_change(
     );
 }
 
+/// The entity cache is told of a write before its run-after rules: a cached find in the rule has the row, and a rule that
+/// fails leaves no cached find that differs from the database, whether the failure is caught and the transaction
+/// commits, or the transaction rolls back: the caller's, or the one a write with rules has of its own.
+#[test]
+fn the_entity_cache_has_a_write_before_its_run_after_rules() {
+    crate::script::clear_context_stack();
+    let facade = crate::testing::open_with(
+        &framework_dir(),
+        crate::testing::Options {
+            entity_eca: true,
+            ..Default::default()
+        },
+    );
+    super::load_feed::add_eca_rules(
+        &facade,
+        r#"<eecas>
+            <eeca id="TestFindsWrite" entity="moqui.test.TestEntity" on-create="true">
+                <actions><script>
+                    const found = (cached) => ec.entity.find("moqui.test.TestEntity").condition("testMedium", "org")
+                        .useCache(cached).list().size();
+                    const cached = found(true), read = found(false);
+                    if (entityValue.testId.startsWith("FAIL")) throw new Error("the rule fails");
+                    const seen = ec.entity.makeValue("moqui.test.Foo");
+                    seen.fooId = entityValue.testId;
+                    seen.fooText = cached + "|" + read;
+                    seen.create();
+                </script></actions>
+            </eeca>
+        </eecas>"#,
+    )
+    .unwrap();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let entity = "moqui.test.TestEntity";
+    let found = |cached: bool| {
+        let find = facade.find(entity).unwrap().eq("testMedium", Value::string("org"));
+        find.use_cache(cached).list().unwrap().len()
+    };
+    let create = |id: &str| {
+        let mut row = facade.make_value(entity)?;
+        row.set("testId", Value::string(id));
+        row.set("testMedium", Value::string("org"));
+        row.create(&facade)
+    };
+    let tx = facade.transactions_for(entity).unwrap();
+    let new_tx = crate::transaction::TransactionAttribute::ForceNew;
+
+    assert_eq!(found(true), 0);
+    tx.run(new_tx, None, || create("T1").map(|_| ())).unwrap();
+    let seen = facade.find("moqui.test.Foo").unwrap().eq("fooId", Value::string("T1"));
+    let seen = seen.one().unwrap().expect("the rule ran");
+    assert_eq!(seen.get("fooText"), Some(&Value::string("1|1")));
+    assert_eq!((found(true), found(false)), (1, 1));
+
+    // the failure is caught and the transaction commits the row
+    tx.run(new_tx, None, || {
+        assert!(create("FAIL1").is_err());
+        crate::script::run_script("ec.message.clearErrors();").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!((found(true), found(false)), (2, 2));
+
+    for warm in [false, true] {
+        for in_transaction in [true, false] {
+            let id = format!("FAIL-{warm}-{in_transaction}");
+            super::cache::clear_one_cache(&facade, entity, None).unwrap();
+            let before = found(false);
+            if warm {
+                assert_eq!(found(true), before);
+            }
+            if in_transaction {
+                assert!(tx.run(new_tx, None, || create(&id).map(|_| ())).is_err());
+            } else {
+                assert!(create(&id).is_err());
+            }
+            crate::script::run_script("ec.message.clearErrors();").unwrap();
+            assert_eq!((found(true), found(false)), (before, before), "{id}");
+        }
+    }
+}
+
 /// A script's value carries the stamp its write wrote, so with optimistic locking it can be created and then updated
 /// twice, as in Java.
 #[test]

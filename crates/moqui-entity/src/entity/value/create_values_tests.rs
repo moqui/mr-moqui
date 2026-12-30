@@ -170,6 +170,21 @@ fn the_rows_clear_the_cached_finds() {
     assert_eq!((cached_list(), cached_count()), (2, 4));
 }
 
+/// With no transaction, the rows of the statements before one that fails stay, and the cached finds see them.
+#[test]
+fn a_failed_statement_leaves_the_cached_finds_with_the_rows_before_it() {
+    let facade = crate::testing::open();
+    let count = |cached: bool| facade.find(TEST).unwrap().use_cache(cached).count().unwrap();
+    assert_eq!((count(true), count(false)), (0, 0));
+    let rows: Vec<EntityValue> = (0..43).map(|index| row(&facade, index)).collect();
+    {
+        // of the statements of 30, 10 and 3 rows the second fails
+        let _fail = crate::testing::FailTable::after(1, "test_entity");
+        assert!(facade.create_values(TEST, rows).is_err());
+    }
+    assert_eq!((count(true), count(false)), (30, 30));
+}
+
 /// In a transaction cache each row is held as its create would hold it, and written at the commit.
 #[test]
 fn a_transaction_cache_holds_each_row() {
