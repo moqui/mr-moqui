@@ -1198,7 +1198,7 @@
         // load (options): the act that this request is made for. watch: the part of the page it loads (WebrootWatch.js). fetch with the session cookie and token. params is an object (a FormData, a string or a plain object). Resolves to
         // { ok, status, headers, text, json } and rejects with the same shape plus error on a network failure.
         // reauth (options): an answer refused for want of a recent sign-in (X-Moqui-Reauth, docs/security/Recent-Auth.md) asks the
-        // user to confirm who they are and the request is sent once more, as a form is; a cancel gives the refusal.
+        // user to confirm who they are and the same request is sent once more, as a form is; a cancel gives the refusal.
         request: (url, options) => {
             const opts = options || {};
             const method = (opts.method || "GET").toUpperCase();
@@ -1210,7 +1210,8 @@
                 } catch (_) { /* the ordinary fetch path reports malformed URLs */ }
             }
             // what the page was opened for, or pageParameters (options) for a request that is not of the page as it is now
-            const pageHeaders = Object.assign(moqui.pageHeaders(opts.pageParameters), moqui.suiteHeaders());
+            const pageParameters = Object.assign({}, opts.pageParameters || moqui.pageParameters);
+            const pageHeaders = Object.assign(moqui.pageHeaders(pageParameters), moqui.suiteHeaders());
             if (Object.keys(pageHeaders).length && !moqui.isOtherSite(url)) Object.assign(headers, pageHeaders);
             if (method !== "GET" && moqui.sessionToken && !headers["X-CSRF-Token"]) headers["X-CSRF-Token"] = moqui.sessionToken;
             // a page opened as a preview of proposed screen text (moquiPreview in its URL, a dev instance) asks for every
@@ -1264,7 +1265,7 @@
                 const settle = () => { if (!response.ok) throw result; return result; };
                 if (opts.reauth && moqui.reauth && response.headers.get("X-Moqui-Reauth") === "required")
                     return moqui.reauth.confirm().then(() => true, () => false)
-                        .then((confirmed) => (confirmed ? moqui.request(url, Object.assign({}, opts, { reauth: false })) : settle()));
+                        .then((confirmed) => (confirmed ? moqui.request(target, Object.assign({}, opts, { reauth: false, params: init.body, pageParameters })) : settle()));
                 return settle();
             }, (error) => {
                 // no answer, or one that was given up or broke off as it came

@@ -1031,7 +1031,7 @@ test("form submissions preserve Java empty, scalar, masked, and multivalued cont
         for (const exclude of [false, true]) {
             const options = qvt.components["m-form"];
             const fieldsInitial = {empty:"", whitespace:" ", zero:0, flag:false, tags:["a","b"], masked:"__-__"};
-            const form = Object.assign(options.data.call({fieldsInitial}), {
+            const form = Object.assign(options.data.call({fieldsInitial}), options.methods, {
                 excludeEmptyFields:exclude, method:"POST", action:"/save", $refs:{qForm:{$el:document.createElement("form")}},
                 $root:{loading:0,appRootPath:"",moquiSessionToken:"csrf",getCsrfToken(){}}, handleResponse(){}, $emit(){},
             });
