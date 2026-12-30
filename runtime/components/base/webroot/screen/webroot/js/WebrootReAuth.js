@@ -151,7 +151,8 @@
             }
             root.document.body.appendChild(form);
             form.submit();
-            return new Promise(() => null);
+            // the page is left; one that the browser brings back as it was has not confirmed anything
+            return new Promise((_, reject) => root.addEventListener("pageshow", () => reject({ reasonCode: "cancelled" }), { once: true }));
         });
     }
 

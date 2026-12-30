@@ -2039,7 +2039,10 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`): for a dialog the key
   fields of the list where they are known, else all hidden values but versions; for a menu with links that post also the versions; for a dialog
   that loads a screen its address without versions. A question (`confirmation`) that is agreed to is sent only when its button still sends
-  what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
+  what it did as the question was asked; else the user is told to look at the page. So it is where the user is asked for their password (`recent-auth`, or an answer that asks for
+  a recent sign-in): the values, files, address, ticked rows and button are taken as it is pressed (`m-form` `takes`) and exactly these are
+  sent, unless what the user cannot change in the form (`moqui.watch.sends` with its versions) is not what it was, or the form or the button is gone; a
+  plain link is followed only where it led. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
 - The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with

@@ -245,7 +245,9 @@ to its host as its own user, reads it as any other file there. Deleting one does
   or a plain `dialog` element in the html mode, which loads the script when a form needs it.
 
 A form (`m-form`, `WebrootVue.qvt.js` `submitGo`) whose answer carries `X-Moqui-Reauth` calls `moqui.reauth.confirm()`
-and sends the form once more; a cancel shows the refusal. The header is on the answer also when the transition's script
+and sends the form once more; a cancel shows the refusal. What is confirmed is what is sent: the values, the address and the button
+are taken as it is pressed, and where the form is of another record or version once the user has confirmed, or gone, nothing is sent
+and the user is told ([Qvt-Client](../ui/Qvt-Client.md), "Pages updated in place"). The header is on the answer also when the transition's script
 throws the refusal on (`if (ec.message.hasError()) throw new Error(ec.message.errorsString)`), which is a 400 as when it
 leaves the error for the answer ([Services](../logic/Services.md#the-status-of-an-answer-with-errors)). A page's own request does the same with `moqui.request(url, {reauth: true,
 ...})` (the SQL Runner, the data grid, ETL, the conf editor).
