@@ -422,12 +422,14 @@ feature("a form in an arrow's screen that is refused has the screen again with t
 feature("a form in a row's dialog that is refused is in the dialog of the same row again, whatever number the row has then", {
     expect() {
         const page = lanesPage()
-        page.evaluate(() => { Object.assign(vm, { merged: true, drawn: ["a", "b", "c", "d"] }); document.querySelector("[data-lane-step=a]").focus(); return true })
-        page.press("Alt+ArrowDown")
-        page.waitFor(() => sent.length === 1)
+        page.evaluate(() => { Object.assign(vm, { merged: true, drawn: ["a", "b", "c", "d"] }); return true })
+        page.waitFor(() => !!document.querySelector(".drawn button"))
         page.evaluate(() => { document.querySelector(".drawn button").click(); return true })
         page.waitFor(() => !!document.querySelector("form[name=Edit] input"))
         page.locator("form[name=Edit] input").fill("Of a")
+        // the version is another once the dialog is there
+        page.evaluate(() => { document.querySelector("[data-lane-step=a]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })); return true })
+        page.waitFor(() => sent.length === 1)
         page.evaluate(() => { held[0](true); return true })
         page.waitFor(() => loads.length === 1)
         page.evaluate(() => load(["b", "a", "c", "d"]))

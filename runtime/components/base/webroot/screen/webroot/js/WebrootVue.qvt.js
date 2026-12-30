@@ -3384,8 +3384,11 @@
                     this.$nextTick(() => { if (this.$refs.dialog) this.$refs.dialog.focusFirst(); });
                 }, this.id, load, this);
             },
+            // just after a change in a list's lanes or tree the address is of before it (a file's hash): the content comes with the one of now
             isShown(newShown) {
-                this.curUrl = newShown ? this.url : "";
+                const later = newShown && Array.from(laneQueues.values()).map((queue) => queue.ahead(this)).find(Boolean);
+                this.curUrl = newShown && !later ? this.url : "";
+                if (later) later.then(() => this.$nextTick()).then(() => { if (this.isShown && !this.curUrl) this.curUrl = this.url; });
                 if (!newShown) keepOpen.close(this);
             }
         },
@@ -9328,7 +9331,8 @@
     });
     // A slot of such an answer drawn where the row is, else what is in it. read: the number of the answer, which the slots a card is given
     // tell too (from). The cells of another answer are made anew, since a form in them takes its first values once; but not while
-    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus.
+    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus: they are changed as they are until then,
+    // so that a link or a dialog of an open menu has what the answer says (a version).
     component("m-list-view-slot", {
         name: "mListViewSlot",
         props: { from: Object, name: String, with: Object, read: Number },
@@ -9338,14 +9342,16 @@
                 return (at !== row && row.contains(at) && !inField(at)) || Array.from(root.document.querySelectorAll(".q-dialog, .q-menu")).some((el) => !el.contains(row));
             };
             const drawn = this.drawn_;
-            const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
+            const { from, name } = this;
+            const read = this.read === undefined ? (!drawn ? 0 : drawn.from === from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
-            else this.drawn_ = { from: this.from, name: this.name, read: asRead };
-            const { from, name, read } = this.drawn_;
+            // made: the answer they were made of
+            const stays = !!drawn && drawn.made !== read && inUse();
+            if (stays) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            this.drawn_ = { from, read, made: stays ? drawn.made : read, key: stays ? drawn.key : read + " " + name };
             const slot = (from && from[name]) || this.$slots.default;
             if (!slot) return null;
-            return root.Vue.h(root.Vue.Fragment, { key: read + " " + name }, slot(this.with || {}));
+            return root.Vue.h(root.Vue.Fragment, { key: this.drawn_.key }, slot(this.with || {}));
         },
         beforeUnmount() { clearTimeout(this.later_); }
     });
@@ -12043,6 +12049,7 @@
         let late = false; // something was saved since that was asked for
         let twice = false; // it may be from before that, or have what a form posted, and is loaded once more
         let places = null; // the keys that only say where a row is, in the order they had with the change that was saved
+        let opened = []; // the dialogs opened before their address has what was changed here ({ready, done})
         const waiting = () => rules.waiting(queue.changes).length;
         // a change is not made: what waits was asked for with it, also in the tree (broken)
         const refuse = (change) => { queue.broken++; queue.refused = { number: change.number, key: change.key || change.from, arrow: !change.key }; };
@@ -12116,7 +12123,11 @@
                 run();
             });
         };
-        const run = () => { goOn(); watch(); };
+        const run = () => {
+            goOn();
+            watch();
+            opened = opened.filter((dialog) => { const wait = !!host && !dialog.ready(); if (!wait) dialog.done(); return wait; });
+        };
         // A row whose key is its place has another once a row like it has passed it: what waits, and the tree, have it by that.
         const rename = () => {
             const [before, read] = [places, host.placeKeys()];
@@ -12199,7 +12210,7 @@
             clearTimeout(pause);
             pause = setTimeout(() => {
                 if (host && !reading && !page && (host.changesShown() || wanted || host.current === "list") && host.lanesId() === id) then();
-            }, wanted ? SOON : PAUSE);
+            }, wanted || opened.length ? SOON : PAUSE);
         };
         const savedNow = () => { due = behind = true; around = pageMade(); };
         // whether the page is wanted for a form that does not load with the list
@@ -12361,6 +12372,20 @@
                 run();
             },
             sending: () => queue.changes.some((change) => change.state === "sent"),
+            // A dialog of the page is opened: null when its address has all that was changed here, else a promise for when it does, which is
+            // with the rows for one in the list, and with the page drawn in place for another; not for longer than a level is waited for.
+            ahead(dialog) {
+                if (!host || !inPage(dialog)) return null;
+                const own = () => host.changesShown() && inside(dialog, host);
+                const ready = () => !queue.changes.some((change) => !change.dialog) && (own() ? !stale && !reading : !behind || !placed());
+                if (ready()) return null;
+                return new Promise((done) => {
+                    opened.push({ ready, done });
+                    setTimeout(done, LEVEL_WAIT);
+                    if (!own() && placed()) due = true;
+                    run();
+                });
+            },
             // The page was drawn in place, which is for the list what shownBy is with one made anew: what was saved is in it, and what waits
             // goes on from its rows, once the levels of a tree are here too (whole). rows: they are of the view shown, else that is read.
             // old: it was asked for before the last of what was saved, and is asked for again.

@@ -1890,6 +1890,10 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   place, and of a server-static screen its data is read (`readKept`). The whole page loads for a form that does not load with the list
   (`apart`): one around the list's container, or on a server-static page one in a container or a dialog with a screen of its own. This
   holds with another view of the list shown too.
+- An `m-dynamic-dialog` opened while a change is on its way opens empty and asks for its screen once its address has the version from
+  after it (`ahead`): one in a row with the rows, one beside the list with the page drawn in place, which is asked for at once then (10
+  seconds at most). It follows what the page shows and never what another person saved unseen: a dialog that is open already keeps its
+  version, and is refused when that is old. The cells of a row whose menu is open are changed as they are, and made anew once it is closed.
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
   has the present one.

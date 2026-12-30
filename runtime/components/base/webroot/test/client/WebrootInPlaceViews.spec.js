@@ -235,18 +235,20 @@ feature("a save in the pane beside a board draws the page and the pane in place,
 const LANES = VIEWS.replace("[&quot;list&quot;,&quot;board&quot;,&quot;calendar&quot;,&quot;tree&quot;]", "[&quot;list&quot;,&quot;lanes&quot;]")
     .replace("window.shown='board';", "window.shown='lanes';window.version=1;window.moves=[];window.added='';").replace("tree:'tree'})[view]", "tree:'tree',lanes:'lane'})[view]")
     .replace("const settings=()=>'", "const settings=()=>' :lanes=\"'+lit({laneField:'stage',titleField:'name',keyFields:['id'],transition:'/move',columns:[{value:'todo',label:'To do'},{value:'done',label:'Done'},{value:'hold',label:'On hold'}],parameters:{version}})+'\"")
+    .replace("taskList()+'", `taskList()+'<m-dynamic-dialog id="Add" url="/apps/Add?version='+version+'" button-text="Add one"></m-dynamic-dialog>'+'`)
+    .replace("'/apps/Task.qvt':", "'/apps/Add.qvt':()=>'<i id=\"AddVersion\">'+asked[asked.length-1].split('version=')[1]+'</i>','/apps/Task.qvt':")
     .replace("orderId:\\'O1\\',name:\\''", "orderId:\\'O1\\',version:\\''+version+'\\',name:\\''")
     .replace("'/save':()=>{", "'/save':()=>{if(window.body.get('version')!==String(version))return {errors:['Changed meanwhile']};version++;").replace("return '/apps/Order?orderId=O1';},'/note'", "return '/apps/Order?orderId=O1'+added;},'/note'")
     .replace("'/move':()=>{const task=", "'/move':()=>{const body=window.body;moves.push([body.get('id'),body.get('stage'),body.get('previousSiblingId'),body.get('version')].join(':'));if(body.get('version')!==String(version))return {errors:['Changed meanwhile']};version++;order.status='After '+moves.length;const from=tasks.findIndex((one)=>one.id===body.get('id')),[one]=tasks.splice(from,1);tasks.splice(tasks.findIndex((other)=>other.id===body.get('previousSiblingId'))+1,0,one);const task=")
     .replace("const to=answers[at.pathname]();", "const to=answers[at.pathname]();if(to&&to.errors)return new Response(JSON.stringify(to),{headers:{'Content-Type':'application/json'}});")
-    .replace("window.vm=moqui", "window.steps=()=>Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane).join(' ');window.put=(key,lane,at)=>{list().$refs.lanes.place(key,lane,at);return true;};window.vm=moqui")
+    .replace("window.vm=moqui", "Object.assign(moqui.laneTimes,window.times||{PAUSE:150,SOON:50});window.steps=()=>Array.from(document.querySelectorAll('[data-lane-step]'),(card)=>card.dataset.laneStep+':'+card.dataset.lane).join(' ');window.put=(key,lane,at)=>{list().$refs.lanes.place(key,lane,at);return true;};window.vm=moqui")
 const lanesPage = (setup) => {
     const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
     page.setContent(LANES.replace("window.rowsUrl='/apps/Order';", "window.rowsUrl='/apps/Order';" + (setup || "")))
     page.waitFor(() => text("PanelText") === "Open" && idle() && !!list())
     page.evaluate(() => { list().setView("lanes"); return true })
     page.waitFor(() => !!steps())
-    page.evaluate(() => { Object.assign(moqui.laneTimes, { PAUSE: 150, SOON: 50 }); asked.length = 0; document.querySelector(".m-list-lanes").mine = true; return true })
+    page.evaluate(() => { asked.length = 0; document.querySelector(".m-list-lanes").mine = true; return true })
     return page
 }
 
@@ -290,5 +292,21 @@ feature("a form refused for the version from before a move has the present one o
     then({ again, steps }) {
         again == "Mine,true,"
         steps == "T2:todo T1:done"
+    }
+})
+
+feature("a dialog beside the list opened while a step is saved has the version from after it: the page is drawn at once for it, and the dialog stays", {
+    when() {
+        const page = lanesPage("window.holding=true;window.times={PAUSE:60000,SOON:50};")
+        page.evaluate(() => { put("T1", "done", 2); named("Add one").click(); return true })
+        page.waitFor(() => held.length === 1 && !!document.querySelector(".q-dialog"))
+        const before = page.evaluate(() => asked.filter((one) => one.startsWith("Add")).length)
+        page.evaluate(() => { held[0](); return true })
+        page.waitFor(() => !!document.querySelector(".q-dialog #AddVersion"), { timeout: 5 })
+        return { before, after: page.evaluate(() => [text("AddVersion"), text("Status"), document.querySelectorAll(".q-dialog").length, asked.filter((one) => one.startsWith("Add")).length, steps()]) }
+    },
+    then({ before, after }) {
+        before == 0
+        after == ["2", "After 1", 1, 1, "T2:todo T1:done"]
     }
 })
