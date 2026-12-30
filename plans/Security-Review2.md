@@ -595,7 +595,8 @@ Decided on 2026-12-29, with the check of an outside scan of the code of December
 | 22 | Who changes the files of a request | A customer their own, staff any | SEC-MAR-206 |
 | 23 | What a payroll line for another payee says of the employee | The name and the payee's reference, no identification number | SEC-BOS-255 |
 | 24 | A drop-ship facility that several organizations use | Its integration is not changed while an organization outside the user's own uses it | SEC-BAP-238 |
-| 25 | The 20 open Low findings that asked for a decision (2026-12-30) | 17 are to be fixed as their entries now say, 3 are accepted | [Security-Review2-Low](Security-Review2-Low.md) |
+| 25 | The 20 open Low findings that asked for a decision (2026-12-30) | 17 are fixed as their entries say, 3 are accepted | [Security-Review2-Low](Security-Review2-Low.md) |
+| 26 | A renewal payment sent before a refund cancelled the subscription, and approved after it (2026-12-30) | The charge and the access stay; the store's staff are told, and the customer's mail says it | mr-mantle `4b38ddc30`, `1ac34e463` |
 
 ### How two of the answers fit the rest
 
