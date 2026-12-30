@@ -298,7 +298,8 @@ What a photo says of itself (when and where it was taken, camera, rating, keywor
 `org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
 ([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)); a copy of a video or sound file without that is its
 `copy#MediaWithoutMetadata`, which answers `preparing` until the media helper has made it
-([A copy without metadata](../interfaces/Media-Helper.md#a-copy-without-metadata)). The pictures of a page of many photos, videos or covers are
+([A copy without metadata](../interfaces/Media-Helper.md#a-copy-without-metadata)). What a sound file says of itself (title, artist, album, chapters, length) is its
+`read#SoundInfo` ([Sound files](../interfaces/Media-Helper.md#sound-files)). The pictures of a page of many photos, videos or covers are
 its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)). An e-book is read by its
 `read#BookPackage`, `get#BookMember` and `search#Book` ([Books](../interfaces/Books.md)).
 

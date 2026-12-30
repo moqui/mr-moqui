@@ -119,6 +119,12 @@ impl Fault {
     }
 }
 
+impl From<LibError> for Fault {
+    fn from(err: LibError) -> Self {
+        Self::Failed(format!("the photo could not be read: {}", err.message()))
+    }
+}
+
 pub(in crate::service) fn values<const N: usize>(named: [(&str, Option<Value>); N]) -> BTreeMap<String, Value> {
     named
         .into_iter()
@@ -215,7 +221,7 @@ pub(in crate::service) fn location(parameters: &Parameters) -> Result<String, Ou
 }
 
 /// The file at `location`, to be read a part at a time.
-fn open(location: &str) -> Result<Arc<dyn ByteSource>, Out> {
+pub(in crate::service) fn open(location: &str) -> Result<Arc<dyn ByteSource>, Out> {
     let opened = ExecutionContext::with_current(|ctx| ctx.factory().resource().open(location))
         .ok_or_else(|| Err(LibError::new("no execution context is entered")))?;
     match opened {
