@@ -674,8 +674,8 @@ impl SearchFacade {
         .vector(query)
     }
 
-    /// `texts` (at most [`rank::MAX_TEXTS`], each cut to [`rank::MAX_CHARS`] characters) ranked against `query` by
-    /// meaning and words, best first, at most `limit`: the semantic find of a page. The texts' vectors are kept in
+    /// `texts` (at most [`rank::MAX_TEXTS`]) ranked against `query` by meaning and words, best first, at most `limit`: the
+    /// semantic find of a page. The query and each text are cut to [`rank::MAX_CHARS`] characters. The texts' vectors are kept in
     /// memory, so a call with an empty query embeds the texts for the calls after it and ranks none.
     ///
     /// # Errors
@@ -694,13 +694,13 @@ impl SearchFacade {
         }
         let texts: Vec<String> = texts.iter().map(|text| rank::clip(text)).collect();
         let document_prefix = read(&self.semantic).document_prefix.clone();
-        let vectors = lock(&self.text_vectors).vectors(&*embedder, &document_prefix, &texts)?;
-        let query = query.trim();
+        let vectors = rank::VectorCache::vectors(&self.text_vectors, &*embedder, &document_prefix, &texts)?;
+        let query = rank::clip(query.trim());
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let query_vector = self.query_vector(&*embedder, query)?;
-        Ok(rank::rank(query, &query_vector, &texts, &vectors, limit))
+        let query_vector = self.query_vector(&*embedder, &query)?;
+        Ok(rank::rank(&query, &query_vector, &texts, &vectors, limit))
     }
 
     /// Embed documents of `target` that have no current embedding, at most `batch` per document
@@ -1083,6 +1083,7 @@ impl SearchFacade {
     /// Returns an error when the filter does not compile or the store write fails.
     pub fn delete_matching(&self, target: &Target, filter: &Query) -> Result<u64, Error> {
         not_fenced()?;
+        let filter = &filter.normalized()?;
         let mut count = 0;
         for id in self.target_documents(target)? {
             let mapping = self.mapping(&id)?;
@@ -1108,6 +1109,7 @@ impl SearchFacade {
         budget: std::time::Duration,
     ) -> Result<u64, Error> {
         not_fenced()?;
+        let filter = &filter.normalized()?;
         let batch = batch.max(1);
         let started = std::time::Instant::now();
         let mut count = 0;
@@ -1208,6 +1210,7 @@ impl SearchFacade {
     pub fn search(&self, target: &Target, request: &SearchRequest) -> Result<SearchPage, Error> {
         let mut normalized = request.clone();
         normalized.query = request.query.normalized()?;
+        normalized.filter = request.filter.as_ref().map(Query::normalized).transpose()?;
         let request = &normalized;
         if let Some(after) = &request.search_after {
             if request.offset != 0
@@ -1315,8 +1318,8 @@ impl SearchFacade {
         aggs: &IndexMap<String, Agg>,
         fresh_by: Option<std::time::Instant>,
     ) -> Result<moqui_lib::object::ValueMap, Error> {
-        let normalized = filter.normalized()?;
-        let filter = &normalized;
+        let filter = &filter.normalized()?;
+        let aggs = &agg::normalized(aggs)?;
         let ids = self.target_documents(target)?;
         if let Some(results) = self.document_facets(&ids, filter, aggs, fresh_by)? {
             return Ok(results);
