@@ -1515,6 +1515,19 @@
             if (!(inPlace.of(levels[at]) || inPlace.own(levels[at])) || !moqui.isEmptyObject(body || {})) return null;
             return inPlace.above(rootVm_, levels[at]) ? levels[at] : null;
         },
+        // a parameter with nothing in it is one that is not there
+        empty: (value) => value === undefined || value === null || String(value) === "",
+        // What vm shows is asked for with other parameters than it was (now and asked, by name): the values that came or went, for put, until an
+        // answer to them is drawn.
+        moves(vm, now, asked) {
+            const of = inPlace.first(vm.activeComponent || vm.curComponent);
+            const values = vm.moved_ && vm.moved_.of === of ? vm.moved_.values : new Set();
+            Object.keys(Object.assign({}, now, asked)).filter((name) => name !== "_openDialog").forEach((name) => {
+                const both = [now[name], asked[name]].map((value) => (inPlace.empty(value) ? "" : String(value)));
+                if (both[0] !== both[1]) both.filter((value) => value).forEach((value) => values.add(value));
+            });
+            vm.moved_ = values.size ? markRaw({ of, values }) : null;
+        },
         // The parameters for the screen again when url is the one shown at (a URL): what the address has and those of url, with which it
         // shows the same record. null when it is another page: another path, or a parameter with another value.
         same(rootVm_, at, url) {
@@ -1523,7 +1536,7 @@
             if (here.path !== to.path) return null;
             const { _openDialog, ...now } = moqui.searchToObj(here.search);
             const asked = moqui.searchToObj(to.search);
-            const empty = (value) => value === undefined || value === null || String(value) === "";
+            const { empty } = inPlace;
             if (Object.keys(asked).some((name) => name !== "_openDialog" && !empty(asked[name]) && !empty(now[name]) && String(asked[name]) !== String(now[name]))) return null;
             // one that is named with nothing in it is taken away (asked)
             Object.keys(asked).forEach((name) => { if (empty(asked[name])) delete now[name]; });
@@ -1567,11 +1580,15 @@
         // the user did not ask for it, so what it takes away that is shown only once is offered to be copied.
         // One with other scripts than the text before it is made anew: a script does not run again in place, and what it did stays with the
         // elements (a chart with the numbers of before, a listener that no script of the page is there for). By the text, as one in a closed
-        // dialog counts too. kept: what was typed is kept already (WebrootWatch.js, apply). True when it is drawn in place.
+        // dialog counts too. So is a container whose address has a record more, as a form of it is of another then; what was typed in such a form is
+        // offered to be copied, in a page too (moves). kept: what was typed is kept already (WebrootWatch.js, apply). True when it is drawn in place.
         put(vm, text, unasked, kept) {
             const { take, text: shown } = inPlace.of(vm);
             const once = unasked && moqui.watch ? inPlace.shownOnce() : [];
-            const stays = scriptsIn(text) === scriptsIn(shown());
+            const moved = vm.moved_ && vm.moved_.of === inPlace.first(vm.activeComponent || vm.curComponent) ? vm.moved_.values : null;
+            const others = moved && moqui.watch ? moqui.watch.formsOfOthers(shown(), text, moved) : [];
+            if (others.length) moqui.watch.letGo(vm, others);
+            const stays = scriptsIn(text) === scriptsIn(shown()) && (!!vm.activeComponent || !others.length);
             // a form that comes with it does not take the cursor
             formFocus.reload();
             if (!stays) inPlace.anew(vm, text, kept);
@@ -1648,6 +1665,7 @@
                     vm.load_ = load;
                     let stays = true;
                     moqui.drawFor(load, vm, () => { stays = inPlace.put(vm, next.text(), mine.unasked || late); });
+                    if (!late) vm.moved_ = null;
                     vm.$nextTick(() => {
                         const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
                         if (dialog && "isShown" in dialog) dialog.isShown = true;
@@ -1700,6 +1718,8 @@
             const shown = Object.assign({}, params);
             delete shown._openDialog;
             if (root.history && root.history.replaceState && moqui.objToSearch(shown) !== rootVm_.currentSearch) {
+                const before = rootVm_.currentParameters;
+                inPlace.above(rootVm_, vm).concat(vm).forEach((level) => inPlace.moves(level, before, shown));
                 writeParameters(rootVm_, shown);
                 vm.searchUsed = rootVm_.currentSearch;
                 // the menu data is not asked for again: what a condition chose was for the parameters before
@@ -3356,13 +3376,14 @@
                 }, this.id, load, this);
             },
             // The screen shown is asked for again and drawn in place, at url, which is its address or that with more in it, and nothing changed or
-            // taken away; it is the container's address from now on. False when it is not that, also while another screen or record is on its
+            // taken away (named with nothing in it is that too); it is the container's address from now on. False when it is not that, also while another screen or record is on its
             // way (curUrl): its answer is not for the forms of the one shown.
             goesOn(url, unasked) {
                 if (!inPlace.of(this) || (this.curUrl !== this.shownUrl && this.curUrl !== this.placed_)) return false;
                 if (url !== this.curUrl) {
                     const [now, asked] = [this.curUrl, url].map((text) => moqui.searchToObj(moqui.parseHref(bareUrl(text)).search));
-                    if (!inPlace.same(this.$root, this.curUrl, url) || !Object.keys(now).every((name) => name in asked)) return false;
+                    if (!inPlace.same(this.$root, this.curUrl, url) || Object.keys(now).some((name) => !inPlace.empty(now[name]) && inPlace.empty(asked[name]))) return false;
+                    inPlace.moves(this, now, asked);
                     this.placed_ = url;
                     this.curUrl = url;
                 }

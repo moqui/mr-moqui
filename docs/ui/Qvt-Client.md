@@ -324,6 +324,10 @@ save adds or removes something before it.
   has been in it (`moqui.watch.quiet`). What no form can take any more is offered at once, with
   what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **A record more or less in the address** (a link of a container that adds a parameter, a save whose answer adds or takes away one): a form that
+  is of another record by it takes nothing that was typed for the one before; that is offered to be copied. Such a form is told by a value that
+  no control shows: another ID there, or one that is or was the parameter's (`moqui.watch.formsOfOthers`). A page is drawn in place then too; a
+  container is made anew, as it is for a parameter taken away or named with nothing in it (`rec=`).
 - **Another script**: a `<script>` (or `<m-script>`) in a screen's text runs once, as it is put in the page. When the answer has other scripts than the text shown
   (another text or `src`, one more or less, also in a closed dialog), what shows it (the level of the page or the container) is made anew, with what
   was typed put back (`inPlace.anew`). A script that is the same does not run again, though what it reads from the page may be another.
