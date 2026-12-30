@@ -448,6 +448,45 @@ fn a_find_in_doubt_all_the_time_is_asked_for_now_and_then() {
     assert_eq!((told(&facade), asked()), (vec!["ann".to_string()], 2));
 }
 
+/// A write that does not say what the row was, as a delete by its key alone, may be of the finds of all users. The writer puts
+/// each in doubt without a look at the others, however many there are, and who waited longest is asked for first.
+#[test]
+fn a_write_that_may_be_of_all_finds_is_not_slow_by_their_number() {
+    let facade = open();
+    let watches = facade.watches();
+    limited(watches, r#"max-records="4000000""#);
+    // 40 finds in each page
+    let pages = |from: usize, to: usize| -> Vec<read::Seen> {
+        let page = |at: usize| {
+            let user: &'static str = format!("u{at}").leak();
+            let finds = || (0..40).for_each(|one| drop(things_of(&facade, &format!("{user}-{one}")).list().unwrap()));
+            read_page(&facade, user, || by_map(&facade, finds))
+        };
+        (from..to).map(page).collect()
+    };
+    let took = || {
+        let once = |at: usize| {
+            let mut unread = facade.make_value(THING).unwrap();
+            unread.set("thingId", text(&format!("T{at}")));
+            let began = std::time::Instant::now();
+            unread.delete(&facade).unwrap();
+            began.elapsed()
+        };
+        for at in 0..5 {
+            thing(&facade, &format!("T{at}"), "nobody");
+        }
+        (0..5).map(once).min().unwrap()
+    };
+    let some = pages(0, 25);
+    assert_eq!(watches.stats().lists, 25 * 40 + 1);
+    let few = took();
+    let more = pages(25, 100);
+    assert_eq!(watches.stats().lists, 100 * 40 + 1);
+    let many = took();
+    assert!(many < few * 8, "{few:?} with 1,000 finds, and {many:?} with 4,000");
+    drop((some, more));
+}
+
 /// A change of everybody's rights does not have all pages read again in one moment.
 #[test]
 fn many_pages_end_one_after_the_other() {

@@ -27,6 +27,7 @@ use super::forms::form_of;
 use super::{node_parameters, NodeLit};
 use crate::context::Error;
 use crate::screen::render::RenderState;
+use crate::user::kept;
 use crate::{l10n, script, web};
 
 /// The inputs that a form sends and nobody types.
@@ -53,7 +54,8 @@ pub(super) fn value(field: &NodeLit) -> Option<String> {
 }
 
 /// Whether what the form sends of its record, and nobody types, is what the refused submit had, and `asked` is a field that
-/// is typed. In a row a form that has nothing of the kind cannot be told from that of another row.
+/// is typed. What the session never keeps, as a value named like a secret ([`kept::keeps`]), says nothing. In a row a form
+/// that has nothing else of the kind cannot be told from that of another row.
 fn of_same_record(
     state: &RenderState,
     form: &NodeLit,
@@ -64,11 +66,11 @@ fn of_same_record(
     let node = instance.shared_node()?;
     let posted = |name: &str| had.get(name).map_or("", String::as_str);
     let mut told = false;
-    let mut typed = Vec::new();
+    let mut sent = Vec::new();
     for field in node.named_iter("field") {
         let name = field.attribute("name").unwrap_or_default();
+        sent.push(name.clone());
         let Some(widget) = untyped_widget(&field)? else {
-            typed.push(name);
             continue;
         };
         if name == asked {
@@ -82,29 +84,33 @@ fn of_same_record(
         if made_for_each_page(&name, &field.attribute("from").unwrap_or_default(), &default) {
             continue;
         }
-        if own_text(form, &field, &default)? != posted(&name) {
+        let own = own_text(form, &field, &default)?;
+        if !had.contains_key(&name) && (!kept::keeps(&name) || own.len() > kept::VALUE) {
+            continue;
+        }
+        if own != posted(&name) {
             return Ok(false);
         }
         told = true;
     }
     if let Some(hidden) = node.first_named("hidden-parameters") {
         for (name, value) in node_parameters(&lit(&hidden, None))? {
-            let own = to_plain_string(&value);
-            if !own.is_empty() && !typed.contains(&name) {
-                if own != posted(&name) {
-                    return Ok(false);
-                }
-                told = true;
+            if sent.contains(&name) || !had.contains_key(&name) {
+                continue;
             }
+            if to_plain_string(&value) != posted(&name) {
+                return Ok(false);
+            }
+            told = true;
         }
     }
     if script::context_in_row() {
         return Ok(told);
     }
-    // the record that the page's address names, which the form may not have
+    // the record that the page's address names, where the form does not send that name itself
     let declared = state.url_info.path_defs.iter().flat_map(|def| &def.parameters);
     Ok(declared
-        .filter(|parameter| !typed.contains(&parameter.name))
+        .filter(|parameter| !sent.contains(&parameter.name))
         .all(|parameter| {
             let here = web::parameter(&parameter.name).map_or_else(String::new, |value| to_plain_string(&value));
             here.is_empty() || had.get(&parameter.name).is_none_or(|there| *there == here)
@@ -131,9 +137,17 @@ fn untyped_widget(field: &MNode) -> Result<Option<MNode>, Error> {
     }))
 }
 
-/// A key or a time that each page has another of: it does not say which record the form is of.
+/// A key or a time that each page has another of: it does not say which record the form is of. The names are those of
+/// `moqui.isOneTime` in the browser (MoquiLib.js).
 fn made_for_each_page(name: &str, from: &str, default: &str) -> bool {
-    name == "operationKey"
+    let base = name
+        .rsplit_once('_')
+        .filter(|(_, row)| !row.is_empty() && row.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(name, |(base, _)| base);
+    name.to_ascii_lowercase().contains("operationkey")
+        || ["operationId", "createFormKey", "bulkKey"]
+            .iter()
+            .any(|key| base.eq_ignore_ascii_case(key))
         || [from, default]
             .iter()
             .any(|text| text.contains("randomString") || text.contains("nowTimestamp"))

@@ -38,6 +38,9 @@ pub(super) struct Room {
     all: usize,
 }
 
+/// The largest value that every session keeps, also one nobody is signed in to.
+pub(crate) const VALUE: usize = 16 << 10;
+
 impl Room {
     /// The parameters kept for a user's session, or for one nobody is signed in to.
     pub(super) fn of(signed_in: bool) -> Self {
@@ -48,7 +51,7 @@ impl Room {
             }
         } else {
             Self {
-                value: 16 << 10,
+                value: VALUE,
                 all: 64 << 10,
             }
         }

@@ -83,12 +83,14 @@
         adapterMissing = adminAllowed && !!editAdapterId && !selectedAdapter
         const formValues = (record, defaults, names, formName) => {
             const values = {}
+            // those of a submit of this record that was refused, not of another one's; the first name is the record's ID
+            const refused = errors.moquiFormName === formName && (!record || errors[names[0]] === record[names[0]])
             for (const name of names) {
                 const value = record ? record[name] : defaults[name]
                 // Text inputs must round-trip numeric configuration without locale grouping or rounding.
                 values[name] = value == null ? '' : String(value)
                 // The shared field fallback omits empty error values; keep an intentionally cleared field too.
-                if (errors.moquiFormName === formName && Object.prototype.hasOwnProperty.call(errors, name)) values[name] = errors[name]
+                if (refused && Object.prototype.hasOwnProperty.call(errors, name)) values[name] = errors[name]
             }
             return values
         }
