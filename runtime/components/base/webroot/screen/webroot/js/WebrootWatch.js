@@ -987,10 +987,13 @@
             watch.pump();
         },
 
-        // The control of a field, its label and the text it shows.
+        // The control of a field, its label and the text it shows. Not one of a form in it: a link of a row (Remove) posts the row's key.
         control(form, name) {
             const el = form.$el;
-            return el && el.querySelector ? el.querySelector('[name="' + String(name).replace(/["\\]/g, "\\$&") + '"]') : null;
+            if (!el || !el.querySelectorAll) return null;
+            const own = (form.$refs && form.$refs.qForm && form.$refs.qForm.$el) || el;
+            const isOwn = (one) => { const at = one.closest("form"); return !at || at === own || !el.contains(at) || at === el; };
+            return Array.from(el.querySelectorAll('[name="' + String(name).replace(/["\\]/g, "\\$&") + '"]')).find(isOwn) || null;
         },
         labelOf(form, name) {
             const control = watch.control(form, name);
