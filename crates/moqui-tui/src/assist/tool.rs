@@ -92,7 +92,7 @@ pub fn card_lines(
 }
 
 /// The lines of Details: the values it keeps, and of the `open` ones those whose line has only their beginning. A long value
-/// is whole here, each of its lines marked as its text.
+/// is whole here, each of its lines marked as its text, and beside it the value that it replaces or that replaces it.
 fn detail_lines(details: &[&Change], open: &[&Change]) -> Vec<String> {
     let long = open.iter().filter(|change| change.is_long());
     let all = details.iter().chain(long).copied();
@@ -100,12 +100,25 @@ fn detail_lines(details: &[&Change], open: &[&Change]) -> Vec<String> {
         if !change.is_long() {
             return vec![change_line(change)];
         }
-        let text = change.proposed.lines().map(|line| format!("| {line}"));
-        std::iter::once(format!("{}{}:", change.label, origin_words(change)))
-            .chain(text)
-            .collect()
+        let label = format!("{}{}", change.label, origin_words(change));
+        if change.current.is_empty() {
+            return whole(&label, &change.proposed);
+        }
+        let mut lines = whole(&format!("{label}, now"), &change.current);
+        lines.extend(whole(&format!("{label}, proposed"), &change.proposed));
+        lines
     })
     .collect()
+}
+
+/// A value under its name, all of it.
+fn whole(name: &str, value: &str) -> Vec<String> {
+    if value.is_empty() {
+        return vec![format!("{name}: (empty)")];
+    }
+    std::iter::once(format!("{name}:"))
+        .chain(value.lines().map(|line| format!("| {line}")))
+        .collect()
 }
 
 /// What the fold says of the details that the lines above it do not say.
@@ -341,6 +354,22 @@ mod tests {
         assert_eq!(
             details,
             ["message:", "| Dear Ana,", &format!("| {}", "x".repeat(3_000)), "| Bye"]
+        );
+        // so has the value that a delete takes away, and one that a change replaces
+        let note = |proposed: &str| Change {
+            label: "note".to_string(),
+            current: format!("Call first\n{}", "y".repeat(500)),
+            proposed: proposed.to_string(),
+            ..Change::default()
+        };
+        let (lines, details) = card_lines(None, &[note("")], "Assist", ("", &none));
+        assert_eq!(lines, ["note: Call first (… 1 more lines, in Details) → (empty)"]);
+        let now = format!("| {}", "y".repeat(500));
+        assert_eq!(details, ["note, now:", "| Call first", &now, "note, proposed: (empty)"]);
+        let (_, details) = card_lines(None, &[note("Knock")], "Assist", ("", &none));
+        assert_eq!(
+            details,
+            ["note, now:", "| Call first", &now, "note, proposed:", "| Knock"]
         );
         assert_eq!(change_line(&change(false)), "id: (empty) → P1");
         assert_eq!(

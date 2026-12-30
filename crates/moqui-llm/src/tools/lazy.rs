@@ -36,6 +36,7 @@ use serde_json::{json, Map, Value as Json};
 use super::catalog::{self, Catalog, Entry, Target};
 use super::format::ToolError;
 use super::schema::{object, Property};
+use super::screen_tool::HIDDEN;
 use super::{screen_tool, AgentTool, Classification, ToolInput, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, Requested, Resumed, TargetKind};
 use crate::run::context::TurnContext;
@@ -1174,36 +1175,8 @@ fn approval_request(
                 ..ChangeRow::default()
             })
             .collect(),
-        Some(record) => args
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(name, _)| record.key.get(name.as_str()).is_none() && !record.hidden.contains(name))
-            .filter_map(|(name, value)| {
-                let current = record.fields.get(name).map(plain).unwrap_or_default();
-                let proposed = plain(value);
-                (current != proposed).then(|| ChangeRow {
-                    field: name.clone(),
-                    label: name.clone(),
-                    current,
-                    proposed,
-                    ..ChangeRow::default()
-                })
-            })
-            .collect(),
-        None => args
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(name, _)| !super::data::secret_name(name))
-            .map(|(name, value)| ChangeRow {
-                field: name.clone(),
-                label: name.clone(),
-                current: String::new(),
-                proposed: plain(value),
-                ..ChangeRow::default()
-            })
-            .collect(),
+        Some(record) => changed_rows(&args, record),
+        None => ChangeRow::of_arguments(&args),
     };
     let key_text = record
         .as_ref()
@@ -1251,6 +1224,34 @@ fn approval_request(
         facts,
         document: None,
     }
+}
+
+/// The rows of the arguments that change `record`, each with the value that is there. One that is not told of the record
+/// is named with neither value, and also when it would stay as it is, which would tell it.
+pub(super) fn changed_rows(args: &Json, record: &catalog::EntityRecord) -> Vec<ChangeRow> {
+    let given = args.as_object().into_iter().flatten();
+    given
+        .filter(|(name, _)| record.key.get(name.as_str()).is_none())
+        .filter_map(|(name, value)| {
+            let (current, proposed) = if record.hidden.contains(name) || super::data::secret_name(name) {
+                (HIDDEN.to_string(), HIDDEN.to_string())
+            } else {
+                let current = record.fields.get(name).map(plain).unwrap_or_default();
+                let proposed = plain(value);
+                if current == proposed {
+                    return None;
+                }
+                (current, proposed)
+            };
+            Some(ChangeRow {
+                field: name.clone(),
+                label: name.clone(),
+                current,
+                proposed,
+                ..ChangeRow::default()
+            })
+        })
+        .collect()
 }
 
 /// The page that an agent outside asks to change (`page_edit`), as its user knows it: the call has its id alone.

@@ -137,9 +137,10 @@ impl Change {
         format!("{}: {} → {}", self.label, shown(&self.current), shown(&self.proposed))
     }
 
-    /// Whether its line has only the beginning of what is proposed.
+    /// Whether its line has only the beginning of a value: of what is proposed, or of what is there now, as a delete has it.
     pub fn is_long(&self) -> bool {
-        self.proposed.contains('\n') || self.proposed.chars().count() > LINE_MAX
+        let long = |value: &str| value.contains('\n') || value.chars().count() > LINE_MAX;
+        long(&self.proposed) || long(&self.current)
     }
 }
 

@@ -29,7 +29,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::catalog::{self, Catalog};
-use super::lazy::{describe_text, find_text};
+use super::lazy::{changed_rows, describe_text, find_text};
 use super::schema::{object, Property};
 use super::tests::TEST_CAP;
 use super::*;
@@ -618,6 +618,32 @@ fn a_write_waits_for_its_approval_and_runs_with_its_arguments() {
     assert_eq!(done.status, ApprovalStatus::Executed);
     let text = results(&bed).pop().unwrap();
     assert!(text.starts_with("The user approved enum_update, and it ran."), "{text}");
+}
+
+/// The card of a change of a record names each argument that changes it, and one that is kept from the card with neither value.
+#[test]
+fn a_card_names_an_argument_whose_value_is_hidden() {
+    let record = catalog::EntityRecord {
+        entity: "test.Account".to_string(),
+        key: json!({"accountId": "1"}),
+        fields: json!({"name": "Old", "kind": "Same"}),
+        stamp: None,
+        hidden: vec!["accountNumber".to_string()],
+    };
+    let args = json!({"accountId": "1", "name": "New", "kind": "Same", "accountNumber": "12345", "password": "words"});
+    let mut rows: Vec<_> = changed_rows(&args, &record)
+        .into_iter()
+        .map(|row| [row.field, row.current, row.proposed].join("|"))
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            "accountNumber|(hidden)|(hidden)",
+            "name|Old|New",
+            "password|(hidden)|(hidden)"
+        ]
+    );
 }
 
 /// `make_video` asks for what it would make, whole, and nothing is asked of the model before the user approves.
