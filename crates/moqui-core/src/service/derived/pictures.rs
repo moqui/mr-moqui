@@ -26,6 +26,7 @@ use super::{with_store, Asked, Out, Why, SIZES};
 use crate::context::{split_version, Opened, ResourceFacade};
 use crate::service::images::{self, scaled};
 use crate::service::photo::values;
+use crate::service::sound;
 
 static TURNS: Turns = Turns::new();
 
@@ -188,11 +189,19 @@ impl Work<'_> {
                     "Photos of this kind are not read by this server",
                 ))
             }
-            scaled::Kind::Other if self.is_video() => {
+            scaled::Kind::Other if self.is_of("video/") => {
                 let poster = self.poster()?;
                 // the helper opened the file again
                 named = named && Name::of(&self.asked.location, self.resources, self.store)?.key == self.name.key;
                 Some(poster)
+            }
+            scaled::Kind::Other if self.is_of("audio/") => {
+                let cover = sound::cover(&*opened.source).map_err(|fault| match fault {
+                    sound::Fault::Failed(why) => Why::failed(why),
+                    _ => unsupported(),
+                })?;
+                let cover = cover.ok_or_else(|| Why::new("unsupported", "There is no picture in the sound file"))?;
+                return self.at_work(|| self.keep(&cover, sides, named));
             }
             scaled::Kind::Other => return Err(unsupported()),
         };
@@ -211,10 +220,11 @@ impl Work<'_> {
         })
     }
 
-    fn is_video(&self) -> bool {
+    /// Whether the file is of a kind by its name.
+    fn is_of(&self, start: &str) -> bool {
         let location = &self.asked.location;
         let path = split_version(location).map_or(location.as_str(), |(path, _)| path);
-        moqui_lib::resource::content_type_for_name(path).is_some_and(|kind| kind.starts_with("video/"))
+        moqui_lib::resource::content_type_for_name(path).is_some_and(|kind| kind.starts_with(start))
     }
 
     /// `work` at one of the places for pictures and in one of the image module's, in turn.

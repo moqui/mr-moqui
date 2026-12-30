@@ -99,6 +99,24 @@ test("what is gone is skipped with a word, and three in a row end it", async () 
     assert.equal(state.index, 0);
 });
 
+test("of a file that this browser does not play the source is asked once for a copy", async () => {
+    await fresh();
+    harness.allowProblems();
+    const bad = () => URL.createObjectURL(new Blob(["no sound"], { type: "audio/x-ms-wma" }));
+    const first = bad(), asked = [];
+    const from = (copy) => ({ id, isUnplayed }) => { asked.push(id + " " + !!isUnplayed); return isUnplayed ? copy : first; };
+    media.play({ items: [{ id: "now", source: from(short) }, { id: "ahead", source: from(short) }] });
+    await until(() => state.status === "ended", "both copies to have played");
+    assert.deepEqual(asked, ["now false", "now true", "ahead false", "ahead true"]);
+    // the same address, and a copy that does not play either
+    for (const copy of [first, bad()]) {
+        media.play({ items: [{ id: "none", source: from(copy) }] });
+        await until(() => state.status === "failed", "it to be given up");
+        assert.equal(state.items[0].problem, "This browser does not play it");
+    }
+    assert.equal(asked.length, 8);
+});
+
 test("it waits for the connection, the sign-in and a copy that is being made, and goes on by itself where it was", async () => {
     await fresh();
     let answer = null;
