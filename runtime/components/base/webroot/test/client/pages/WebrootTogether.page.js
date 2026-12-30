@@ -211,7 +211,7 @@ const client = {
 };
 watch.random = () => 0;
 // what comes together is waited for only a little, and dialogs open at once
-Object.assign(watch, { SAY: 15, LOOK: 20, ASK: 15 });
+Object.assign(watch, { SAY: 15, LOOK: 20, HEAR: 20, ASK: 15 });
 together.TYPED = 25;
 // what the page of these tests shows was loaded once, as no part of a screen (asPart)
 const { loadOf } = together;

@@ -78,7 +78,7 @@ const news = (part, extra) => client.hear({ watch: "news", number: ++number, sco
 
 // no waiting between checks, none spread, and a short one for what comes together; dialogs open at once
 watch.random = () => 0;
-Object.assign(watch, { SAY: 15, LOOK: 20, ASK: 15 });
+Object.assign(watch, { SAY: 15, LOOK: 20, HEAR: 20, ASK: 15 });
 Quasar.QDialog.props.transitionDuration.default = 0;
 let shift = 0;
 watch.now = () => Date.now() + shift;
