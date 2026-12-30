@@ -124,7 +124,8 @@ statements, review text. It goes on a form field (`form-single` and `form-list`)
   screen (its widgets and the subscreens in them). The `tui` macros do this (`ScreenTui.js`); the person's own terminal and browser
   show everything as always.
 - **`data`** names a list's opted-out fields from the render (`aiOff`) and answers `ai_opt_out` for a `where` or
-  `order` on one, so a filter cannot tell the text by the rows it keeps. Its entity reads never read, find or sort by an
+  `order` on one, so a filter cannot tell the text by the rows it keeps. A list in an agent's render shows no rows when the
+  request, or the saved find it applies, finds or sorts by one. Its entity reads never read, find or sort by an
   opted-out entity field, as for an encrypted one.
 - **Update with AI** (`propose#AiFieldValue`) refuses an opted-out entity field before any model call, and leaves the
   record's opted-out fields out of the text it sends for another field; an approval's record snapshot leaves them out.
@@ -538,7 +539,8 @@ from `PendingWrite.posted`, which `llm/screens.rs` fills) lists all of it, each 
   fields ("as the page had it"), 40 of them and how many more there are. With no changed field, as when a button is pressed, what is
   posted with it is not folded.
 
-A value whose name is a secret's is `(hidden)`. The terminal shows the same. A room's card folds nothing, so it counts the fields that
+A value whose name is a secret's is `(hidden)`, and any other is whole: a long one scrolls in the card, and the terminal shows its
+beginning with how much more there is, and all of it under Details. So on every card. Otherwise the terminal shows the same. A room's card folds nothing, so it counts the fields that
 stay as they were. An Edit in screen fills only the agent's changes.
 
 ### What is hidden in what is approved

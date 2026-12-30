@@ -94,9 +94,9 @@ use crate::web::{self, WebRequest, WebResponse};
 pub use agent_tools::{AgentSkill, AgentTool};
 pub use cache::{canonical_render_mode, ConfScreen, ScreenConf, ScreenFacade, TextOutput};
 pub use definition::{
-    client_context_names, extended_screens, screen_extend_path, Actions, Authentication, Condition, FormDef, Implicit, ParameterDef, ResponseDef,
-    ResponseKind, ScreenDef, SectionDef, SectionKind, Subscreens, SubscreensItem, TransitionDef, TreeDef, WebSettings,
-    XmlFragment,
+    client_context_names, extended_screens, screen_extend_path, Actions, Authentication, Condition, FormDef, Implicit,
+    ParameterDef, ResponseDef, ResponseKind, ScreenDef, SectionDef, SectionKind, Subscreens, SubscreensItem,
+    TransitionDef, TreeDef, WebSettings, XmlFragment,
 };
 pub use frame::PAGE_PATH_HEADER;
 pub use gate::{
@@ -923,6 +923,7 @@ fn dispatch_request(
         started: Instant::now(),
         options: &BROWSER,
         screens_only: false,
+        saved_find: None,
     };
     if let Err(err) = render::run_job(factory, &job) {
         // An authorization refusal of a request with no user is a sign-in to ask for, a 401 (a client's outbox holds it
@@ -1210,6 +1211,7 @@ fn error_page(
         started: Instant::now(),
         options: &BROWSER,
         screens_only: false,
+        saved_find: None,
     };
     let rendered = {
         let _aside = RequestErrorsAside::push();

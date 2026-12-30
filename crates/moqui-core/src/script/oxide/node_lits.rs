@@ -25,6 +25,10 @@ use super::{plain_error, OxideHost};
 use crate::screen::sri::NodeLit;
 use crate::script::runtime::{MAX_NESTING, TOO_DEEP};
 
+/// How many elements, attributes counted too, an element object may hold in all with its children and its parents, one
+/// reached by several paths counted on each. The largest screens have some thousands.
+const MAX_LIT_NODES: usize = 1_000_000;
+
 /// The property of a unit's element literal that holds its conversion.
 const HELD_LIT: &str = "$nodeLit";
 
@@ -37,7 +41,7 @@ pub(crate) fn lit_of(js: &mut impl Js, value: &JsValue) -> JsResult<Arc<NodeLit>
             return Ok(node);
         }
     }
-    lit_in(js, value, &mut Vec::new()).map(Arc::new)
+    lit_in(js, value, &mut Vec::new(), &mut 0).map(Arc::new)
 }
 
 /// [`lit_of`] of argument `index` when its literal holds its conversion, read with no handle for the argument or the
@@ -54,14 +58,16 @@ fn held_lit(held: Option<std::rc::Rc<OxideHost>>) -> Option<Arc<NodeLit>> {
     held.and_then(|held| held.obj().and_then(|obj| obj.downcast::<NodeLit>()))
 }
 
-/// `path` holds the element objects above this one, through `children` and `parent`.
-fn lit_in(js: &mut impl Js, value: &JsValue, path: &mut Vec<ObjectRef>) -> JsResult<NodeLit> {
+/// `path` holds the element objects above this one, through `children` and `parent`; `nodes` counts the elements and
+/// attributes read so far, of at most [`MAX_LIT_NODES`].
+fn lit_in(js: &mut impl Js, value: &JsValue, path: &mut Vec<ObjectRef>, nodes: &mut usize) -> JsResult<NodeLit> {
     let JsValue::Object(object) = value else {
         return Err(plain_error(js, "expected an element object"));
     };
     if path.len() >= MAX_NESTING || path.contains(object) {
         return Err(plain_error(js, TOO_DEEP));
     }
+    count(js, nodes, 1)?;
     path.push(object.clone());
     let mut node = NodeLit::default();
     if let JsValue::String(name) = js.get_property(object, &super::super::convert::static_key("name")?)? {
@@ -71,7 +77,9 @@ fn lit_in(js: &mut impl Js, value: &JsValue, path: &mut Vec<ObjectRef>) -> JsRes
         node.text = text.to_utf8_lossy();
     }
     if let JsValue::Object(attrs) = js.get_property(object, &super::super::convert::static_key("attrs")?)? {
-        for property in js.own_property_keys(&attrs)? {
+        let names = js.own_property_keys(&attrs)?;
+        count(js, nodes, names.len())?;
+        for property in names {
             if property.as_symbol().is_some() {
                 continue;
             }
@@ -97,16 +105,26 @@ fn lit_in(js: &mut impl Js, value: &JsValue, path: &mut Vec<ObjectRef>) -> JsRes
             let length = length as u32;
             for index in 0..length {
                 let item = js.get_property(&children, &PropertyKey::index(index))?;
-                node.children.push(lit_in(js, &item, path)?);
+                node.children.push(lit_in(js, &item, path, nodes)?);
             }
         }
     }
     let parent = js.get_property(object, &super::super::convert::static_key("parent")?)?;
     if let JsValue::Object(_) = parent {
-        node.parent = Some(Box::new(lit_in(js, &parent, path)?));
+        node.parent = Some(Box::new(lit_in(js, &parent, path, nodes)?));
     }
     path.pop();
     Ok(node)
+}
+
+/// Count `more` elements or attributes in `nodes`; past [`MAX_LIT_NODES`] an error that names the limit.
+fn count(js: &mut impl Js, nodes: &mut usize, more: usize) -> JsResult<()> {
+    *nodes = nodes.saturating_add(more);
+    if *nodes > MAX_LIT_NODES {
+        let message = format!("element holds more than {MAX_LIT_NODES} elements and attributes (MAX_LIT_NODES)");
+        return Err(plain_error(js, &message));
+    }
+    Ok(())
 }
 
 /// The `TypeError` QuickJS's string conversion of an attribute value throws, the value's type named as rquickjs names

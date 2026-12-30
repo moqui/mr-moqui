@@ -41,6 +41,7 @@ use moqui_core::workbook::parse_area;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
+use crate::charts::{MAX_DOCUMENT_POINTS, MAX_RANGE_POINTS};
 use crate::fill::{self, SheetRows};
 use crate::log::{self, LogRow};
 use crate::structured;
@@ -68,8 +69,8 @@ pub const IDLE: Duration = Duration::from_secs(20 * 60);
 pub const MAX_USER_ROOMS: usize = 8;
 /// The most cells of one viewport request.
 pub const MAX_BLOCK_CELLS: i64 = 20_000;
-/// The most points of one chart series.
-const MAX_CHART_POINTS: usize = 2_000;
+/// The most cells of one range read as a table ([`Room::frame`]): fifty columns of the most rows a caller asks for.
+pub const MAX_FRAME_CELLS: i64 = 500_000;
 /// The most rows of one paste.
 const MAX_PASTE_ROWS: usize = 5_000;
 /// The most cells an edit may change: what it changes is kept to undo it.
@@ -237,6 +238,10 @@ pub struct Room {
     pub data_rows: Vec<(String, usize)>,
     /// The data sheets whose source had more rows than were read.
     pub truncated: Vec<String>,
+    /// What the document had past what one holds when the room opened (charts, a chart's series, merged cells,
+    /// conditional formats), in words: its next save is without it, so an author is told as they open it. Empty once it
+    /// is saved.
+    pub left_out: Vec<String>,
     /// How long the last evaluation took, in milliseconds.
     pub evaluate_ms: f64,
     /// How long the last evaluation of the whole workbook took.
@@ -330,10 +335,13 @@ impl Room {
             .collect();
         let mut model = fill::fill(opening.base, &opening.rows)?;
         // a file can hold any number of merges and rules, of any size: what an edit is held to is kept
+        let document = opening.definition_id.as_deref().unwrap_or(&id);
         formats::clean_colors(&mut model, &id);
-        formats::trim_merges(&mut model, &id);
+        let mut left_out = formats::trim_merges(&mut model, document, &id);
         let data_names: Vec<String> = data_rows.iter().map(|(name, _)| name.clone()).collect();
-        rules::trim_rules(&mut model, &id, &data_names);
+        left_out.extend(rules::trim_rules(&mut model, document, &id, &data_names));
+        let (charts, charts_left_out) = crate::charts::trimmed(opening.charts, document);
+        left_out.extend(charts_left_out);
         model.set_evaluation_time_limit(max_ms());
         let started = Instant::now();
         model.evaluate();
@@ -348,9 +356,10 @@ impl Room {
             kept_from_agents: opening.kept_from_agents,
             title: opening.title,
             data_sheets: opening.data_sheets,
-            charts: opening.charts,
+            charts,
             data_rows,
             truncated,
+            left_out,
             evaluate_ms: 0.0,
             full_ms: 0.0,
             evaluations: 0,
@@ -426,6 +435,7 @@ impl Room {
             charts: head["charts"].as_array_mut().map(std::mem::take).unwrap_or_default(),
             data_rows: serde_json::from_value(head["dataRows"].take()).unwrap_or_default(),
             truncated: Vec::new(),
+            left_out: Vec::new(),
             evaluate_ms: 0.0,
             full_ms: 0.0,
             evaluations: 0,
@@ -958,6 +968,7 @@ impl Room {
         let mut parts: Vec<Vec<Json>> = Vec::new();
         let mut refused = None;
         let mut cells: i64 = 0;
+        let mut charts = false;
         for op in ops {
             let op = match self.located(op) {
                 Ok(op) => op,
@@ -967,10 +978,16 @@ impl Room {
                 }
             };
             let op = op.as_ref();
-            cells = cells.saturating_add(self.op_cells(op));
+            let more = self.op_cells(op);
+            cells = cells.saturating_add(more);
+            charts |= op["op"] == "charts" && more > 0;
             let most = if self.tried { MAX_TRIED_CELLS } else { MAX_CALL_CELLS };
             if cells > most {
-                refused = Some(Error::new(format!("The edits of one call change at most {most} cells")));
+                refused = Some(Error::new(if charts {
+                    format!("The charts that one call adds or changes read at most {most} points, with the cells it changes")
+                } else {
+                    format!("The edits of one call change at most {most} cells")
+                }));
                 break;
             }
             let taken = self.inverse(op).and_then(|mut inverse| {
@@ -1106,6 +1123,11 @@ impl Room {
             "width" => span(column, 1, int("columnEnd", column)),
             "height" => span(row, 1, int("rowEnd", row)),
             "insertRows" | "deleteRows" | "insertColumns" | "deleteColumns" | "deleteSheet" => used(),
+            // the points that the charts it adds or changes read, for this view and every other
+            "charts" => {
+                let charts = op["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
+                crate::charts::added_points(self.model(), &self.charts, charts)
+            }
             _ => 0,
         }
     }
@@ -1794,8 +1816,8 @@ impl Room {
                 .move_sheet(sheet, u32::try_from(int("to", 0)).unwrap_or(u32::MAX)),
             "deleteSheet" => self.model.delete_sheet(sheet),
             "charts" => {
-                self.charts = op["charts"].as_array().cloned().unwrap_or_default();
-                Ok(())
+                let charts = op["charts"].as_array().cloned().unwrap_or_default();
+                crate::charts::check_count(&charts).map(|()| self.charts = charts)
             }
             "border" => self.apply_border(op, sheet),
             "merge" => self.apply_merge(op, sheet, true),
@@ -1882,12 +1904,13 @@ impl Room {
     }
 
     /// A range as a table for a report: its first row the columns' names, each row below a record. Every value is as
-    /// the cell holds it (a number, a text, a boolean, or null), at most `max_rows` rows. A column of numbers shown in a
-    /// number format has its texts ([`number_config`]), which a panel shows.
+    /// the cell holds it (a number, a text, a boolean, or null), at most `max_rows` rows. Rows and columns past what the
+    /// sheet uses are left out, so a range may name more than there is (`Summary!A1:Z1000`). A column of numbers shown
+    /// in a number format has its texts ([`number_config`]), which a panel shows.
     ///
     /// # Errors
     ///
-    /// Returns an error for a text that is not a range of the workbook.
+    /// Returns an error for a text that is not a range of the workbook, and for more than [`MAX_FRAME_CELLS`] cells.
     pub fn frame(&self, reference: &str, max_rows: usize) -> Result<Json, Error> {
         use moqui_core::workbook::ironcalc::base::cell::CellValue;
         let model = self.model();
@@ -1898,11 +1921,21 @@ impl Room {
             Ok(CellValue::Boolean(flag)) => Json::Bool(flag),
             _ => Json::Null,
         };
+        let (used_rows, used_columns) = self.used(area.sheet);
         let last_row = area
             .last_row
-            .min(area.row.saturating_add(i32::try_from(max_rows).unwrap_or(i32::MAX)));
+            .min(area.row.saturating_add(i32::try_from(max_rows).unwrap_or(i32::MAX)))
+            .min(used_rows)
+            .max(area.row);
+        // the first column stays, so a range where nothing is yet is a table too
+        let last_column = area.last_column.min(used_columns).max(area.column);
+        if i64::from(last_row - area.row) * i64::from(last_column - area.column + 1) > MAX_FRAME_CELLS {
+            return Err(Error::new(format!(
+                "A range read as a table has at most {MAX_FRAME_CELLS} cells: name fewer columns or rows"
+            )));
+        }
         let mut fields = Vec::new();
-        for column in area.column..=area.last_column {
+        for column in area.column..=last_column {
             let name = model
                 .get_formatted_cell_value(area.sheet, area.row, column)
                 .ok()
@@ -1971,8 +2004,9 @@ impl Room {
     }
 
     /// The document's charts with the values of the ranges they name, for a view to draw: each chart as it is kept
-    /// (`title`, `type`, `categories`, `series` of `name` and `values`) with `labels` and each series' `data`. A chart
-    /// whose range does not read is given with its `error`.
+    /// (`title`, `type`, `categories`, `series` of `name` and `values`) with `labels` and each series' `data`, the first
+    /// [`MAX_RANGE_POINTS`] cells of each range. A chart whose range does not read is given with its `error`, and so is
+    /// one whose ranges are past what is left of the document's [`MAX_DOCUMENT_POINTS`].
     #[must_use]
     pub fn charts(&self) -> Json {
         let model = self.model();
@@ -1981,7 +2015,7 @@ impl Room {
             let mut cells = Vec::new();
             for row in area.row..=area.last_row {
                 for column in area.column..=area.last_column {
-                    if cells.len() >= MAX_CHART_POINTS {
+                    if cells.len() >= MAX_RANGE_POINTS {
                         return Ok(cells);
                     }
                     cells.push((area.sheet, row, column));
@@ -1989,12 +2023,20 @@ impl Room {
             }
             Ok(cells)
         };
+        let mut left = MAX_DOCUMENT_POINTS;
         let resolved: Vec<Json> = self
             .charts
             .iter()
             .map(|chart| {
                 let mut out = chart.clone();
-                let read = || -> Result<(Json, Json), Error> {
+                let mut read = || -> Result<(Json, Json), Error> {
+                    let points = crate::charts::points(model, chart);
+                    if points > left {
+                        return Err(Error::new(format!(
+                            "The charts of a document draw at most {MAX_DOCUMENT_POINTS} points in all"
+                        )));
+                    }
+                    left -= points;
                     let labels: Vec<Json> = match chart["categories"].as_str().filter(|text| !text.is_empty()) {
                         Some(reference) => cells(reference)?
                             .into_iter()
@@ -2093,6 +2135,12 @@ fn check_area(op: &Json) -> Result<(), Error> {
     if !op["op"].as_str().is_some_and(|kind| AREA_EDITS.contains(&kind)) {
         return Ok(());
     }
+    check_area_of(op)
+}
+
+/// Refuse an area (`row`, `column`, `width`, `height`, and a fill's `toRow` or `toColumn`) of more than
+/// [`MAX_EDIT_CELLS`] cells, or one outside the sheet.
+fn check_area_of(op: &Json) -> Result<(), Error> {
     let int = |key: &str, default: i64| op[key].as_i64().unwrap_or(default);
     let (row, column) = (int("row", 1), int("column", 1));
     let (width, height) = (int("width", 1).max(1), int("height", 1).max(1));

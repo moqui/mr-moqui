@@ -124,11 +124,12 @@ along with this software (see the LICENSE.md file). If not, see
                 // map of the execution context that renders
                 const render = () => {
                     let attachment = null
-                    // A saved form-list find goes to the render as formListFindId, which applies its parameters, order and
-                    // columns as for a request that names it; Java also adds those parameters to the email bodyParameters
+                    // A saved form-list find goes to the render as its savedFind, which applies its parameters, order and
+                    // columns, whoever the find is of; Java also adds those parameters to the email bodyParameters
                     const screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName || 'localhost')
                             .screenPath(screenPath).renderMode(renderMode)
-                    screenRender.parameters(formListFindId ? {...pageParameters, formListFindId: formListFindId} : pageParameters)
+                    screenRender.parameters(pageParameters)
+                    if (formListFindId) screenRender.savedFind(formListFindId)
                     ec.context.sharedMap._pageParameters = null
                     // TODO: consider config or something for protocol and port
                     if (webHostName) screenRender.baseLinkUrl(`https://${webHostName}`)

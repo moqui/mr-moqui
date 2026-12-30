@@ -1435,6 +1435,17 @@ test("a preference applies at once: dark mode, the drawer, the key overrides and
         assert.deepEqual(keymap.overrides, { global: { palette: "Mod+P" } });
         assert.deepEqual(qvt.config.preferences, { OTHER: "x", QUASAR_DARK: "true", QUASAR_LEFT_OPEN: "true", SHELL_DENSITY: "comfortable",
             KEYMAP: '{"global": {"palette": "Mod+P"}}', NEW_KEY: "v" });
+        // a saved find that the page's link names and that is not used is said once for the page, and again for another link's
+        const said = [], notifyMessages = moqui.notifyMessages;
+        moqui.notifyMessages = (messages) => said.push(messages[0]);
+        try {
+            const page = (path, formListFindId) => Object.assign(moqui.webrootVue, { currentPath: path, currentParameters: { formListFindId, pageIndex: "0" } });
+            page("/qapps/Orders", "F1"); moqui.onSavedFindNotUsed(); moqui.onSavedFindNotUsed();
+            page("/qapps/Orders", "F2"); moqui.onSavedFindNotUsed();
+            page("/qapps/Home", undefined); moqui.onSavedFindNotUsed();
+            assert.equal(said.length, 2);
+            assert.ok(said.every((one) => one.type === "info" && one.message === said[0].message));
+        } finally { moqui.notifyMessages = notifyMessages; }
         moqui.applyPreference("KEYMAP", "");
         assert.deepEqual(keymap.overrides, {});
         assert.equal(qvt.config.preferences.KEYMAP, undefined, "an empty value is removed");

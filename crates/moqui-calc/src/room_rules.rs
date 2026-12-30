@@ -154,8 +154,10 @@ fn named(view: &Json) -> Json {
 
 /// Take off the rules of a workbook just opened past the bounds an edit is held to (each rule's, a sheet's and the
 /// workbook's in all), and those of its data sheets (`data`: no edit sets one there, and a fill moves them by each
-/// scope's rows), logging what each sheet lost: a file can hold any number, of any size, anywhere.
-pub(super) fn trim_rules(model: &mut Model<'static>, room: &str, data: &[String]) {
+/// scope's rows), logging what each sheet lost: a file can hold any number, of any size, anywhere. What was taken off, in
+/// words.
+pub(super) fn trim_rules(model: &mut Model<'static>, document: &str, room: &str, data: &[String]) -> Vec<String> {
+    let mut left_out = Vec::new();
     let dxfs = model.workbook.styles.dxfs.clone();
     let (mut rules, mut cells) = (0_usize, 0_i64);
     for worksheet in &mut model.workbook.worksheets {
@@ -189,10 +191,12 @@ pub(super) fn trim_rules(model: &mut Model<'static>, room: &str, data: &[String]
         });
         let dropped = before - worksheet.conditional_formatting.len();
         if dropped > 0 {
-            tracing::warn!(room, sheet = %worksheet.get_name(), dropped, kept = sheet_rules,
+            tracing::warn!(document, room, sheet = %worksheet.get_name(), dropped, kept = sheet_rules,
                 "A CalcGrid workbook's sheet had conditional formats past the bounds an edit is held to; they are left out");
+            left_out.push(format!("{dropped} conditional formats of {}", worksheet.get_name()));
         }
     }
+    left_out
 }
 
 /// The rows (or columns) a range part spans, and its size the other way: `first`, `last`, `across`.

@@ -142,19 +142,28 @@ fn number(value: Option<&Value>, default: usize) -> usize {
         .unwrap_or(default)
 }
 
+/// Refuses the index of session replays: they are read, written and deleted only through the replay services, which need
+/// MONITOR_REPLAY (moqui-report browser.rs). Each member of `ec.search` that takes a document type or an index asks this.
+fn no_replays(name: &str) -> Result<(), HostError> {
+    if name == search::telemetry::REPLAYS {
+        return Err(HostError::message(
+            "browser replays are read through the replay services, not ec.search",
+        ));
+    }
+    Ok(())
+}
+
 fn target_of(map: &moqui_lib::object::ValueMap) -> Result<Target, HostError> {
-    // Session replays are read only through the replay services, which need MONITOR_REPLAY (moqui-report browser.rs).
-    let replays = || HostError::message("browser replays are read through the replay services, not ec.search");
     let documents = text_list(map.get("documentType").or_else(|| map.get("documentTypes")));
     if !documents.is_empty() {
-        if documents.iter().any(|id| id == search::telemetry::REPLAYS) {
-            return Err(replays());
-        }
+        documents.iter().try_for_each(|id| no_replays(id))?;
         return Ok(Target::Documents(documents));
     }
     match map.get("indexName").map(to_plain_string) {
-        Some(name) if name == search::telemetry::REPLAYS => Err(replays()),
-        Some(name) if !name.is_empty() => Ok(Target::Index(name)),
+        Some(name) if !name.is_empty() => {
+            no_replays(&name)?;
+            Ok(Target::Index(name))
+        }
         _ => Err(HostError::message("a search needs documentType or indexName")),
     }
 }
@@ -402,12 +411,18 @@ fn index_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
         Value::Null => Vec::new(),
         _ => return Err(HostError::message("indexDocuments takes a list of documents")),
     };
+    for document in &documents {
+        document
+            .get("_type")
+            .map_or(Ok(()), |name| no_replays(&to_plain_string(name)))?;
+    }
     let indexed = facade()?.index_documents(&documents).map_err(HostError::Lib)?;
     Ok(count(indexed))
 }
 
 fn delete_document(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let (document_type, id) = (call.text(0).unwrap_or_default(), call.text(1).unwrap_or_default());
+    no_replays(document_type)?;
     let deleted = facade()?.delete_document(document_type, id).map_err(HostError::Lib)?;
     Ok(deleted.into())
 }
@@ -422,6 +437,7 @@ fn delete_matching(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn get_document(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let (document_type, id) = (call.text(0).unwrap_or_default(), call.text(1).unwrap_or_default());
+    no_replays(document_type)?;
     let found = facade()?.get_document(document_type, id).map_err(HostError::Lib)?;
     Ok(Ret::Value(found.map_or(Value::Null, Value::Map)))
 }
@@ -429,7 +445,9 @@ fn get_document(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// A document type name, or an options map with `documentType` or `indexName`.
 fn document_types(value: Value) -> Result<Vec<String>, HostError> {
     if let Value::String(_) = &value {
-        return Ok(text_list(Some(&value)));
+        let ids = text_list(Some(&value));
+        ids.iter().try_for_each(|id| no_replays(id))?;
+        return Ok(ids);
     }
     let map = options(value)?;
     let target = target_of(&map)?;

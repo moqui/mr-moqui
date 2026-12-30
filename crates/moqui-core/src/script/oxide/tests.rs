@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use moqui_lib::object::{basic_convert, HostObject, Value};
+use moqui_lib::object::{basic_convert, HostObject, Value, WrapMark, WRAP_KEY};
 
 use super::{eval_condition, eval_value, Outcome};
 use crate::context::Error;
@@ -29,6 +29,11 @@ fn value(source: &str) -> Result<Value, Error> {
         Err(Outcome::Error(err)) => Err(err),
         Err(Outcome::Fallback(reason)) => Err(Error::new(format!("fallback: {reason}"))),
     }
+}
+
+/// The host's mark of the tools shim's wrapper `name`.
+fn mark(name: &str) -> Value {
+    crate::script::host::wrap_mark(name).expect("a wrapper of the tools shim")
 }
 
 fn condition(source: &str) -> bool {
@@ -387,15 +392,15 @@ fn every_host_shim_is_installed_on_the_oxide_runtime() -> Result<(), Error> {
     Ok(())
 }
 
-/// A tools map (a map with `__wrap`) a host call returns, or the stack holds, reads its members on oxide as on QuickJS:
-/// the tools shim's wrapper gives it its methods, and it goes back to the host as its data.
+/// A tools map (a map with the host's [`WrapMark`]) a host call returns, or the stack holds, reads its members on oxide
+/// as on QuickJS: the tools shim's wrapper gives it its methods, and it goes back to the host as its data.
 #[test]
 fn a_tools_map_from_a_host_call_reads_its_members() -> Result<(), Error> {
     use quickjs_oxide::engine::api::core::{Scope, Value as JsValue};
     clear_context_stack();
     push_context_frame();
     let mut text = indexmap::IndexMap::default();
-    text.insert("__wrap".to_string(), Value::string("Text"));
+    text.insert(WRAP_KEY.to_string(), mark("Text"));
     text.insert("text".to_string(), Value::string("a rule"));
     set_context_name("rule", Value::Map(text))?;
     let context = super::engine::context_for_tests();
@@ -407,7 +412,7 @@ fn a_tools_map_from_a_host_call_reads_its_members() -> Result<(), Error> {
             0,
             |scope: &mut Scope<'_>| -> Result<JsValue, _> {
                 let mut reference = indexmap::IndexMap::default();
-                reference.insert("__wrap".to_string(), Value::string("Resource"));
+                reference.insert(WRAP_KEY.to_string(), mark("Resource"));
                 reference.insert("location".to_string(), Value::string("component://x/page.md"));
                 reference.insert("fileName".to_string(), Value::string("page.md"));
                 reference.insert("exists".to_string(), Value::Bool(false));
@@ -428,8 +433,99 @@ fn a_tools_map_from_a_host_call_reads_its_members() -> Result<(), Error> {
     let Value::Map(back) = value("resourceRef()")? else {
         panic!("not a map");
     };
-    assert_eq!(back.get("__wrap"), Some(&Value::string("Resource")));
+    assert_eq!(WrapMark::of(&back), Some("Resource"));
     assert_eq!(back.get("fileName"), Some(&Value::string("page.md")));
+    Ok(())
+}
+
+/// A tools object is the same in the next script, in a list or a map and as a copy (`Object.assign`, a spread): it has
+/// its methods, the host's mark is what makes it one, and neither `JSON.stringify` nor the host's JSON writes the mark.
+#[test]
+fn a_tools_object_keeps_its_methods_across_scripts_and_is_its_data_as_json() -> Result<(), Error> {
+    clear_context_stack();
+    push_context_frame();
+    written(
+        "node = MNode.parseText(null, '<root kind=\"a\"><item name=\"one\"/><item name=\"two\"/></root>'); \
+         held = {list: [node], copy: Object.assign({}, node), spread: {...node}}",
+    )?;
+    let Some(Value::Map(held)) = crate::script::context_value("node") else {
+        panic!("a map");
+    };
+    assert_eq!(WrapMark::of(&held), Some("Node"));
+    assert_eq!(
+        value(
+            "[node.children('item').length, held.list[0].first('item').attribute('name'), \
+               held.copy.hasChild('item'), held.spread.childNodes[1].getAttributes().name].join()"
+        )?,
+        Value::string("2,one,true,two")
+    );
+    // read and written back by a third script, a change among them
+    written("held.list[0].setAttribute('kind', 'b'); node.append('item', {name: 'three'})")?;
+    assert_eq!(
+        value("[held.list[0].attribute('kind'), node.children().length, node.childNodes[2].attribute('name')].join()")?,
+        Value::string("b,3,three")
+    );
+    let Value::String(json) = value("JSON.stringify(node.first('item'))")? else {
+        panic!("text");
+    };
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!((&json["name"], json.get(WRAP_KEY)), (&serde_json::json!("item"), None));
+    let host = moqui_lib::json::to_json(&crate::script::context_value("node").unwrap());
+    assert_eq!((&host["name"], host.get(WRAP_KEY)), (&serde_json::json!("root"), None));
+    Ok(())
+}
+
+/// Each wrapper of the tools shim has its mark, and the mark a script hands back is the one it was given.
+#[test]
+fn a_mark_goes_through_a_script_as_itself() -> Result<(), Error> {
+    clear_context_stack();
+    push_context_frame();
+    set_context_name("kept", mark("Resource"))?;
+    assert_eq!(value("kept")?, mark("Resource"));
+    assert_eq!(value("JSON.stringify({a: 1, kept})")?, Value::string("{\"a\":1}"));
+    assert!(crate::script::host::wrap_mark("Unknown").is_none());
+    Ok(())
+}
+
+/// An ordinary map of several keys reads, compares and converts as it was given.
+#[test]
+fn an_ordinary_map_converts_as_it_was_given() -> Result<(), Error> {
+    clear_context_stack();
+    push_context_frame();
+    let given = moqui_lib::json::from_json(&serde_json::json!({"kind": "text", "name": "x", "rows": [{"n": 1}]}));
+    set_context_name("given", given.clone())?;
+    assert_eq!(
+        value("Object.keys(given).join() + ':' + given.kind + ':' + given.rows.length")?,
+        Value::string("kind,name,rows:text:1")
+    );
+    assert_eq!(
+        moqui_lib::json::to_json(&value("given")?),
+        moqui_lib::json::to_json(&given)
+    );
+    Ok(())
+}
+
+/// A large list converts whole; the limits on how many values one holds are far above it.
+#[test]
+fn a_large_list_of_rows_converts() -> Result<(), Error> {
+    let Value::List(rows) = value(
+        "(() => { const list = []; for (let i = 0; i < 50000; i++) list.push({id: i, on: true}); return list })()",
+    )?
+    else {
+        panic!("a list");
+    };
+    assert_eq!(rows.len(), 50_000);
+    // a row that several places of the list hold is a row in each
+    let Value::List(shared) =
+        value("(() => { const row = {id: 1, tags: ['a', 'b']}; return Array(1000).fill(row) })()")?
+    else {
+        panic!("a list");
+    };
+    assert_eq!(shared.first(), shared.last());
+    // the count goes up to the limit, and the error past it names it
+    let mut walk = super::convert::Walk::default();
+    assert!(walk.count(crate::script::runtime::MAX_VALUES).is_ok());
+    assert!(matches!(walk.count(1), Err(super::convert::Conv::Error(message)) if message.contains("MAX_VALUES")));
     Ok(())
 }
 
@@ -804,17 +900,17 @@ fn a_tools_map_read_by_a_read_only_run_is_not_a_changed_copy() -> Result<(), Err
     clear_context_stack();
     push_context_frame();
     let mut reference = indexmap::IndexMap::default();
-    reference.insert("__wrap".to_string(), Value::string("Resource"));
+    reference.insert(WRAP_KEY.to_string(), mark("Resource"));
     reference.insert("location".to_string(), Value::string("component://none/page.md"));
     reference.insert("fileName".to_string(), Value::string("page.md"));
     reference.insert("exists".to_string(), Value::Bool(true));
     reference.insert("file".to_string(), Value::Bool(true));
     set_context_name("ref", Value::Map(reference))?;
     let mut kid = indexmap::IndexMap::default();
-    kid.insert("__wrap".to_string(), Value::string("Node"));
+    kid.insert(WRAP_KEY.to_string(), mark("Node"));
     kid.insert("name".to_string(), Value::string("kid"));
     let mut node = indexmap::IndexMap::default();
-    node.insert("__wrap".to_string(), Value::string("Node"));
+    node.insert(WRAP_KEY.to_string(), mark("Node"));
     node.insert("name".to_string(), Value::string("root"));
     node.insert("children".to_string(), Value::List(vec![Value::Map(kid)]));
     set_context_name("node", Value::Map(node))?;

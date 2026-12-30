@@ -164,6 +164,9 @@ fn unsafe_names_are_left_out_and_a_tree_past_its_limits_is_refused() {
     };
     assert!(limited(WriteLimits { entries: 3, ..wide }, "entries").is_err());
     assert!(limited(WriteLimits { bytes: 10, ..wide }, "bytes").is_err());
+    // the two files that are written have 16 bytes
+    limited(WriteLimits { bytes: 16, ..wide }, "bytes-whole").unwrap();
+    assert!(limited(WriteLimits { bytes: 15, ..wide }, "bytes-over").is_err());
     assert!(limited(WriteLimits { depth: 2, ..wide }, "depth").is_err());
     limited(wide, "wide").unwrap();
     let _ = std::fs::remove_dir_all(&dir);

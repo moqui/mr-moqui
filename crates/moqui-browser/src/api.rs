@@ -239,7 +239,11 @@ fn plain(value: &Value) -> Value {
             Value::Null
         }
         Value::List(items) => Value::List(items.iter().map(plain).collect()),
-        Value::Map(entries) => Value::Map(entries.iter().map(|(key, item)| (key.clone(), plain(item))).collect()),
+        Value::Map(entries) => Value::Map(
+            moqui_lib::object::data_entries(entries)
+                .map(|(key, item)| (key.clone(), plain(item)))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }

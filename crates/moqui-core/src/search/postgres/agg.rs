@@ -457,8 +457,15 @@ fn attach_children(
         for index in 0..keys.len() {
             sql.push(&format!("k{index}, "));
         }
-        sql.push("rn");
+        // the groups times the size would be no limit: the rows of the statement are what is held in memory
+        let cap = crate::search::limits::buckets();
+        sql.push(&format!("rn LIMIT {}", cap + 1));
         let rows = (ctx.run)(&sql)?;
+        if rows.len() > cap {
+            return Err(crate::search::limits::too_many_groups(format!(
+                "top_hits returned more than {cap} documents over its groups"
+            )));
+        }
         let mut samples: HashMap<String, Vec<Value>> = HashMap::new();
         for row in rows {
             let tuple: Vec<Value> = (0..keys.len())

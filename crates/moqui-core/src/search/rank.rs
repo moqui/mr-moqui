@@ -19,17 +19,18 @@
 //! A text's score is its cosine to the query, with [`WORD_WEIGHT`] of it the share of the query's words the text
 //! has, so a text that has every word of the query is ahead of one that only means the same.
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use moqui_lib::error::Error;
+use moqui_lib::sync::lock;
 
 use super::semantic::Embedder;
 
 /// Texts one call ranks.
 pub const MAX_TEXTS: usize = 5000;
 
-/// Characters of a text that are embedded.
+/// Characters of a text, and of the query, that are embedded and whose words count.
 pub const MAX_CHARS: usize = 2000;
 
 /// Vectors the cache keeps before it starts again.
@@ -56,25 +57,33 @@ pub struct VectorCache {
 }
 
 impl VectorCache {
-    /// The vectors of `texts` (each with `prefix` before it when embedded), embedding the ones not kept yet in one
-    /// call of `embedder`.
+    /// The vectors of `texts` (each with `prefix` before it when embedded), embedding the ones that `cache` does not have
+    /// yet in one call of `embedder`. The cache is not locked meanwhile: a slow model holds up no other find.
     ///
     /// # Errors
     ///
     /// Returns the model's error, or an error when it gives another number of vectors than texts.
     pub fn vectors(
-        &mut self,
+        cache: &Mutex<Self>,
         embedder: &dyn Embedder,
         prefix: &str,
         texts: &[String],
     ) -> Result<Vec<Arc<Vec<f32>>>, Error> {
         let model = embedder.model().to_string();
-        let mut missing: Vec<String> = Vec::new();
-        for text in texts {
-            if !self.vectors.contains_key(&(model.clone(), text.clone())) && !missing.contains(text) {
-                missing.push(text.clone());
-            }
-        }
+        let mut found: Vec<Option<Arc<Vec<f32>>>> = {
+            let cache = lock(cache);
+            texts
+                .iter()
+                .map(|text| cache.vectors.get(&(model.clone(), text.clone())).cloned())
+                .collect()
+        };
+        let mut seen = HashSet::new();
+        let missing: Vec<String> = texts
+            .iter()
+            .zip(&found)
+            .filter(|(text, vector)| vector.is_none() && seen.insert(text.as_str()))
+            .map(|(text, _)| text.clone())
+            .collect();
         if !missing.is_empty() {
             let input: Vec<String> = missing.iter().map(|text| format!("{prefix}{text}")).collect();
             let vectors = embedder.embed(&input)?;
@@ -85,22 +94,22 @@ impl VectorCache {
                     missing.len()
                 )));
             }
-            if self.vectors.len() + missing.len() > CACHE_SIZE {
-                self.vectors.clear();
+            let made: HashMap<String, Arc<Vec<f32>>> =
+                missing.into_iter().zip(vectors.into_iter().map(Arc::new)).collect();
+            for (text, vector) in texts.iter().zip(&mut found) {
+                if vector.is_none() {
+                    *vector = made.get(text).cloned();
+                }
             }
-            for (text, vector) in missing.into_iter().zip(vectors) {
-                self.vectors.insert((model.clone(), text), Arc::new(vector));
+            let mut cache = lock(cache);
+            if cache.vectors.len() + made.len() > CACHE_SIZE {
+                cache.vectors.clear();
             }
+            cache
+                .vectors
+                .extend(made.into_iter().map(|(text, vector)| ((model.clone(), text), vector)));
         }
-        Ok(texts
-            .iter()
-            .map(|text| {
-                self.vectors
-                    .get(&(model.clone(), text.clone()))
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .collect())
+        Ok(found.into_iter().map(Option::unwrap_or_default).collect())
     }
 }
 
@@ -157,13 +166,11 @@ pub fn cosine(left: &[f32], right: &[f32]) -> f32 {
 
 /// The lower-case words of a query, of three letters or more.
 fn query_words(query: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for word in words_of(query) {
-        if word.chars().count() >= 3 && !out.contains(&word) {
-            out.push(word);
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    words_of(query)
+        .into_iter()
+        .filter(|word| word.chars().count() >= 3 && seen.insert(word.clone()))
+        .collect()
 }
 
 /// The share of `words` a word of `text` starts with ("pump" finds "pumps").
@@ -171,10 +178,17 @@ fn word_share(words: &[String], text: &str) -> f32 {
     if words.is_empty() {
         return 0.0;
     }
-    let text_words = words_of(text);
+    let mut text_words = words_of(text);
+    text_words.sort_unstable();
+    // the words that start with a word come right after where it would stand
     let found = words
         .iter()
-        .filter(|word| text_words.iter().any(|text_word| text_word.starts_with(word.as_str())))
+        .filter(|word| {
+            let at = text_words.partition_point(|text_word| text_word < *word);
+            text_words
+                .get(at)
+                .is_some_and(|text_word| text_word.starts_with(word.as_str()))
+        })
         .count();
     #[allow(clippy::cast_precision_loss)] // counts of words in one query
     let share = found as f32 / words.len() as f32;
@@ -223,13 +237,15 @@ mod tests {
             inner: HashEmbedder::new(64),
             texts: AtomicUsize::new(0),
         };
-        let mut cache = VectorCache::default();
+        let cache = Mutex::default();
         let texts = strings(&["the pump", "a valve", "the pump"]);
-        let first = cache.vectors(&embedder, "", &texts).unwrap();
+        let first = VectorCache::vectors(&cache, &embedder, "", &texts).unwrap();
         assert_eq!(embedder.texts.load(Ordering::SeqCst), 2);
         assert_eq!(first[0], first[2]);
-        cache.vectors(&embedder, "", &strings(&["a valve", "a hose"])).unwrap();
+        let mixed = VectorCache::vectors(&cache, &embedder, "", &strings(&["a hose", "a valve"])).unwrap();
         assert_eq!(embedder.texts.load(Ordering::SeqCst), 3);
+        assert_eq!(mixed[1], first[1]);
+        assert_eq!(*mixed[0], embedder.inner.embed(&strings(&["a hose"])).unwrap()[0]);
     }
 
     #[test]
@@ -240,8 +256,7 @@ mod tests {
             "A part I fit in a pump stays as it is, and a part with a service record needs less of a warranty check.",
             "A pump ships with its manual.",
         ]);
-        let mut cache = VectorCache::default();
-        let vectors = cache.vectors(&embedder, "", &texts).unwrap();
+        let vectors = VectorCache::vectors(&Mutex::default(), &embedder, "", &texts).unwrap();
         let query = embedder.embed(&strings(&["pump and warranty"])).unwrap().pop().unwrap();
         let ranked = rank("pump and warranty", &query, &texts, &vectors, 2);
         assert_eq!(ranked.len(), 2);
@@ -264,5 +279,33 @@ mod tests {
         assert!(cosine(&[1.0, 0.0], &[1.0]).abs() < f32::EPSILON);
         assert!(cosine(&[0.0, 0.0], &[1.0, 0.0]).abs() < f32::EPSILON);
         assert!((cosine(&[1.0, 0.0], &[2.0, 0.0]) - 1.0).abs() < 1e-6);
+    }
+
+    /// Two finds of the same page at once: neither waits for the model of the other.
+    #[test]
+    fn the_cache_is_free_while_the_model_embeds() {
+        struct Asking<'a> {
+            cache: &'a Mutex<VectorCache>,
+            inner: HashEmbedder,
+        }
+        impl Embedder for Asking<'_> {
+            fn model(&self) -> &str {
+                "asking"
+            }
+            fn dimensions(&self) -> usize {
+                self.inner.dimensions()
+            }
+            fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+                assert!(self.cache.try_lock().is_ok());
+                self.inner.embed(texts)
+            }
+        }
+        let cache = Mutex::default();
+        let embedder = Asking {
+            cache: &cache,
+            inner: HashEmbedder::new(64),
+        };
+        let texts = strings(&["the pump", "a valve"]);
+        assert_eq!(VectorCache::vectors(&cache, &embedder, "", &texts).unwrap().len(), 2);
     }
 }

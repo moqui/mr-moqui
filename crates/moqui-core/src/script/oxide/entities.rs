@@ -207,6 +207,12 @@ pub(in crate::script::oxide) fn object_to_js<J: Js>(
             object.clone(),
             &upload::STREAM,
         )?)));
+    } else if object.downcast::<moqui_lib::object::WrapMark>().is_some() {
+        return Ok(Some(Value::Object(super::class_instance(
+            js,
+            object.clone(),
+            &crate::script::host::WRAP_MARK,
+        )?)));
     } else if let Some(find) = object.downcast::<EntityFind>() {
         let state = HostObject::new(FindState::of(EntityFind::clone(&find)));
         return Ok(Some(Value::Object(super::class_instance(
@@ -285,6 +291,7 @@ pub(crate) fn object_to_host<J: Js>(js: &mut J, object: &ObjectRef) -> JsResult<
         if held.downcast::<crate::web::multipart::UploadedFile>().is_some()
             || held.downcast::<crate::script::host::StreamBytes>().is_some()
             || held.downcast::<moqui_db::sql::Condition>().is_some()
+            || held.downcast::<moqui_lib::object::WrapMark>().is_some()
             || held
                 .downcast::<crate::script::host::list_iterator::IteratorHandle>()
                 .is_some()

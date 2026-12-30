@@ -239,7 +239,14 @@ fn compile(mapping: &DocumentMapping, query: &Query, prefix: &str) -> Json {
     }
     match query {
         Query::MatchAll => json!({"match_all": {}}),
-        Query::Lucene(text) => json!({"query_string": {"query": text, "lenient": true, "analyze_wildcard": true}}),
+        // the facade reads a query string before it calls the backend, and refuses one it cannot read
+        Query::Lucene(text) => match super::parse::parse_query_string(text) {
+            Ok(query) => compile(mapping, &query, prefix),
+            Err(error) => {
+                tracing::error!(%error, "a query string that was not read before matches nothing");
+                json!({"match_none": {}})
+            }
+        },
         Query::Near {
             terms,
             fields,
@@ -1394,24 +1401,6 @@ impl SearchBackend for OpenSearchBackend {
         let body = json!({"size": 0, "query": {"bool": {"filter": [query_json(mapping, filter)]}},
             "aggs": aggs_json(mapping, aggs)?});
         let response = self.searched(&format!("{}/_search", self.index_name(mapping)), body)?;
-        fn bucket_count(value: &Json) -> usize {
-            match value {
-                Json::Object(map) => map
-                    .iter()
-                    .map(|(key, v)| {
-                        if key == "buckets" {
-                            v.as_array()
-                                .map_or_else(|| v.as_object().map_or(0, |m| m.len()), Vec::len)
-                                + bucket_count(v)
-                        } else {
-                            bucket_count(v)
-                        }
-                    })
-                    .sum(),
-                Json::Array(items) => items.iter().map(bucket_count).sum(),
-                _ => 0,
-            }
-        }
         if bucket_count(&response["aggregations"]) > super::limits::buckets() {
             return Err(super::limits::too_many_groups("report query returned too many groups"));
         }
@@ -1467,26 +1456,7 @@ impl SearchBackend for OpenSearchBackend {
             &format!("{}/_search", indexes.join(",")),
             json!({"size":0,"query":population(filter),"aggs":compile(&merged,aggs,&population)?}),
         )?;
-        fn count(value: &Json) -> usize {
-            match value {
-                Json::Object(map) => map
-                    .iter()
-                    .map(|(key, value)| {
-                        if key == "buckets" {
-                            value
-                                .as_array()
-                                .map_or_else(|| value.as_object().map_or(0, |map| map.len()), Vec::len)
-                                + count(value)
-                        } else {
-                            count(value)
-                        }
-                    })
-                    .sum(),
-                Json::Array(values) => values.iter().map(count).sum(),
-                _ => 0,
-            }
-        }
-        if count(&response["aggregations"]) > super::limits::buckets() {
+        if bucket_count(&response["aggregations"]) > super::limits::buckets() {
             return Err(super::limits::too_many_groups(
                 "combined aggregation returned too many groups",
             ));
@@ -1513,6 +1483,24 @@ impl SearchBackend for OpenSearchBackend {
             )));
         }
         Ok(())
+    }
+}
+
+/// The buckets of a response, and the documents of its `top_hits`.
+fn bucket_count(value: &Json) -> usize {
+    match value {
+        Json::Object(map) => map
+            .iter()
+            .map(|(key, value)| match (key.as_str(), value) {
+                ("buckets", Json::Array(items)) => items.len() + bucket_count(value),
+                ("buckets", Json::Object(items)) => items.len() + bucket_count(value),
+                // a document's own fields are not looked into
+                ("hits", _) if value["hits"].is_array() => value["hits"].as_array().map_or(0, Vec::len),
+                _ => bucket_count(value),
+            })
+            .sum(),
+        Json::Array(items) => items.iter().map(bucket_count).sum(),
+        _ => 0,
     }
 }
 

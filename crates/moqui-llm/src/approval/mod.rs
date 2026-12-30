@@ -266,6 +266,26 @@ pub struct ChangeRow {
     pub more: bool,
 }
 
+impl ChangeRow {
+    /// The rows of a call whose arguments go out as they are: each value whole, as the user decides on all of it, and one
+    /// whose name is a secret's named with its value hidden.
+    pub(crate) fn of_arguments(args: &Json) -> Vec<Self> {
+        let named = args.as_object().into_iter().flatten();
+        named
+            .map(|(name, value)| Self {
+                field: name.clone(),
+                label: name.clone(),
+                proposed: if crate::tools::data::secret_name(name) {
+                    crate::tools::screen_tool::HIDDEN.to_string()
+                } else {
+                    crate::tools::lazy::plain(value)
+                },
+                ..Self::default()
+            })
+            .collect()
+    }
+}
+
 /// Where an Edit in screen takes the user: the screen and the form the write came from, and the transition whose save
 /// the hand-off watches for ([`handoff`]). The values filled are the request's changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

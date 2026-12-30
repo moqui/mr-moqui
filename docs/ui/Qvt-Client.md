@@ -1256,7 +1256,9 @@ with the same sizes in `moqui-html.css`; the text and tui modes keep the same fi
 (`ec.user.setPreference`, `set#Preference`) has the header `X-Moqui-Preferences`, the JSON map of what it set (null for a removed
 key) percent-encoded as `encodeURIComponent` encodes; `moqui.request` decodes it and calls `moqui.onPreferences`, which is
 `moqui.applyPreferences`. So a Preferences screen that saves through its own transition, whatever it answers, changes the page
-without a reload; one that saves in the browser alone calls `moqui.applyPreference`. `SHELL_START_APP` applies to the next
+without a reload; one that saves in the browser alone calls `moqui.applyPreference`. In the same way an answer to a request
+whose `formListFindId` was not used has the header `X-Moqui-Saved-Find: not-used`, and the page says so once for the find that
+its own address names (`moqui.onSavedFindNotUsed`). `SHELL_START_APP` applies to the next
 `/qapps` page (`moqui.startPath`): the server sends `startApp` only for an app the user may open (`sri.getShellProviders`).
 
 ## Appearance
