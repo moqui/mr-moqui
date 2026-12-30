@@ -284,7 +284,7 @@ along with this software (see the LICENSE.md file). If not, see
             </field-layout>
         </form-single>
 
-        <!-- m-shown-once: an update of the page does not take a load's messages away -->
+        <!-- m-shown-once: an answer that the user did not ask for offers the messages it takes away to be copied -->
         <section-iterate name="MessageList" list="messages" entry="message"><widgets>
             <label text="${(message_index+1).toString().padStart(3,'0')}: ${message}" type="div" style="m-shown-once"/>
         </widgets></section-iterate>

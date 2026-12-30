@@ -17,7 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
     events and the approvals only for its own user or with AgentAudit, each such read logged (get#AgentAuditView). -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Run" default-menu-index="2" default-menu-include="false">
+        default-menu-title="Run" default-menu-index="2" default-menu-include="false" update-in-place="false">
+    <!-- not updated in place: another user's private run is opened for the reason given, for one view, so Cancel Run loads the page
+        whole, without it -->
 
     <parameter name="runId" required="true"/>
     <transition name="runList" method="get"><default-response url="../RunList"/></transition>
@@ -57,8 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="runList" text="All Runs"/>
         </box-toolbar><box-body>
             <label text="${audit?.reason ?? ''}" type="p" condition="!audit?.shown"/>
-            <!-- opened for a reason, which holds for this view alone: an update of the page does not take it away -->
-            <label text="This read of another user's run is logged." type="p" style="${auditReason ? 'm-shown-once' : ''}" condition="audit?.audited"/>
+            <label text="This read of another user's run is logged." type="p" condition="audit?.audited"/>
             <section name="OpenPrivateSection" condition="audit?.needsReason"><widgets>
                 <form-single name="OpenPrivate" transition="openPrivate">
                     <field name="runId"><default-field><hidden/></default-field></field>

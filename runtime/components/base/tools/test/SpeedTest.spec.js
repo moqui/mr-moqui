@@ -37,7 +37,7 @@ feature("the speed test runs on its POST alone, for 2,000 calls at most, and sho
         asked.kept == null
         refused.every((one) => one.errors.includes("from 1 to 2,000") && one.kept == null)
         shown.output.includes("Total Time 1.50s")
-        // the mark by which the browser does not ask for the page again over them; not on the page without results
+        // the mark by which the browser offers them to be copied when an answer the user did not ask for takes them away; not on the page without results
         shown.output.includes("m-shown-once")
         !again.output.includes("m-shown-once")
         shown.output.includes("4,000.00")

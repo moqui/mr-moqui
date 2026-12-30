@@ -162,7 +162,8 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="submitButton"><default-field title="Run"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="baseCalls"/><field-ref name="submitButton"/></field-row-big></field-layout>
         </form-single>
-        <section name="Results" condition="totalTimeText"><widgets>
+        <!-- m-shown-once: an answer that the user did not ask for offers the results it takes away to be copied -->
+        <section name="Results" condition="totalTimeText"><widgets><container style="m-shown-once">
             <!-- hemp: tools:outline/DatabaseServer#eptpa -->
             <form-list name="PerformanceResults" list="performanceList">
                 <field name="operation"><default-field><display/></default-field></field>
@@ -172,8 +173,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="msPerCall"><default-field><display format="0.000000"/></default-field></field>
                 <field name="callsPerSecond"><default-field><display format="#,##0.00"/></default-field></field>
             </form-list>
-            <!-- m-shown-once: an update of the page does not take the results away -->
-            <label text="Total Time ${totalTimeText}s" type="strong" style="m-shown-once"/>
-        </widgets></section>
+            <label text="Total Time ${totalTimeText}s" type="strong"/>
+        </container></widgets></section>
     </widgets>
 </screen>
