@@ -477,7 +477,7 @@ feature.
 | `setContent(html)` | Offline only. The document at `https://moqui.test/`, so `/js`, `/css` and `/libs` resolve on that origin |
 | `addScript(path \| { content })`, `addStyle(path \| { content })` | A path on the page's origin, waited on until it loads, or an inline script or stylesheet |
 | `addInitScript(source)` | Run the script in each new document before the page's scripts. Returns null. Call it before `goto` to set up a performance observer. |
-| `keyboard.type(text)`, `keyboard.press(key)` | `type` sends key events, one character at a time. `fill` inserts text and does not send keys |
+| `keyboard.type(text)`, `keyboard.press(key)` | `type` sends key events, one character at a time. `fill` inserts text and does not send keys. The editing shortcuts `Control+A`, `C`, `X`, `V`, `Z` and `Control+Shift+Z` (or with `Meta`) are sent as the machine's own, on a Mac with Meta, so a spec may say `Control+A` for both |
 | `url()`, `title()`, `text()`, `html()` | The current URL, the title, `document.body.innerText`, the HTML |
 | `locator(css)`, `getByRole(role, { name, exact })`, `getByText(text, { exact })`, `getByLabel(text, { exact })` | Locators, resolved again on each use. A name or text is a substring ignoring case and spacing, the whole text with `exact`, or a regular expression |
 | `fill(css, value, { timeout })`, `click(css, { timeout })`, `press(key)`, `keyboard.press(key)` | Shortcuts for the locator actions; `press` goes to the focused element (`"Escape"`, `"Control+A"`) |
