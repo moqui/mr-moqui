@@ -24,6 +24,7 @@ org.moqui.resource.CollabServices: append#CollabMarkdown edit#CollabBoard edit#C
 org.moqui.resource.DavServices: serve#DavRequest
 org.moqui.resource.ElFinderServices: run#Command
 org.moqui.resource.MalwareServices: scan#File
+org.moqui.resource.UploadServices: begin#UploadParts
 org.moqui.sftp.SftpMessageServices: poll#SystemMessageSftp send#SystemMessageSftp
 org.moqui.terminal.TerminalServices: expire#TerminalOsAccount open#TerminalSession revoke#TerminalSessionShare share#TerminalSession store#TerminalOsAccount update#TerminalSession wait#TerminalSession
 org.moqui.ui.NotificationServices: ack#Push delete#WebPushSubscription forget#UserWebPush register#PushDevice send#TestPush send#WebPush store#WebPushSubscription unregister#PushDevice
@@ -79,7 +80,7 @@ org.moqui.monitor.MonitorServices: add#IncidentNote approve#RecoveryDecision can
 org.moqui.monitor.TelemetryServices: clean#TelemetryData partition#TelemetryTables rollup#Metrics run#Checks
 org.moqui.resource.CollabServices: merge#CollabPageText store#CollabPageText
 org.moqui.resource.ResourceServices: gc#ContentBlobs migrate#DbResourceBlobs upload#RichTextImage
-org.moqui.resource.UploadServices: begin#UploadParts open#UploadParts
+org.moqui.resource.UploadServices: open#UploadParts
 org.moqui.resource.SpreadsheetServices: calculate#Spreadsheet load#SpreadsheetEntity
 org.moqui.security.VaultServices: ack#VaultKeyVersion add#VaultMember approve#VaultLease ask#VaultLease ask#VaultMachineAccess cancel#VaultRecovery complete#VaultRecovery create#Vault create#VaultItem create#VaultRecoveryKey delete#Vault delete#VaultItem deliver#VaultRecoveryShare file#VaultDelivery forget#VaultDeviceMemory leave#Vault record#VaultItemUse remember#VaultDeviceMemory remove#VaultMember replace#PersonalKey reveal#VaultItem revoke#VaultLease revoke#VaultMachineAccess rewrap#PersonalKey send#VaultDelivery set#VaultDepositKey set#VaultItemRotation setup#PersonalKey start#VaultRecovery store#KeyCheck take#VaultDeposit tell#VaultManagers update#VaultHeader update#VaultItem update#VaultSecretWrap
 org.moqui.sso.AuthServices: confirm#AppLogin exchange#AppCode handle#Callback issue#AppCode login#User logout#User start#AppLogin
