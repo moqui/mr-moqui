@@ -31,6 +31,13 @@ use moqui_core::script::bounded::BoundedMap;
 /// The attributes file of a directory.
 pub(crate) const FILE: &str = ".gitattributes";
 
+/// The largest attributes file that is read. The repository's own patterns take a few hundred bytes; a file of thousands
+/// of lines, one for each file it names, is still under it.
+pub(crate) const MAX_BYTES: u64 = 1024 * 1024;
+
+/// The most lines on `filter` in one attributes file: each file of a tree is matched against every one of them.
+const MAX_RULES: usize = 10_000;
+
 /// What a line says of the `filter` attribute: a value, or unset (`-filter`, `!filter`).
 type Rule = (gix::glob::Pattern, Option<String>);
 
@@ -71,6 +78,22 @@ fn parse(text: &str) -> Vec<Rule> {
     rules
 }
 
+/// The rules of the attributes file `blob`. One over [`MAX_BYTES`] or [`MAX_RULES`] is as if it were not there, as git
+/// leaves out one that is too large for it: the content of the files it names is then their pointers.
+fn rules_of(store: &dyn GitStore, blob: &ObjectId) -> Result<Vec<Rule>, Error> {
+    let size = store.object_size(blob)?.unwrap_or(0);
+    if size > MAX_BYTES {
+        tracing::warn!(%blob, size, "a {FILE} over {MAX_BYTES} bytes is not read");
+        return Ok(Vec::new());
+    }
+    let rules = parse(&String::from_utf8_lossy(&ops::object(store, blob, Kind::Blob)?));
+    if rules.len() > MAX_RULES {
+        tracing::warn!(%blob, rules = rules.len(), "a {FILE} with over {MAX_RULES} lines on filter is not read");
+        return Ok(Vec::new());
+    }
+    Ok(rules)
+}
+
 /// Whether the file at `path` (its segments) in `tree` is an LFS file.
 pub(crate) fn is_lfs(
     store: &dyn GitStore,
@@ -100,8 +123,7 @@ pub(crate) fn is_lfs(
         let rules = match cached {
             Some(rules) => rules,
             None => {
-                let text = String::from_utf8_lossy(&ops::object(store, &blob, Kind::Blob)?).into_owned();
-                let rules = Arc::new(parse(&text));
+                let rules = Arc::new(rules_of(store, &blob)?);
                 moqui_lib::sync::lock(cache).insert(blob, Arc::clone(&rules));
                 rules
             }
@@ -207,6 +229,26 @@ mod tests {
         assert!(lfs("docs/keep.png"), "a deeper file sets it again");
         assert!(!lfs("raw/logo.png"));
         assert!(!lfs(".gitattributes"));
+    }
+
+    /// A file that names thousands of files one by one is read; one over the size that is read is as if it were not there.
+    #[test]
+    fn a_large_attributes_file_is_read_up_to_its_limit() {
+        let lines: String = (0..9_000)
+            .map(|index| format!("media/{index}.bin filter=lfs\n"))
+            .collect();
+        let lfs = |text: &str| {
+            let store = MemoryStore::default();
+            let tree = commit(&store, &[(FILE, text)]);
+            let path = ["media".to_string(), "8999.bin".to_string()];
+            is_lfs(&store, &rules_cache(), &tree, &path).unwrap()
+        };
+        assert!(lfs(&lines));
+        let most = usize::try_from(MAX_BYTES).unwrap();
+        let padded = |size: usize| format!("{lines}#{}\n", "-".repeat(size - lines.len() - 2));
+        assert!(lfs(&padded(most)));
+        assert!(!lfs(&padded(most + 1)));
+        assert!(!lfs(&format!("{lines}{lines}")), "18,000 lines on filter");
     }
 
     #[test]

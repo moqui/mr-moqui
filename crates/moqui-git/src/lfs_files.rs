@@ -228,6 +228,13 @@ impl GitProvider {
         let existing = match Self::head(&repo)? {
             Some(head) => match ops::resolve(repo.store.as_ref(), &head.tree, &path)? {
                 Some((mode, blob)) if !mode.is_tree() => {
+                    if object_size(&repo, &blob)? > attributes::MAX_BYTES {
+                        return Err(Error::new(format!(
+                            "the {} of {repository_id} is over {} bytes, more than is read: make it smaller first",
+                            attributes::FILE,
+                            attributes::MAX_BYTES
+                        )));
+                    }
                     String::from_utf8_lossy(&ops::object(repo.store.as_ref(), &blob, Kind::Blob)?).into_owned()
                 }
                 _ => String::new(),
