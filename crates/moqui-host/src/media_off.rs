@@ -31,8 +31,9 @@ pub(crate) mod types;
 use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
-    JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
-    StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
+    JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult,
+    PoolStatusView, ProbeResult, StoredMedia, Transcoded, VariantState, Wanted, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN,
+    QUEUE_WAIT_SECONDS,
 };
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 
@@ -173,6 +174,34 @@ pub fn compose(
 ///
 /// Always: not available.
 pub fn plain_copy(
+    _factory: &std::sync::Arc<ExecutionContextFactory>,
+    _source: &MediaSource,
+    _start: bool,
+) -> Result<VariantState, JobError> {
+    Err(not_built())
+}
+
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn web_video(
+    _factory: &std::sync::Arc<ExecutionContextFactory>,
+    _source: &MediaSource,
+    _keep_video: bool,
+    _keep_audio: bool,
+    _start: bool,
+) -> Result<VariantState, JobError> {
+    Err(not_built())
+}
+
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn subtitles(
     _factory: &std::sync::Arc<ExecutionContextFactory>,
     _source: &MediaSource,
     _start: bool,

@@ -22,6 +22,7 @@
 .m-book-edge { flex:none; width:44px; padding:0; border:0; background:transparent; color:inherit; opacity:.45; cursor:pointer; font-size:28px; }
 .m-book-edge:hover { opacity:1; }
 .m-book-state { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:24px; text-align:center; background:var(--m-book-ground); }
+.m-book-offline { position:absolute; inset:auto 8px 8px; z-index:3; width:fit-content; margin-inline:auto; padding:6px 12px; border-radius:6px; border:1px solid var(--m-book-line); background:var(--m-book-raised); box-shadow:0 2px 8px rgba(0,0,0,.18); }
 .m-book-notice { position:absolute; inset:8px 52px auto; z-index:3; display:flex; align-items:center; gap:8px; justify-content:space-between; padding:8px 12px; border-radius:6px;
     border:1px solid var(--m-book-line); background:var(--m-book-raised); box-shadow:0 2px 8px rgba(0,0,0,.18); }
 
@@ -87,3 +88,5 @@
 .m-book-option[aria-pressed=true] { border-color:var(--m-link); color:var(--m-link); font-weight:500; box-shadow:inset 0 0 0 1px var(--m-link); }
 .m-book-size { display:flex; align-items:center; gap:8px; }
 @media (prefers-reduced-motion:no-preference) { .m-book-bar, .m-book-foot-tools { transition:opacity .15s, visibility .15s; } }
+/* the password of a file: a field of text, as dots (drawLock) */
+.m-book-secret { -webkit-text-security:disc; }

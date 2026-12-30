@@ -1785,7 +1785,7 @@
     <media enabled="true" helper-command="moqui-gpl-helper" require-sandbox="false" workers="2" threads="0" queue="32"
             job-timeout-seconds="1800" memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
-            stream-sessions="4">
+            conversions="1" conversion-idle-minutes="10" stream-sessions="4">
         <derived-pictures location="runtime://tmp/derived-picture" max-mb="5120"/>
         <plain-copies location="runtime://tmp/media-plain" max-mb="20480"/>
         <books max-bytes="2147483648" max-members="20000" max-text-bytes="16777216" max-file-bytes="67108864" max-ratio="200"

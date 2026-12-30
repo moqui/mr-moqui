@@ -4,7 +4,8 @@
  * The document that holds the pages of an e-book (GET /bookFrame; docs/interfaces/Books.md, "The frames"), on this site's
  * origin and framed by m-book-reader (js/WebrootBookReader.js). It makes a frame for each page of the book: srcdoc in
  * sandbox="allow-scripts", so of an opaque origin that reaches nothing of this one, and with the policy of this document,
- * by which it can ask for nothing. js/WebrootBookPage.js, with js/WebrootBookBounds.js, is the only script in it.
+ * by which it can ask for nothing. js/WebrootBookPage.js, with js/WebrootBookBounds.js, is the only script in it. With ?kind=pdf the one
+ * frame is of a whole PDF, by js/WebrootPdfPage.js, and the policy lets it make workers of bytes.
  *
  * It takes a port from the page around it, once. Over it come open {id, title} with a port for the new frame, place {list:
  * [{id, x, y, width, height, scale, isShown}]}, focus {id} and close {id}; it says left {id} when a frame went elsewhere,
@@ -15,7 +16,8 @@
     const nonce = document.currentScript.nonce;
     const version = (/[?&]v=([\w.-]{1,40})/.exec(window.location.search) || [])[1];
     const query = version ? "?v=" + version : "";
-    const source = '<!doctype html><html><head><meta charset="utf-8">' + ["/libs/foliate/foliate.min.js", "/js/WebrootBookBounds.js", "/js/WebrootBookPage.js"]
+    const isPdf = /[?&]kind=pdf(&|$)/.test(window.location.search);
+    const source = '<!doctype html><html><head><meta charset="utf-8">' + (isPdf ? ["/js/WebrootPdfPage.js"] : ["/libs/foliate/foliate.min.js", "/js/WebrootBookBounds.js", "/js/WebrootBookPage.js"])
         .map((src) => '<script nonce="' + nonce + '" src="' + src + query + '"></' + "script>").join("") + "</head><body></body></html>";
     const frames = new Map();
     let port = null;

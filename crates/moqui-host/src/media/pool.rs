@@ -792,6 +792,7 @@ impl Pool {
     /// makes the job's files under the helper's root (or under `base` with no root) and its command, only once a helper
     /// is held, so a caller refused `busy` or waiting copies nothing; then the command runs. What `prepare` made and the
     /// helper's answer, or why it failed. `progress` hears the job's progress events.
+    #[cfg(test)]
     pub(crate) fn run<T: JobFiles>(
         &self,
         turn: impl Into<Turn>,

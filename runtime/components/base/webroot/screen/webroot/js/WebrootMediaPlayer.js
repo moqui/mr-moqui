@@ -71,7 +71,9 @@
         isPlaying: false, status: "", message: "", pausedBy: "",
         position: 0, length: 0, wholePosition: 0, wholeLength: 0, chapters: [], chapter: -1, conflict: null,
         repeat: "off", isShuffled: false, volume: 1, isMuted: false, speed: 1, sleep: null,
-        isVideoTaken: false, isQueueShown: false
+        isVideoTaken: false, isQueueShown: false,
+        // what the source of a film says for its page alone, the versions of it, and which one plays: { index, isCopy }
+        about: null, versions: [], version: null
     });
 
     // ---- the elements ----
@@ -212,16 +214,71 @@
         let timer = 0;
         const late = new Promise((resolve, reject) => { timer = root.setTimeout(() => { stop.abort(); reject({ status: 0, aborted: true }); }, TIMES.askMs); });
         // of a file that this browser did not play the source may have a copy that it does
-        const asked = Object.assign({ id: entry.id, kind: entry.kind }, entry.unplayedUrl ? { isUnplayed: true } : {});
+        const asked = Object.assign({ id: entry.id, kind: entry.kind }, entry.unplayedUrl ? { isUnplayed: true } : {},
+            // a source that says where the person was says too what another device of theirs had
+            entry.progress ? { device: moqui.mediaProgress.deviceKey() } : {});
         const answer = async () => (typeof entry.source === "function" ? entry.source(asked)
             : isPath(entry.source) ? (await moqui.request(entry.source, { method: "POST", params: asked, signal: stop.signal, pageParameters: entry.parameters })).json : null);
         try {
             const given = await Promise.race([answer(), late]);
-            const details = typeof given === "string" ? { url: given } : given || {};
+            const details = typeof given === "string" ? { url: given } : Object.assign({}, given);
+            if (Array.isArray(details.files)) Object.assign(details, await versionFor(entry, details.files));
             if (!isOurs(details.url)) throw { status: 404, message: details.message };
             return details;
         } finally { root.clearTimeout(timer); }
     };
+
+    // ---- the version of a film that plays here ----
+
+    // In place of one address the source of a film may say its files, with what is in them: [{ url, copyUrl, name, type, video: { codec, width, height,
+    // frameRate, bitRate }, sound: { codec, channels, sampleRate, bitRate } }], the codecs as browsers name them. copyUrl is that of a copy which the server makes
+    // when it is asked for, and which has the picture or the sound of the file as they are with keeps=video,audio. The browser says what it plays.
+    const canPlay = (type) => !!els.video.canPlayType(type);
+    const codecOf = (part) => (part && part.codec) || "";
+    const typeWith = (type, codecs) => { const said = codecs.filter(Boolean).join(", "); return said ? type + '; codecs="' + said + '"' : type; };
+    const playsPart = (part, kind) => !!codecOf(part) && ["mp4", "webm"].some((name) => canPlay(typeWith(kind + "/" + name, [codecOf(part)])));
+    // Whether it would play without a stop, where the browser can say it
+    const isSmooth = async ({ video }) => {
+        const asked = root.navigator.mediaCapabilities;
+        if (!asked || !asked.decodingInfo || !codecOf(video) || !video.width || !video.height) return true;
+        const type = ["mp4", "webm"].map((name) => typeWith("video/" + name, [video.codec])).find(canPlay);
+        if (!type) return true;
+        const pixels = video.width * video.height;
+        try {
+            const { supported, smooth } = await asked.decodingInfo({ type: "file", video: { contentType: type, width: video.width, height: video.height, bitrate: Math.round(number(video.bitRate) || pixels * 4), framerate: number(video.frameRate) || 25 } });
+            return supported && smooth;
+        } catch (err) { return true; }
+    };
+    // The addresses to try, the best one first: a file whose picture and sound both play, as a browser plays a picture without its sound and says nothing; then a copy
+    const versionsFor = async (files, wantedIndex) => {
+        const { width, height } = root.screen, most = 1.1 * Math.max(720, Math.min(width, height) * (root.devicePixelRatio || 1));
+        const all = await Promise.all(files.map(async (file, index) => {
+            const hasVideo = playsPart(file.video, "video"), hasSound = !file.sound || playsPart(file.sound, "audio");
+            const plays = file.video ? hasVideo && hasSound : canPlay(file.type || "");
+            return { file, index, hasVideo, hasSound, plays, isSmooth: plays && await isSmooth(file), height: (file.video && number(file.video.height)) || 0 };
+        }));
+        const first = (test) => (a, b) => Number(test(b)) - Number(test(a));
+        // the largest that the screen shows, else the smallest
+        const bySize = (a, b) => first((one) => one.height <= most)(a, b) || (a.height <= most ? b.height - a.height : a.height - b.height) || a.index - b.index;
+        const byWish = first((one) => one.index === wantedIndex);
+        const own = all.filter((one) => one.plays).sort((a, b) => byWish(a, b) || first((one) => one.isSmooth)(a, b) || bySize(a, b));
+        const copied = all.filter((one) => one.file.copyUrl).sort((a, b) => byWish(a, b) || first((one) => one.hasVideo)(a, b) || bySize(a, b)).slice(0, 1);
+        const copies = copied.flatMap(({ file, index, hasVideo, hasSound }) => {
+            const keeps = [hasVideo && "video", file.sound && hasSound && "audio"].filter(Boolean);
+            return (keeps.length ? [{ url: file.copyUrl + "&keeps=" + encodeURIComponent(keeps.join(",")), index, isCopy: true }] : []).concat({ url: file.copyUrl, index, isCopy: true });
+        });
+        const found = own.map(({ file, index }) => ({ url: file.url, index, isCopy: false }));
+        // what is chosen by hand and does not play is made for this browser before another one plays
+        const isMade = files[wantedIndex] && !own.some((one) => one.index === wantedIndex);
+        return isMade ? copies.concat(found) : found.concat(copies);
+    };
+    const versionFor = async (entry, files) => {
+        elements();
+        const found = (await versionsFor(files, entry.version)).find((one) => !(entry.unplayed || []).includes(one.url));
+        if (!found) throw { status: 404, message: L("This browser does not play it") };
+        return { url: found.url, version: { index: found.index, isCopy: found.isCopy } };
+    };
+
     // what its source said of it goes on the entry
     const describe = (entry, details) => {
         const known = Object.assign({}, entry);
@@ -285,7 +342,7 @@
             if (leaveAt() && before.group && !isSameUnit(index, state.items.indexOf(before))) lastParts.delete(firstKey(before));
             if (wholeOf(before) !== wholeOf(entry)) state.conflict = null;
         }
-        if (!isSame) dropTracks();
+        if (!isSame) { dropTracks(); Object.assign(state, { about: null, versions: [], version: null }); }
         overKey = 0;
         if (entry.group) lastParts.set(state.items[unitAt(index)[0]].key, entry.key);
         state.index = index;
@@ -349,6 +406,9 @@
         now.el = el;
         now.key = entry.key;
         now.details = details;
+        state.about = details.about || null;
+        state.versions = (details.files || []).map(({ name, video }) => ({ name: String(name || ""), height: (video && number(video.height)) || 0 }));
+        state.version = details.version || null;
         now.at = ready && el.readyState > 0 ? null : start;
         setPosition(start);
         if (!ready) el.src = details.url;
@@ -536,7 +596,7 @@
         never("stall", "swap");
         state.status = "loading";
         asking = new root.AbortController();
-        const { reason, text } = await moqui.whyNoMedia(el, { signal: asking.signal, onPreparing: () => { if (my === turn) preparing(); } });
+        const { reason, text } = await moqui.whyNoMedia(el, { signal: asking.signal, onPreparing: (how) => { if (my === turn) preparing(how); } });
         if (my !== turn || reason === "stopped") return;
         never("prepare");
         if (!state.isPlaying) { now.key = 0; state.status = ""; return; }
@@ -550,14 +610,19 @@
     };
     // The file of an entry is not of a kind that plays here; false for one whose source was asked for another already
     const noteUnplayed = (entry, details) => {
+        if (details && details.files) { replace(entry.key, Object.assign({}, entry, { unplayed: (entry.unplayed || []).concat(details.url) })); return true; }
         if (entry.unplayedUrl || !details) return false;
         replace(entry.key, Object.assign({}, entry, { unplayedUrl: details.url }));
         return true;
     };
     const again = () => { never("retry"); if (state.isPlaying) open(state.index, { at: here(), isAgain: true }); };
-    const preparing = () => {
+    // how: { fraction, isWaiting } of a film that the server converts for this browser
+    const preparing = (how) => {
         state.status = "preparing";
-        state.message = L("This is being prepared. It plays as soon as it is ready");
+        state.message = !how ? L("This is being prepared. It plays as soon as it is ready")
+            : how.isWaiting ? L("Preparing a version for this device. Others are prepared before it")
+            : how.fraction > 0 ? L("Preparing a version for this device: {percent}%", { percent: Math.floor(how.fraction * 100) })
+            : L("Preparing a version for this device");
         if (!tries.preparedSince) tries.preparedSince = Date.now();
         if (!timers.prepare && state.current.kind === "music" && nextIndex(false) >= 0 && state.items.length > 1)
             later("prepare", Math.max(0, tries.preparedSince + TIMES.prepareMs - Date.now()), () => { if (asking) asking.abort(); giveUp(L("It is not ready yet")); });
@@ -1065,6 +1130,14 @@
         },
         /** Minutes more on a sleep timer that counts them */
         sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { state.sleep = { at: "time", until: Math.max(Date.now(), state.sleep.until) + minutes * 60000 }; if (now.el) now.el.volume = volumeNow(); } },
+        /** Play that one of the versions of the film (state.versions), from where it is; it is made for this browser when it does not play here. */
+        setVersion(index) {
+            const entry = state.current;
+            if (!entry || !state.versions[index]) return;
+            const at = here();
+            replace(entry.key, Object.assign({}, entry, { version: index, unplayed: [] }));
+            open(state.index, { at, isAgain: true });
+        },
         /** Show the video in an element of a page. Answers what gives it back to the bar, small, where it goes on; with {pause: true} it stops. */
         showVideo(box) {
             elements();
@@ -1350,18 +1423,19 @@
                 else if (event.key === "Delete") { event.preventDefault(); this.remove(unit); }
             },
             onHandle(event, index) {
-                if (event.type === "pointerdown") { if (event.button) return; event.preventDefault(); event.target.setPointerCapture(event.pointerId); this.from = this.over = index; return; }
+                if (event.type === "pointerdown") { if (event.button) return; event.preventDefault(); event.target.setPointerCapture(event.pointerId); this.from = this.over = index; this.held = this.overKey = this.keyOf(index); return; }
                 if (this.from < 0) return;
                 if (event.type === "pointermove") {
                     const box = this.$el.getBoundingClientRect(), scroller = this.$refs.list.$el;
                     if (event.clientY < box.top + 40) scroller.scrollTop -= 12; else if (event.clientY > box.bottom - 40) scroller.scrollTop += 12;
                     const at = root.document.elementFromPoint(box.left + box.width / 2, event.clientY), row = at && at.closest && at.closest("[data-media-row]");
-                    if (row) this.over = Number(row.dataset.mediaRow);
+                    if (row) { this.over = Number(row.dataset.mediaRow); this.overKey = row.dataset.mediaKey; }
                     return;
                 }
-                const { from, over } = this;
                 this.from = this.over = -1;
-                if (event.type === "pointerup") this.move(from, over);
+                // by what they are: the queue may be another one by now
+                const [from, over] = [this.held, this.overKey].map((key) => this.units.findIndex((one, unit) => this.keyOf(unit) === key));
+                if (event.type === "pointerup" && from >= 0 && over >= 0) this.move(from, over);
             },
             drawPart({ key, entry, index }) {
                 const isCurrent = index === this.s.index;

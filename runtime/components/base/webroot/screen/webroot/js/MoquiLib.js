@@ -145,7 +145,7 @@
     // Why an <audio> or <video> did not play (its error event says no status): its address is asked once more, by a request.
     //     const { reason, text } = await moqui.whyNoMedia(el, { signal, onPreparing() });
     // A file that is still being made (503, as a copy of /apps/mediaFile is on its first play) is told to onPreparing, and asked for
-    // again until it is there. reason: "ready" (play it again: it was being made, or the connection broke; and once for an element that never
+    // again until it is there; with { fraction, isWaiting } of a film under conversion (the header Media-Progress). reason: "ready" (play it again: it was being made, or the connection broke; and once for an element that never
     // had its metadata, as the file may have been ready since), "unreadable" (it is
     // there, and this browser does not play it), "missing" (text has the server's words, or none), "busy" (it took too long) or "network", for
     // which Try again helps, or "stopped" (by signal). docs/ui/Qvt-Client.md, A file that does not play
@@ -165,7 +165,7 @@
         try {
             for (;;) {
                 const answer = await root.fetch(url, { signal, credentials: "same-origin", headers: { Range: "bytes=0-0" } });
-                const isBusy = answer.status === 503 || answer.status === 429;
+                const isBusy = answer.status === 503 || answer.status === 429, progress = answer.headers.get("Media-Progress");
                 if (answer.ok || isBusy) { if (answer.body) answer.body.cancel().catch(() => null); }
                 if (answer.ok) {
                     if (!isReady && !(el.readyState > 0) && !playedAgain.has(url)) { playedAgain.add(url); return why("ready"); }
@@ -179,9 +179,10 @@
                     else if (/^text\/plain/i.test(type)) text = await answer.text();
                     return why("missing", typeof text === "string" && text.length <= 300 ? text : "");
                 }
-                if (Date.now() > until) return why("busy");
+                // a film that is being converted takes as long as it takes, and says how far it is
+                if (Date.now() > until && !progress) return why("busy");
                 isReady = true;
-                onPreparing();
+                onPreparing(progress ? { fraction: Number(progress) || 0, isWaiting: progress === "waiting" } : null);
                 const header = answer.headers.get("Retry-After"), seconds = header ? Number(header) : NaN;
                 const wait = 1000 * (seconds >= 0 ? Math.min(30, seconds) : 2);
                 await new Promise((resolve) => root.setTimeout(resolve, isFirst ? Math.min(MEDIA_WAIT_FIRST, wait) : wait));
