@@ -160,16 +160,16 @@ feature("what is typed in a dialog of a row goes back by itself, in the dialog o
     }
 })
 
-// the page in a shell with Quasar's router (the route the shell gives) and a menu of its own, a dialog with a form, the rows given, and
+// the page in a shell with Quasar's router (the route the shell gives), a menu and a form of its own that posts the page's address, a dialog with a form, the rows given, and
 // where what was typed is offered; a save waits for release(), and is answered with the page and the parameters in added
-const SHELL = GIVEN.replace("<m-subscreens-active></m-subscreens-active></div>", "<m-subscreens-active></m-subscreens-active><q-btn label=\"Shell\"><q-menu ref=\"menu\"><b id=\"ShellMenu\">Menu</b></q-menu></q-btn><m-watch-layer></m-watch-layer></div>")
-    .replace("window.asked=[];", "window.asked=[];window.added='';")
+const SHELL = GIVEN.replace("<m-subscreens-active></m-subscreens-active></div>", "<m-subscreens-active></m-subscreens-active><q-btn label=\"Shell\"><q-menu ref=\"menu\"><b id=\"ShellMenu\">Menu</b></q-menu></q-btn><m-form id=\"Chat\" name=\"Chat\" action=\"/chat\" :fields-initial=\"chatFirst\" v-slot=\"f\"><i id=\"ChatUrl\">{{f.fields.recordUrl+' '+f.fields.body}}</i><m-text-line name=\"body\" v-model=\"f.fields.body\"></m-text-line></m-form><m-watch-layer></m-watch-layer></div>")
+    .replace("window.asked=[];", "window.asked=[];window.added='';").replace("computed:{", "computed:{chatFirst(){return {recordUrl:this.currentLinkUrl,body:''};},")
     .replace(/'<m-container-dialog id="WhyDialog" button-text="Why"><p id="Why">'\+order.status\+'<\/p>/, `'<m-container-dialog id="WhyDialog" button-text="Why"><m-form id="Because" name="Because" action="/note" :fields-initial="{because:\\'\\'}" v-slot="f">'+line('because','Because')+'</m-form>`)
     .replace("const answers={", "const answers={'/slow':async()=>{await new Promise((done)=>{window.release=done;});order.name=window.body.get('name');return '/apps/Order?orderId=O1'+added;},")
     .replace("const to=answers", "const to=await answers").replace('id="Edit" name="Edit" action="/save"', 'id="Edit" name="Edit" action="/slow"')
     .replace("const app=Vue.createApp({", "const app=Vue.createApp({created(){moqui.webrootVue=this;},").replace("window.vm=moqui", `app.component('m-watch-layer',moqui.watch.components['m-watch-layer']);const {getRoute}=moqui.qvt.rootOptions({}).methods;
         app.config.globalProperties.$router=moqui.qvt.makeRouter();Object.defineProperty(app.config.globalProperties,'$route',{get:()=>moqui.webrootVue?getRoute.call(moqui.webrootVue):{matched:[],params:{}}});window.vm=moqui`)
-feature("a dialog opened while a save is on its way stays open with what is typed in it, and so does a menu, also when the answer adds a parameter to the address; another page closes them, one at the address of before too", {
+feature("a dialog opened while a save is on its way stays open with what is typed in it, and so does a menu, also when the answer adds a parameter to the address; another page closes them, one at the address of before too; a form that posts the address has the one of now", {
     expect() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
         page.setContent(SHELL)
@@ -184,7 +184,10 @@ feature("a dialog opened while a save is on its way stays open with what is type
             page.waitFor((name) => text("Title") === name && idle(), { arg: name })
             page.waitFor(250)
         }
+        page.evaluate(() => { type("Chat", "a note"); return true })
         saves("Second", "&pageIndex=0")
+        // a form beside the page has the address of now, with what is typed in it
+        const chat = page.evaluate(() => text("ChatUrl"))
         const added = shown()
         saves("Third", "&pageIndex=0&view=list")
         const again = shown()
@@ -195,6 +198,7 @@ feature("a dialog opened while a save is on its way stays open with what is type
         page.evaluate(() => { vm.currentPathList = ["Other"]; return true })
         page.waitFor(() => !document.querySelector("#Because input") && !text("ShellMenu"))
         added == "true,because of Second,true,false,/apps/Order?orderId=O1&tab=lines&pageIndex=0"
+        chat == "/apps/Order?orderId=O1&tab=lines&pageIndex=0 a note"
         again == "true,because of Third,true,false,/apps/Order?orderId=O1&tab=lines&pageIndex=0&view=list"
     }
 })

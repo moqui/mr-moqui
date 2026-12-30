@@ -212,10 +212,12 @@ feature("a dialog of a row or a step stays open while the list is read again; la
 feature("a form refused in a dialog out of a row's menu has that dialog load again, alone, with the present version and its text", {
     expect() {
         const page = lanesPage({ view: "tree" })
-        press("d", "Alt+ArrowUp")
         page.locator("form[name=Tree_t0] .q-btn-dropdown").click()
         page.locator(".q-menu button").click()
         page.locator("form[name=Edit] input").fill("Call them")
+        // the version is another once the dialog is there
+        page.evaluate(() => { document.querySelector("[data-tree-key=d]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); return true })
+        page.waitFor(() => sent.length === 1)
         answer(true)
         page.evaluate(() => load(["a", "b", "d", "c"]))
         page.press("Enter")
@@ -227,6 +229,22 @@ feature("a form refused in a dialog out of a row's menu has that dialog load aga
         const edits = () => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => form.fields.version + " " + form.fields.note).join()
         page.waitFor(() => moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit" && form.fields.version === "3"))
         assert.deepEqual([page.evaluate(edits), page.evaluate(() => asked)], ["3 Call them", ["rows", "rows"]])
+    },
+})
+
+feature("a dialog of a row's menu opened while a move is on its way has the version from after it, and asks for its screen once", {
+    expect() {
+        const page = lanesPage({ view: "tree" })
+        press("d", "Alt+ArrowUp")
+        page.waitFor(() => sent.length === 1)
+        page.locator("form[name=Tree_t0] .q-btn-dropdown").click()
+        page.locator(".q-menu button").click()
+        page.waitFor(() => !!document.querySelector(".q-dialog"))
+        answer(true)
+        page.evaluate(() => load(["a", "b", "d", "c"]))
+        const forms = () => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => form.fields.version)
+        page.waitFor(() => moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit"))
+        assert.deepEqual([page.evaluate(forms), page.evaluate(() => document.querySelectorAll(".q-menu").length)], [["2"], 1])
     },
 })
 
