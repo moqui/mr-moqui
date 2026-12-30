@@ -123,3 +123,83 @@ feature("the focus in a field, on a link or on the button of a save, and a dialo
         out == { inRow: "none,B1,none,none,B1,none", field: "B1,B1,none,none", link: "B1,B1,none,none", alone: "B1,none,B1,none,/ours", save: "B1", keep: "B1", "field anew": "B1,B1,none,none", "link anew": "B1,B1,none,none", "alone anew": "B1,none,B1,none,/ours", "save anew": "B1", "keep anew": "B1" }
     }
 })
+
+// A list with a form in each row, its save, a link that posts by a form beside the list, and entries of a section-iterate with a link that posts
+const ROWS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.meanwhile=null;")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="table" data-key-fields="seq"><div class="tbody">'+rows.map(([seq,price,entries],at)=>'<div class="tr" tabindex="'+(at?-1:0)+'"><m-form name="Item_'+at+'" id="Item_'+at+'" action="/item" :fields-initial="{seq:\\''+seq+'\\',price:\\''+price+'\\',note:\\'\\'}" v-slot="f"><div class="td">'+line('note','Note')+'<q-btn type="submit" label="Save"></q-btn><q-btn type="submit" form="Take_'+at+'" label="Take"></q-btn>'+
+        (entries||[]).map((entry)=>'<m-form action="/item" class="m-link-form"><input type="hidden" name="seq" value="'+seq+'"><input type="hidden" name="entry" value="'+entry+'"><q-btn type="submit" label="Pick"></q-btn></m-form>').join('')+'</div></m-form></div>').join('')+'</div></div>'+
+        rows.map(([seq,price],at)=>'<m-form name="Take_'+at+'" id="Take_'+at+'" action="/item"><input type="hidden" name="seq" value="'+seq+'"><input type="hidden" name="price" value="'+price+'"></m-form>').join('')+'<m-dynamic-container id="Panel"`)
+    .replace("'/hold':()=>{", "'/item':()=>{rows=meanwhile;return '/apps/Order?orderId=O1';},'/hold':()=>{")
+feature("in a list with a form in each row the focus stays in a field, on a save and on a link that posts as another value of the row changes, in a draw the user asked for or not; after the user's own save with a row above gone it is on that save, and with its own row gone on the row there now", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ROWS)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            const until = async (fn) => { for (let left = 300; left; left--) { if (fn()) return; await wait(10) } throw new Error("waited for " + fn) }
+            const all = (css) => Array.from(document.querySelectorAll(css))
+            const labelled = (name) => all(".tbody button").filter((el) => el.textContent.trim().endsWith(name))
+            const seqs = () => moqui.watch.forms().filter((one) => one.$attrs.name && one.$attrs.name.startsWith("Item_")).map((one) => one.fields.seq + one.fields.price).join()
+            moqui.focusBack.LOOK = 10
+            moqui.focusBack.LATE = 60
+            // what has the focus: a field, a button or a row, and of which row
+            const at = () => {
+                const el = document.activeElement
+                const row = el.closest(".tbody .tr")
+                if (!row) return "none"
+                const entry = el.closest(".m-link-form")
+                return (el === row ? "row" : el.name || el.textContent.trim()) + " " + moqui.watch.forms().find((one) => one.$el.parentElement === row).fields.seq + (entry ? " " + entry.querySelector("[name=entry]").value : "")
+            }
+            const drawn = async (now, quiet) => {
+                rows = now
+                asked.length = 0
+                if (quiet) moqui.inPlace.reload(vm.activeContainers.Panel)
+                else moqui.inPlace.again(vm, null, false, false)
+                await until(() => asked.some((one) => one.startsWith("Order")) && idle() && seqs() === now.map(([seq, price]) => seq + price).join())
+                await wait(60)
+            }
+            const [a, b, c] = [["A", "5"], ["B", "7"], ["C", "9"]]
+            const finds = { field: () => all(".tbody input[name=note]"), save: () => labelled("Save"), take: () => labelled("Take") }
+            const out = {}
+            for (const [name, find] of Object.entries(finds)) {
+                const seen = []
+                for (const quiet of [true, false]) {
+                    for (const now of [[a, ["B", "8"], c], [["B", "8"], c], [a, c]]) {
+                        await drawn([a, b, c], true)
+                        find()[1].focus()
+                        await drawn(now, quiet)
+                        seen.push(at())
+                    }
+                }
+                out[name] = seen.join()
+            }
+            // the user's own save, and what another person did by then
+            const saved = async (was, el, now) => {
+                document.activeElement.blur()
+                await drawn(was, true)
+                el().focus()
+                window.meanwhile = now
+                el().click()
+                await until(() => rows === now && idle() && seqs() === now.map(([seq, price]) => seq + price).join())
+                await wait(200)
+                return at()
+            }
+            const own = []
+            for (const name of ["save", "take"]) for (const now of [[["B", "8"], c], [a, c]]) own.push(await saved([a, b, c], () => finds[name]()[1], now))
+            out.own = own.join()
+            // an add row that is a row like the others: its first field again, for the next line
+            out.added = await saved([a, b, ["", ""]], () => finds.save()[2], [a, b, c, ["", ""]])
+            // of an entry within the row: its own, or nothing
+            const pick = () => labelled("Pick")[1]
+            const picked = []
+            for (const now of [[a, ["B", "7", ["2"]]], [["B", "7", ["1", "2"]]], [a, ["B", "7", ["1", "3"]]]]) picked.push(await saved([a, ["B", "7", ["1", "2"]]], pick, now))
+            out.picked = picked.join()
+            return out
+        })
+    },
+    then(out) {
+        const stays = (name) => [true, false].map(() => name + " B," + name + " B," + (name === "note" ? "none" : "row C")).join()
+        out == { field: stays("note"), save: stays("Save"), take: stays("Take"), own: "Save B,row C,Take B,row C", added: "note ", picked: "Pick B 2,Pick B 2,row B" }
+    }
+})

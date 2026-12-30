@@ -456,14 +456,18 @@ and gives the row forms it makes the same.
 shown (a dialog that is a screen of its own answers `url=".."`; the address may have more parameters than the answer), or reloads a
 container (`submit-reload-id`), the screen drawn again has the focus on the button that sent the form, or on the control that opened
 the form's dialog (for an item of a menu, the menu's button). It is found again by its label in the nearest box around it that has an
-id; when the save took it away, the focus goes to the same button of the row now in its place, else to the control in its place.
+id; when the save took it away, the focus goes to the same button now in its place, else to the control in its place, but in a row of a
+list to no control of another record (below).
 An add row that is the last of a list's rows (not a `last-row-field` row) has the cursor in its first field after its own save,
 so the next line is typed at once: the line it added has its place and its form's id, `<list>_<n>`, and it is `<list>_<n + 1>`.
 A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
-as it closes. The page does not scroll to it. In an entry of a `section-iterate` and in a row that is by the record and not by the ID or the
-number, which another entry may have by then (in a `section-iterate` within another each group has the same IDs): the focus goes with the entry,
-in a field and on a button, and where the entry is gone nothing has it.
+as it closes. The page does not scroll to it. In an entry of a `section-iterate`, in a row of a list and in an entry within a row that is by
+the record and not by the ID or the number, which another entry may have by then (in a `section-iterate` within another each group has the
+same IDs): the focus goes with the entry, in a field and on a button, after the user's own save and after a change made elsewhere. A row is
+known by the key fields of its list, else by what its forms and links send. Where the entry is gone no field and no button has the focus, as
+what is typed next, or a second Enter, would be for another record: after a button of a row it is on the row that is there now, from
+which the arrow keys, Enter (open) and Tab go on, and else on nothing.
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
 while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on the
 field with the error, else on the form's `focus-field`, its text selected, so the correction is typed at once (`m-form`

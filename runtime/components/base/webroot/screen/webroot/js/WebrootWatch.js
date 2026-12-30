@@ -1737,35 +1737,57 @@
             return path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&");
         }).join(" "),
         // What tells the record of the entry that an element is in, null when it is in none or nothing tells it: a form that is one of several with a
-        // number (an entry of a section-iterate), or a link's that posts. rows: also of the row of a list. The ID and the number are no guide: another
-        // entry has them once the page is drawn again, and in a section-iterate within another each group has the same ones. lasting: the
-        // values of the record that last, where they tell it from the others, as another value of it may have changed (lastingOf).
-        entryOf(el, rows, by) {
+        // number (an entry of a section-iterate), a link's that posts, or the row of a list; in a row, that of an entry within it first (entryForm). The
+        // ID and the number are no guide: another entry has them once the page is drawn again, and in a section-iterate within another each group has
+        // the same ones. row: what tells the row that such an entry is in, where the entries of two rows send the same. keys: the key fields that tell the
+        // row. lasting: the values of the record that last, where they tell it from the others, as another value of it may have changed (lastingOf).
+        entryOf(el, by, keys) {
             const row = el && el.closest ? el.closest(".tbody .tr") : null;
-            if (!el || !el.closest || (row && !rows)) return null;
-            const form = row ? null : watch.forms().find((one) => one.$el && one.$el.contains && one.$el.contains(el) && (inRow(nameOf(one)) || hiddenIn(one).length > 0));
+            if (!el || !el.closest) return null;
+            const form = row ? watch.entryForm(el, row) : watch.forms().find((one) => one.$el && one.$el.contains && one.$el.contains(el) && (inRow(nameOf(one)) || hiddenIn(one).length > 0));
             if (!row && !form) return null;
             const all = by || watch.formsByRow();
-            const tell = (one) => (row ? watch.rowRecord(all, one, []) : watch.tells(watch.sends([one], []), []));
-            const is = tell(row || form);
+            const rows = row ? Array.from(row.parentElement.children).filter((one) => one.classList.contains("tr")) : [];
+            const known = !row ? [] : keys || watch.rowKeys(all, row, rows);
+            const tell = (one) => (one === row || rows.includes(one) ? watch.rowRecord(all, one, known) : watch.tells(watch.sends([one], []), []));
+            const is = tell(form || row);
             if (!is) return null;
             const lasting = lastingOf(is);
-            const beside = () => (row ? Array.from(row.parentElement.children).filter((one) => one.classList.contains("tr")) : watch.forms().filter((one) => rowless(nameOf(one)) === rowless(nameOf(form))));
-            return { is, lasting: !by && lasting && beside().filter((one) => sameRecord(lasting, lastingOf(tell(one)))).length === 1 ? lasting : null };
+            const beside = () => (form ? watch.forms().filter((one) => rowless(nameOf(one)) === rowless(nameOf(form))) : rows);
+            return { is, keys: known, inner: !!row && !!form, row: row && form ? tell(row) : null,
+                lasting: !by && lasting && beside().filter((one) => sameRecord(lasting, lastingOf(tell(one)))).length === 1 ? lasting : null };
         },
         // whether an element is in the entry (or the row) that was, or which of some are
-        isEntry(el, was, rows) { return watch.inEntry([el], was, rows).length > 0; },
-        inEntry(els, was, rows) {
+        isEntry(el, was) { return watch.inEntry([el], was).length > 0; },
+        inEntry(els, was) {
             const by = watch.formsByRow();
-            const all = els.map((el) => ({ el, now: watch.entryOf(el, rows, by) })).filter(({ now }) => now);
+            const all = els.map((el) => ({ el, now: watch.entryOf(el, by, was.keys) })).filter(({ now }) => now && now.inner === was.inner);
             const exact = all.filter(({ now }) => sameRecord(now.is, was.is));
-            return (exact.length || !was.lasting ? exact : all.filter(({ now }) => sameRecord(lastingOf(now.is), was.lasting))).map(({ el }) => el);
+            const its = exact.length || !was.lasting ? exact : all.filter(({ now }) => sameRecord(lastingOf(now.is), was.lasting));
+            const there = was.row ? its.filter(({ now }) => sameRecord(now.row, was.row)) : [];
+            return (there.length ? there : its).map(({ el }) => el);
+        },
+        // The key fields that tell a row from those beside it, or none: what another row has too under their names is not its key, but maybe that of
+        // the page's record.
+        rowKeys(by, row, rows) {
+            const form = (by.rows.get(row) || [])[0];
+            const table = row.closest("[data-key-fields]");
+            const keys = form ? keyNames(form) : table ? table.getAttribute("data-key-fields").split(" ") : [];
+            const was = keys.length ? watch.rowRecord(by, row, keys) : null;
+            return was && was[KNOWN] && !rows.some((one) => one !== row && sameRecord(was, watch.rowRecord(by, one, keys))) ? keys : [];
+        },
+        // The form of an entry of a section-iterate within a row of a list that an element is in, the innermost one, or null. The row's own form, which
+        // has the cells of the row in it, is none: the row tells it, by the key fields of its list.
+        entryForm(el, row) {
+            const its = watch.forms().filter((one) => one.$el && one.$el.contains && one.$el !== row && row.contains(one.$el) && one.$el.contains(el) &&
+                (inRow(nameOf(one)) || hiddenIn(one).length > 0) && !Array.from(one.$el.querySelectorAll(".td")).some((cell) => cell.closest(".tr") === row));
+            return its.find((one) => !its.some((other) => other !== one && one.$el.contains(other.$el))) || null;
         },
         // The page is about to be drawn in place: which record the row is of that has the focus, on itself or in a field, a button or a link of
         // it, and which rows are of what while a drop-down or a calendar is open. The function it gives is called once that is done. The focus
         // goes with its record, in a field with the cursor, as what is typed on, Enter or e would be for the record that is at its number by
-        // then; a field whose record is gone loses it, and so does a button when the user did not ask for that draw (quiet). What is open in a row that is of another record is closed.
-        focusStays(quiet) {
+        // then; a field or a button whose record is gone loses it. What is open in a row that is of another record is closed.
+        focusStays() {
             const doc = root.document;
             const el = doc && doc.activeElement;
             const isOpen = !!doc && !!doc.querySelector(".q-menu, .q-dialog");
@@ -1780,7 +1802,7 @@
                 const boxes = one.fields._isMulti === "true" ? Array.from(one.$el.querySelectorAll(".tbody .tr")) : [one.$el];
                 return { form: one, boxes: boxes.map((part) => ({ part, is: watch.rowRecord(by, part, []) })) };
             });
-            const goes = box ? watch.focusGoes(by, el, box, form || inIt(box)[0], same, quiet) : null;
+            const goes = box ? watch.focusGoes(by, el, box, form || inIt(box)[0], same) : null;
             const its = box && box.matches(".tbody .tr") ? watch.entryInRow(el, box) : null;
             return () => {
                 by = watch.formsByRow();
@@ -1788,32 +1810,33 @@
                     if (!one.form.$.isUnmounted && one.boxes.some(({ part, is }) => is && part.isConnected && !same(is, watch.rowRecord(by, part, [])))) watch.closeIn(one.form);
                 });
                 if (goes) goes(by);
-                if (its) its(quiet);
+                if (its) its();
             };
         },
         // The focus is on el in an entry of a section-iterate within a row of a list (box): once the row has it, the function it gives puts it in the
         // entry of the same record there, or takes it away, as the row is the same whichever entries it has.
         entryInRow(el, box) {
             const doc = root.document;
-            const formAt = (at) => watch.forms().find((one) => one.$el && one.$el.contains && one.$el !== box && one.$el.contains(at)) || null;
+            const formAt = (at) => { const row = at.closest(".tbody .tr"); return row && watch.entryForm(at, row); };
             const tell = (form) => (form ? watch.tells(watch.sends([form], []), []) : null);
             const form = formAt(el);
             const was = tell(form);
-            if (!was || !box.contains(form.$el)) return null;
+            if (!was) return null;
             const isIt = (one) => { const is = tell(formAt(one)); return sameRecord(was, is) || sameRecord(lastingOf(was), lastingOf(is)); };
             const label = (one) => (one.getAttribute("name") || "") + " " + one.textContent.trim();
             const mine = label(el);
-            return (quiet) => {
+            return () => {
                 const now = doc.activeElement;
                 const row = now && now.closest ? now.closest(".tbody .tr") : null;
-                if (!row || row === now || isIt(now)) return;
-                const there = Array.from(row.querySelectorAll("button, input, textarea, select, a[href]")).filter((one) => label(one) === mine && isIt(one));
+                if (!row || isIt(now)) return;
+                // on the row alone: none of the rows was told to be the one it was
+                const there = Array.from((row === now ? row.parentElement : row).querySelectorAll("button, input, textarea, select, a[href]")).filter((one) => label(one) === mine && isIt(one));
                 if (there.length === 1) there[0].focus({ preventScroll: true });
-                else if (quiet || isField(now)) now.blur();
+                else if (row !== now && !now.matches("a[href]")) now.blur();
             };
         },
         // the focus is on el in a row (box, with a form in it): the function it gives puts it where the record of the row is by then
-        focusGoes(by, el, box, form, same, quiet) {
+        focusGoes(by, el, box, form, same) {
             const doc = root.document;
             const CONTROLS = 'input:not([type="hidden"]), textarea, select, button, a[href], [role=button], [contenteditable=true]';
             const table = box.closest("[data-key-fields]");
@@ -1859,7 +1882,7 @@
                 const target = !to ? null : stays ? el : el === box ? to : named.length === 1 ? named[0] : controls[at];
                 if (!target || (isField && target.tagName !== el.tagName)) {
                     // a link that only goes somewhere keeps it
-                    const acts = quiet && el !== box && !isField && !el.matches("a[href]");
+                    const acts = el !== box && !isField && !el.matches("a[href]");
                     if (isField || acts) el.blur();
                     // the row that is there now, where the keyboard goes to the rows of the list, and not its button
                     if (acts && body && box.isConnected && box.hasAttribute("tabindex")) box.focus({ preventScroll: true });
@@ -2066,7 +2089,7 @@
         // What vm shows is drawn (draw) with another answer of its screen, in which its forms stay (moqui.inPlace): what was typed since
         // the page came goes on in them, in a row's form by the row's record, and what cannot be told apart is shown to be copied. Also
         // with Entity Watch turned off.
-        redraws(vm, draw, quiet) {
+        redraws(vm, draw) {
             const here = moqui.stillHere();
             // those of the levels below are not drawn with it
             const below = (vm.$root.activeSubscreens || []).filter((level) => level.pathIndex > vm.pathIndex);
@@ -2075,7 +2098,7 @@
             const lost = typed.filter((item) => !keepable(item));
             lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
             if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
-            const [stay, focused] = [watch.staysOpen(vm, drawn, typed), watch.focusStays(quiet)];
+            const [stay, focused] = [watch.staysOpen(vm, drawn, typed), watch.focusStays()];
             draw();
             watch.merging(vm);
             vm.$nextTick(() => { stay(); if (focused) focused(); });
@@ -2176,7 +2199,7 @@
             const editor = form && editorField(el);
             const at = { x: root.scrollX, y: root.scrollY, rows: watch.rowsInView(), form: form ? nameOf(form) : "", row: form ? watch.listKey(form) : null, box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
             // the row or the entry the field is in, by its record: what has its number by then may be another
-            if (at.field && !at.row) at.entry = watch.entryOf(el, true);
+            if (at.field && !at.row) at.entry = watch.entryOf(el);
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
             if (editor) at.caret = caretIn(el);
             // a button or a link has no field's name: found again as after a save, but for one of the notice and the chips, which go
@@ -2222,7 +2245,7 @@
             const inEntry = () => {
                 const forms = watch.forms().filter((one) => rowless(nameOf(one)) === rowless(at.form) && boxOf(one) === at.box);
                 const all = forms.reduce((list, one) => list.concat(Object.keys(one.fields).filter((name) => bare(name) === bare(at.field)).map((name) => watch.control(one, name))), []).filter(Boolean);
-                const there = watch.inEntry(all, at.entry, true);
+                const there = watch.inEntry(all, at.entry);
                 return there.length === 1 ? there[0] : null;
             };
             const focus = (tries) => {
