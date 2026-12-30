@@ -3332,12 +3332,18 @@
             // (a GET of it is refused); then its messages are shown and the container's own screen loads again. method "again": the same
             // screen with other values in its address, as the present version, so what is typed in its forms stays
             load(url, method) {
-                const again = method !== "post" && inPlace.of(this) ? inPlace.same(this.$root, this.curUrl, url) : null;
-                if (again) { inPlace.refresh(this, again, (drawn) => { if (drawn) inPlace.panels(this); }); return; }
                 if (method !== "post") {
                     // not at the address the page gives it: the page made again has it back there (WebrootWatch.js, carry)
                     const bare = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
                     this.sent_ = method !== "again" && bare(url) !== bare(this.url);
+                    // the screen shown, with more in its address and nothing of it changed or taken away: in place, and at that address from now on
+                    const [now, asked] = [this.curUrl, url].map((text) => moqui.searchToObj(moqui.parseHref(bare(text)).search));
+                    if (inPlace.of(this) && inPlace.same(this.$root, this.curUrl, url) && Object.keys(now).every((name) => name in asked)) {
+                        if (url !== this.curUrl) this.placed_ = url;
+                        this.curUrl = url;
+                        inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) { if (this.curUrl === url) this.shownUrl = url; inPlace.panels(this); } });
+                        return;
+                    }
                     this.keeps_ = method === "again";
                     if (this.curUrl === url) this.reload(); else this.curUrl = url;
                     return;
@@ -3356,12 +3362,16 @@
             // the page drawn in place gives it another address: gone to, unless it shows a screen of the user's choice
             url(now, before) { if (this.mInPlace && now && now !== this.curUrl && (before || "") === (this.curUrl || "")) this.load(now); },
             curUrl(newUrl) {
+                const placed = this.placed_;
+                this.placed_ = null;
                 if (!newUrl || newUrl.length === 0) {
                     this.curComponent = moqui.EmptyComponent;
                     this.shownUrl = "";
                     if (moqui.watch) moqui.watch.clear(this);
                     return;
                 }
+                // asked for already, to be drawn in place (load)
+                if (placed === newUrl) return;
                 const load = moqui.loadFor(this);
                 const keeps = this.keeps_;
                 this.keeps_ = false;

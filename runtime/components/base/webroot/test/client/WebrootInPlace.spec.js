@@ -376,6 +376,35 @@ feature("what is stored comes to a form without a transition too, with what is t
     }
 })
 
+// a container whose screen says what it was asked with, drawn in place or made anew
+feature("a container goes on from the address a link gave it, drawn in place as made anew: also when it is read again, and with a parameter less", {
+    when() {
+        const run = (isPlaced) => {
+            const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+            page.setContent(PAGE.replace("inPlace&&at.pathname==='/apps/Order.qvt'", (isPlaced ? "" : "false&&") + "at.pathname==='/apps/Panel.qvt'")
+                .replace("'<i id=\"PanelText\">'+order.status+'</i>'", "'<i id=\"PanelText\">'+asked[asked.length-1]+'</i><input id=\"Box\">'"))
+            page.waitFor(() => text("PanelText") === "Panel.qvt" && idle())
+            const found = page.evaluate(() => {
+                const panel = vm.activeContainers.Panel, box = document.getElementById("Box"), out = []
+                const wait = (left = 100) => new Promise((resolve) => setTimeout(resolve, 10)).then(() => (left && !(idle() && asked.length) ? wait(left - 1) : new Promise((resolve) => setTimeout(resolve, 30))))
+                const step = (run) => () => { asked.length = 0; run(); return wait().then(() => { out.push([asked.join(), text("PanelText"), panel.curUrl, panel.shownUrl].join(" ")) }) }
+                return step(() => panel.load("/apps/Panel?list=all"))().then(() => { out.box = box.isConnected }).then(step(() => panel.reload())).then(step(() => panel.load("/apps/Panel?list=all&page=2"))).then(step(() => panel.load("/apps/Panel?list=all")))
+                    .then(step(() => panel.reload())).then(step(() => panel.load("/apps/Panel?list=mine"))).then(step(() => panel.load("/apps/Panel"))).then(step(() => panel.reload())).then(() => ({ out: out.slice(), box: out.box }))
+            })
+            page.close()
+            return found
+        }
+        return { placed: run(true), anew: run(false) }
+    },
+    then({ placed, anew }) {
+        const [all, two, mine, none] = ["?list=all", "?list=all&page=2", "?list=mine", ""].map((search) => ["Panel.qvt" + search, "Panel.qvt" + search, "/apps/Panel" + search, "/apps/Panel" + search].join(" "))
+        anew.out == [all, all, two, all, all, mine, none, none]
+        placed.out == anew.out
+        // what is in it stays only where it is drawn in place
+        [placed.box, anew.box] == [true, false]
+    }
+})
+
 // a form that adds a page of a space, whose pages are fetched for the space, and one that adds to a list, of which there is none yet
 const ADDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form id="Add" name="Add" action="/note" :fields-initial="{space:null,page:null}" v-slot="f">'+
                 '<m-drop-down name="space" id="space" label="Space" v-model="f.fields.space" :fields="f.fields" :options="[{value:\\'S1\\',label:\\'One\\'},{value:\\'S2\\',label:\\'Two\\'}]"></m-drop-down>'+

@@ -236,7 +236,7 @@ feature("what an act loads into a container that is drawn in place goes with the
                 const answer = (text, type) => Promise.resolve(new Response(text, { headers: { "Content-Type": type, "X-Moqui-In-Place": "true" } }))
                 return name === "BoxOptions" ? answer("[]", "application/json") : answer(name !== "Box" ? "<p>" + name + "</p>" : "<p>The box</p>" + stays + (/two=/.test(String(input)) ? more : ""), "text/html")
             }
-            fixtures.boxed = moqui.inPlace.component('<div id="aa"><m-dynamic-container id="aa-box" url="/apps/gallery/Box?one=1"></m-dynamic-container><m-link href="/apps/gallery/Box?two=2" load-id="aa-box">More of it</m-link></div>', "")
+            fixtures.boxed = moqui.inPlace.component('<div id="aa"><m-dynamic-container id="aa-box" url="/apps/gallery/Box?one=1"></m-dynamic-container><m-link href="/apps/gallery/Box?one=1&two=2" load-id="aa-box">More of it</m-link></div>', "")
             const names = () => Array.from(new Set(sent.map((one) => one[0]))).sort().join()
             const quiet = (count) => until(() => sent.length >= count).then(() => wait(100)).then(() => { const now = [names(), sent.filter((one) => one[1]).length === sent.length, sent.some((one) => one[1])]; sent.length = 0; return now })
             const out = {}
@@ -249,14 +249,14 @@ feature("what an act loads into a container that is drawn in place goes with the
                 out.same = out.same.isConnected
                 // what the user asks of it then is theirs
                 moqui.assist.vm.activeContainers["aa-box"].reload()
-                return quiet(2)
+                return quiet(3)
             }).then((after) => { out.after = after; window.fetch = own; return show("scripted") }).then(() => out).finally(() => { window.fetch = own })
         })
         found.first == ["Box,BoxStays", false, false]
         found.same
         // the box, what was in it and stays, and what came with it: each is asked with the act's mark
         found.marked == ["Box,BoxNew,BoxOptions,BoxStays", true, true]
-        found.after == ["Box,BoxStays", false, false]
+        found.after == ["Box,BoxNew,BoxStays", false, false]
     },
 })
 
