@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Smithy CI fleet release pipeline (IP-1.6, plan 36 §4, D5, D99).
+Runs policy gates, Helm lint, and applies verified release bundles via moqui-instance + DE0 durable services.
+-->
+<ci-pipeline name="moqui-fleet-release" trigger="protected-ref" branch="main">
+    <stage name="policy-gates">
+        <step name="check-versions" command="python3 scripts/check-versions.py"/>
+        <step name="check-limits" command="python3 scripts/check-limits.py"/>
+        <step name="check-coverage" command="python3 scripts/check-coverage.py"/>
+        <step name="cargo-deny" command="cargo deny check bans licenses sources"/>
+        <step name="helm-lint" command="helm lint deploy/helm/moqui -f deploy/helm/moqui/values-lab.yaml"/>
+    </stage>
+    <stage name="lab-verify" needs="policy-gates">
+        <step name="kind-verify" command="deploy/lab/test-env.sh verify"/>
+        <step name="kind-drills" command="deploy/lab/drills.sh all"/>
+    </stage>
+    <stage name="fleet-apply" needs="lab-verify" approval="required">
+        <step name="apply-durable" service="org.moqui.instance.InstanceServices.deploy#FleetRelease"/>
+    </stage>
+</ci-pipeline>

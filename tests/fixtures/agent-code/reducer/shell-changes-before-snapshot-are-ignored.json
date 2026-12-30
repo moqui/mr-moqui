@@ -1,0 +1,38 @@
+{
+ "name": "shell-changes-before-snapshot-are-ignored",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 3
+    },
+    "change": {
+     "sequence": 3,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "A"
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "empty",
+   "generation": null,
+   "top": 0,
+   "floor": 0,
+   "seen": [],
+   "threads": {},
+   "threadSeq": {},
+   "removed": []
+  },
+  "resume": {}
+ }
+}

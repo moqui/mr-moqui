@@ -15,7 +15,7 @@
 //! What a user turned off for agents in Assist settings, applied to the work of a run (plans: assist agent security
 //! granularity, phase 2; the core side is `moqui_core::user::withhold`).
 //!
-//! Only the drawer and the terminal are narrowed ([`narrows`]): an MCP, A2A, chat or job run keeps the user's full
+//! The drawer, terminal and Code are narrowed ([`narrows`]): an MCP, A2A, chat or job run keeps the user's full
 //! authority, as the user chose. A step sets the narrowing with its origin right after its login; the work of the run
 //! that does not run on the step's own context takes it along: the parallel reads (on contexts of their own), the sim
 //! runs of a preview, the canvas reads and writes of a drawer conversation that the browser asks for
@@ -31,12 +31,12 @@ use moqui_core::context::{framework_thread, ExecutionContext, ExecutionContextFa
 use moqui_core::entity::EntityFacade;
 use moqui_core::user::withhold::{self, Withheld};
 
-/// Whether a run on `surface` is narrowed by its user's Assist settings: the drawer and the terminal.
+/// Whether a run on `surface` is narrowed by its user's Assist settings: the drawer, terminal and Code.
 pub fn narrows(surface: Surface) -> bool {
-    matches!(surface, Surface::Drawer | Surface::Tui)
+    matches!(surface, Surface::Drawer | Surface::Tui | Surface::Code)
 }
 
-/// The narrowing of a run of `user_id` on `surface`: the user's withheld items on the drawer and the terminal, none
+/// The narrowing of a run of `user_id` on `surface`: the user's withheld items on the drawer, terminal and Code, none
 /// elsewhere or when the user turned nothing off.
 ///
 /// # Errors

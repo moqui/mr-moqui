@@ -38,19 +38,24 @@ fn a_renewal_skips_a_run_past_its_timeout_and_ends_a_run_that_lost_its_lock() {
         grace: Duration::ZERO,
     });
     let instance = super::super::jobs::own_instance(ctx.factory());
-    let old_lease = 1_700_000_000_000;
+    let now = crate::cluster::db_now(&facade);
+    let old_lease = now + 30_000;
     for (job, holder) in [
         ("OVERDUE", "R-OVERDUE"),
         ("ONTIME", "R-ONTIME"),
         ("UNLIMITED", "R-UNLIMITED"),
         ("PARKED", "R-PARKED"),
         ("LOST", "R-ELSEWHERE"),
+        ("EXPIRED", "R-EXPIRED"),
     ] {
         let mut lock = facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
         lock.set("jobName", Value::string(job));
         lock.set("jobRunId", Value::string(holder));
         lock.set("leaseOwner", Value::string(&instance));
-        lock.set("leaseExpireDate", stamp(old_lease));
+        lock.set(
+            "leaseExpireDate",
+            stamp(if job == "EXPIRED" { now - 1 } else { old_lease }),
+        );
         lock.create(&facade).unwrap();
     }
     let runs = ctx.factory().extension(|_| LocalRuns::default());
@@ -60,10 +65,13 @@ fn a_renewal_skips_a_run_past_its_timeout_and_ends_a_run_that_lost_its_lock() {
     let on_time = runs.insert_started("R-ONTIME", "ONTIME", Duration::ZERO, five);
     let unlimited = runs.insert_started("R-UNLIMITED", "UNLIMITED", ten, None);
     let lost = runs.insert_started("R-LOST", "LOST", Duration::ZERO, five);
+    let expired = runs.insert_started("R-EXPIRED", "EXPIRED", Duration::ZERO, five);
     let _parked = super::LocalClaim::new(ctx.factory(), "R-PARKED");
-    let renewal = renew(ctx.factory()).unwrap();
+    let mut renewal = renew(ctx.factory()).unwrap();
     assert_eq!(renewal.overdue, ["R-OVERDUE"]);
-    assert_eq!(renewal.lost, ["R-LOST"]);
+    renewal.lost.sort();
+    assert_eq!(renewal.lost, ["R-EXPIRED", "R-LOST"]);
+    assert!(expired.load(Ordering::SeqCst));
     assert_eq!(renewal.renewed, 3, "on time, unlimited and parked: {renewal:?}");
     assert!(overdue.load(Ordering::SeqCst), "the overdue run's scripts end");
     assert!(lost.load(Ordering::SeqCst), "the lost run's scripts end");
@@ -83,9 +91,9 @@ fn a_renewal_skips_a_run_past_its_timeout_and_ends_a_run_that_lost_its_lock() {
     };
     assert_eq!(lease_of("OVERDUE"), old_lease, "not renewed");
     assert_eq!(lease_of("LOST"), old_lease, "another run's lock is not renewed");
-    let now = jiff::Timestamp::now().as_millisecond();
+    assert_eq!(lease_of("EXPIRED"), now - 1, "a heartbeat cannot revive a lapsed lease");
     for job in ["ONTIME", "UNLIMITED", "PARKED"] {
-        assert!(lease_of(job) > now, "{job} renewed a lease's time from now");
+        assert!(lease_of(job) > old_lease, "{job} renewed a lease's time from now");
     }
 }
 

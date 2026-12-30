@@ -882,6 +882,11 @@
    "default": true,
    "store": "server"
   },
+  "signedRecordsRequired": {
+   "type": "boolean",
+   "default": false,
+   "store": "server"
+  },
   "simlockDeviceHosts": {
    "type": "any",
    "default": null,

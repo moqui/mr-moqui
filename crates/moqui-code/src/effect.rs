@@ -114,6 +114,20 @@ pub fn enqueue(facade: &EntityFacade, spec: &EffectSpec) -> Result<String, Error
     enqueue_at(facade, spec, moqui_core::cluster::db_now(facade))
 }
 
+/// [`enqueue`], or nothing while no handler of the type is registered: for an effect whose need is already recorded in
+/// a row of its own, so the command does not depend on it. `None` when it was not queued.
+///
+/// # Errors
+///
+/// When the insert fails.
+pub(crate) fn enqueue_if_handled(facade: &EntityFacade, spec: &EffectSpec) -> Result<Option<String>, Error> {
+    if !has_handler(&spec.effect_type) {
+        tracing::debug!(effect_type = %spec.effect_type, "no handler for the effect type; not queued");
+        return Ok(None);
+    }
+    enqueue(facade, spec).map(Some)
+}
+
 pub(crate) fn enqueue_at(facade: &EntityFacade, spec: &EffectSpec, now: i64) -> Result<String, Error> {
     let mut row = facade.make_value(EFFECT)?;
     row.set_sequenced_id_primary(facade)?;
@@ -126,7 +140,32 @@ pub(crate) fn enqueue_at(facade: &EntityFacade, spec: &EffectSpec, now: i64) -> 
     row.set("attemptCount", Value::I64(0));
     row.set("createdDate", stamp(now));
     row.create(facade)?;
+    wake_after_commit(facade);
     Ok(text_of(&row, "effectId").unwrap_or_default())
+}
+
+/// The service that runs one pass of the worker.
+pub const RUN_SERVICE: &str = "org.moqui.code.EffectServices.run#Effects";
+
+/// Start a worker pass on a workflow worker once the queuing transaction commits, so a command's effect does not wait
+/// for the minute job. A pass that finds the row claimed by another pass does nothing; the job still runs each minute
+/// and picks up what a failed wake left.
+fn wake_after_commit(facade: &EntityFacade) {
+    let start = || {
+        if let Some(Err(err)) = moqui_core::context::ExecutionContext::with_current(|ctx| {
+            ctx.factory().service_pools().wake_workflow_service(RUN_SERVICE)
+        }) {
+            tracing::debug!("agent code: no effect pass after the commit, the job runs it: {err}");
+        }
+    };
+    match facade.transactions_for(EFFECT).ok().filter(|tx| tx.in_transaction()) {
+        Some(tx) => {
+            if let Err(err) = tx.on_commit(start) {
+                tracing::debug!("agent code: no effect pass after the commit, the job runs it: {err}");
+            }
+        }
+        None => start(),
+    }
 }
 
 /// The ready rows that may run now, oldest first, skipping any row whose thread has an older open row waiting in
@@ -344,6 +383,9 @@ pub struct Pass {
 ///
 /// When the claim itself fails.
 pub fn run_due(facade: &EntityFacade, owner: &str) -> Result<Pass, Error> {
+    if !crate::backup::effects_open(facade)? {
+        return Ok(Pass::default());
+    }
     let effects = claim(facade, owner, moqui_core::cluster::db_now(facade))?;
     let mut pass = Pass::default();
     for effect in effects {

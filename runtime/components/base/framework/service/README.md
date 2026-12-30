@@ -5,6 +5,7 @@ so `org/moqui/chat/ChatServices.xml` holds `org.moqui.chat.ChatServices.*`. SECA
 
 | Package | What is in it |
 |---|---|
+| `workflow` | Short transactional jobs, their receipts and their commit rules |
 | (top level) | `org.moqui.EmailServices`, `EntityServices`, `GitServices`, `ImageServices`, `SmsServices` |
 | `impl` | Core plumbing from Moqui Java: basic lookups, entity, entity sync, image, print, screen, server, service jobs, system messages, users |
 | `admin` | Access, identity and constitution administration |

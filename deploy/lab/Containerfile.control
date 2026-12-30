@@ -1,0 +1,7 @@
+# Real lab control-plane image for kind-moqui-lab (D101).
+# Packs stripped moqui-lab-control, moqui-egress, and moqui-capacity onto the pinned fedora-minimal base
+# so all three control-plane workloads share one small image layer on the dev host.
+ARG BASE
+FROM ${BASE}
+COPY moqui-lab-control moqui-egress moqui-capacity /usr/local/bin/
+USER 65534

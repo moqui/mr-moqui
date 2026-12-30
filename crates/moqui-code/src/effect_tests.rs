@@ -38,6 +38,34 @@ fn backoff_doubles_and_stops_at_ten_minutes() {
 }
 
 #[test]
+fn run_due_holds_queued_effects_while_restore_gate_is_closed() {
+    use moqui_lib::object::Value;
+    use serde_json::json;
+
+    let f = crate::state_lease::tests::facade();
+    super::enqueue_at(
+        &f,
+        &super::EffectSpec {
+            effect_type: "test.noop".into(),
+            conversation_id: None,
+            payload: json!({}),
+        },
+        1_765_270_800_000,
+    )
+    .unwrap();
+
+    let mut gate = f.make_value(crate::backup::GATE).unwrap();
+    gate.set("restoreId", Value::string("rst-1"));
+    gate.set("checkedDate", crate::support::stamp(1_765_270_800_000));
+    gate.set("statusId", Value::string("closed"));
+    gate.create(&f).unwrap();
+
+    let pass = super::run_due(&f, "worker-1").unwrap();
+    assert_eq!(pass, super::Pass::default());
+    assert_eq!(super::open_counts(&f).unwrap().get("test.noop"), Some(&1));
+}
+
+#[test]
 fn stale_finish_cannot_overwrite_reclaimed_attempt_even_on_same_owner() {
     let facade = facade();
     let t0 = 1_800_000_000_000_i64;

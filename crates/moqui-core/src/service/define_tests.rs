@@ -611,3 +611,25 @@ fn a_reload_takes_the_checked_root_of_a_changed_file_instead_of_reading_it_again
     let one = super::find("test.lazy.A.run#One").unwrap();
     assert!(one.actions.contains("checked"), "{}", one.actions);
 }
+
+#[test]
+fn only_local_versioned_workflow_services_that_join_the_transaction_load() {
+    let ctx = crate::context::ExecutionContextFactory::test_context();
+    let _entered = ctx.enter();
+    let path = write_fixture(
+        "workflow",
+        r#"<services>
+        <service verb="local" noun="Action" workflow="local" workflow-job="WF_A" workflow-version="1"/>
+        <service verb="invalid" noun="Tx" workflow="local" workflow-job="WF_B" workflow-version="1" transaction="force-new"/>
+        <service verb="invalid" noun="Effect" workflow="local" workflow-job="WF_C" workflow-version="1" outside-effect="mail"/>
+        <service verb="invalid" noun="Version" workflow="local" workflow-job="WF_D"/>
+        <service verb="invalid" noun="Policy" workflow="unknown" workflow-job="WF_E" workflow-version="1"/>
+    </services>"#,
+    );
+    let failures = super::lint(&[path]).unwrap();
+    assert!(super::is_registered("local#Action"));
+    assert_eq!(failures.len(), 4, "{failures:?}");
+    for noun in ["Tx", "Effect", "Version", "Policy"] {
+        assert!(!super::is_registered(&format!("invalid#{noun}")));
+    }
+}

@@ -113,7 +113,11 @@ pub fn thread_summary(conversation: &EntityValue, user: Option<&EntityValue>, ta
     );
     model.insert(
         "model".into(),
-        json!(text_of(conversation, "harnessModel").or_else(|| text_of(conversation, "modelId"))),
+        if engine == "AgengNative" && text_of(conversation, "agentId").as_deref() == Some(crate::native::AGENT) {
+            json!(crate::native::AGENT)
+        } else {
+            json!(text_of(conversation, "harnessModel").or_else(|| text_of(conversation, "modelId")))
+        },
     );
     if let Some(level) = text_of(conversation, "reasoningLevel") {
         model.insert("effort".into(), json!(level));

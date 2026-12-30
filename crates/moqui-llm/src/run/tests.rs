@@ -1338,6 +1338,58 @@ fn a_node_that_lost_the_lease_mid_step_writes_nothing_more_and_the_new_holder_co
 }
 
 #[test]
+fn a_lapsed_native_lease_cannot_write_or_renew_its_old_generation() {
+    let bed = bed("lapsed");
+    let _entered = bed.ctx.enter();
+    let id = "lapsed-run";
+    row(
+        &bed.facade,
+        RUN,
+        &[("agentRunId", id), ("userId", USER), ("statusId", "AgrWorking")],
+    );
+    let node = engine(&bed.factory).node().to_string();
+    let first = lease::claim_generation(&bed.facade, id, &node, 60000).unwrap().unwrap();
+    engine(&bed.factory).claimed(id, first);
+    let mut run = run_row(&bed, id);
+    run.set("leaseExpireDate", stamp(1000));
+    run.update(&bed.facade).unwrap();
+    let old = Holder::at(&node, first);
+    assert!(in_tx(&bed.facade, || held(&bed.facade, id, &old, Hold::Lease)).is_err_and(|err| is_lease_lost(&err)));
+    let renewal = lease::renew(&bed.factory).unwrap();
+    assert_eq!(renewal.renewed, 0);
+    assert_eq!(renewal.lost, vec![id]);
+    assert_eq!(
+        lease::claim_generation(&bed.facade, id, &node, 60000).unwrap(),
+        Some(first + 1)
+    );
+}
+
+#[test]
+fn a_stale_heartbeat_cannot_renew_a_new_claim_by_the_same_node() {
+    let bed = bed("stale-heartbeat");
+    let _entered = bed.ctx.enter();
+    let id = "reclaimed-run";
+    row(
+        &bed.facade,
+        RUN,
+        &[("agentRunId", id), ("userId", USER), ("statusId", "AgrWorking")],
+    );
+    let node = engine(&bed.factory).node().to_string();
+    let first = lease::claim_generation(&bed.facade, id, &node, 60_000)
+        .unwrap()
+        .unwrap();
+    engine(&bed.factory).claimed(id, first);
+    lease::release(&bed.facade, id, &node).unwrap();
+    assert_eq!(
+        lease::claim_generation(&bed.facade, id, &node, 60_000).unwrap(),
+        Some(first + 1)
+    );
+    let renewal = lease::renew(&bed.factory).unwrap();
+    assert_eq!(renewal.renewed, 0);
+    assert_eq!(renewal.lost, vec![id]);
+}
+
+#[test]
 fn a_write_needs_the_lease_and_a_lost_node_cannot_end_the_run() {
     let bed = bed("hold");
     let _entered = bed.ctx.enter();
@@ -1415,6 +1467,21 @@ fn a_step_of_an_older_holding_writes_nothing_once_the_run_is_claimed_again() {
     assert_eq!(
         lease::claim_generation(&bed.facade, "run-gen", "node-b", 60_000).unwrap(),
         Some(2)
+    );
+    // a run bound to a durable job is never claimed by the legacy lease
+    row(
+        &bed.facade,
+        RUN,
+        &[
+            ("agentRunId", "run-bound"),
+            ("userId", USER),
+            ("statusId", "AgrWorking"),
+            ("durableJobRunId", "job-1"),
+        ],
+    );
+    assert_eq!(
+        lease::claim_generation(&bed.facade, "run-bound", "node-a", 60_000).unwrap(),
+        None
     );
 
     fake::script(

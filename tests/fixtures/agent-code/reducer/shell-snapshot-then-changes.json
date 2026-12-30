@@ -1,0 +1,94 @@
+{
+ "name": "shell-snapshot-then-changes",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 10
+    },
+    "snapshot": {
+     "sequence": 10,
+     "threads": [
+      {
+       "id": "t1",
+       "title": "A"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 11
+    },
+    "change": {
+     "sequence": 11,
+     "type": "thread.upserted",
+     "threadId": "t2",
+     "projectId": null,
+     "payload": {
+      "id": "t2",
+      "title": "B"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 13
+    },
+    "change": {
+     "sequence": 13,
+     "type": "thread.upserted",
+     "threadId": "t1",
+     "projectId": null,
+     "payload": {
+      "id": "t1",
+      "title": "A2"
+     }
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "live",
+   "generation": "g1",
+   "top": 13,
+   "floor": 10,
+   "seen": [
+    11,
+    13
+   ],
+   "threads": {
+    "t1": {
+     "id": "t1",
+     "title": "A2"
+    },
+    "t2": {
+     "id": "t2",
+     "title": "B"
+    }
+   },
+   "threadSeq": {
+    "t1": 13,
+    "t2": 11
+   },
+   "removed": []
+  },
+  "resume": {
+   "generation": "g1",
+   "afterSequence": 10
+  }
+ }
+}

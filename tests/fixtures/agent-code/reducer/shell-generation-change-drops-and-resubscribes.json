@@ -1,0 +1,106 @@
+{
+ "name": "shell-generation-change-drops-and-resubscribes",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 5
+    },
+    "snapshot": {
+     "sequence": 5,
+     "threads": [
+      {
+       "id": "t1",
+       "title": "A"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g2",
+     "sequence": 6
+    },
+    "change": {
+     "sequence": 6,
+     "type": "thread.upserted",
+     "threadId": "t2",
+     "projectId": null,
+     "payload": {
+      "id": "t2",
+      "title": "B"
+     }
+    }
+   },
+   "effect": "resubscribe"
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g2",
+     "sequence": 7
+    },
+    "change": {
+     "sequence": 7,
+     "type": "thread.upserted",
+     "threadId": "t2",
+     "projectId": null,
+     "payload": {
+      "id": "t2",
+      "title": "B"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g2",
+     "sequence": 7
+    },
+    "snapshot": {
+     "sequence": 7,
+     "threads": [
+      {
+       "id": "t2",
+       "title": "B"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "live",
+   "generation": "g2",
+   "top": 7,
+   "floor": 7,
+   "seen": [],
+   "threads": {
+    "t2": {
+     "id": "t2",
+     "title": "B"
+    }
+   },
+   "threadSeq": {
+    "t2": 0
+   },
+   "removed": []
+  },
+  "resume": {
+   "generation": "g2",
+   "afterSequence": 7
+  }
+ }
+}

@@ -1,0 +1,27 @@
+{{- if .Values.gateway.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mr-moqui
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.gateway.gatewayName }}
+      namespace: {{ .Values.gateway.gatewayNamespace }}
+  hostnames:
+    - {{ .Values.gateway.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: mr-moqui-blue
+          port: {{ .Values.controlPlane.httpPort }}
+          weight: {{ .Values.gateway.blueWeight }}
+        - name: mr-moqui-green
+          port: {{ .Values.controlPlane.httpPort }}
+          weight: {{ .Values.gateway.greenWeight }}
+{{- end }}

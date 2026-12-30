@@ -1,0 +1,19 @@
+{
+ "name": "board-groups",
+ "note": "The Board twin rule: Workbench.qvue AgentCodeSync.boardGroups and moqui-tui code::groups give these groups. Projects by name, no project last; in a group, the newest update (or creation) first, then by id.",
+ "state": {
+  "status": "live", "generation": "g1", "top": 5, "floor": 0, "seen": [], "threadSeq": {}, "removed": ["gone"],
+  "threads": {
+   "a": {"id": "a", "title": "Fix login", "projectId": "web", "updatedAt": "2026-12-02T00:00:00Z"},
+   "b": {"id": "b", "title": "Notes", "createdAt": "2026-12-03T00:00:00Z"},
+   "c": {"id": "c", "title": "Add API", "projectId": "api"},
+   "d": {"id": "d", "title": "Docs", "projectId": "web", "updatedAt": "2026-12-05T00:00:00Z"},
+   "e": {"id": "e", "title": "Old note", "projectId": ""}
+  }
+ },
+ "expect": [
+  {"project": "api", "threads": ["c"]},
+  {"project": "web", "threads": ["d", "a"]},
+  {"project": null, "threads": ["b", "e"]}
+ ]
+}

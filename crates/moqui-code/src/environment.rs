@@ -33,6 +33,8 @@ use crate::support::text_of;
 /// The environment's own preference rows (not in the schema, so a client cannot write them).
 pub const ID_SETTING: &str = "code.environment.id";
 pub const LABEL_SETTING: &str = "code.environment.label";
+/// The most bytes the environment id cache file holds (catalog row `storage/id-file-bytes`).
+pub const MAX_ID: usize = 64;
 
 const ID_FILE: &str = "db/agent_code_environment_id";
 
@@ -58,11 +60,16 @@ fn read_file(runtime: &Path) -> Option<String> {
 
 /// Write the cache file with a temp file and a rename, so a crash leaves the old file or the new one.
 fn write_file(runtime: &Path, id: &str) {
+    if id.len() > MAX_ID {
+        tracing::warn!("agent code: the environment id is over {MAX_ID} bytes; the cache file was not written");
+        return;
+    }
     let path = runtime.join(ID_FILE);
     let temp = path.with_extension("tmp");
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
+        // limit: environment.id (MAX_ID)
         .and_then(|()| std::fs::write(&temp, id))
         .and_then(|()| std::fs::rename(&temp, &path));
     if let Err(err) = written {

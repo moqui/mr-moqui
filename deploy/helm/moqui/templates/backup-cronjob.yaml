@@ -1,0 +1,96 @@
+{{- if and .Values.backups.cronJob.enabled .Values.s3.bucket }}
+# Lightweight S3 backup CronJob for single-node homelab clusters without CloudNativePG (D96, plan 23 §7).
+# Uploads logical PostgreSQL 18 custom dumps (moqui + moqui_content) with SHA-256 verification to Amazon S3.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: moqui-s3-backup
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-s3-backup
+spec:
+  schedule: {{ .Values.backups.cronJob.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            {{- include "moqui.labels" . | nindent 12 }}
+            app.kubernetes.io/name: moqui-s3-backup
+        spec:
+          priorityClassName: moqui-build-batch
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: {{ .Values.backups.cronJob.image }}
+              command:
+                - /bin/sh
+                - -euo
+                - pipefail
+                - -c
+                - |
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  for db in "$MOQUI_PG_DB" "$MOQUI_PG_CONTENT_DB"; do
+                    out="/work/${db}-${stamp}.dump"
+                    pg_dump -h "$MOQUI_PG_HOST" -p "$MOQUI_PG_PORT" -U moqui -Fc "$db" > "$out"
+                    sha256sum "$out" > "${out}.sha256"
+                    aws s3 cp "$out" "s3://${MOQUI_S3_BUCKET}/pg-dumps/${MOQUI_ENV}/${db}-${stamp}.dump" --region "$AWS_DEFAULT_REGION"
+                    aws s3 cp "${out}.sha256" "s3://${MOQUI_S3_BUCKET}/pg-dumps/${MOQUI_ENV}/${db}-${stamp}.dump.sha256" --region "$AWS_DEFAULT_REGION"
+                    rm -f "$out" "${out}.sha256"
+                  done
+              env:
+                - name: MOQUI_ENV
+                  value: {{ .Values.env | quote }}
+                - name: MOQUI_PG_HOST
+                  value: {{ .Values.database.host | quote }}
+                - name: MOQUI_PG_PORT
+                  value: {{ .Values.database.port | quote }}
+                - name: MOQUI_PG_DB
+                  value: {{ .Values.database.name | quote }}
+                - name: MOQUI_PG_CONTENT_DB
+                  value: {{ .Values.database.contentName | quote }}
+                - name: MOQUI_S3_BUCKET
+                  value: {{ .Values.s3.bucket | quote }}
+                - name: AWS_DEFAULT_REGION
+                  value: {{ .Values.s3.region | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.backups.cronJob.pgPasswordSecret }}
+                      key: password
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.s3.credentialsSecret }}
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.s3.credentialsSecret }}
+                      key: AWS_SECRET_ACCESS_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                {{- toYaml .Values.backups.cronJob.resources | nindent 16 }}
+              volumeMounts:
+                - name: work
+                  mountPath: /work
+          volumes:
+            - name: work
+              emptyDir:
+                sizeLimit: 4Gi
+{{- end }}

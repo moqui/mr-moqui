@@ -100,6 +100,7 @@ fn waiting(facade: &EntityFacade, times: Times, now: i64) -> Result<Vec<(String,
     }
     let rows = facade
         .find(TASK)?
+        .condition(tasks::native_task())
         .eq("deliveryStatusId", Value::string(Delivery::WithUser.status_id()))
         .condition(Condition::or(due))
         .order_by("askedDate", false)

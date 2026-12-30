@@ -1,0 +1,258 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mr-moqui
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: moqui-egress
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: moqui-capacity
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: moqui-node-agent
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: moqui-qualification
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: code-runner
+  namespace: {{ .Values.namespaces.runners }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: code-verify
+  namespace: {{ .Values.namespaces.verify }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: code-heavy
+  namespace: {{ .Values.namespaces.verify }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# MR Moqui creates and manages session Pods, Jobs, and AgentJobGrant Secrets in runner namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: moqui-runner-creator
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, watch, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets, persistentvolumeclaims]
+    verbs: [create, get, list, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mr-moqui
+  namespace: {{ .Values.namespaces.runners }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: moqui-runner-creator
+subjects:
+  - kind: ServiceAccount
+    name: mr-moqui
+    namespace: {{ .Values.namespaces.system }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mr-moqui
+  namespace: {{ .Values.namespaces.verify }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: moqui-runner-creator
+subjects:
+  - kind: ServiceAccount
+    name: mr-moqui
+    namespace: {{ .Values.namespaces.system }}
+---
+# MR Moqui reads Nodes (for UID fencing and capacity inventory); never mutates qualification labels.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: moqui-node-reader
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mr-moqui-node-reader
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: moqui-node-reader
+subjects:
+  - kind: ServiceAccount
+    name: mr-moqui
+    namespace: {{ .Values.namespaces.system }}
+---
+# moqui-capacity: leader-elected via Lease in moqui-system; manages heavy/unavailable taints on Nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: moqui-capacity-lease
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: moqui-capacity-lease
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: moqui-capacity-lease
+subjects:
+  - kind: ServiceAccount
+    name: moqui-capacity
+    namespace: {{ .Values.namespaces.system }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: moqui-capacity
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [""]
+    resources: [pods, persistentvolumes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: moqui-capacity
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: moqui-capacity
+subjects:
+  - kind: ServiceAccount
+    name: moqui-capacity
+    namespace: {{ .Values.namespaces.system }}
+---
+# The node agent creates local PVs scoped to its own node (enforced by moqui-node-pv policy).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: moqui-node-agent
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: moqui-node-agent
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: moqui-node-agent
+subjects:
+  - kind: ServiceAccount
+    name: moqui-node-agent
+    namespace: {{ .Values.namespaces.system }}
+---
+# Only the qualification controller changes qualification labels on Nodes (enforced by moqui-node-labels policy).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: moqui-qualification
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: moqui-qualification
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: moqui-qualification
+subjects:
+  - kind: ServiceAccount
+    name: moqui-qualification
+    namespace: {{ .Values.namespaces.system }}

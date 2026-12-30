@@ -1,0 +1,26 @@
+# Kubernetes API client, admission-compliant Session/Job/Secret manifests (incl. D100 GPUs), and the leader-elected
+# `moqui-capacity` controller (plan 01, 02, 10, IP-1.2).
+# Uses the workspace's reqwest (rustls on aws-lc-rs) with no extra TLS or crypto dependencies.
+
+[package]
+name = "moqui-kube"
+description = "Kubernetes client, Session/Job manifests, and moqui-capacity controller for MR Moqui Agent Code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "moqui-capacity"
+path = "src/capacity_main.rs"
+
+[dependencies]
+base64 = { workspace = true }
+jiff = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

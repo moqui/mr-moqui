@@ -35,6 +35,7 @@ use ::dev_aide as _;
 mod a2a;
 mod acme;
 mod acme_authority;
+mod agent_code_pg_concurrency;
 mod agent_eval;
 mod agent_members;
 mod agent_remote;

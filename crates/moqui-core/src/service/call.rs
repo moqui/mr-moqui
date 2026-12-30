@@ -810,6 +810,12 @@ fn sync_input(
             }
         }
     }
+    // Protect the entire delivery, including nested services. Ordinary calls keep their normal behavior.
+    let _local = (name == "org.moqui.workflow.WorkflowServices.deliver#Workflow")
+        .then(|| crate::entity::fence::enter_local(name.clone()));
+    if crate::entity::fence::local_active() && delegated.is_some() {
+        return Err(Error::new("a local workflow cannot delegate a service call"));
+    }
     if let Some(entry) = delegated {
         if matches!(dispatch, Dispatch::Queued(Some(_))) {
             return Err(Error::new(
@@ -926,6 +932,17 @@ fn sync_input(
     };
     let tx = facade.transactions_for(&entity_name)?;
     let attribute = options.attribute(base_transaction(&def, options));
+    if crate::entity::fence::local_active()
+        && (!matches!(
+            attribute,
+            TransactionAttribute::UseOrBegin | TransactionAttribute::Cache
+        ) || !tx.shares_stack(&facade.default_transactions()?))
+    {
+        return Err(Error::new(format!(
+            "{} cannot join the local workflow transaction",
+            def.name
+        )));
+    }
     // A call that begins its own transaction is a business operation: the frame's hooks tell its outcome.
     let mut operation = crate::telemetry::current().and_then(|telemetry| {
         let operation = telemetry.operation(&def.name, def.operation.as_deref(), def.operation_ref.as_deref())?;
@@ -1396,6 +1413,10 @@ fn register_tx_rules(
         }
         _ => None,
     };
+    // A scheduled delivery has no immediate owner. Leave its first claim to the scheduler.
+    if outbox.as_ref().is_some_and(|entry| entry.generation != 0) {
+        return Ok(());
+    }
     let hook = move || {
         if sim {
             tracing::info!("Skipping {when} rules of {} in a sim session", rules.service);
@@ -1455,10 +1476,10 @@ pub(crate) fn run_tx_rules(
             tx.run(TransactionAttribute::UseOrBegin, None, || {
                 let mut attempts = None;
                 if let Some(entry) = outbox {
-                    match super::outbox::take(&facade, &entry.id).map_err(LibError::from)? {
-                        Some(counted) => attempts = Some(counted + i64::from(!entry.claimed)),
+                    match super::outbox::take(&facade, entry).map_err(LibError::from)? {
+                        Some(counted) => attempts = Some(counted + 1),
                         None => {
-                            tracing::info!(service = %service, when = %when, outbox = %entry.id, "the tx rules were run from the outbox already");
+                            tracing::info!(service = %service, when = %when, outbox = %entry.id, "the outbox delivery is no longer current");
                             return Ok(());
                         }
                     }

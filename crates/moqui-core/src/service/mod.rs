@@ -130,6 +130,7 @@ pub mod util;
 mod validate;
 mod web_protection;
 pub(crate) mod web_push;
+mod workflow_recovery;
 
 pub use call::is_service_defined;
 pub use call::{

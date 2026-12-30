@@ -39,7 +39,7 @@ use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::provider::fake::{self, Reply, Step};
 use moqui_llm::testkit::agents::{evaluate, AgentSpecFile, EvalOptions, Mode, Profile, TaskOutcome};
 
-use crate::common::{start_with_data, temp_dir};
+use crate::common::{start_native_agents, temp_dir};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.llm.LlmEndpoint llmEndpointId="eval-fake" protocol="fake" description="Eval fake" isLocal="Y"/>
@@ -168,7 +168,7 @@ fn the_agent_tasks_replay_with_no_model_and_run_live_or_skip() {
     if !crate::common::own_process() {
         return;
     }
-    let gate = start_with_data("agent-eval", DATA);
+    let gate = start_native_agents("agent-eval", DATA);
     let factory = Arc::clone(gate.server.factory());
     let out = temp_dir("agent-eval-out");
     replayed(&factory, &out);

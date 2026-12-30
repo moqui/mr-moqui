@@ -1,0 +1,78 @@
+{
+ "name": "shell-resync-state-after-generation-change",
+ "reducer": "shell",
+ "steps": [
+  {
+   "item": {
+    "kind": "snapshot",
+    "reason": "new",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 5
+    },
+    "snapshot": {
+     "sequence": 5,
+     "threads": [
+      {
+       "id": "t1",
+       "title": "A"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g1",
+     "sequence": 6
+    },
+    "change": {
+     "sequence": 6,
+     "type": "thread.removed",
+     "threadId": "t9",
+     "projectId": null,
+     "payload": {
+      "threadId": "t9"
+     }
+    }
+   }
+  },
+  {
+   "item": {
+    "kind": "change",
+    "cursor": {
+     "generation": "g2",
+     "sequence": 7
+    },
+    "change": {
+     "sequence": 7,
+     "type": "thread.upserted",
+     "threadId": "t2",
+     "projectId": null,
+     "payload": {
+      "id": "t2",
+      "title": "B"
+     }
+    }
+   },
+   "effect": "resubscribe"
+  }
+ ],
+ "expect": {
+  "state": {
+   "status": "resync",
+   "generation": null,
+   "top": 0,
+   "floor": 0,
+   "seen": [],
+   "threads": {},
+   "threadSeq": {},
+   "removed": [
+    "t9"
+   ]
+  },
+  "resume": {}
+ }
+}

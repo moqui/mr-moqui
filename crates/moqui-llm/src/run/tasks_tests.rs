@@ -107,6 +107,24 @@ fn totals_add_up(bed: &Bed, run_id: &str) {
 }
 
 #[test]
+fn native_managers_skip_code_handoffs_but_keep_legacy_tasks() {
+    let bed = bed("handoffs", BINDS);
+    let _entered = bed.ctx.enter();
+    for id in ["legacy", "code"] {
+        let mut task = bed.facade.make_value(TASK).unwrap();
+        task.set("taskId", Value::string(id));
+        task.set("parentRunId", Value::string("manager"));
+        if id == "code" {
+            task.set("mode", Value::string("code"));
+        }
+        task.create(&bed.facade).unwrap();
+    }
+    let visible = tasks_of(&bed, "manager");
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].task_id, "legacy");
+}
+
+#[test]
 fn three_tasks_at_once_and_a_manager_that_answered_goes_on_with_what_they_left() {
     let bed = bed("three", BINDS);
     let _entered = bed.ctx.enter();

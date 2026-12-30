@@ -174,10 +174,25 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
                 )
             })
             .collect();
-        let table: BTreeSet<(String, String)> = TRANSITIONS
+        let mut table: BTreeSet<(String, String)> = TRANSITIONS
             .iter()
             .map(|(from, to)| (from.status_id().to_string(), to.status_id().to_string()))
             .collect();
+        // Agent Code extends the shared flow with harness-only destinations. Keep the
+        // native transition check exact and verify each extra edge when its component is present.
+        if names.iter().any(|name| name == "moqui.agent.code.AgentProject") {
+            table.extend(
+                [
+                    ("AgrSubmitted", "AgrQueued"),
+                    ("AgrSubmitted", "AgrInterrupted"),
+                    ("AgrWorking", "AgrInterrupted"),
+                    ("AgrWorking", "AgrLimited"),
+                    ("AgrInputRequired", "AgrInterrupted"),
+                    ("AgrCompleted", "AgrRolledBack"),
+                ]
+                .map(|(from, to)| (from.to_string(), to.to_string())),
+            );
+        }
         assert_eq!(seeded, table);
         // an entity-auto update follows the flow: Submitted to Working, not Working back to Submitted
         let call = |name: &str, parameters: &[(&str, Value)]| {

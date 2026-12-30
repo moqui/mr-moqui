@@ -1,0 +1,6 @@
+apiVersion: v2
+name: moqui
+description: MR Moqui Agent Code Kubernetes control plane, brokers, admission, and runner pool support
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

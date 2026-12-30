@@ -47,6 +47,10 @@ use moqui_core::transaction::TransactionAttribute;
 pub(crate) const RUN: &str = "moqui.agent.AgentRun";
 pub(crate) const RUN_EVENT: &str = "moqui.agent.AgentRunEvent";
 
+/// A host projection of a Code run. It joins the transaction writing the events, so another
+/// node can catch up from the persisted change cursor even when no socket was open at commit.
+pub struct CodeProjection(pub fn(&EntityFacade, &EntityValue) -> Result<(), Error>);
+
 /// The notification topic of the run signals.
 pub const SIGNAL_TOPIC: &str = "AgentRun";
 
@@ -363,7 +367,7 @@ impl EventSink {
         // the engine's own bookkeeping, whoever's thread flushes: a request as its user (an answer, a turn) too
         let written = super::quietly(|| {
             tx.run(TransactionAttribute::UseOrBegin, None, || {
-                write_events(&facade, &self.run_id, &self.holder, &pending)
+                write_events(&facade, &self.run_id, &self.holder, &pending, &self.factory)
             })
         });
         let stored = match written {
@@ -415,28 +419,63 @@ fn write_events(
     run_id: &str,
     holder: &super::Holder,
     events: &[(String, Json)],
+    factory: &Weak<ExecutionContextFactory>,
 ) -> Result<Vec<(i64, String, Json)>, Error> {
     if events.is_empty() {
         return Ok(Vec::new());
     }
     let mut run = super::held(facade, run_id, holder, super::Hold::LeaseOrNone)?;
     let mut seq = crate::int_of(&run, "lastEventSeq").unwrap_or_default();
-    let now = moqui_core::user::stamp_value(jiff::Timestamp::now().as_millisecond());
+    let millis = jiff::Timestamp::now().as_millisecond();
+    let now = moqui_core::user::stamp_value(millis);
+    let mut prev = prev_hash(facade, run_id, seq)?;
     let mut stored = Vec::with_capacity(events.len());
     for (event_type, payload) in events {
         seq += 1;
+        let text = payload.to_string();
+        // hash what a reader parses back from the stored text
+        let parsed: Json = serde_json::from_str(&text).unwrap_or_else(|_| payload.clone());
+        let hash = moqui_lib::json::run_event_hash(run_id, seq, event_type, &parsed, millis, &prev);
         let mut row = facade.make_value(RUN_EVENT)?;
         row.set("agentRunId", Value::string(run_id));
         row.set("eventSeq", Value::I64(seq));
         row.set("eventType", Value::string(event_type));
-        row.set("payloadJson", Value::string(payload.to_string()));
+        row.set("payloadJson", Value::string(text));
         row.set("eventDate", now.clone());
+        row.set("prevHash", Value::string(&prev));
+        row.set("eventHash", Value::string(&hash));
         row.create(facade)?;
+        prev = hash;
         stored.push((seq, event_type.clone(), payload.clone()));
     }
     run.set("lastEventSeq", Value::I64(seq));
     run.update(facade)?;
+    if crate::text_of(&run, "surfaceEnumId").as_deref() == Some(crate::prompt::Surface::Code.enum_id()) {
+        if let Some(project) = factory
+            .upgrade()
+            .and_then(|f| f.extension_if_present::<CodeProjection>())
+        {
+            (project.0)(facade, &run)?;
+        }
+    }
     Ok(stored)
+}
+
+/// The `eventHash` of event `seq` of `run_id`, the link of the next event (plans 07-State-Audit section 6). The first
+/// event, and an event written before the chain, link to 64 zeros.
+fn prev_hash(facade: &EntityFacade, run_id: &str, seq: i64) -> Result<String, Error> {
+    if seq < 1 {
+        return Ok(moqui_lib::json::FIRST_EVENT_HASH.to_string());
+    }
+    let row = facade
+        .find(RUN_EVENT)?
+        .eq("agentRunId", Value::string(run_id))
+        .eq("eventSeq", Value::I64(seq))
+        .disable_authz()
+        .one()?;
+    Ok(row
+        .and_then(|row| crate::text_of(&row, "eventHash"))
+        .unwrap_or_else(|| moqui_lib::json::FIRST_EVENT_HASH.to_string()))
 }
 
 /// Send one run signal to `user_id`'s sockets, not stored and with no alert. A failure is logged: a signal is a hint,

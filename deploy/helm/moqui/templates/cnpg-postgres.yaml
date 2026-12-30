@@ -1,0 +1,60 @@
+{{- if .Values.postgres.cnpg.enabled }}
+# Production PostgreSQL 18 via CloudNativePG with continuous WAL + daily base backups to Amazon S3 (D96, plan 23 §7).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: moqui-pg
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+    app.kubernetes.io/name: moqui-pg
+spec:
+  instances: {{ .Values.postgres.cnpg.instances }}
+  imageName: {{ .Values.postgres.cnpg.image }}
+  priorityClassName: moqui-system-critical
+  bootstrap:
+    initdb:
+      database: {{ .Values.database.name }}
+      owner: moqui
+      postInitSQL:
+        - "CREATE DATABASE {{ .Values.database.contentName }} OWNER moqui;"
+  storage:
+    size: {{ .Values.postgres.cnpg.storageSize }}
+    {{- if .Values.postgres.cnpg.storageClass }}
+    storageClass: {{ .Values.postgres.cnpg.storageClass }}
+    {{- end }}
+  resources:
+    {{- toYaml .Values.postgres.cnpg.resources | nindent 4 }}
+  {{- if .Values.s3.bucket }}
+  backup:
+    retentionPolicy: {{ .Values.postgres.cnpg.retentionPolicy | quote }}
+    barmanObjectStore:
+      destinationPath: "s3://{{ .Values.s3.bucket }}/cnpg/{{ .Values.env }}"
+      s3Credentials:
+        accessKeyId:
+          name: {{ .Values.s3.credentialsSecret }}
+          key: AWS_ACCESS_KEY_ID
+        secretAccessKey:
+          name: {{ .Values.s3.credentialsSecret }}
+          key: AWS_SECRET_ACCESS_KEY
+      wal:
+        compression: zstd
+      data:
+        compression: zstd
+  {{- end }}
+---
+{{- if .Values.s3.bucket }}
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: moqui-pg-daily
+  namespace: {{ .Values.namespaces.system }}
+  labels:
+    {{- include "moqui.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.postgres.cnpg.backupSchedule | quote }}
+  backupOwnerReference: self
+  cluster:
+    name: moqui-pg
+{{- end }}
+{{- end }}
