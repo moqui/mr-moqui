@@ -1,6 +1,6 @@
 # Security review, round 2: Low findings of the outside scan
 
-> **Status 2026-12-30: 159 entries, 17 fixed, 3 accepted and 139 open.** The 17 were fixed in the first pass, beside the High and Medium
+> **Status 2026-12-30: 161 entries, 17 fixed, 3 accepted and 141 open.** The 17 were fixed in the first pass, beside the High and Medium
 > findings. The owner has decided the 20 that asked for it; each says what in its last sentence, and nothing waits for a decision.
 
 The findings that are real but Low, from a scan that a Moqui user made of mr-moqui, mr-mantle, mr-marble, mr-boss and mr-pass
@@ -27,16 +27,16 @@ was read in the code, `likely` that something is left to settle, which the entry
 | DAT | 15 | 7 | 2 |
 | PSF | 4 |  |  |
 | PSS | 9 |  | 1 |
-| PFS | 6 |  | 3 |
+| PFS | 7 |  | 3 |
 | BOS | 15 | 1 | 2 |
 | BAP | 29 | 3 | 3 |
-| MAR | 15 |  | 1 |
+| MAR | 16 |  | 1 |
 | CLI | 5 |  |  |
 | SCR | 4 | 1 |  |
 | OUT | 2 |  |  |
 | SUP | 2 |  |  |
 | DEV | 3 |  |  |
-| **All** | **159** | **17** | **20** |
+| **All** | **161** | **17** | **20** |
 
 ## Web authentication and controls
 
@@ -160,6 +160,7 @@ was read in the code, `likely` that something is left to settle, which the entry
 - **SEC-PFS-223 (Low; reported (outside scan); confirmed). The size limit on release files counts each repository on its own, so several repositories together pass the limit of their namespace.** The limit is that of the account or group, but the files counted against it are only the one repository's. A member who may publish releases or run pipelines reaches it, and the cost is storage. Where: `mr-mantle/service/mantle/smithy/SmithySite.js:919-931`. Fix: Add up the files of all the repositories of `lfsRepositoryIds()`, which `repositoryQuota` in `SmithyManage.js` already answers beside the limit. Scan: F-db1c56cf67. Decided by the owner 2026-12-30: the limit is the namespace's, over all its repositories, as Git LFS's is.
 - **SEC-PFS-224 (Low; reported (outside scan); confirmed). A closing word in a pushed commit completes a confidential issue that the pusher may not read.** Within the pushed repository a reference is matched to its issue with no access check, while a reference to another repository is checked. A Developer who pushes by Git reaches it; it tells them nothing of the issue's text, and the issue can be opened again. Where: `mr-mantle/service/mantle/smithy/SmithyIssues.js:1462-1466`. Fix: For a confidential issue, ask `core.issueAccess(...)` with the pusher and take the reference only when `canRead` is true, as the branch for another repository does. How merges and a push with no known user arrive has to be read first. Scan: F-05f6bf8571. Decided by the owner 2026-12-30: a closing word completes a confidential issue only when the pusher may read it.
 - **SEC-PFS-225 (Low; reported (outside scan); confirmed). A Developer of a repository sees the target and clone addresses of the deployment environments it inherits from its group.** The comment there says that these addresses are for a Maintainer. For the repository's own environments the pipeline engine decides what the caller is given, but a group's environments are read with Smithy's own rights and only the vault is left out. It is limited to Developers and above of a repository in that group. Where: `mr-mantle/service/mantle/smithy/SmithyPipelines.js:1061`, `:1063`, `:1100`. Fix: In `environmentView`, answer `targetUrl` and `cloneUrl` only when `maintains` is true, as `vaultId` is. Scan: F-4fe866f0ed.
+- **SEC-PFS-226 (Low; found by the review of the fixes; confirmed). The release files of a deleted repository stay stored and are no longer counted.** Deleting a repository removes its other rows and leaves the `SmithyReleaseAsset` rows and their files, though a comment there says that release assets will make it refuse, so what they take is outside the namespace's limit and nobody can remove them by a page. An owner of a repository reaches it, and the cost is storage. Where: `mr-mantle/service/mantle/smithy/SmithyManage.js`, `deleteRepository`. Fix: remove the files and their rows with the repository, keeping a file that another release names, as the deletion of one asset does.
 
 ## BOSS access model; Admin, Commons, People, Accounting
 
@@ -228,6 +229,7 @@ was read in the code, `likely` that something is left to settle, which the entry
 - **SEC-MAR-219 (Low; reported (outside scan); confirmed). A category's identifier can name the store of another organization.** The service checks the right to change the category and not the store given with the identifier, which BOSS's own path does check. It takes `PRODUCT_CATALOG_EDIT` and Marble's category page, and writes only on a category that the user may change. Where: `mr-mantle/service/mantle/product/CatalogRecords.js:626`, `:697`. Fix: When a store is given, ask that it exists and that `ownerAllowed(store.organizationPartyId, s)` passes, as `Taxonomy.js` in mr-boss does in its own way. Scan: F-280abbd3ac.
 - **SEC-MAR-220 (Low; reported (outside scan); confirmed). Whoever sees a request in Marble can change who its parties are, without the right to change the request's parties.** The REST services ask `requireChange`, but `update#RequestParty` leaves it to its callers, and Marble's three pages ask only the rule for purchase requests; the pages' own ways to add a party have the same gap. The filters keep it to the user's organizations, and a rule on the row guards a support case's assignee. Where: `mr-mantle/service/mantle/request/RequestPartyPeriods.js:57`; `mr-marble/screen/SimpleScreens/Request/EditRequest.xml:39`, `:61`; `mr-marble/screen/SimpleScreens/Request/EditUsers.xml:25`, `:38`; `mr-marble/screen/SimpleScreens/Party/PartyRequests.xml:36`. Fix: Call the file's own `requireChange` in `selected`, and ask the same in the transitions that add a party. Scan: F-22e85624e0.
 - **SEC-MAR-221 (Low; reported (outside scan); confirmed). A stock transfer between two of our organizations can be made as an ordinary shipment, although a transfer is for one owner.** Creating a transfer refuses facilities of different owners, because a move between companies is a sale, but Marble's new shipment page takes the type and both facilities with no such check, and the transfer's own steps do not ask either. It takes warehouse rights in both organizations, so it is a gap in an accounting rule and gives nobody new access. Where: `mr-mantle/service/mantle/shipment/Transfers.js:169`; `mr-mantle/service/mantle/shipment/ShipmentRecords.js:209`, `:255`. Fix: For a shipment of the transfer type, ask that both facilities have one owner in `requirePersonCreate` and `requirePersonUpdate`, and when stock is issued or shipped on it. Do not put the check in `transferOf`, which could leave goods on the way that can never be received. Scan: F-eb0d681066.
+- **SEC-MAR-222 (Low; found by the review of the fixes; confirmed). Marble's event page moves an event with no check of its rooms and equipment.** Its form changes the time by `update#WorkEffort`, as REST's PATCH does, which never calls `check#ResourceBookings`, so a move can book a room or equipment twice and says nothing of it, where BOSS's calendar refuses. It takes the right to change the event. Where: `mr-marble/screen/MyAccount/User/Calendar/EventDetail.xml:33`; `mr-mantle/service/mantle/work/WorkEffortServices.xml:303`. Fix: send a change of the page's time through `update#EventOccurrence`, and have `update#WorkEffort` refuse or check a change of an event's time.
 
 ## Clients
 
