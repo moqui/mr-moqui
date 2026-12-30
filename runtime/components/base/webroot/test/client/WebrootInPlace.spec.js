@@ -372,6 +372,44 @@ feature("what is stored comes to a form without a transition too, with what is t
     }
 })
 
+// a form that adds a page of a space, whose pages are fetched for the space, and one that adds to a list, of which there is none yet
+const ADDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form id="Add" name="Add" action="/note" :fields-initial="{space:null,page:null}" v-slot="f">'+
+                '<m-drop-down name="space" id="space" label="Space" v-model="f.fields.space" :fields="f.fields" :options="[{value:\\'S1\\',label:\\'One\\'},{value:\\'S2\\',label:\\'Two\\'}]"></m-drop-down>'+
+                '<m-drop-down name="page" id="page" label="Page" v-model="f.fields.page" :fields="f.fields" :options="[]" options-url="/pages" options-load-init :depends-on="{space:\\'space\\'}"></m-drop-down><q-btn type="submit" label="Add page"></q-btn></m-form>'+
+            '<m-form id="Number" name="Number" action="/number" :fields-initial="{list:null}" v-slot="f"><m-drop-down name="list" id="list" label="List" v-model="f.fields.list" :fields="f.fields" :options="['+lists.map((one)=>'{value:\\''+one+'\\',label:\\'List '+one+'\\'}').join()+']"></m-drop-down></m-form>'+
+            '<m-dynamic-container id="Panel"`)
+    .replace("window.asked=[];", "window.asked=[];window.lists=[];")
+    .replace("'/save':()=>{", "'/save':()=>{lists=['L1','L2'];")
+    .replace("window.body=init.body instanceof", "if(at.pathname==='/pages'){const space=new URLSearchParams(init.body).get('space')||(init.body.get&&init.body.get('space'));return new Response(JSON.stringify([{value:space+'a',label:'Page a'},{value:space+'b',label:'Page b'}]),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
+    .replace("['m-form',", "['m-form','m-drop-down',")
+feature("after a save in place a form that adds has the first option again, also of those that were fetched, and so has a drop-down that gets its first options with the page", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ADDS)
+        const has = (page_) => page.waitFor((page_) => { const { fields } = moqui.watch.forms().find((form) => form.$attrs.id === "Add"); return idle() && fields.page === page_ && !named("Add page").disabled }, { arg: page_ })
+        const fields = () => page.evaluate(() => Object.fromEntries(["Add", "Number"].map((id) => { const form = moqui.watch.forms().find((one) => one.$attrs.id === id); return [id, JSON.stringify(form.fields) + moqui.watch.typedNames(form).join()] })))
+        page.waitFor(() => text("PanelText") === "Open")
+        has("S1a")
+        const first = fields()
+        // a page the user chose
+        page.evaluate(() => { moqui.watch.forms().find((form) => form.$attrs.id === "Add").fields.page = "S1b"; return true })
+        page.evaluate(() => { asked.length = 0; return true })
+        pressed(page, "Add page", 3)
+        has("S1a")
+        const again = fields()
+        page.evaluate(() => { asked.length = 0; type("Edit", "Second"); return true })
+        pressed(page, "Save", 3)
+        page.waitFor(() => text("Title") === "Second")
+        has("S1a")
+        return { first, again, saved: fields() }
+    },
+    then({ first, again, saved }) {
+        first == { Add: '{"space":"S1","page":"S1a"}', Number: '{"list":null}' }
+        again == first
+        saved == { Add: '{"space":"S1","page":"S1a"}', Number: '{"list":"L1"}' }
+    }
+})
+
 // a list that is one form (transition on the form-list), its rows by number, and a form whose record has a version only while it is open
 const MULTI = PAGE.replace("'<div class=\"tbody\">'+order.lines", `'<m-form id="Stamp" name="Stamp" action="/stamp" :fields-initial="{orderId:\\'O1\\''+(order.held?'':',lastUpdatedStamp:\\'5\\'')+'}" v-slot="f">'+line('orderId','Order')+'</m-form>'+
             '<m-form id="All" name="All" action="/all" :fields-initial="{_isMulti:\\'true\\''+order.lines.map(([id,count],at)=>',lineId_'+at+':\\''+id+'\\',count_'+at+':\\''+count+'\\'').join('')+'}" v-slot="f"><div class="tbody">'+

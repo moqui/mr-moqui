@@ -5472,7 +5472,7 @@
         // drawnAt: the count of the page as it was last drawn, which is behind while it is drawn in place
         watch: { "mInPlace.count": { flush: "post", handler(count) { this.drawnAt = count; } }, modelValue(now) {
             // nothing is stored: the option it starts with, as when it is made
-            if (!this.hasValue(now) && storedNow(this.fields)) { this.startValue(); return; }
+            if (!this.hasValue(now) && storedNow(this.fields)) { this.theirs = false; this.startValue(); return; }
             this.keepOption(this.leftOptions);
             this.theirs = this.isTheirs();
             if (this.theirs) this.labelTheirs();
@@ -5485,6 +5485,8 @@
             if (this.optionsUrl && (!(list && list.length) || JSON.stringify(list) === JSON.stringify(before))) return;
             if (this.serverSearch && this.optionsUrl) this.setNewOptions(list);
             else { this.curOptions = list; this.allOptions = list; }
+            // the first ones there are come with the page drawn in place: it starts with one, as when it is made
+            if (this.mInPlace && this.mInPlace.count !== this.drawnAt && !(before && before.length)) this.startValue();
         } },
         methods: {
             t(text) { return moqui.t(text); },
@@ -5522,6 +5524,11 @@
             },
             // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
             startValue() {
+                // of those it fetched as it was made, the one it chose when they came
+                if (this.optionsLoadInit && !this.serverSearch && this.allOptions !== this.options && this.allOptions && this.allOptions.length) {
+                    if (!this.hasValue(this.modelValue)) this.checkCurrentValue(this.allOptions);
+                    return;
+                }
                 if (!this.multiple && !this.allowEmpty && (!this.modelValue || !this.modelValue.length) && this.options && this.options.length &&
                     (!this.requiredManualSelect || (!this.submitOnSelect && this.options.length === 1))) {
                     this.$emit("update:modelValue", this.options[0].value);
@@ -5687,8 +5694,8 @@
                 }
                 this.theirs = this.isTheirs();
                 if (this.optionsLoadInit) this.loadFirst(); else if (this.theirs) this.labelTheirs();
-                if (this.mInPlace) this.drawnAt = this.mInPlace.count;
             }
+            if (this.mInPlace) this.drawnAt = this.mInPlace.count;
             this.startValue();
         }
     });
