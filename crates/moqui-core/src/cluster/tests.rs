@@ -2107,6 +2107,119 @@ fn a_member_that_takes_nothing_in_is_told_that_it_missed_some() {
     });
 }
 
+/// What is sent to one member alone has a limit in bytes too, and one message may always wait.
+#[test]
+fn what_waits_for_one_member_alone_has_a_limit_in_bytes() {
+    beside_one_that_hangs("inst-alone", |_, facade, sender| {
+        let tell = |member: &str, size: usize| {
+            let message = topic_message(serde_json::json!({ "target": member, "n": 1, "text": "x".repeat(size) }));
+            super::send_to(facade, member, notify::RTC_SIGNAL, &message)
+        };
+        tell("inst-slow", 10).unwrap();
+        sender.wait("the slow one is not posted to", |sender| {
+            sender.held.load(Ordering::SeqCst) == 1
+        });
+        tell("inst-slow", 2 * super::PEER_BYTES).unwrap();
+        assert_eq!(tell("inst-slow", 10).unwrap_err().message(), "overloaded");
+        tell("inst-quick", 10).unwrap();
+        sender.wait("the quick one waits for the slow one", |sender| {
+            sender.numbers(QUICK).len() == 1
+        });
+    });
+}
+
+/// Panics in its first post, and then sends as [`Recording`] does.
+struct Panics {
+    then: Arc<Recording>,
+    has: AtomicBool,
+}
+
+impl Sender for Panics {
+    fn post(&self, base_url: &str, topic: &str, payload: &[u8]) -> Result<super::PostOutcome, Error> {
+        assert!(self.has.swap(true, Ordering::SeqCst), "the first post panics");
+        self.then.post(base_url, topic, payload)
+    }
+}
+
+/// A member that lost a batch by a post that panicked, or a message that could not be made, clears its caches.
+#[test]
+fn a_member_is_told_of_what_no_post_brought_it() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-panic");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    put_member(
+        &facade,
+        "inst-panic-peer",
+        QUICK,
+        now_value(),
+        &fingerprints.session,
+        &fingerprints.cert,
+    );
+    super::start(ctx.factory()).unwrap();
+    let state = super::ClusterState::of(ctx.factory());
+    let topics = || {
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let calls = std::mem::take(&mut *sync::lock(&recording.calls));
+        calls.into_iter().map(|call| call.topic).collect::<Vec<_>>()
+    };
+    let panics = Panics {
+        then: Arc::clone(&recording),
+        has: AtomicBool::new(false),
+    };
+    super::install_sender(ctx.factory(), Arc::new(panics));
+    let message = topic_message(serde_json::json!({}));
+    super::publish(&facade, notify::NOTIFICATION_MESSAGE, &message).unwrap();
+    assert!(topics().is_empty());
+    super::heartbeat(ctx.factory());
+    assert_eq!(topics(), [notify::ENTITY_CACHE_INVALIDATE]);
+
+    // too long, which nothing that waits is
+    let mut waiting = super::Outgoing::default();
+    let long = topic_message(serde_json::json!({ "text": "x".repeat(super::MAX_CLUSTER_BODY) }));
+    for message in [long, topic_message(serde_json::json!({}))] {
+        assert!(waiting.push(notify::NOTIFICATION_MESSAGE, &Arc::new(message), 1));
+    }
+    super::post_to_peer(&state, QUICK, waiting);
+    assert_eq!(
+        topics(),
+        [notify::ENTITY_CACHE_INVALIDATE, notify::NOTIFICATION_MESSAGE]
+    );
+    assert!(super::lock(&state.peers).dirty.is_empty());
+}
+
+/// A member whose process stood still for some seconds takes it that it missed what the others said: one that was stopped meanwhile
+/// took that with it.
+#[test]
+fn a_member_that_stood_still_clears_its_caches() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-still");
+    let remote = Remote::new();
+    let ctx = ExecutionContextFactory::test_context_with("", crate::service::ServicePools::inline());
+    ctx.factory().set_entity(remote.facade.clone());
+    install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    super::start(ctx.factory()).unwrap();
+    let state = super::ClusterState::of(ctx.factory());
+    remote.put("S1", "old");
+    assert_eq!(remote.cached("S1").as_deref(), Some("old"));
+    remote.put("S1", "new");
+    let after = |in_cluster: bool, seconds: u64| {
+        super::membership::after_sleep(&state, in_cluster, Duration::from_secs(seconds));
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        remote.cached("S1").unwrap()
+    };
+    assert_eq!(after(true, 1), "old", "a moment");
+    assert_eq!(after(false, 60), "old", "nobody has anything to say to it");
+    assert_eq!(after(true, 5), "new");
+}
+
 /// The sealed keys of rows go to no member that is reached over the database, also when that came after the message was made: it is
 /// told that it missed something.
 #[test]
@@ -2710,6 +2823,8 @@ fn a_member_says_of_a_part_that_it_rendered_that_it_is_to_look() {
         &fingerprints.cert,
     );
     super::heartbeat(ctx.factory());
+    // it joins, and forgets what it knew of rights: what is read before that is only to be read again
+    assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
     let watches = facade.watches();
     // the host's turn, with the news of the tabs here
     let turn = || {
@@ -2841,6 +2956,8 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         &fingerprints.cert,
     );
     super::heartbeat(ctx.factory());
+    // it joins, and forgets what it knew of rights: what is read before that is only to be read again
+    assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
     let sent = || {
         assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
         std::mem::take(&mut *sync::lock(&recording.calls))

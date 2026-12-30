@@ -30,24 +30,30 @@ use moqui_lib::sync::lock;
 use super::lanes::Way;
 use super::{
     is_live, linked_state, load_members, sender_or_warn, trim_base, window_millis, BatchOutcome, ClusterState,
-    PostOutcome,
+    PostOutcome, PEER_BYTES,
 };
 use crate::context::{Error, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::notify::{self, TopicMessage};
 
-/// Messages waiting for one member. Past this a send is refused.
+/// Messages waiting for one member. Past this, or past [`PEER_BYTES`], a send is refused.
 pub const DIRECT_LIMIT: usize = 1_024;
 /// A member's address is read again after this.
 const MEMBER_URL_TTL: Duration = Duration::from_secs(10);
 
 /// The topics and payloads that wait for one member, in order.
-pub(super) type Waiting = Vec<(&'static str, Vec<u8>)>;
+#[derive(Default)]
+pub(super) struct Waiting {
+    messages: Vec<(&'static str, Vec<u8>)>,
+    bytes: usize,
+}
 
 static DIRECT: Way<Waiting> = Way {
     name: "moqui-cluster-direct",
     lanes: |state| &state.direct,
     post,
+    // each is sent once, and who sent it does not wait for it
+    lost: |_, _| (),
 };
 
 /// Sends `message` on `topic` to the member `instance_id` only: over the edge link when that is the node at the
@@ -83,10 +89,12 @@ pub fn send_to(
     let base = member_url(&state, &factory, facade, instance_id)?;
     let payload = super::payload_bytes(message)?;
     DIRECT.put(&state, &base, |waiting| {
-        if waiting.len() >= DIRECT_LIMIT {
+        let is_full = waiting.bytes > 0 && waiting.bytes + payload.len() > PEER_BYTES;
+        if is_full || waiting.messages.len() >= DIRECT_LIMIT {
             return Err(Error::new("overloaded"));
         }
-        waiting.push((topic, payload));
+        waiting.bytes += payload.len();
+        waiting.messages.push((topic, payload));
         Ok(())
     })
 }
@@ -139,6 +147,7 @@ fn post(state: &ClusterState, base: &str, waiting: Waiting) {
         return;
     };
     let posted: Vec<(&str, &[u8])> = waiting
+        .messages
         .iter()
         .map(|(topic, payload)| (*topic, payload.as_slice()))
         .collect();

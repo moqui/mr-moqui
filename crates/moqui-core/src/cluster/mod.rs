@@ -106,7 +106,7 @@ const RETRY_WAITS: [Duration; 2] = [Duration::from_millis(100), Duration::from_m
 /// Messages of topics other than the entity cache invalidation waiting for the sender thread. Past this one is dropped
 /// and counted. Invalidations are bounded apart, so a burst of other topics does not push them out.
 const OUTBOX_LIMIT: usize = 10_000;
-/// The bytes of those that wait for one peer, less in tests. One message may always wait.
+/// The bytes of those that wait for one peer, and of the messages for it alone ([`send_to`]), less in tests. One message may always wait.
 const PEER_BYTES: usize = if cfg!(test) { 1024 * 1024 } else { 4 * MAX_CLUSTER_BODY };
 /// Entities with an invalidation waiting. Past this the waiting invalidations become one clear of every entity cache.
 const INVALIDATION_ENTITIES: usize = 2_000;
@@ -136,7 +136,8 @@ pub(crate) struct ClusterState {
     ready: Condvar,
     peers: Mutex<PeerCache>,
     dropped: AtomicU64,
-    /// Batches the sender thread has taken and not yet given to the peers, so a test can wait for the posts.
+    /// Batches the sender thread has taken and not yet given to the peers, and recoveries that run (`membership::recover_apart`),
+    /// so a test can wait for them.
     in_flight: AtomicUsize,
     loopback_warned: AtomicBool,
     /// Told when [`PeerCache::cluster`] changes ([`on_membership`]).
@@ -302,6 +303,8 @@ static OUTBOX: lanes::Way<Outgoing> = lanes::Way {
     name: "moqui-cluster-peer",
     lanes: |state| &state.outbox,
     post: post_to_peer,
+    // it missed what the post had
+    lost: |state, base_url| lock(&state.peers).mark_dirty(base_url),
 };
 
 /// The entity an invalidation body names; empty for none.
@@ -1491,8 +1494,12 @@ fn install_heartbeat(factory: &Arc<ExecutionContextFactory>) {
         // when the next heartbeat is due; the intervals are read again on each pass, so a change applies from the next
         let mut beat_at: Option<Instant> = None;
         loop {
-            let (every, short) = match weak.upgrade() {
-                Some(factory) => (heartbeat_interval(&factory), membership::wake_every(&factory)),
+            let (every, short, in_cluster) = match weak.upgrade() {
+                Some(factory) => (
+                    heartbeat_interval(&factory),
+                    membership::wake_every(&factory),
+                    cluster_detected(&factory),
+                ),
                 None => return,
             };
             let now = Instant::now();
@@ -1503,9 +1510,11 @@ fn install_heartbeat(factory: &Arc<ExecutionContextFactory>) {
                     .unwrap_or(now)
             });
             let wait = membership::next_wake(due.saturating_duration_since(now), short);
-            let Some(factory) = ExecutionContextFactory::sleep_while_running(&weak, wait) else {
+            let Some((factory, stood)) = ExecutionContextFactory::sleep_and_watch(&weak, wait, membership::STOOD_STILL)
+            else {
                 return;
             };
+            membership::after_sleep(&ClusterState::of(&factory), in_cluster, stood);
             let context = factory.new_context();
             let _entered = context.enter();
             if Instant::now() >= due {
@@ -1777,8 +1786,19 @@ fn post_to_peer(state: &ClusterState, base_url: &str, mut waiting: Outgoing) {
         }
         return;
     }
-    let payload = |(topic, message): &(&'static str, Arc<TopicMessage>)| Some((*topic, payload_bytes(message).ok()?));
-    let mut messages: Vec<(&str, Vec<u8>)> = batch.iter().filter_map(payload).collect();
+    let mut messages: Vec<(&str, Vec<u8>)> = Vec::with_capacity(batch.len());
+    for (topic, message) in &batch {
+        match payload_bytes(message) {
+            Ok(bytes) => messages.push((*topic, bytes)),
+            Err(err) => {
+                tracing::error!(
+                    topic,
+                    "a message to the cluster member {base_url} could not be made: {err}"
+                );
+                lock(&state.peers).mark_dirty(base_url);
+            }
+        }
+    }
     drop(batch);
     // A peer that may have missed an invalidation gets a clear of every entity cache first.
     let mut gap = lock(&state.peers).dirty.get(base_url).copied();

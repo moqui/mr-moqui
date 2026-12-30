@@ -45,6 +45,8 @@ pub(super) struct Way<T: 'static> {
     pub(super) name: &'static str,
     pub(super) lanes: fn(&ClusterState) -> &Lanes<T>,
     pub(super) post: fn(&ClusterState, &str, T),
+    /// A post to this member panicked, and what it had is lost.
+    pub(super) lost: fn(&ClusterState, &str),
 }
 
 impl<T> Lanes<T> {
@@ -123,6 +125,7 @@ impl<T: Default + Send> Way<T> {
             let post = std::panic::AssertUnwindSafe(|| (self.post)(state, base, waiting));
             if std::panic::catch_unwind(post).is_err() {
                 tracing::error!("a post to the cluster member {base} panicked");
+                (self.lost)(state, base);
             }
         }
     }

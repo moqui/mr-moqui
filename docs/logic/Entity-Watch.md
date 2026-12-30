@@ -343,7 +343,8 @@ The key is never sent of an entity whose key is a secret (its name says token, s
 - **A server of another version**, or one that missed messages, costs looks that find nothing.
 - **Rights.** A right that is taken away on one server ends the pages on the others up to a second later, and in that time news may still go to them. They say only that
   something changed: what the page then shows is by the rights of that moment. Each server has a queue and a thread for each other, so one that hangs
-  does not hold this up for the rest; it hears of it itself when it goes on, and one that takes in nothing is told that it missed messages.
+  does not hold this up for the rest; it hears of it itself when it goes on, and one that takes in nothing is told that it missed messages. A server that stood still
+  for three seconds or more takes it that it missed some.
 - **A page that another server rendered** than the one with the tab's socket has its lists on the one that rendered it: neither a condition nor the filter
   of a user leaves a server. That one judges them, by the rights of the user as they are then and within its own limits and memory, and says to the
   other only that this part of this tab is to look. It lets them go when the page has moved on or the tab is gone, which the server with the socket says,
