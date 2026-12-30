@@ -1,4 +1,4 @@
-# Security review, round 2: Low findings of the outside scan
+# Security review, round 2: Low findings among the outside scan's high and medium entries
 
 > **Status 2026-12-30: 161 entries, 36 fixed, 3 accepted and 122 open.** 17 were fixed beside the High and Medium findings, and 19 after
 > the owner decided the 20 that asked for it. Nothing waits for a decision.
@@ -7,7 +7,8 @@ The findings that are real but Low, from a scan that a Moqui user made of mr-moq
 at commits of 2026-12-25. Its 598 entries rated high or medium were read against the code on 2026-12-29, and each place cited
 here was opened a second time while its entry was written. The High and Medium findings of the same scan have their rows in
 [Security-Review2](Security-Review2.md#findings-by-area), whose [scale and ids](Security-Review2.md#severity-status-and-ids) hold here. The
-scan's own low entries (579, and 121 of its primitives) are not read yet. Five entries, SEC-BAP-266 to 270, were found by the reviews of the fixes.
+scan's own low entries (579, and 121 of its primitives) were read on 2026-12-30 and gave [Security-Review2-Low3](Security-Review2-Low3.md);
+the review's own reading gave [Security-Review2-Low1](Security-Review2-Low1.md). Five entries, SEC-BAP-266 to 270, were found by the reviews of the fixes.
 
 An entry says what happens, who reaches it, where, and the fix; `Scan` gives the ids of the scan. `confirmed` means that the fault
 was read in the code, `likely` that something is left to settle, which the entry names. Nothing here was tried. When a fix is in
