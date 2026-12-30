@@ -247,9 +247,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="parameter"/></xs:sequence>
                 <xs:attribute name="parameter-map" type="xs:string"><xs:annotation>
                     <xs:documentation>A Map to get parameter
-            names and values from in addition to the parameter sub-elements. A null value takes the parameter off, which
-            else has its value from the context. A null value takes
-            the parameter off, which else has its value from the context.</xs:documentation></xs:annotation></xs:attribute>
+            names and values from in addition to the parameter sub-elements. A null value adds nothing.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
@@ -956,8 +954,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>
             A Map to get parameter
             names and values from in addition to the parameter sub-elements. A null value takes the parameter off, which
-            else has its value from the context. A null value takes
-            the parameter off, which else has its value from the context.
+            else has its value from the context.
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="pass-through-parameters" type="boolean" default="false">
             <xs:annotation><xs:documentation>Add URL parameters or hidden input elements for all parameters (for companion form-list find options, etc)</xs:documentation></xs:annotation>
@@ -1034,8 +1031,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>
             A Map to get parameter
             names and values from in addition to the parameter sub-elements. A null value takes the parameter off, which
-            else has its value from the context. A null value takes
-            the parameter off, which else has its value from the context.
+            else has its value from the context.
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>
             If specified and evaluates to false image is not rendered.</xs:documentation></xs:annotation></xs:attribute>
