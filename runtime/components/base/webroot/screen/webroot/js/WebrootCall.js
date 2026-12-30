@@ -396,15 +396,15 @@
             if (!host || typeof host.takeAnswer !== "function" || typeof host.callState !== "function") return Promise.resolve(false);
             return host.takeAnswer(callSessionId).then((taken) => taken === true, () => false);
         },
-        // the revision of the view that each call has, by callSessionId
+        // the revision of the view that each call has, by callSessionId and startedDate: a server whose data was made anew gives the same ids again
         taken: new Map(),
         remember(view) {
             if (!view || !view.callSessionId) return;
             // an answer that was asked for before somebody joined can come after the push that tells of them: the older view says
             // nothing any more. The revision it came with is kept here, as a stage frame moves the one of the view
-            const revision = Number(view.revision) || 0, taken = call.taken.get(view.callSessionId) || 0;
+            const key = view.callSessionId + " " + (view.startedDate || ""), revision = Number(view.revision) || 0, taken = call.taken.get(key) || 0;
             if (revision && revision < taken) return;
-            if (revision) call.taken.set(view.callSessionId, revision);
+            if (revision) call.taken.set(key, revision);
             state.calls[view.callSessionId] = view;
             if (view.callSessionId === state.current) {
                 call.stageFrame(view);

@@ -1328,7 +1328,7 @@ test("captions that stopped for somebody's account without AI say so once; turne
 
 test("an older view of a call that comes after a newer one is not taken: who joined meanwhile stays in it", () => {
     const { call } = moqui, { state } = call;
-    const view = (revision, ...names) => ({ callSessionId: "OV", status: "active", revision,
+    const view = (revision, ...names) => ({ callSessionId: "OV", status: "active", startedDate: 1000, revision,
         participants: names.map((name) => ({ userId: name, displayName: name, inCall: true, legs: [{ callLegId: "L" + name, status: "answered" }] })) });
     const names = () => state.calls.OV.participants.map((p) => p.displayName).join();
     try {
@@ -1344,13 +1344,17 @@ test("an older view of a call that comes after a newer one is not taken: who joi
         assert.equal(names(), "Ann,Bob,Cy");
         call.remember(view(3, "Ann", "Bob"));
         assert.equal(names(), "Ann,Bob", "the same revision again is taken: not all that is told moves it");
+        // the data of the server was made anew under the open page, and its ids begin again
+        call.remember({ ...view(1, "Dot"), startedDate: 2000 });
+        assert.equal(names(), "Dot");
     } finally {
         state.current = null;
         state.stageRevision = -1;
         delete state.calls.OV;
-        call.taken.delete("OV");
+        call.taken.clear();
     }
 });
+
 test("a stage change moves the call's revision with no new view: the call's actions send the revision it moved to", async () => {
     reset();
     try {
