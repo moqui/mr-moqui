@@ -41,6 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductReview"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSite"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSiteHost"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicPublicSitePage"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicWorkEffort"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicCommunicationEvent"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicContactList"/>
@@ -52,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
     <step id="tn6vm"><text>For a post, an issue, a review or a comment, put in place of the text given a sentence
         made from a seed, the same in the preview as when it is published, and leave out attachments, tags and
         polls.</text></step>
-    <step id="tzdfk"><text>Refuse what no sentence stands in for: sites, themes, a store's products and categories,
+    <step id="tzdfk"><text>Refuse what no sentence stands in for: sites, their pages, themes, a store's products and categories,
         decisions on reviews, forum places and tags, and changes of a repository the community shows.</text></step>
     <step id="twp4q"><text>Refuse the same at the record, whichever screen, service or import writes it.</text></step>
 </process-outline>

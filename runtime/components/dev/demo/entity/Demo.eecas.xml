@@ -83,6 +83,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSiteHost', eecaOperation, entityValue, originalValue)</script></actions>
     </eeca>
     <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicPublicSitePage" entity="mantle.public.PublicSitePage" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSitePage', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
     <eeca id="DemoPublicWorkEffort" entity="mantle.work.effort.WorkEffort" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.work.effort.WorkEffort', eecaOperation, entityValue, originalValue)</script></actions>
     </eeca>

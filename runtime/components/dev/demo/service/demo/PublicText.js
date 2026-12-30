@@ -139,6 +139,9 @@ const guarded = {
     // not its generation, which a change anywhere in the store advances
     "mantle.public.PublicSite": {fields: ["name", "theme", "statusId", "subscriptionUrl"], isPublic: () => true},
     "mantle.public.PublicSiteHost": {isPublic: () => true},
+    // a site's page: what its visitors and a search engine read of it, its address, and the text it shows
+    "mantle.public.PublicSitePage": {fields: ["title", "seoTitle", "seoDescription", "socialImageUrl", "routePath", "wikiPageId", "versionName"],
+        create: true, isPublic: () => true},
     // a forum's post, whatever writes its row (a message's REST path, a note, a split topic's title), a category's name, and
     // whom the posts are by
     "mantle.party.communication.CommunicationEvent": {fields: ["subject", "body"], generated: true,

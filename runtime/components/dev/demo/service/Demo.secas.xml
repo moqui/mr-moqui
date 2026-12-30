@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
     </seca>
     <!-- a site, its pages, menus and themes, and a theme's preview, which anyone with its link opens on the Shop's host, -->
     <!-- hemp: demo:process/KeepPublicSites -->
-    <seca id="DemoRefusedSite" service="mantle\.public\.SiteServices\.(create#Site|update#Site|store#Profile|store#Mounts|create#Invitation|publish#SitePage)|mantle\.public\.ThemeServices\.(publish#Theme|restore#ThemeRelease|import#Theme|assign#ThemeTemplate|publish#SiteNavigation|create#ThemePreview)"
+    <seca id="DemoRefusedSite" service="mantle\.public\.SiteServices\.(create#Site|update#Site|store#Profile|store#Mounts|create#Invitation|publish#SitePage)|mantle\.public\.ThemeServices\.(store#SitePage|publish#Theme|restore#ThemeRelease|import#Theme|assign#ThemeTemplate|publish#SiteNavigation|create#ThemePreview)"
             name-is-pattern="true" when="pre-service">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
     </seca>

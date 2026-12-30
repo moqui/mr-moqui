@@ -447,6 +447,7 @@ feature("a visitor changes nothing the public sites show", {
         const loaded = (name) => ec.service.getServiceDefinition(name) != null
         const refused = [
             ["mantle.public.SiteServices.publish#SitePage", {}],
+            ["mantle.public.ThemeServices.store#SitePage", { siteId: "X", title: "Demo spec" }],
             ["mantle.public.ThemeServices.publish#Theme",
                 { themeId: "X", siteId: "X", validationHash: "X", expectedActiveRevision: 1, operationKey: "X" }],
             ["mantle.public.ThemeServices.create#ThemePreview", { themeId: "X", siteId: "X" }],
