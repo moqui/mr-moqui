@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use moqui_lib::object::Value;
 use serde_json::Value as Json;
 
 use super::forms::form_post;
@@ -94,6 +95,28 @@ const FORMS: &str = r#"<screen>
     </widgets>
 </screen>"#;
 
+/// A list that a saved find opens: `statusId` is declared, `note` is a field of the find alone.
+const FOUND: &str = r#"<screen>
+    <parameter name="statusId"/>
+    <transition name="take"><actions><set field="done" value="Y"/></actions><default-response url="."/></transition>
+    <transition name="post"><actions><set field="statusId" value="Posted"/></actions><default-response url="."/></transition>
+    <transition name="clear"><actions><set field="done" value="Y"/></actions>
+        <default-response url="."><parameter name="formListFindId" value="_clear"/></default-response></transition>
+    <transition name="leave"><actions><set field="done" value="Y"/></actions><default-response url="../Payment"/></transition>
+    <actions><script>rows = [{key: 'A', statusId: 'Open'}]</script></actions>
+    <widgets>
+        <label text="status:${statusId ?: ''} note:${note ?: ''} order:${orderByField ?: ''}."/>
+        <form-list name="Rows" list="rows" transition="take" saved-finds="true">
+            <field name="key"><header-field show-order-by="true"/><default-field><display/></default-field></field>
+            <field name="statusId"><header-field><text-find/></header-field><default-field><text-line/></default-field></field>
+            <field name="act"><default-field><link url="take" text="Take ${key}"/><link url="leave" text="Leave ${key}"/></default-field></field>
+        </form-list>
+        <section-iterate name="Bare" list="rows" entry="card"><widgets>
+            <link url="take" text="Bare ${card.key}"/>
+        </widgets></section-iterate>
+    </widgets>
+</screen>"#;
+
 type Fields = BTreeMap<String, String>;
 
 struct Site {
@@ -114,11 +137,36 @@ impl Site {
         .unwrap();
         std::fs::write(dir.join("Root/Payment.xml"), PAYMENT).unwrap();
         std::fs::write(dir.join("Root/Forms.xml"), FORMS).unwrap();
+        std::fs::write(dir.join("Root/Found.xml"), FOUND.replace("?:", "||")).unwrap();
         std::fs::write(dir.join("Root/Other.xml"), PAYMENT.replace("\"unapply\"", "\"open\"")).unwrap();
         let world = World::open("");
         world.user("ann", None);
         let root = dir.join("Root.xml").to_string_lossy().into_owned();
         Self { dir, root, world }
+    }
+
+    fn make(&self, entity: &str, fields: &[(&str, &str)]) {
+        let mut row = self.world.facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&self.world.facade).unwrap();
+    }
+
+    /// A saved find of this user, by these fields and this order.
+    fn find(&self, id: &str, username: &str, order: &str, fields: &[(&str, &str)]) {
+        let find = ("formListFindId", id);
+        self.make(
+            "moqui.screen.form.FormListFind",
+            &[find, ("formLocation", "x"), ("orderByField", order)],
+        );
+        self.make("moqui.screen.form.FormListFindUser", &[find, ("userId", username)]);
+        for (name, value) in fields {
+            self.make(
+                "moqui.screen.form.FormListFindField",
+                &[find, ("fieldName", name), ("fieldValue", value)],
+            );
+        }
     }
 
     fn page(&self, mode: &str, query: &[(&str, &str)]) -> String {
@@ -521,4 +569,134 @@ fn the_answer_to_a_form_in_a_row_leaves_the_page_as_it_was_opened() {
         answer("store", &[("statusId", "Typed")]),
         serde_json::json!({ "statusId": "Typed" })
     );
+}
+
+/// A page opened by a saved find stays opened by it after a row's action: the address keeps the find, not its values written
+/// out, so that a find changed later goes on to apply (Review 4a, 1).
+#[test]
+fn a_page_opened_by_a_saved_find_stays_so_after_a_rows_action() {
+    let site = Site::new("find");
+    site.find("F1", "ann", "-key", &[("statusId", "Plan"), ("note", "n1")]);
+    let answer = |transition: &str, fields: &Fields| site.answer_at(&format!("/Found/{transition}"), fields);
+    let by_find = serde_json::json!({ "formListFindId": "F1" });
+    for mode in ["qvt", "html", "tui"] {
+        let page = site.page_at("/Found", mode, &[("formListFindId", "F1")]);
+        assert!(page.contains("status:Plan note:n1 order:-key."), "{mode} {page}");
+        let link = posted(mode, &page, "Take A");
+        assert_eq!(link["statusId"], "Open", "{mode}");
+        assert_eq!(link[PARAMETER], "statusId=&formListFindId=F1&orderByField=", "{mode}");
+        let (parameters, url) = answer("take", &link);
+        assert_eq!(parameters, by_find, "{mode}");
+        assert!(url.ends_with("/Found?formListFindId=F1"), "{mode} {url}");
+        // a browser that follows the redirect
+        let response = site.post_at("/Found/take", &body_of(&link), false);
+        let location = response.header("location").unwrap_or_default();
+        assert!(location.ends_with("/Found?formListFindId=F1"), "{mode} {location}");
+        // a row's form, which posts the order that the list has
+        let form = said(mode, &page, "Rows_row0").unwrap();
+        assert_eq!(form, "statusId=&formListFindId=F1&orderByField=", "{mode}");
+        let typed = [
+            ("statusId", "Typed"),
+            ("orderByField", "-key"),
+            (PARAMETER, form.as_str()),
+        ];
+        assert_eq!(answer("take", &fields(&typed)).0, by_find, "{mode}");
+        // what the transition sets or its response names is the page's, and another screen has nothing of the find
+        assert_eq!(
+            answer("post", &fields(&typed)).0,
+            serde_json::json!({ "formListFindId": "F1", "statusId": "Posted" }),
+            "{mode}"
+        );
+        assert_eq!(answer("clear", &link).0["formListFindId"], "_clear", "{mode}");
+        assert_eq!(answer("leave", &link).0.get("formListFindId"), None, "{mode}");
+        // a value and an order of the address stay in it beside the find
+        let own = [("formListFindId", "F1"), ("statusId", "Own"), ("orderByField", "key")];
+        let page = site.page_at("/Found", mode, &own);
+        let form = said(mode, &page, "Rows_row0").unwrap();
+        assert_eq!(form, "statusId=Own&formListFindId=F1", "{mode}");
+        let typed = [
+            ("statusId", "Typed"),
+            ("orderByField", "key"),
+            (PARAMETER, form.as_str()),
+        ];
+        assert_eq!(
+            answer("take", &fields(&typed)).0,
+            serde_json::json!({ "formListFindId": "F1", "statusId": "Own", "orderByField": "key" }),
+            "{mode}"
+        );
+    }
+    let mut field = site
+        .world
+        .facade
+        .find("moqui.screen.form.FormListFindField")
+        .unwrap()
+        .eq("fieldName", Value::string("statusId"))
+        .one()
+        .unwrap()
+        .unwrap();
+    field.set("fieldValue", Value::string("Later"));
+    field.update(&site.world.facade).unwrap();
+    let page = site.page_at("/Found", "html", &[("formListFindId", "F1")]);
+    assert!(page.contains("status:Later note:n1"), "{page}");
+}
+
+/// A row's post makes no find apply that the page's address does not, nor the user's default one where the address has none.
+#[test]
+fn a_row_says_no_find_that_the_page_was_not_opened_by() {
+    let site = Site::new("find-not");
+    site.world.user("bob", None);
+    site.find("F1", "ann", "", &[("note", "n1")]);
+    site.find("F2", "bob", "", &[("note", "n2")]);
+    site.find("F3", "ann", "key", &[("note", "n3")]);
+    let of_row = |mode: &str, query: &[(&str, &str)], shown: &str| {
+        let page = site.page_at("/Found", mode, query);
+        assert!(page.contains(shown), "{mode} {query:?} {page}");
+        let link = posted(mode, &page, "Take A");
+        assert_eq!(
+            said(mode, &page, "Rows_row0").as_ref(),
+            link.get(PARAMETER),
+            "{mode} {query:?}"
+        );
+        // a link that posts no declared parameter says no more than the find
+        let bare = posted(mode, &page, "Bare A");
+        (
+            link[PARAMETER].clone(),
+            bare.get(PARAMETER).cloned(),
+            site.answer_at("/Found/take", &link).0,
+        )
+    };
+    let nothing = serde_json::json!({});
+    for mode in ["qvt", "html", "tui"] {
+        // another's find, one that gives way to a value of the address, and none
+        for (query, shown) in [
+            (&[("formListFindId", "F2")][..], "note: "),
+            (&[("formListFindId", "F1"), ("note", "own")][..], "note:own "),
+            (&[][..], "note: "),
+        ] {
+            let (link, bare, answer) = of_row(mode, query, shown);
+            assert_eq!((link.as_str(), bare), ("statusId=", None), "{mode} {query:?}");
+            assert_eq!(answer, nothing, "{mode} {query:?}");
+        }
+        let (_, bare, _) = of_row(mode, &[("formListFindId", "F1")], "note:n1 ");
+        assert_eq!(bare.as_deref(), Some("formListFindId=F1"), "{mode}");
+    }
+    let location = site.dir.join("Root/Found.xml").to_string_lossy().into_owned();
+    site.make(
+        "moqui.screen.form.FormListFindUserDefault",
+        &[
+            ("userId", "ann"),
+            ("screenLocation", &location),
+            ("formListFindId", "F3"),
+        ],
+    );
+    for mode in ["qvt", "html", "tui"] {
+        // the default opens the page again by itself, with its order; the address goes on to have none
+        let (link, _, answer) = of_row(mode, &[], "note:n3 ");
+        assert_eq!(link, "statusId=&orderByField=", "{mode}");
+        assert_eq!(answer, nothing, "{mode}");
+        // opened with no find in place of the default, it stays so
+        let (link, _, answer) = of_row(mode, &[("formListFindId", "_clear")], "note: ");
+        assert_eq!(link, "statusId=&formListFindId=_clear", "{mode}");
+        assert_eq!(answer, serde_json::json!({ "formListFindId": "_clear" }), "{mode}");
+    }
 }

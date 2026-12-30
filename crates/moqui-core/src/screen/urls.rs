@@ -187,10 +187,10 @@ impl UrlInstance {
     }
 
     fn page_values(&self) -> Option<String> {
-        if self.row_parameters.is_empty() {
+        if self.row_parameters.is_empty() && !script::context_in_row() {
             return None;
         }
-        self.on_page(|state, _| page_values::of_link(state, &self.row_parameters, &self.parameters))
+        self.on_page(|state, info| page_values::of_link(state, info, &self.row_parameters, &self.parameters))
     }
 
     /// What a form in a row that posts to this URL says of the page ([`page_values`]), as the value of `moquiPageValues`:
@@ -205,7 +205,7 @@ impl UrlInstance {
                 .parameter_items
                 .keys()
                 .filter(|name| !info.has_page_parameter(name));
-            page_values::of_form(state, declared, names)
+            page_values::of_form(state, info, declared, names)
         })
     }
 
