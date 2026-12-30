@@ -1170,7 +1170,7 @@ itself. A film that a page shows (`showVideo`) is over there until the page give
 played takes the place of both, and music that is added goes to the queue that is set aside.
 
 **The sleep timer** lets the sound fade for ten seconds, stops, and goes 30 seconds back in a book or a film. A chapter ends where the next one begins, also in another part. After it the bar offers the same timer once more (`sleepAgain`). In the last minute five more are added by the bar's button for it, by play, skip, a chapter, a place and the volume, on the page, a headset or a lock screen, and
-by moving the phone, where the browser tells the page of that. A pause always pauses, whoever makes it (a button, headphones that are pulled out, another app, a call); in the last minute it adds the five minutes too, and they begin when it plays again (`sleep.held`, in seconds).
+by moving the phone, where the browser tells the page of that. A pause always pauses, whoever makes it (a button, headphones that are pulled out, another app, a call); in the last minute it adds the five minutes too. What is left of the timer waits while it is paused and passes while it plays (`sleep.held`, in seconds). A place in a book that is past the end of its file, as that says it, is not left by itself: the player pauses, says so, and tells no place until the person plays or goes elsewhere.
 
 **A bookmark.** An item with a `bookmark` path (as `progress`) has a button for it. `bookmark()` posts `{id, kind, groupId, position, fraction, chapter, clientRef}` with what goes with a place ([A place that is kept](#a-place-that-is-kept)), also later when there is no connection; one that comes twice has the same `clientRef`.
 

@@ -99,8 +99,9 @@ Each line is checked after it is read and refused as a field error when it break
 
 A source is not copied for a job: the helper asks for the parts of it that FFmpeg reads, and the server reads those from
 its `ByteSource`. A probe of a film of 3 GB reads 1 to 2 MB of it, its index and first frames, in some 20 ms where a copy
-took 2 to 3 s. A sound whose file does not say how long it is (an MP3 without a count of its frames) is the exception: all of it is read, and
-its packets counted, once for its version ([the probe cache](#the-servers-side)). A transcode takes as long as from a copy, or less, and needs no disk for one.
+took 2 to 3 s. A sound whose file does not say how long it is (an MP3 without a count of its frames, or
+with one of fewer bytes than it has, as two files put together) is the exception: it is read, for two seconds at the most, and its frames are counted, once for its version. Where that is
+not enough `durationMs` is a guess, and the audio stream has none. A transcode takes as long as from a copy, or less, and needs no disk for one.
 
 - **A job says so** with `dirs.windowed`: `input`, the path the command names as its input, at which there is no file;
   `bytes`, the size of the whole; and `file`, the job's window file, which lies in its input directory and is there before

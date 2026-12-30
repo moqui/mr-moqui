@@ -50,6 +50,17 @@ test("a pause always pauses, from whatever side, and in the last minute of the s
             press();
             assert.ok(state.isPlaying && media.sleepLeft() > 325);
         }
+        // a call of an hour takes nothing of the timer
+        const now = Date.now;
+        try {
+            media.setSleep({ minutes: 10 });
+            const claim = call("ring")();
+            await until(() => !state.isPlaying, "the ring");
+            Date.now = () => now() + 3600000;
+            claim.release();
+            await until(() => state.isPlaying, "it to go on by itself");
+            assert.ok(media.sleepLeft() > 595, "left: " + media.sleepLeft());
+        } finally { Date.now = now; }
         media.setSleep(null);
         media.setVolume(1);
     } finally { media.clear(); navigator.mediaSession.setActionHandler = setHandler; }
@@ -93,6 +104,17 @@ test("chapters go over the parts of a book, whose lengths are known before they 
         await until(() => !$("[data-media-chapter]"), "the list to close");
         assert.deepEqual([state.current.id, state.position < 1], ["c0", true]);
     } finally { media.clear(); moqui.request = request; }
+});
+
+test("a place past the end of its file is not left, nor told anew, before the person goes on", async () => {
+    await fresh();
+    media.play({ items: [{ id: "a", kind: "book", source: () => ({ url: short, start: 50 }) }, { id: "b", kind: "book", source: () => long }] });
+    await until(() => state.message, "the word on it");
+    assert.equal([state.isPlaying, state.current.id, state.position, told.length].join(), "false,a,50,0");
+    media.resume();
+    await until(() => told.length, "the start of the part");
+    assert.ok(told[0].type === "start" && told[0].item.id === "a" && told[0].position < 0.9);
+    media.clear();
 });
 
 test("music is set aside for a book or a film, and is there again as it was, paused", async () => {

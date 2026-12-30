@@ -87,7 +87,7 @@
 
     let els = null;
     // the element of the current entry, and the key of the entry whose file it has
-    const now = { el: null, key: 0, at: null, details: null, isTold: false, toldAt: 0, fresh: 0 };
+    const now = { el: null, key: 0, at: null, isPast: false, details: null, isTold: false, toldAt: 0, fresh: 0 };
     // where the current entry is to begin once its file is known: null for where its source says
     let wanted = null;
     // the next one, loaded ahead: { key, el, details, at, isReady, tries }
@@ -419,6 +419,7 @@
         state.versions = (details.files || []).map(({ name, video }) => ({ name: String(name || ""), height: (video && number(video.height)) || 0 }));
         state.version = details.version || null;
         now.at = ready && el.readyState > 0 ? null : start;
+        now.isPast = false;
         setPosition(start);
         if (!ready) el.src = details.url;
         else if (el.readyState > 0) {
@@ -455,8 +456,20 @@
         });
     };
 
+    // so many seconds over the end are none: a length is told a little otherwise by each who measures it
+    const PAST = 5;
     const onLoaded = (el) => {
         measured(el.duration);
+        // A place in a book past the end of its file, as that says it: the person says how to go on, and the place stays until then
+        if (now.at > el.duration + PAST && isSpeech(state.current)) {
+            const at = now.at;
+            halt("length");
+            now.isPast = true;
+            setPosition(at);
+            keepPlace();
+            say(L("Your place is past the end of this part. Play begins the part again"));
+            return;
+        }
         if (now.at) el.currentTime = Math.min(now.at, Math.max(0, (el.duration || Infinity) - 1));
         now.at = null;
         toSystem();
@@ -713,6 +726,9 @@
     };
     // It is not to sound any more
     const stopHere = () => {
+        // the time of a sleep timer passes while it plays alone, also over a call of an hour
+        const { sleep } = state;
+        if (state.isPlaying && sleep && sleep.at === "time" && sleep.held == null) state.sleep = media.sleepLeft() > 0 ? Object.assign({}, sleep, { held: media.sleepLeft() }) : null;
         state.isPlaying = false;
         never("retry", "swap", "stall", "skip", "nap");
         feel(false);
@@ -724,9 +740,9 @@
     //   - headphones that are pulled out, and another app that takes the sound: a browser, and the Android app, pause the element, whose own event comes here;
     //     the app says pause and audio-output-lost too, and whichever comes first pauses;
     //   - a call, a ring, a voice message, a film of a page and another tab: the claim on the sound (onTaken), and the message of the tab.
-    // None of them is taken for a wish for more time alone. In the last minute of the sleep timer it is that as well: its five minutes wait until it plays again
+    // None of them is taken for a wish for more time alone. In the last minute of the sleep timer it is that as well. What is left of the timer waits until it plays again (stopHere)
     const halt = (by) => {
-        if (isLastMinute()) { media.sleepMore(); state.sleep = Object.assign({}, state.sleep, { held: media.sleepLeft() }); }
+        if (isLastMinute()) media.sleepMore();
         if (["preparing", "waiting", "signin", "failed"].includes(state.status)) { settle(); now.key = 0; }
         stopHere();
         state.status = "";
@@ -744,7 +760,7 @@
         if (!isClaimed && !take()) return false;
         const { sleep } = state;
         if (sleep && sleep.held != null) state.sleep = Object.assign({}, sleep, { until: Date.now() + sleep.held * 1000, held: null });
-        else if (sleep && sleep.at === "time" && sleep.until <= Date.now()) state.sleep = null;
+        if (now.isPast) { now.isPast = false; now.at = null; now.el.currentTime = 0; setPosition(0); }
         const wasOver = state.status === "ended", status = state.status;
         state.isPlaying = true;
         state.pausedBy = "";
@@ -969,6 +985,7 @@
         wanted = at;
         setPosition(at);
         if (now.key === state.current.key) { if (now.el.readyState > 0) now.el.currentTime = at; else now.at = at; }
+        if (now.isPast) { now.isPast = false; now.at = null; }
         findChapter();
         findSleepEnd();
         tellSeek(moved);
@@ -1277,7 +1294,7 @@
         clear() { places.free(); leave(); if (bringBack()) return; clearAll(); forget(); },
         /** {minutes}, {at: "chapter"} or {at: "track"}, or null for none */
         setSleep(given) {
-            state.sleep = !given ? null : given.minutes ? { at: "time", minutes: given.minutes, until: Date.now() + given.minutes * 60000 } : { at: given.at === "chapter" ? "chapter" : "track" };
+            state.sleep = !given ? null : given.minutes ? { at: "time", minutes: given.minutes, until: Date.now() + given.minutes * 60000, held: state.isPlaying ? null : given.minutes * 60 } : { at: given.at === "chapter" ? "chapter" : "track" };
             findSleepEnd();
             never("nap");
             feel(false);
