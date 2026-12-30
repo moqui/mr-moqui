@@ -153,6 +153,21 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="enableOffered" from="canGrant &amp;&amp; !provider.enabled &amp;&amp; provider.readiness === 'tested'"/>
             <set field="discoveryText" from="configuration.discoveryUri || configuration.baseUri || 'the one of its provider type'"/>
             <set field="endpointText" from="[configuration.authorizeUrl, configuration.tokenUrl, configuration.userInfoUrl].filter(Boolean).join(', ') || 'those of its provider type'"/>
+            <!-- how strong and how recent an OpenID provider's sign-in must be, and what of it is not as it was when the provider
+                was last enabled: shown to who enables it, who may hold no right to the configuration -->
+            <script><![CDATA[
+                const orNone = value => value || ec.l10n.localize('not checked')
+                const assuranceLabels = {requiredAcr: 'Sign-in level required', requiredAmr: 'Sign-in method required',
+                    maxSignInMinutes: 'Minutes since the sign-in'}
+                const said = (field, value) => ec.l10n.localize(assuranceLabels[field]) + ': ' + value
+                assuranceText = kind !== 'AftOidc' ? '' : Object.keys(assuranceLabels)
+                    .map(field => said(field, orNone(configuration[field]))).join(' · ')
+                assuranceChangedText = !provider.assuranceChangeList.length ? '' :
+                    ec.resource.expand('Changed since the provider was last enabled. Before: ${before}.', '',
+                        {before: provider.assuranceChangeList.map(row => said(row.field, orNone(row.before))).join(' · ')})
+                enableAssuranceText = [assuranceText && assuranceText + '.', assuranceChangedText].filter(Boolean)
+                    .map(text => ' ' + text).join('')
+            ]]></script>
             <set field="stateColor" from="provider.readiness === 'enabled' ? 'positive' : provider.readiness === 'untested' ? 'warning' : provider.readiness === 'tested' ? 'primary' : 'grey-7'"/>
             <set field="secretText" from="configuration.secretSet ? 'A secret is stored. Leave empty to keep it.' : 'No secret is stored.'"/>
             <set field="configurationValues" from="Object.assign({}, configuration, {authFlowId: authFlowId, expectedRevision: provider.revision,
@@ -229,7 +244,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <section name="EnableAction" condition="enableOffered">
                                 <widgets>
                                     <link url="setEnabled" text="Enable" btn-type="primary" icon="sym_o_toggle_on" link-type="hidden-form-link"
-                                            confirmation="Enable ${provider.description}? People can then sign in through it, and a sign-in gives the groups its role mappings name."
+                                            confirmation="Enable ${provider.description}? People can then sign in through it, and a sign-in gives the groups its role mappings name.${enableAssuranceText}"
                                             parameter-map="{authFlowId:authFlowId, expectedRevision:provider.revision, enable:'Y'}"/>
                                 </widgets>
                             </section>
@@ -258,10 +273,12 @@ along with this software (see the LICENSE.md file). If not, see
                     <box-body>
                         <label type="p" style="m-muted" condition="editable"
                                 text="Changing the client, the issuer or an endpoint needs the secret entered again: otherwise the stored secret is cleared. Either way the provider is disabled until a test against it passes."/>
+                        <label type="p" style="text-warning" condition="assuranceChangedText" text="${assuranceChangedText}"/>
                         <section name="ConfigurationRead" condition="!canConfigure">
                             <widgets>
                                 <label type="p" text="Client: ${configuration.clientId || 'none'} · secret ${configuration.secretSet ? 'stored' : 'not stored'}" condition="kind !== 'AftSaml'"/>
                                 <label type="p" text="Discovery: ${discoveryText}" condition="kind === 'AftOidc'"/>
+                                <label type="p" text="${assuranceText}" condition="assuranceText"/>
                                 <label type="p" text="Endpoints: ${endpointText}" condition="kind === 'AftOauth'"/>
                                 <label type="p" text="Metadata: ${configuration.identityProviderMetadataLocation || 'none'}" condition="kind === 'AftSaml'"/>
                                 <label type="p" style="text-caption m-muted" condition="editable" text="An integration administrator changes the configuration."/>
@@ -387,6 +404,26 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-body>
                 </container-box>
 
+                <!-- an enabled provider's, for who changes it and not the rest of the configuration -->
+                <section name="AssuranceSection" condition="canGrant &amp;&amp; !canConfigure &amp;&amp; provider.enabled &amp;&amp; kind === 'AftOidc'">
+                    <widgets>
+                        <container-box>
+                            <box-header title="Sign-in strength"/>
+                            <box-body>
+                                    <!-- hemp: tools:outline/SignInRules#emsyl -->
+                                    <form-single name="Assurance" transition="storeConfiguration" map="configurationValues">
+                                        <field name="authFlowId"><default-field><hidden/></default-field></field>
+                                        <field name="expectedRevision"><default-field><hidden/></default-field></field>
+                                        <field name="requiredAcr"><default-field title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></default-field></field>
+                                        <field name="requiredAmr"><default-field title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></default-field></field>
+                                        <field name="maxSignInMinutes"><default-field title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></default-field></field>
+                                        <field name="submitButton"><default-field title="Save sign-in strength"><submit/></default-field></field>
+                                    </form-single>
+                            </box-body>
+                        </container-box>
+                    </widgets>
+                </section>
+
                 <container-box>
                     <box-header title="Identity mappings"/>
                     <box-toolbar>
@@ -489,19 +526,6 @@ along with this software (see the LICENSE.md file). If not, see
                                     </field>
                                     <field name="submitButton"><default-field title="Save default"><submit/></default-field></field>
                                     <field-layout><field-row-big><field-ref name="defaultUserGroupId"/><field-ref name="submitButton"/></field-row-big></field-layout>
-                                </form-single>
-                            </widgets>
-                        </section>
-                        <section name="AssuranceSection" condition="canGrant &amp;&amp; !canConfigure &amp;&amp; provider.enabled &amp;&amp; kind === 'AftOidc'">
-                            <widgets>
-                                <!-- hemp: tools:outline/SignInRules#emsyl -->
-                                <form-single name="Assurance" transition="storeConfiguration" map="configurationValues">
-                                    <field name="authFlowId"><default-field><hidden/></default-field></field>
-                                    <field name="expectedRevision"><default-field><hidden/></default-field></field>
-                                    <field name="requiredAcr"><default-field title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></default-field></field>
-                                    <field name="requiredAmr"><default-field title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></default-field></field>
-                                    <field name="maxSignInMinutes"><default-field title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></default-field></field>
-                                    <field name="submitButton"><default-field title="Save sign-in strength"><submit/></default-field></field>
                                 </form-single>
                             </widgets>
                         </section>

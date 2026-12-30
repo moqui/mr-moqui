@@ -204,7 +204,8 @@ along with this software (see the LICENSE.md file). If not, see
             narrowed by text, type and state (enabled or disabled). With authFlowId, that provider alone (provider): its
             configuration with each secret as whether it is set, never its value, its identity mappings (an expression or a
             mapping service marked advanced, never shown), its role mappings each with whether a sign-in may give the group
-            and why not, its link rule and default group, its revision, and the options its forms offer (the groups only for
+            and why not, its link rule and default group, of a disabled OpenID provider what it must say of a sign-in that
+            changed since it was last enabled (assuranceChangeList: field, before), its revision, and the options its forms offer (the groups only for
             a caller who may map them). Needs ADMIN_CONNECTION_VIEW or ADMIN_ACCESS_VIEW.</description>
         <in-parameters>
             <parameter name="authFlowId"/>

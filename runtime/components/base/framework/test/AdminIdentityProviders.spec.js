@@ -432,16 +432,26 @@ feature("what an enabled OpenID provider must say of a sign-in is set by an acce
             as(userId, () => invoke(C + "store#IdentityProvider",
                 Object.assign({authFlowId: openIdFlowId, expectedRevision: provider(openIdFlowId).revision}, parameters)), recent)
         const required = {requiredAcr: "urn:example:gold", requiredAmr: "mfa hwk", maxSignInMinutes: "30"}
-        return {
+        const out = {
             stale: store(required, false),
             none: store({maxSignInMinutes: "0"}, true),
             // SEC-ADM-213: an enabled provider's is the access administrator's, as its default group is
             byConfigure: store(required, true, users.config),
             stored: store(required, true),
-            shown: as(users.config, () => provider(openIdFlowId)).configuration
+            shown: as(users.config, () => provider(openIdFlowId)).configuration,
+            changesEnabled: as(users.access, () => provider(openIdFlowId)).assuranceChangeList
         }
+        // a disabled provider's is the connection administrator's: the access administrator who enables it is told of it
+        out.disabled = store({enabled: false}, true, users.config)
+        out.changesDisabled = as(users.access, () => provider(openIdFlowId)).assuranceChangeList
+        out.loosened = store({requiredAcr: "", maxSignInMinutes: "600"}, true, users.config)
+        out.told = as(users.access, () => provider(openIdFlowId))
+        // as it was again: nothing to tell of it
+        out.back = store({requiredAcr: "urn:example:gold"}, true, users.config)
+        out.toldBack = as(users.access, () => provider(openIdFlowId)).assuranceChangeList
+        return out
     },
-    then({stale, none, byConfigure, stored, shown}) {
+    then({stale, none, byConfigure, stored, shown, changesEnabled, disabled, changesDisabled, loosened, told, back, toldBack}) {
         byConfigure.error.includes("ADMIN_ACCESS_MANAGE is required")
         stale.reasonCode == "reauthRequired"
         none.error.includes("whole number of minutes")
@@ -450,6 +460,11 @@ feature("what an enabled OpenID provider must say of a sign-in is set by an acce
         shown.requiredAcr == "urn:example:gold"
         shown.requiredAmr == "mfa hwk"
         shown.maxSignInMinutes == "30"
+        changesEnabled.length == 0 && changesDisabled.length == 0
+        disabled.applied == true && loosened.applied == true && back.applied == true
+        told.enabled == false && told.configuration.requiredAcr == "" && told.configuration.maxSignInMinutes == "600"
+        told.assuranceChangeList.map(row => row.field + "=" + row.before).join() == "requiredAcr=urn:example:gold,maxSignInMinutes=30"
+        toldBack.map(row => row.field).join() == "maxSignInMinutes"
     }
 })
 
