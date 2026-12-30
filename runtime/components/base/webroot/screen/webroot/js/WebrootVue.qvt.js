@@ -1450,7 +1450,17 @@
             const asked = moqui.searchToObj(to.search);
             const empty = (value) => value === undefined || value === null || String(value) === "";
             if (Object.keys(asked).some((name) => name !== "_openDialog" && !empty(asked[name]) && !empty(now[name]) && String(asked[name]) !== String(now[name]))) return null;
+            // one that is named with nothing in it is taken away (asked)
+            Object.keys(asked).forEach((name) => { if (empty(asked[name])) delete now[name]; });
             return Object.assign(now, Object.fromEntries(Object.entries(asked).filter(([, value]) => !empty(value))));
+        },
+        // The URL of a save's answer with the parameters it takes away (an empty one in the response) named with nothing in them: its
+        // screenUrl leaves those out, and only its screenParameters say so. For same and answer; a page that loads anew goes by screenUrl.
+        asked(answer) {
+            const url = (answer && answer.screenUrl) || "";
+            const named = url ? moqui.searchToObj(moqui.parseHref(url).search) : {};
+            const gone = Object.entries((url && answer.screenParameters) || {}).filter(([name, value]) => name !== "_openDialog" && value === "" && !(name in named));
+            return gone.reduce((text, [name]) => text + (text.indexOf("?") >= 0 ? "&" : "?") + encodeURIComponent(name) + "=", url);
         },
         // What the page shows only once (m-shown-once: a link just made, a code), as text to copy: its lines, but for the names of icons, and
         // what is in its fields.
@@ -3562,8 +3572,8 @@
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
-                    const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
-                    if (answer.screenUrl && !shown && !inPlace.answer(this, answer.screenUrl)) this.$root.setUrl(answer.screenUrl);
+                    const shown = this.mAnswer && this.mAnswer(inPlace.asked(answer), this.id);
+                    if (answer.screenUrl && !shown && !inPlace.answer(this, inPlace.asked(answer))) this.$root.setUrl(answer.screenUrl);
                     return true;
                 }, (err) => {
                     this.saving = false;
@@ -4411,7 +4421,7 @@
                 if (good) inPlace.saves++;
                 // the page shown takes it in place (update-in-place)
                 const placed = good && !wizard && !keep && !stays && !this.mAnswer && !!resp && !!resp.screenUrl && !!inPlace.page(this.$root) &&
-                    !!inPlace.same(this.$root, this.$root.currentLinkUrl, resp.screenUrl);
+                    !!inPlace.same(this.$root, this.$root.currentLinkUrl, inPlace.asked(resp));
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
@@ -4428,8 +4438,8 @@
                         if (!moqui.responseHasErrors(resp)) laneQueues.forEach((queue) => queue.savedHere(this));
                         // the pane beside a list
                         const pane = good && this.mAnswer ? inPlace.around(this) : null;
-                        if (placed) { this.placeSave(sent); inPlace.answer(this, resp.screenUrl, (drawn) => { if (!(drawn && this.mInPlace) && this.placedSave) this.savedInPlace(); }); }
-                        else if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl);
+                        if (placed) { this.placeSave(sent); inPlace.answer(this, inPlace.asked(resp), (drawn) => { if (!(drawn && this.mInPlace) && this.placedSave) this.savedInPlace(); }); }
+                        else if (!(this.mAnswer && this.mAnswer(inPlace.asked(resp)))) this.$root.setUrl(resp.screenUrl);
                         else if (pane) { this.placeSave(sent); inPlace.closeAround(this, pane); }
                     }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
@@ -10403,7 +10413,10 @@
                 const present = now && now.path === at(this.peek.url).path ? moqui.searchToObj(now.search)
                     : Object.assign({}, this.peek.parameters, { [this.peek.keyField]: this.peekKey });
                 delete present._openDialog;
-                return this.peek.url + "?" + moqui.objToSearch(Object.assign(present, params, { peek: "true" }));
+                const next = Object.assign(present, params, { peek: "true" });
+                // what an answer takes away (inPlace.asked)
+                Object.keys(params).forEach((name) => { if (params[name] === "") delete next[name]; });
+                return this.peek.url + "?" + moqui.objToSearch(next);
             },
             keepPane(url) { keptPane = url ? { pref: this.peekPref, key: this.peekKey, url, at: Date.now() } : null; },
             // the selected key in the URL as peekId, so a peeked row is a link; not for a list in a container, whose URL is its own

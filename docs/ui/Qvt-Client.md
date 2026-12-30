@@ -301,7 +301,9 @@ beside them: give an `id` to the container, `container-row` or `row-col` around 
 save adds or removes something before it.
 
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
-  parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
+  parameter with another value than the address has. A parameter that
+  the answer takes away (an empty one in the response, which its `screenParameters` name) goes from the address and the page; one it does not
+  name stays. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
   answer loads as before, and so does one while the page's list shows lanes, or while moves in a tree or in lanes
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in

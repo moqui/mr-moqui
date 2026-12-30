@@ -154,9 +154,41 @@ feature("another record, and a screen that does not say so, go the way of any sa
         return { same, down, went: page.evaluate(() => went.join()) }
     },
     then({ same, down, went }) {
-        same == "orderId=O1&tab=lines,orderId=O1&tab=lines,orderId=O1&tab=lines&lines=20,orderId=O1&tab=lines,no,no,no"
+        // one named with nothing in it is taken away
+        same == "orderId=O1&tab=lines,orderId=O1&tab=lines,orderId=O1&tab=lines&lines=20,orderId=O1,no,no,no"
         down == { title: "First", note: "half a note", went: "" }
         went == "/apps/Order?orderId=O1"
+    }
+})
+
+// the answers say in screenParameters which parameter they take away (an empty one in the response), as the server does
+const TAKEN = PAGE.replace("JSON.stringify(to?{screenUrl:to}:{valueText:order.due})", "JSON.stringify({screenUrl:'/apps/Order?orderId=O1',screenParameters:{orderId:'O1',_openDialog:'',[taken]:''},valueText:order.due})")
+    .replace("window.asked=[];", "window.asked=[];window.taken='tab';")
+
+feature("a parameter that the answer takes away goes from the page asked for again and from the address, after a form's save and a field's changed in its place; one it does not name stays", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(TAKEN)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        const save = (name, taken) => {
+            page.evaluate(({ name, taken }) => { asked.length = 0; window.taken = taken; vm.currentParameters = { orderId: "O1", tab: "lines", asOf: "2026-01-01" }; type("Note", "half a note"); type("Edit", name); named("Save").click(); return true }, { name, taken })
+            page.waitFor((name) => text("Title") === name && idle(), { arg: name })
+            return page.evaluate(() => [asked.find((one) => one.startsWith("Order")), vm.currentSearch, input("Note").value, went.length].join())
+        }
+        const form = [save("Second", "asOf"), save("Third", "tab")]
+        page.evaluate(() => { asked.length = 0; window.taken = "asOf"; vm.currentParameters = { orderId: "O1", tab: "lines", asOf: "2026-01-01" }; document.querySelector("#Due").click(); return true })
+        page.waitFor(() => !!document.querySelector(".q-popup-edit input"))
+        page.evaluate(() => { const el = document.querySelector(".q-popup-edit input"); el.value = "Tuesday"; el.dispatchEvent(new Event("input", { bubbles: true })); return true })
+        page.evaluate(() => { Array.from(document.querySelectorAll(".q-popup-edit button")).pop().click(); return true })
+        page.waitFor(() => asked.some((one) => one.startsWith("Order")) && idle())
+        return { form, field: page.evaluate(() => [asked.find((one) => one.startsWith("Order")), vm.currentSearch, went.length].join()),
+            // the peek pane is told in the same way
+            url: page.evaluate(() => [moqui.inPlace.asked({ screenUrl: "/apps/Task?id=T1", screenParameters: { id: "T1", asOf: "", _openDialog: "" } }), moqui.inPlace.asked({ screenUrl: "/apps/Task" }), moqui.inPlace.asked({ screenParameters: { asOf: "" } }), moqui.inPlace.asked(null)].join("|")) }
+    },
+    then({ form, field, url }) {
+        form == ["Order.qvt?orderId=O1&tab=lines,orderId=O1&tab=lines,half a note,0", "Order.qvt?orderId=O1&asOf=2026-01-01,orderId=O1&asOf=2026-01-01,half a note,0"]
+        field == "Order.qvt?orderId=O1&tab=lines,orderId=O1&tab=lines,0"
+        url == "/apps/Task?id=T1&asOf=|/apps/Task||"
     }
 })
 
