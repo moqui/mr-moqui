@@ -461,6 +461,8 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
         let reply: serde_json::Value = serde_json::from_str(&body).unwrap();
         let upload = &reply["objects"][0]["actions"]["upload"];
         let href = upload["href"].as_str().unwrap();
+        // at the address the request was made to, with no public-url
+        assert!(href.starts_with("http://localhost/git/hosted-db.git/"), "{href}");
         let path = &href[href.find("/git/").unwrap()..];
         let token = upload["header"]["Authorization"].as_str().unwrap();
         let mut request = format!(
@@ -531,7 +533,7 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
         git_ok(&clone, &home, Some(&ssh), &["pull", "--rebase", "origin", "main"]);
         git_ok(&clone, &home, Some(&ssh), &["push", "origin", "main"]);
     }
-    // git-lfs asks for the HTTPS endpoint and a token over SSH
+    // git-lfs asks over SSH for the HTTPS endpoint and a token
     let ssh_args: Vec<String> = ssh.split_whitespace().skip(1).map(str::to_string).collect();
     let output = Command::new("ssh")
         .args(&ssh_args)
@@ -547,15 +549,11 @@ fn repositories_are_cloned_and_pushed_over_http_and_ssh() {
         .env_remove("SSH_AUTH_SOCK")
         .output()
         .unwrap();
-    let answer = String::from_utf8_lossy(&output.stdout);
+    // which this server was not told: no guess is given a token
+    let refused = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "{answer} {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        answer.contains("/git/hosted-db.git/info/lfs") && answer.contains("MoquiLfs"),
-        "{answer}"
+        !output.status.success() && output.stdout.is_empty() && refused.contains("git-server public-url"),
+        "{refused}"
     );
     // by the repository's path, as by its id above
     let check = work.join("ssh-check");

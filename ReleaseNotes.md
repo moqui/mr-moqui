@@ -38,6 +38,14 @@ What this release includes is recorded in these files, starting with the README'
 What a deployer or a user meets first. The whole list for a deployment is the
 [production checklist](docs/Run-Deploy.md#production-checklist).
 
+Before an instance of an earlier build is started on this one:
+
+- **Back up the git repositories on disk too.** New large files (Git LFS) of a repository of the kind `local` go to the disk from the
+  first start on, into its directory under `runtime/git` or a directory of `git-server` `repository-roots`; no backup of the
+  database holds them. Have these directories in your backup before the upgrade. The large files that are in the database move
+  there each night, and leave the database from 14 days after their move on. A server that is taken back to the earlier build
+  answers 404 for the new files ([Where large files are](docs/interfaces/Git-Hosting.md#where-large-files-are)).
+
 On by default:
 
 - **Passwords.** A new password has 8 characters or more and is refused when it is common or breached, or has a name of the

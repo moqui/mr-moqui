@@ -184,6 +184,11 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="gc_GitRepositories_daily" description="Collect and repack db and local git repositories"
             serviceName="org.moqui.git.GitServices.gc#GitRepositories" cronExpression="0 30 3 * * ?" paused="N"
             transactionTimeout="3900"/>
+    <!-- Move the large files that git repositories on disk still have in the database to the repositories' directories
+        (docs/interfaces/Git-Hosting.md, Large files): nothing to do once they are moved -->
+    <moqui.service.job.ServiceJob jobName="move_GitLfsObjects_daily" description="Move large files of git repositories on disk out of the database"
+            serviceName="org.moqui.git.GitServices.move#GitLfsObjects" cronExpression="0 15 5 * * ?" paused="N"
+            transactionTimeout="3900"/>
     <!-- Delete the content blobs nothing refers to any more (after the git collection, which may leave some), nightly -->
     <moqui.service.job.ServiceJob jobName="gc_ContentBlobs_daily" description="Delete unreferenced content blobs"
             serviceName="org.moqui.resource.ResourceServices.gc#ContentBlobs" cronExpression="0 30 4 * * ?" paused="N"/>

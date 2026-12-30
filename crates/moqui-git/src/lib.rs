@@ -51,7 +51,9 @@ pub(crate) mod hosting;
 pub(crate) mod index;
 pub(crate) mod lease;
 pub(crate) mod leftovers;
+pub mod lfs_care;
 pub(crate) mod lfs_files;
+mod lfs_store;
 pub(crate) mod merge;
 pub(crate) mod mirror;
 pub(crate) mod ops;
@@ -65,6 +67,7 @@ pub(crate) mod storage;
 pub(crate) mod store;
 #[cfg(test)]
 mod tests;
+mod there;
 pub(crate) mod values;
 mod walk;
 pub(crate) mod watched;
@@ -113,6 +116,9 @@ fn construct(factory: &Arc<ExecutionContextFactory>) -> Result<Arc<dyn moqui_cor
         .0
         .set(provider.clone())
         .map_err(|_| Error::new("the git resource scheme is installed twice"))?;
+    // the database's copy of a large file that is on the disk now goes once the file was read (lfs_care.rs)
+    let reader = provider.clone();
+    moqui_core::service::content::set_blobs_on_disk(factory, Box::new(move |blob| reader.lfs_files_are_whole(blob)));
     // a CI run's artifacts and reports as locations, so every transport that sends a file sends one (ci/location.rs)
     resources.install_provider(ci::location::SCHEME, Arc::new(ci::location::ArtifactLocations))?;
     Ok(Arc::new(provider))
@@ -518,6 +524,9 @@ struct Inner {
     /// Set once this node was seen to be a cluster member: it stays one for refusing new on-disk repositories, even
     /// while every peer's heartbeat is down (shared.rs).
     was_clustered: std::sync::atomic::AtomicBool,
+    /// The database takes the row of an LFS object with no content blob, and when it was last asked (`lfs_store.rs`).
+    lfs_rows_free: std::sync::atomic::AtomicBool,
+    lfs_rows_asked: Mutex<Option<std::time::Instant>>,
     /// The factory this provider is its `git` scheme's, for what it reads with no context entered (a background
     /// thread): the conf's settings and the cluster's members. Weak, as the factory holds the provider.
     factory: std::sync::OnceLock<std::sync::Weak<ExecutionContextFactory>>,
@@ -618,6 +627,8 @@ impl GitProvider {
                 index_builds: index::Builds::new(INDEX_BUILDS),
                 clustered: Mutex::new(None),
                 was_clustered: std::sync::atomic::AtomicBool::new(false),
+                lfs_rows_free: std::sync::atomic::AtomicBool::new(false),
+                lfs_rows_asked: Mutex::new(None),
                 factory: std::sync::OnceLock::new(),
             }),
         }
@@ -776,10 +787,13 @@ impl GitProvider {
                 Box::new(fs::FsStore::open(&definition.path)?)
             }
             RepositoryKind::Local => {
-                if !definition.path.join("HEAD").is_file() {
-                    self.may_make_on_disk(&definition.id)?;
+                // made with the first use of it, never in the place of one that had content
+                self.directory_is_there(&definition)?;
+                let store = fs::FsStore::init(&definition.path, &definition.branch)?;
+                if definition.is_fork() && store.lacks_borrowed() {
+                    return Err(there::parent_not_there(&definition.id));
                 }
-                Box::new(fs::FsStore::init(&definition.path, &definition.branch)?)
+                Box::new(store)
             }
             RepositoryKind::Db => Box::new(db::DbStore::of(self.entity()?, &definition, self.objects())),
         };
@@ -795,9 +809,19 @@ impl GitProvider {
         )
     }
 
+    /// The open repository. One on disk is looked at each time it is asked for: where its directory is no longer the one
+    /// that was opened it is opened anew, by the rules of [`there`].
     fn repo(&self, repository_id: &str) -> Result<Arc<Repo>, Error> {
-        if let Some(repo) = moqui_lib::sync::read(&self.inner.repos).get(repository_id) {
-            return Ok(Arc::clone(repo));
+        let kept = moqui_lib::sync::read(&self.inner.repos).get(repository_id).cloned();
+        if let Some(kept) = kept {
+            if kept.store.still_there().is_ok() {
+                return Ok(kept);
+            }
+            let mut repos = moqui_lib::sync::write(&self.inner.repos);
+            if repos.get(repository_id).is_some_and(|repo| Arc::ptr_eq(repo, &kept)) {
+                repos.remove(repository_id);
+                there::tell_again(repository_id);
+            }
         }
         let forgets = moqui_lib::sync::lock(&self.inner.changing).forgets;
         let repo = Arc::new(self.open(self.definition(repository_id)?)?);
@@ -1378,7 +1402,7 @@ impl GitProvider {
         let mut blobs = Vec::with_capacity(changes.len());
         for change in changes {
             blobs.push(match change {
-                // a file the attributes keep in LFS is its content blob behind a pointer, as for a single write
+                // a file the attributes keep in LFS is an LFS object behind a pointer, as for a single write
                 ResourceChange::Write { path, bytes } => {
                     Some(self.store_file(&repo, &full(path), lfs_files::FileContent::Bytes(bytes))?)
                 }
@@ -1648,9 +1672,11 @@ impl GitProvider {
                 Ok(fetched.head.map(|id| id.to_string()))
             }
             Err(err) => {
+                // a head that cannot be read stays as it is recorded
                 let current = fs::FsStore::open(&definition.path)
-                    .ok()
-                    .and_then(|store| store.read_ref(&ops::branch_ref(&definition.branch)).ok().flatten());
+                    .and_then(|store| store.read_ref(&ops::branch_ref(&definition.branch)))
+                    .or_else(|_| self.recorded_head(repository_id))
+                    .unwrap_or_default();
                 self.kept(repository_id, || {
                     self.remember_fetch(&definition, current, &Err(err.message()));
                 });
@@ -1665,10 +1691,7 @@ impl GitProvider {
         let definition = self.definition(repository_id)?;
         let done = match definition.kind {
             RepositoryKind::Local => {
-                let existed = definition.path.join("HEAD").is_file();
-                if !existed {
-                    self.may_make_on_disk(repository_id)?;
-                }
+                let existed = self.directory_is_there(&definition)?;
                 fs::FsStore::init(&definition.path, &definition.branch)?;
                 if existed {
                     format!(
@@ -2598,9 +2621,10 @@ fn change_set_message(root: &[String], changes: &[ResourceChange]) -> String {
 }
 
 /// Log a repository's place problem once in the process, as its definition is read on each use.
+static LOGGED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
 fn log_once(repository_id: &str, log: impl FnOnce()) {
-    static LOGGED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
-        std::sync::LazyLock::new(Default::default);
     if moqui_lib::sync::lock(&LOGGED).insert(repository_id.to_string()) {
         log();
     }

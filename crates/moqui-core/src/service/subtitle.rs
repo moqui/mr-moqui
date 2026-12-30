@@ -19,7 +19,7 @@
 //! - **What it makes** is written anew from what it read, never the file's own bytes: times, text with `<b>`, `<i>` and `<u>`,
 //!   and a place. Styles, regions, notes and every other tag are left out, and what is no tag is text ([`Text`]). A page
 //!   shows it as a track of a video, and a file made for that is still no page: its text cannot be anything but text.
-//! - **Limits**: the size of the file, how many cues, and how long one is. Each line is looked at once.
+//! - **Limits**: the size of the file, how many cues, how long one is, and how much is written of them. Each line is looked at once.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -48,6 +48,8 @@ const MOST_TAKEN_BYTES: u64 = 64 * 1024 * 1024;
 /// The most cues of a track, and characters of one.
 const MOST_CUES: usize = 50_000;
 const MOST_TEXT: usize = 2_000;
+/// The most bytes of the `WebVTT` that is written: a `&` of the file is five there.
+const MOST_WRITTEN: usize = 8 * 1024 * 1024;
 /// No film is longer, in milliseconds: a hundred hours.
 const MOST_MS: u64 = 100 * 3_600_000;
 
@@ -97,12 +99,12 @@ fn read_subtitles(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let language = param_text(parameters, "languageTag");
     let track = param_text(parameters, "streamIndex");
     let read = match track.trim() {
-        "" => whole(&*content, MOST_BYTES).map(|bytes| {
+        "" => whole(&*content, MOST_BYTES).and_then(|bytes| {
             let (text, encoding) = decoded(&bytes, &language);
-            (cues(&text), encoding)
+            Ok((cues(&text)?, encoding))
         }),
         track => match track.parse::<u32>() {
-            Ok(track) => whole(&*content, MOST_TAKEN_BYTES).map(|bytes| (taken(&bytes, track), UTF_8.name())),
+            Ok(track) => whole(&*content, MOST_TAKEN_BYTES).and_then(|bytes| Ok((taken(&bytes, track)?, UTF_8.name()))),
             Err(_) => Err(Fault::BadInput),
         },
     };
@@ -187,9 +189,9 @@ fn of_language(tag: &str) -> &'static Encoding {
 
 /// The cues of a file of SubRip or WebVTT, in the order of their times. Both are a line of times, the text, and an empty
 /// line; a block without times (a header, a style, a note) is passed over.
-fn cues(text: &str) -> Vec<Cue> {
+fn cues(text: &str) -> Result<Vec<Cue>, Fault> {
     let text = text.trim_start_matches('\u{feff}');
-    let mut cues: Vec<Cue> = Vec::new();
+    let mut cues = Kept::default();
     let mut open: Option<(Cue, Text)> = None;
     let mut is_after_number = false;
     // a line ends as any system ends it
@@ -203,16 +205,16 @@ fn cues(text: &str) -> Vec<Cue> {
                 if is_after_number {
                     text.drop_line();
                 }
-                keep(&mut cues, cue, text);
+                cues.keep(cue, text)?;
             }
-            if cues.len() == MOST_CUES {
+            if cues.is_full() {
                 break;
             }
             // none of times that no player shows, whose text then goes too
             open = times(line).map(|cue| (cue, Text::default()));
         } else if line.trim().is_empty() {
             if let Some((cue, text)) = open.take() {
-                keep(&mut cues, cue, text);
+                cues.keep(cue, text)?;
             }
         } else if let Some((_, text)) = &mut open {
             text.line(line);
@@ -221,14 +223,13 @@ fn cues(text: &str) -> Vec<Cue> {
         is_after_number = !number.is_empty() && number.len() < 7 && number.bytes().all(|byte| byte.is_ascii_digit());
     }
     if let Some((cue, text)) = open {
-        keep(&mut cues, cue, text);
+        cues.keep(cue, text)?;
     }
-    cues.sort_by_key(|cue| (cue.start, cue.end));
-    cues
+    Ok(cues.in_order())
 }
 
 /// The cues of one track of what the helper took out of a film.
-fn taken(bytes: &[u8], track: u32) -> Vec<Cue> {
+fn taken(bytes: &[u8], track: u32) -> Result<Vec<Cue>, Fault> {
     #[derive(serde::Deserialize)]
     struct Line {
         s: u32,
@@ -236,7 +237,7 @@ fn taken(bytes: &[u8], track: u32) -> Vec<Cue> {
         e: u64,
         t: String,
     }
-    let mut cues = Vec::new();
+    let mut cues = Kept::default();
     for line in bytes.split(|byte| *byte == b'\n') {
         let Ok(line) = serde_json::from_slice::<Line>(line) else {
             continue;
@@ -244,7 +245,7 @@ fn taken(bytes: &[u8], track: u32) -> Vec<Cue> {
         if line.s != track || line.e <= line.b || line.e > MOST_MS {
             continue;
         }
-        if cues.len() == MOST_CUES {
+        if cues.is_full() {
             break;
         }
         let mut text = Text::default();
@@ -254,22 +255,45 @@ fn taken(bytes: &[u8], track: u32) -> Vec<Cue> {
             end: line.e,
             ..Cue::default()
         };
-        keep(&mut cues, cue, text);
+        cues.keep(cue, text)?;
     }
-    cues.sort_by_key(|cue| (cue.start, cue.end));
-    cues
+    Ok(cues.in_order())
 }
 
-fn keep(cues: &mut Vec<Cue>, mut cue: Cue, text: Text) {
-    let (text, place) = text.finish();
-    if text.is_empty() {
-        return;
+/// The cues that were read so far, and how many bytes are written of them.
+#[derive(Default)]
+struct Kept {
+    cues: Vec<Cue>,
+    bytes: usize,
+}
+
+impl Kept {
+    fn is_full(&self) -> bool {
+        self.cues.len() == MOST_CUES
     }
-    cue.text = text;
-    if let (true, Some(place)) = (cue.place.is_empty(), place) {
-        cue.place = place;
+
+    fn keep(&mut self, mut cue: Cue, text: Text) -> Result<(), Fault> {
+        let (text, place) = text.finish();
+        if text.is_empty() {
+            return Ok(());
+        }
+        cue.text = text;
+        if let (true, Some(place)) = (cue.place.is_empty(), place) {
+            cue.place = place;
+        }
+        // with its line of times
+        self.bytes += cue.text.len() + cue.place.len() + 34;
+        if self.bytes > MOST_WRITTEN {
+            return Err(Fault::TooLarge);
+        }
+        self.cues.push(cue);
+        Ok(())
     }
-    cues.push(cue);
+
+    fn in_order(mut self) -> Vec<Cue> {
+        self.cues.sort_by_key(|cue| (cue.start, cue.end));
+        self.cues
+    }
 }
 
 /// A line of times, as `00:01:02,500 --> 00:01:04,000` and what WebVTT says after them.

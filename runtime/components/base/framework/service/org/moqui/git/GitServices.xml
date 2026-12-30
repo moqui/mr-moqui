@@ -196,8 +196,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="setup" noun="GitLfs" type="rust" location="moqui_git::service::setup_lfs">
         <description>Keep the files matching patterns in Git LFS: a commit of the repository's .gitattributes with
-            filter=lfs for each pattern it does not have. A git:// write of such a file stores its content as a content
-            blob and commits its LFS pointer; git-lfs clients push and fetch it at /git/repositoryId.git/info/lfs.</description>
+            filter=lfs for each pattern it does not have. A git:// write of such a file stores its content as an LFS
+            object (in the database, or in the directory of a repository on disk) and commits its LFS pointer; git-lfs clients push and fetch it at /git/repositoryId.git/info/lfs.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="patterns" type="List"><description>gitattributes patterns (*.png, media/**); images,
@@ -498,7 +498,9 @@ along with this software (see the LICENSE.md file). If not, see
             shorter (for the gc_GitRepositories_daily ServiceJob). A repository whose refs reach a missing object is
             not collected. A local kind repository is repacked on disk instead: what is reachable (or needed as above) in
             one new pack, unreachable objects of the last gc-prune-days days kept loose, the packs and loose objects it
-            replaced deleted; one with one pack and few loose objects is passed over. A repository that fails has its
+            replaced deleted; one with one pack and few loose objects is passed over. The Git LFS objects of either kind
+            that no kept file names, not uploaded or asked for in the last gc-prune-days days, are let go too: the files
+            of a repository on disk are removed, content in the database is left to gc#ContentBlobs. A repository that fails has its
             error recorded (lastGcResult) and logged, and the others still run.</description>
         <in-parameters>
             <parameter name="repositoryId"><description>Every db and local repository when empty</description></parameter>
@@ -508,8 +510,8 @@ along with this software (see the LICENSE.md file). If not, see
                 deletes are done first</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="results" type="List"><description>A Map per repository: repositoryId,
-            deletedCount, deletedBytes, repackedCount, savedBytes, objectCount, storedBytes, summary, or
-            error</description></parameter></out-parameters>
+            deletedCount, deletedBytes, repackedCount, savedBytes, objectCount, storedBytes, lfsDeletedCount,
+            lfsDeletedBytes (with dryRun, what would be), summary, or error</description></parameter></out-parameters>
     </service>
     <service verb="fsck" noun="GitRepository" type="rust" location="moqui_git::service::fsck_repository"
             transaction="ignore">
@@ -523,6 +525,46 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="checkedCount" type="Integer"/>
             <parameter name="errors" type="List"/>
         </out-parameters>
+    </service>
+
+    <service verb="check" noun="GitLfsObjects" type="rust" location="moqui_git::service::lfs::check_lfs_objects"
+            transaction="ignore">
+        <description>Check the Git LFS objects of a repository, or of every db and local one: that each has its content,
+            on disk or in the database, with its size and SHA-256. It changes nothing. After a restore it shows what the
+            database and the disk do not have of each other. Needs the update right on the repository; for all of them,
+            authorization off (moqui operator git-lfs check). An error names a repository with missing, damaged or
+            unreadable objects.</description>
+        <in-parameters>
+            <parameter name="repositoryId"><description>Every db and local repository when empty</description></parameter>
+            <parameter name="readContent" type="Boolean" default-value="true"><description>Read each object whole and
+                compare its SHA-256; false looks at its size only</description></parameter>
+            <parameter name="timeoutMinutes" type="Integer" default-value="60"/>
+        </in-parameters>
+        <out-parameters><parameter name="results" type="List"><description>A Map per repository: repositoryId, and for
+            each of checked, missing, damaged, unreadable (the log says why), notRecorded (a file names it, the
+            repository has no such object), notNeeded (what the next gc#GitRepositories lets go) and inDatabase (of a repository on disk) its Count,
+            Bytes and, but for checked and notNeeded, the first 100 as OidList (null for a user without the delete right
+            on the repository, who gets the counts); stopped (why it is not all), or error</description></parameter></out-parameters>
+    </service>
+    <service verb="move" noun="GitLfsObjects" type="rust" location="moqui_git::service::lfs::move_lfs_objects"
+            transaction="ignore" outside-effect="resource">
+        <description>Move the content of Git LFS objects that a local repository still has in the database to files of its
+            directory, for one repository or every local one (for the move_GitLfsObjects_daily ServiceJob). One object at
+            a time: written, checked by SHA-256 and size, forced onto the disk and read back before its record says disk.
+            It may be broken off and run again. The database's copy is left to gc#ContentBlobs, which deletes it when
+            nothing refers to it any more, at the earliest resource-facade blob-gc-prune-days days after. Nothing is
+            moved with git-server lfs-local-storage="db". It leaves a tenth of the disk free, at most 100 GB (twice that
+            when runtime/db is on the disk too, and at least twice lfs-disk-reserve-bytes), and stops there. Needs the delete right on the
+            repository; for all of them, authorization off.</description>
+        <in-parameters>
+            <parameter name="repositoryId"><description>Every local repository when empty</description></parameter>
+            <parameter name="dryRun" type="Boolean" default-value="false"><description>Count what would be moved and
+                change nothing</description></parameter>
+            <parameter name="timeoutMinutes" type="Integer" default-value="60"/>
+        </in-parameters>
+        <out-parameters><parameter name="results" type="List"><description>A Map per repository: repositoryId,
+            movedCount, movedBytes, failedCount, failedBytes, failedOidList, stopped (why it is not all), or
+            error</description></parameter></out-parameters>
     </service>
 
     <!-- gitECA events: each push, mirror fetch, import and (when a rule listens) git:// write is a GitUpdate, whose post
@@ -911,7 +953,7 @@ along with this software (see the LICENSE.md file). If not, see
             The directory is removed only when, read from the disk with its links followed, it is under the runtime
             directory (and is not it), looks like a bare repository (HEAD and objects/), and no other repository's
             row names it, a directory in it or one it is in; else it is left and named in directoryKept. Left too: the
-            content blobs of its large and LFS objects, which gc#ContentBlobs collects when no other repository has
+            content blobs of its large and LFS objects in the database, which gc#ContentBlobs collects when no other repository has
             them, and webhook deliveries already queued. Refused: a repository that holds a drive (delete the drive),
             and one a row of another component still refers to through a foreign key (the application removes its own
             rows first: Mantle's project links, a Smithy repository). A repository others were forked from
@@ -941,7 +983,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="usageList" type="List"><description>In the order asked, Maps: repositoryId, repositoryKind
                 (db, local, remote), storedBytes (db: the object rows as stored, compressed and as deltas, with the
                 content blobs of large objects, each counted in full though the same content is stored once; local and
-                remote: the files of the directory), objectCount (db only), lfsBytes and lfsObjectCount (the Git LFS
+                remote: the files of the directory without its Git LFS objects), objectCount (db only), lfsBytes and lfsObjectCount (the Git LFS
                 objects uploaded to it)</description></parameter>
             <parameter name="totalStoredBytes" type="Long"/>
             <parameter name="totalLfsBytes" type="Long"/>
@@ -957,7 +999,7 @@ along with this software (see the LICENSE.md file). If not, see
             that were each within a limit when they asked can pass it together, and the one refused then is taken back.
             So a service that adds uploadBytes to what get#GitRepositoryUsage counts needs no change to be exact at
             the end of concurrent uploads. Until then each upload in flight may hold up to lfs-max-object-size of
-            content not yet counted, and a refused upload's content stays until gc#ContentBlobs.</description>
+            content not yet counted, and a refused upload's content in the database stays until gc#ContentBlobs.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="userId"/>

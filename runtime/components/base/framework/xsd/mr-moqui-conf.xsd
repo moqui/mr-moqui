@@ -2962,8 +2962,8 @@ along with this software (see the LICENSE.md file). If not, see
                 a drive file's web-video or web-audio variant at upload, when a browser may not play it, rather than when first
                 played (asynchronously, after the upload's commit).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="conversions" type="non-neg-int-expandable" default="1"><xs:annotation><xs:documentation>The
-                films made at once into ones that a browser plays, for people who wait to play them (prepare#WebVideo): fewer than
-                workers where that is 2 or more, so that one is left for pictures and lengths.</xs:documentation></xs:annotation></xs:attribute>
+                films whose picture is made anew at once into one that a browser plays, for people who wait to play them
+                (prepare#WebVideo): fewer than workers where that is 2 or more, so that one is left for pictures and lengths.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="conversion-idle-minutes" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>A
                 conversion that no player asked for in so long is broken off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stream-sessions" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>The
@@ -3147,6 +3147,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-delta-depth" type="non-neg-int-expandable" default="4095"><xs:annotation><xs:documentation>The most deltas from a pushed or fetched object to a whole one (4095 is the deepest git writes); a deeper chain is refused (GitDeltaTooDeep).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="allow-http" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Take credentials over plain HTTP.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-max-object-size" type="non-neg-int-expandable" default="5368709120"><xs:annotation><xs:documentation>The largest Git LFS object, in bytes.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="lfs-local-storage" default="disk"><xs:annotation><xs:documentation>Where the content of Git LFS objects of a repository on disk is written: disk, files in the repository's own directory (lfs/objects); db, the database, as for a repository of kind db. What is stored already is read from where it is.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="disk"/><xs:enumeration value="db"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="lfs-disk-reserve-bytes" type="non-neg-int-expandable" default="1073741824"><xs:annotation><xs:documentation>The bytes a Git LFS object leaves free on the disk of its repository: one that would leave fewer is refused before it is written (507 to git-lfs). 0: no such limit.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="lfs-move-reserve-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The bytes
+                that the move of Git LFS objects out of the database (move#GitLfsObjects, nightly) leaves free on the disk
+                of a repository; it stops there, and what was not moved stays in the database. Empty: a tenth of the disk, at
+                most 100 GB, twice that when runtime/db is on the disk too, and at least twice lfs-disk-reserve-bytes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-max-locks" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>The most Git LFS locks a repository has; one more is refused (SEC-GIT-85). 0: no cap.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-locks-max-page" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>The most Git LFS locks one locks or locks/verify request answers, whatever limit it asks for; 0 (or not a number) is the default, 100, since a page with no ceiling is what the limit is for.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="outbound-check-service" type="xs:string"><xs:annotation><xs:documentation>A service asked before a repository's webhook deliveries are queued and before its push mirror pushes (org.moqui.git.GitServices.check#GitOutbound): allowed false holds them, so an application that hides or suspends a repository stops what it would tell or copy elsewhere. None when empty.</xs:documentation></xs:annotation></xs:attribute>

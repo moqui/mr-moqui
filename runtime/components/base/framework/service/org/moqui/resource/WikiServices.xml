@@ -2336,7 +2336,8 @@ along with this software (see the LICENSE.md file). If not, see
             one leaves the reviewers' approvals), a child page record's parent, and a board's co-edited document, meeting
             boards and the meeting links it is the recurring board of (delete#WikiPageRows). For a user with canDelete
             (get#WikiPageAccess; internal work with no user and authorization disabled may). A page with child pages or
-            Wiki Blog references is kept; with attachments only when deleteAttachments. Each refusal is an error, so the
+            Wiki Blog references is kept; with attachments only when deleteAttachments; and one whose storage cannot say now
+            whether its file is there. Each refusal is an error, so the
             transaction rolls back with what a pre-service SECA did. A page record without a file is deleted too. On
             dbresource:// the page's file and its attachments folder (a folder page's folder) go to the trash
             (TrashServices.trash#Location); its records do not come back with them.
@@ -2394,6 +2395,18 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- with attachments only when deleteAttachments: they go to the trash with their folder, below -->
             <if condition="pageInfo.attachmentList?.length &amp;&amp; !deleteAttachments">
                 <return error="true" message="This page has files: delete them first, or delete the page with its files"/></if>
+
+            <!-- the record goes only with the page's file, or when there surely is none: tryExists throws for storage that
+                cannot tell now, which reads as a page without a file above -->
+            <script><![CDATA[
+                for (const ref of [pageReference, matchingDirRef]) {
+                    if (ref && !!ref.tryExists() !== !!ref.exists) {
+                        ec.message.addError(ec.l10n.localize('The files of this page changed meanwhile: try again'))
+                        return
+                    }
+                }
+            ]]></script>
+            <if condition="ec.message.hasError()"><return/></if>
 
             <!-- the page's record and the rows that name it -->
             <if condition="wikiPageId">
