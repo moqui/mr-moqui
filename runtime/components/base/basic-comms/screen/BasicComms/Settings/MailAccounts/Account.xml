@@ -393,12 +393,12 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
             </widgets></section>
 
-            <!-- the test of both servers -->
+            <!-- the test of both servers; m-shown-once: an update of the page does not take it away -->
             <section name="TestResult" condition="testRan"><widgets>
                 <container-box type="${testPassed ? 'success' : 'danger'}"><box-header title="${testPassed ? 'The connection works' : 'The connection did not work'}"/>
                     <box-toolbar><link url="testConnection" link-type="hidden-form" text="Test again" icon="sym_o_refresh" parameter-map="{emailAccountId:emailAccountId}"/></box-toolbar>
                     <box-body>
-                        <render-mode><text type="qvt"><![CDATA[<q-list dense>]]></text><text type="tui" template="false">[]</text></render-mode>
+                        <render-mode><text type="qvt"><![CDATA[<q-list dense class="m-shown-once">]]></text><text type="tui" template="false">[]</text></render-mode>
                         <section-iterate name="AccountTestSteps" list="testSteps" entry="step"><widgets>
                             <render-mode><text type="qvt"><![CDATA[<q-item class="q-px-none"><q-item-section avatar style="min-width:32px"><q-icon name="${step.icon}" color="${step.color}"></q-icon></q-item-section><q-item-section><q-item-label class="text-weight-medium">]]></text><text type="tui" template="false">[]</text></render-mode>
                             <label type="span" text="${step.label}"/>
@@ -421,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container-box>
             </widgets></section>
             <section name="TestError" condition="testError"><widgets>
-                <label type="p" text="${testError}" style="text-negative"/>
+                <label type="p" text="${testError}" style="m-shown-once text-negative"/>
             </widgets></section>
 
             <container-row>

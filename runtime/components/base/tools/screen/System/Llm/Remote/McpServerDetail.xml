@@ -103,7 +103,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="submitButton"><default-field title="Allow"><submit/></default-field></field>
             </form-single>
         </box-body></container-box>
-        <section name="ListedSection" condition="remoteToolList"><widgets>
+        <!-- m-shown-once: an update of the page does not take the list away -->
+        <section name="ListedSection" condition="remoteToolList.length"><widgets><container style="m-shown-once">
             <container-box><box-header title="Tools the Server Lists"/><box-body>
                 <!-- hemp: tools:outline/RemoteAgents#e91pn -->
                 <form-list name="RemoteToolList" list="remoteToolList" skip-form="true">
@@ -116,6 +117,6 @@ along with this software (see the LICENSE.md file). If not, see
                         <default-field><display text=" "/></default-field></field>
                 </form-list>
             </box-body></container-box>
-        </widgets></section>
+        </container></widgets></section>
     </widgets>
 </screen>

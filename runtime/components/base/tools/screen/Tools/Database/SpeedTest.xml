@@ -172,7 +172,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="msPerCall"><default-field><display format="0.000000"/></default-field></field>
                 <field name="callsPerSecond"><default-field><display format="#,##0.00"/></default-field></field>
             </form-list>
-            <label text="Total Time ${totalTimeText}s" type="strong"/>
+            <!-- m-shown-once: an update of the page does not take the results away -->
+            <label text="Total Time ${totalTimeText}s" type="strong" style="m-shown-once"/>
         </widgets></section>
     </widgets>
 </screen>

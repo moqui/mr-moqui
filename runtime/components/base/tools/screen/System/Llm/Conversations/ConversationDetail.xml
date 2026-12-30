@@ -45,7 +45,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link url="conversationList" text="All Conversations"/>
         </box-toolbar><box-body>
             <label text="${audit?.reason ?? ''}" type="p" condition="!audit?.shown"/>
-            <label text="This read of another user's conversation is logged." type="p" condition="audit?.audited"/>
+            <!-- opened for a reason, which holds for this view alone: an update of the page does not take it away -->
+            <label text="This read of another user's conversation is logged." type="p" style="${auditReason ? 'm-shown-once' : ''}" condition="audit?.audited"/>
             <section name="OpenPrivateSection" condition="audit?.needsReason"><widgets>
                 <form-single name="OpenPrivate" transition="openPrivate">
                     <field name="conversationId"><default-field><hidden/></default-field></field>

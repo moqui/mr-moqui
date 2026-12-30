@@ -284,8 +284,9 @@ along with this software (see the LICENSE.md file). If not, see
             </field-layout>
         </form-single>
 
+        <!-- m-shown-once: an update of the page does not take a load's messages away -->
         <section-iterate name="MessageList" list="messages" entry="message"><widgets>
-            <label text="${(message_index+1).toString().padStart(3,'0')}: ${message}" type="div"/>
+            <label text="${(message_index+1).toString().padStart(3,'0')}: ${message}" type="div" style="m-shown-once"/>
         </widgets></section-iterate>
 
         <!-- The check reads the stored records the data names, so it needs what load needs, all actions on this screen, though
@@ -331,7 +332,7 @@ along with this software (see the LICENSE.md file). If not, see
                 CollectionUtilities.paginateList("diffInfoList", null, ec.context)
             ]]></script>
         </actions><widgets>
-            <section-iterate name="MessageList" list="messages" entry="message"><widgets>
+            <section-iterate name="CheckMessageList" list="messages" entry="message"><widgets>
                 <label text="${(message_index+1).toString().padStart(3,'0')}: ${message}" type="div"/>
             </widgets></section-iterate>
 
