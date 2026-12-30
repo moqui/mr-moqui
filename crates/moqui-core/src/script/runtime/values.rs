@@ -197,7 +197,11 @@ pub fn script_list_values(value: &Value) -> Option<Vec<EntityValue>> {
 pub fn value_items(value: &Value) -> Option<Vec<Value>> {
     match value {
         Value::List(items) => Some(items.clone()),
-        Value::Map(entries) => Some(entries.values().cloned().collect()),
+        Value::Map(entries) => Some(
+            moqui_lib::object::data_entries(entries)
+                .map(|(_, item)| item.clone())
+                .collect(),
+        ),
         Value::Object(object) => {
             // A script's list hands out its own rows, so an `<iterate>` entry is the row of the list.
             if let Some(list) = object.downcast::<ScriptList>() {

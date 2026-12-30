@@ -392,8 +392,8 @@ fn every_host_shim_is_installed_on_the_oxide_runtime() -> Result<(), Error> {
     Ok(())
 }
 
-/// A tools map (a map with the host's [`WrapMark`]) a host call returns, or the stack holds, reads its members on oxide as on QuickJS:
-/// the tools shim's wrapper gives it its methods, and it goes back to the host as its data.
+/// A tools map (a map with the host's [`WrapMark`]) a host call returns, or the stack holds, reads its members on oxide
+/// as on QuickJS: the tools shim's wrapper gives it its methods, and it goes back to the host as its data.
 #[test]
 fn a_tools_map_from_a_host_call_reads_its_members() -> Result<(), Error> {
     use quickjs_oxide::engine::api::core::{Scope, Value as JsValue};

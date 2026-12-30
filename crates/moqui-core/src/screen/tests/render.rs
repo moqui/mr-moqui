@@ -3567,6 +3567,23 @@ fn a_preview_reads_and_stringifies_a_resource_reference_and_an_entity_definition
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A `section-iterate` over a wrapped object of the scripts goes over its data.
+#[test]
+fn a_section_iterates_over_the_data_of_a_wrapped_object() {
+    use moqui_lib::object::{ValueMap, WRAP_KEY};
+    let mark = crate::script::host::wrap_mark("Resource").unwrap();
+    let entries: ValueMap = [
+        ("fileName".to_string(), Value::string("page.md")),
+        (WRAP_KEY.to_string(), mark),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        crate::screen::sri::iteration_entries(&Value::Map(entries)),
+        vec![(Some("fileName".to_string()), Value::string("page.md"))]
+    );
+}
+
 /// SEC-AI-102: a preview's proposed text adds nothing to the page's script and stylesheet lists the shell writes as
 /// `<script src>` and `<link>` (`footer_scripts`, `html_scripts`): by name, through `context` or `ec.context`, nor
 /// sets one; the trusted root screen's own entries stay.
