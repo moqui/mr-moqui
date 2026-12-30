@@ -41,6 +41,8 @@ feature("a form in an open dialog of the page keeps the version it was opened wi
         // the user takes what another person saved (Entity Watch, Refresh) while the dialog is open: that is what they send it for
         page.evaluate(() => { order.held = false; asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
         page.waitFor(() => !!named("Put on hold") && idle())
+        // Vue passes over a click in the millisecond in which the button was made
+        pause(page, 20)
         page.evaluate(() => { vm.activeContainers.WhyDialog.isShown = false; named("Put on hold").click(); return true })
         page.waitFor(() => !!document.querySelector("#Hold input"))
         page.evaluate(() => {
