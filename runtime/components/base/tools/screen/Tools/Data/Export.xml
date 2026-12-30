@@ -151,6 +151,7 @@ along with this software (see the LICENSE.md file). If not, see
             // dataset's document is refused to such a reader even with the group's grant (below)
             const toolsUser = ["component://tools/screen/Tools.xml", "component://tools/screen/Tools/Data/Export.xml"]
                 .some((location) => ec.artifactExecution.isPermittedOwn(location, "AT_XML_SCREEN", "view"))
+            const change = ec.resource.script("component://framework/service/org/moqui/impl/DataDocumentChange.js")
             if (!toolsUser) {
                 const groupIds = Array.from(ec.user.getUserGroupIdSet() || [])
                 const readable = groupIds.length > 0 && ec.entity.find("moqui.entity.document.DataDocumentUserGroup")
@@ -180,13 +181,19 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
                 // of another document such a reader gets the rows their own find reads, as the report screens list them
-                const problem = ec.resource.script("component://framework/service/org/moqui/impl/DataDocumentChange.js").readProblem(dataDocumentId)
+                const problem = change.readProblem(dataDocumentId)
                 if (problem) {
                     ec.message.addError(problem)
                     return
                 }
+            }
+            const refusal = change.exportProblem(dataDocumentId)
+            if (refusal) {
+                ec.message.addError(refusal)
+                return
+            }
             // a Tools user takes any document whole; a report screen's reader the rows of a report they may read
-            } else if (!ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent) return
+            if (toolsUser && !ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent) return
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
             fromUpdateStamp = fromUpdateStamp ? ec.l10n.parseTimestamp(fromUpdateStamp, null) : null
@@ -215,6 +222,13 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.l10n.localize("No Data Documents specified, not exporting anything."))
                 return
             }
+            const dataDocumentIdList = (typeof dataDocumentIds === 'string') ? [dataDocumentIds] : Array.from(dataDocumentIds)
+            const change = ec.resource.script("component://framework/service/org/moqui/impl/DataDocumentChange.js")
+            const refusals = dataDocumentIdList.map((dataDocumentId) => change.exportProblem(dataDocumentId)).filter(Boolean)
+            if (refusals.length) {
+                refusals.forEach((refusal) => ec.message.addError(refusal))
+                return
+            }
             if (!ec.service.sync().name("org.moqui.sso.RecentAuthServices.require#RecentAuth").call()?.recent) return
             const edd = ec.entity.getEntityDataDocument()
             const prettyPrint = String(context.prettyPrint) == 'true'
@@ -237,7 +251,6 @@ along with this software (see the LICENSE.md file). If not, see
             fromUpdateStamp = fromUpdateStamp ? ec.l10n.parseTimestamp(fromUpdateStamp, null) : null
             thruUpdateStamp = thruUpdateStamp ? ec.l10n.parseTimestamp(thruUpdateStamp, null) : null
 
-            const dataDocumentIdList = (typeof dataDocumentIds === 'string') ? [dataDocumentIds] : dataDocumentIds
             noResponse = false
             const place = (context.output == "file" || context.output == "dir") ? exportPlace(path) : null
             if ((context.output == "file" || context.output == "dir") && place == null) return

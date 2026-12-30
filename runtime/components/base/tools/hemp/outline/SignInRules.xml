@@ -59,9 +59,10 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="emsyl" kind="table" label="Identity mappings, Role mappings">
             <shows>which of the provider's data fills which account field, and which of its roles gives which
                 group</shows>
-            <interaction>a mapping added or removed; how existing accounts are linked and the default group
-                chosen</interaction>
+            <interaction>a mapping added or removed; how existing accounts are linked, the default group and how strong a
+                sign-in at an enabled provider must be chosen</interaction>
             <link type="designs" ref="story/AdministerSignIn#a955t" pin="dfa658ef"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#Assurance"/>
             <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#LinkRule"/>
             <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#IdentityMappings"/>
             <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#AddFieldMap"/>
@@ -70,7 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://tools/screen/System/Security/IdentityProviderDetail.xml#DefaultGroup"/>
         </element>
         <element id="ei44n" kind="button" label="Test, Enable, Disable">
-            <shows>what the last test found</shows>
+            <shows>what the last test found; before Enable, how strong a sign-in at the provider must be and what of it
+                changed since it was last enabled</shows>
             <response>the test makes no account and signs nobody in; once it passes the provider can be
                 enabled</response>
             <link type="designs" ref="story/AdministerSignIn#a6ent" pin="32894a71"/>

@@ -7,7 +7,7 @@
 // installed and each library bundled, as cargo names each crate it compiles.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { npmCommand, esbuildBinary } from './tools.mjs';
@@ -110,7 +110,8 @@ export function withWork(workArg, build) {
   try {
     if (workArg && existsSync(work) && readdirSync(work).length) throw new Error(`work directory ${work} is not empty`);
     mkdirSync(work, { recursive: true });
-    result = build(work);
+    // the real directory, as esbuild names its files from it and the build directory can be a link
+    result = build(realpathSync(work));
   } catch (error) {
     failed(error);
   }

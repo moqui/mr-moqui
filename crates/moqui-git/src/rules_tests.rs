@@ -59,6 +59,23 @@ fn a_protected_branch_takes_changes_by_its_rule() {
     assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &releaser).is_ok());
     assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &none).is_err());
     assert!(check_direct(&[], "refs/heads/main", RefChangeKind::Force, &none).is_ok());
+    // SEC-GIT-225: a rule that allows deletes allows them to who may push, merge request or not
+    let deletable = vec![BranchRule {
+        allow_delete: true,
+        ..pushers[0].clone()
+    }];
+    let delete = |rules: &[BranchRule], in_group: &dyn Fn(&str) -> bool| {
+        check_direct(rules, "refs/heads/main", RefChangeKind::Delete, in_group)
+    };
+    assert!(delete(&deletable, &releaser).is_ok());
+    let refused = delete(&deletable, &none).unwrap_err();
+    assert!(refused.contains("only members of the group"), "{refused}");
+    let anyone = vec![BranchRule {
+        push_group: None,
+        ..deletable[0].clone()
+    }];
+    assert!(delete(&anyone, &none).is_ok());
+    assert!(delete(&pushers, &releaser).unwrap_err().contains("may not be deleted"));
 
     // a push group's members merge; others once a rule asks for an approval; anyone where there is no group
     let main = "refs/heads/main";

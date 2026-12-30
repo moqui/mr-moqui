@@ -105,7 +105,7 @@ impl Why {
 
     /// The service's answer: a file that is not there is a refusal of the request, as the siblings have it, and all else
     /// no error, so a page of many goes on.
-    fn answer(&self) -> Out {
+    pub(super) fn answer(&self) -> Out {
         if self.code == "notFound" {
             return refuse(&self.code, &self.message);
         }

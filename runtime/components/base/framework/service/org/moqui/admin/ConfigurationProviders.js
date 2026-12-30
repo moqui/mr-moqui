@@ -57,7 +57,7 @@ const types = {
         label: "OpenID Connect",
         endpoint: ["clientTypeEnumId", "clientId", "discoveryUri", "issuer", "realm", "baseUri", "appleTeamId", "appleKeyId"],
         // assurance: what the provider must say of the user's sign-in there (ASVS 6.8.4); a change of it is one of who signs
-        // in (signInChanged)
+        // in (signInChanged), and of an enabled provider the access administrator's
         other: ["preferredJwsAlgorithmEnumId", "useNonce", ...assurance],
         retest: ["preferredJwsAlgorithmEnumId", "useNonce"],
         secrets: ["secret"],
@@ -309,6 +309,34 @@ function linkedBeyond(authFlowId) {
     return beyond
 }
 
+// What a disabled OpenID provider must say of a sign-in (assurance) that is not as it was when the provider was last enabled, by
+// the audit log: each field with its value then. Whoever enables it is shown them, as a disabled provider's are the connection
+// administrator's to change. None for a provider that was never enabled.
+function assuranceChanges(flow, sub) {
+    const entityName = types[flow.authFlowTypeEnumId]?.entity
+    if (entityName !== types.AftOidc.entity || !sub || flow.disabled !== "Y") return []
+    const log = conditions => find("moqui.entity.EntityAuditLog", Object.assign({pkPrimaryValue: flow.authFlowId}, conditions))
+    const [ended] = Array.from(
+        log({changedEntityName: FLOW, changedFieldName: "disabled", changeOperation: "update", newValueText: "Y"})
+            .orderBy("-changedDate,-auditHistorySeqId")
+            .limit(1)
+            .list()
+    )
+    if (!ended) return []
+    const before = new Map()
+    for (const row of Array.from(
+        log({changedEntityName: entityName})
+            .condition("changedFieldName", "in", assurance)
+            .condition("changedDate", "greater-equals", ended.changedDate)
+            .orderBy("changedDate,auditHistorySeqId")
+            .list()
+    ))
+        if (!before.has(row.changedFieldName)) before.set(row.changedFieldName, text(row.oldValueText))
+    return assurance
+        .filter(field => before.has(field) && before.get(field) !== text(sub[field]))
+        .map(field => ({field, before: before.get(field)}))
+}
+
 // ===== find#IdentityProviders =====
 function detail(flow, context) {
     const sub = subRow(flow)
@@ -332,6 +360,7 @@ function detail(flow, context) {
         defaultUserGroupId: flow.defaultUserGroupId || "",
         defaultGroup: flow.defaultUserGroupId ? checks.get(flow.defaultUserGroupId) || null : null,
         configuration,
+        assuranceChangeList: assuranceChanges(flow, sub),
         problem: flow.inbound === "Y" ? null : incomplete(flow, sub),
         tested: !!flow.testedConfigHash && flow.testedConfigHash === fingerprint(flow, sub),
         testedByName: tester ? tester.userFullName || tester.username : null,
@@ -569,10 +598,21 @@ function storeIdentityProvider(p) {
             fieldRows = wanted
         }
     }
-    if (Object.keys(flowChanges).length || Object.keys(subChanges).length || Object.keys(newSecrets).length || fieldRows)
+    // what an enabled provider must say of a sign-in is one of the access parts below; a provider that is not enabled yet is
+    // configured with it, and the access administrator who enables it is shown it, with what changed since the provider was last
+    // enabled (assuranceChanges)
+    const isAccess = field => !creating && flow.disabled !== "Y" && assurance.includes(field)
+    const subFieldsChanged = Object.keys(subChanges)
+    if (
+        Object.keys(flowChanges).length ||
+        subFieldsChanged.some(field => !isAccess(field)) ||
+        Object.keys(newSecrets).length ||
+        fieldRows
+    )
         needConfigure()
 
-    // the access parts: the link rule, the default group and the role mappings
+    // the access parts: an enabled provider's assurance, the link rule, the default group and the role mappings
+    if (subFieldsChanged.some(isAccess)) needMap("change what an enabled provider must say of a sign-in")
     if (given(p.accountLinkEnumId)) {
         const link = enumValue(p.accountLinkEnumId, "AuthFlowAccountLink", "The link rule") || "AflNever"
         if (link !== (flow.accountLinkEnumId || "AflNever")) {
@@ -689,6 +729,7 @@ function storeIdentityProvider(p) {
                 !!roleRows ||
                 !!fieldRows ||
                 "reauthPrompts" in subChanges ||
+                "scope" in subChanges ||
                 assurance.some(field => field in subChanges) ||
                 endpointChanged ||
                 Object.keys(newSecrets).length > 0))

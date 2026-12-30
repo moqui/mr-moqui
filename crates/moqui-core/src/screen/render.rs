@@ -46,7 +46,7 @@ use crate::context::{
 };
 use crate::script::{self, ContextFrame};
 use crate::user;
-use crate::web::{self, WebRequest};
+use crate::web::{self, WebRequest, WebResponse};
 
 const DEFAULT_ENCODING: &str = "UTF-8";
 pub(super) const DEFAULT_MODE: &str = "html";
@@ -1851,11 +1851,22 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     let page = info.target_transition_name.is_none()
         && (job.method.eq_ignore_ascii_case("get") || job.method.eq_ignore_ascii_case("head"));
     if !page {
-        web::send_json_error(403, "This address is served over https only");
+        web::send_json_error(403, HTTPS_ONLY);
         return true;
     }
+    let location = https_location(job.request, host, &port);
+    save_messages();
+    web::send_redirect(&location);
+    true
+}
+
+const HTTPS_ONLY: &str = "This address is served over https only";
+
+/// The URL of `request` over https, at the webapp's https `host` (the request's own when empty) and `port`, its query as it
+/// was sent.
+fn https_location(request: &WebRequest, host: String, port: &str) -> String {
     let host = if host.is_empty() {
-        web::host_without_port(job.request.header("host").unwrap_or("localhost")).to_string()
+        web::host_without_port(request.header("host").unwrap_or("localhost")).to_string()
     } else {
         host
     };
@@ -1864,15 +1875,39 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     } else {
         format!("{host}:{port}")
     };
-    let mut location = format!(
-        "https://{authority}{}",
-        job.request.path.split('?').next().unwrap_or("")
-    );
-    let query: BTreeMap<String, String> = job.request.query.iter().cloned().collect();
-    location = with_query(location, &query);
-    save_messages();
-    web::send_redirect(&location);
-    true
+    let mut location = format!("https://{authority}{}", request.path.split('?').next().unwrap_or(""));
+    if let Some(query) = request.raw_query.as_deref().filter(|query| !query.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    location
+}
+
+/// The answer to a request over plain http for a path that a script servlet or a filter serves, when the webapp has https
+/// enabled; none when it may go on. The rule of [`redirect_to_https`]: what a browser asks for by GET or HEAD goes to the
+/// same URL over https, so a tracking link in an old mail still works, and anything else is refused with 403, a read that
+/// carries a program's credential included, since a script's page and its API cannot be told apart here (ASVS 4.1.2). A
+/// request from this machine goes on: nothing of it crosses a network.
+pub(super) fn script_over_http(factory: &ExecutionContextFactory, request: &WebRequest) -> Option<WebResponse> {
+    if request.https {
+        return None;
+    }
+    let (host, port) = factory.webapp_https(WEBAPP)?;
+    if user::from_this_machine(request) {
+        return None;
+    }
+    let read = request.method.eq_ignore_ascii_case("get") || request.method.eq_ignore_ascii_case("head");
+    if !read
+        || web::CREDENTIAL_HEADERS
+            .iter()
+            .any(|name| request.header(name).is_some())
+    {
+        return Some(web::json_error(403, HTTPS_ONLY));
+    }
+    let mut response = WebResponse::new(302, Vec::new());
+    let location = https_location(request, host, &port);
+    response.headers.push(("Location".to_string(), location));
+    Some(response)
 }
 
 /// A browser page that needs a user, asked for with none, saves itself as the screen to come back to and redirects

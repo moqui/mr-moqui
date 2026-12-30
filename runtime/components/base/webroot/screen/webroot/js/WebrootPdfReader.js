@@ -220,7 +220,7 @@
             });
             control.onmessage = ({ data }) => { if (data && data.t === "left") stop("failed"); };
             holder.contentWindow.postMessage({ t: "book" }, root.location.origin, [outer.port2]);
-            control.postMessage({ t: "open", id: frameId, title: vm.bookTitle || L("Book") }, [inner.port2]);
+            control.postMessage({ t: "open", id: frameId, title: vm.bookTitle || L("Book##Media") }, [inner.port2]);
             placeFrame();
             const [main, worker, renderer] = await code.catch((err) => { console.warn("m-book-reader", err); throw Object.assign(new Error("no script"), { why: "failed", said: L(FAILS.failed) }); });
             first = first || await begun.catch((err) => { throw Object.assign(err, { said: err.why === "signedOut" ? null : L(FAILS[err.why] || FAILS.failed) }); });
@@ -236,7 +236,7 @@
             say({ t: "open", length, first: first.slice(0), view: viewOf() });
             return opened;
         }
-        const placeFrame = () => { if (control) control.postMessage({ t: "place", list: [{ id: frameId, x: 0, y: 0, width: vm.stage.width, height: vm.stage.height, scale: 1, isShown: true, title: vm.bookTitle || L("Book") }] }); };
+        const placeFrame = () => { if (control) control.postMessage({ t: "place", list: [{ id: frameId, x: 0, y: 0, width: vm.stage.width, height: vm.stage.height, scale: 1, isShown: true, title: vm.bookTitle || L("Book##Media") }] }); };
         const viewOf = () => vm.viewOf();
         const markOf = (one) => ({ id: String(one.id), page: pageOf(one), start: Number.isInteger(one.start) ? one.start : null, end: Number.isInteger(one.end) ? one.end : null, y: yOf(one), text: String(one.text || "").slice(0, 20000), color: MARKS[one.color] ? one.color : "yellow", isNoted: !!one.note });
         const marksOf = () => vm.highlights.filter(pageOf).slice(0, 5000).map(markOf);

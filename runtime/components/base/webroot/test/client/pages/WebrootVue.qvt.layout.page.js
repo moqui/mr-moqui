@@ -287,9 +287,9 @@ test("a wizard acknowledges only its submitted snapshot after a delayed response
     };
     const makeForm = (self) => {
         const fieldsInitial = {moquiFormName:"AccountOptions", accountName:"Saved", recordFilingEnumId:"ErfLinkedOnly", mailPassword:"secret"};
-        const form = Object.assign(formOptions.data.call({fieldsInitial}), {
+        const form = Object.assign(formOptions.data.call({fieldsInitial}), formOptions.methods, {
             mWizard:self, method:"POST", action:"/save-options", $root:self.$root, $refs:{qForm:{$el:document.createElement("form")}},
-            handleResponse() {}, staysAfter: formOptions.methods.staysAfter, $emit() {}
+            handleResponse() {}, $emit() {}
         });
         self.addForm(form);
         return form;

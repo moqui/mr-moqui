@@ -156,7 +156,8 @@ The root's always-actions settle the value and check that the user may have it; 
 (`crates/moqui-core/src/screen/root_parameters.rs`). An app root that declares an optional one is in the shell and the app list as any
 other, and one with a `required` parameter is in neither.
 
-- **Links and forms of the server.** A link to a screen under the root has the parameter, as it has each a screen of its path declares.
+- **Links and forms of the server.** A link to a screen under the root has the parameter, as it has each a screen of its path declares; a null
+  in its `parameter-map`, which takes any other parameter off, leaves it.
   In qvt, html and tui a single form, a list's header form, its Clear, its columns form, its row forms and its saved finds have it too,
   but for a form with a field of that name, whose value goes. Under a root that checks writes such a field may hold only the page's
   own value: for the choice of another one (the household a record moves to) give the field another name, such as `toPlaceId`. A
@@ -1055,8 +1056,12 @@ What follows the page that is read is laid out ahead only when it is small. A ch
 this chapter last time", with "Show it anyway" and a button to the next one ([A net](../interfaces/Books.md#limits)).
 
 **Marks.** `highlights` are `[{id, cfi, text, color, note}]` (`yellow`, `green`, `blue`, `pink`) and `bookmarks` `[{id, cfi, text, chapter, label}]`. Nothing is kept in the reader: `highlight`
-(`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is
-drawn when the lists change. With `is-read-only` there are none. A selection can be copied and searched for too. A note that is being written stays open while the window or the page changes, until it is saved or left.
+(`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`, `was`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is
+drawn when the lists change. The events `highlight` and `highlight-change` have a second argument, a function `until`: a page that calls it with a promise of when its server has the mark keeps a note that was
+typed open with its text until then, and where the promise is rejected it stays open and says that it is not saved (or the `message` of an error with `isRefused`). A note that is saved again has the same `key` in `highlight`, so a page that sends it as its own key of the mark makes
+one of two sends. `was` is `{color, note}` as the person had the mark before them: a server that finds neither these nor the new ones has a change from another device, and is not to replace it. A page that
+then keeps the new note as a mark of its own answers the promise with `{id}` of that one. `note-draft` has what is typed, with the `id` of its mark or with the `key` and the place of a new one, for a page that keeps it over a reload; `note` is null when it was left. A mark with `isUnsent` is
+listed as not saved yet. With `is-read-only` there are none. A selection can be copied and searched for too. A note that is being written stays open while the window or the page changes, until it is saved or left.
 
 **Settings** (`v-model:settings`, for a preference of the person): `flow` (`paged`, `scrolled`), `columns` (0 by the width, 1, 2), `size` (percent, 50 to 300), `family` (`book`, `serif`, `sans`), `line` (0 the book's, 1.3, 1.6,
 2), `margin` (`narrow`, `normal`, `wide`), `theme` (`auto` follows the application, `light`, `sepia`, `dark`), `isHyphenated`.
@@ -1114,7 +1119,7 @@ whose id is `2026-07` and needs no label or year, or one group without a label. 
 one, at most 500 at a time, when they come near the view. Functions given anew by the page are not a change; another `source-key`
 (the filters as text) starts over, with nothing selected (`update:selected` with an empty list). Days of a few photos share a row, each with its day above it.
 
-- `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `fit` `cover` or `contain`, `lines` the
+- `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `cover-icon` what stands where there is no picture (`album`), `fit` `cover` or `contain`, `lines` the
   height of the text below (2), and the slot `card` (`item`, `selected`, `active`) what is in it. A button of a card's own does not open the item;
   give it `tabindex="-1"`, as the keys are the grid's.
 - It is as high as the rest of the page (`height` for a height of its own), and scrolls in itself, with the slot `header` above the pictures;
@@ -1169,11 +1174,13 @@ await moqui.media.play({ items, start: "t3", source: "/apps/ironstone/Media/Musi
 moqui.media.add(item, { next: true, source })          // after what plays, or without next at the end
 ```
 
-- **An item** is `{id, kind, title, line, artwork, length, chapters: [{title, start}], start, speed, group, source, progress, page}`, of which only `id` is needed. `kind` is `music`
-  (the default), `book` or `video`; times are seconds; `start` is where it begins the first time. `source`, `progress`, `page` and `speed` may be given once for all items.
+- **An item** is `{id, kind, title, line, artwork, length, chapters: [{title, start}], start, speed, group, source, progress, bookmark, page}`, of which only `id` is needed. `kind` is `music`
+  (the default), `book` or `video`; times are seconds; `start` is where it begins the first time. `source`, `progress`, `bookmark`, `page` and `speed` may be given once for all items.
 - **A group** is several files that are one, as the parts of an audiobook: each item has `group: {id, title, index, count, offset, length}`, with its place among the parts (from 0), where in the
   whole it begins, and the length of the whole. They stand in the queue in this order, one after another; the queue shows them as one line with its parts below, and moves, mixes and removes them
   together. The bar's scale, `seek`, `skip`, the chapters and the sleep timer go over the edges of the parts. `position` is always of the item's own file, `wholePosition` of the group.
+  Give each part its `length`, and its `chapters`, before anything is loaded: the time line, what is left and the list of chapters are then right from the start. A part with `chapters: []` goes on with the chapter of the part before it; where no part has
+  any, each part is a chapter.
   Once a file is loaded its real length takes the place of the one given, and the parts after it move with it; no skip goes over a part whose length nobody said.
 - **`source` says where the file is**, and is asked just before the file is loaded, since an address changes with the file's revision. It is a function `({id, kind})`, or
   the path of a transition (under `/apps`, not `/qapps`), which is sent `id` and `kind` by POST. The answer is the address, or `{url, title, line, artwork, length, chapters, start, speed, revision}`,
@@ -1191,16 +1198,25 @@ moqui.media.add(item, { next: true, source })          // after what plays, or w
 - `play` also takes `start` (an item's id or place, or a group's id for all of it), `position`, `shuffle` and `repeat`; without `items` it goes on with what is there. `resume()`, `pause()`, `toggle()`,
   `jump(index)`, `next()`, `previous()` (within three seconds of the start to the one before; by chapters in a book or a video that has them), `seek(seconds)` and `skip(by)` in the whole, `seekEntry(id, position)` in the file of an
   item, which answers false when it is not in the queue, `setSpeed(0.5 to 3)`, `setVolume(0 to 1, isMuted)`, `setRepeat("off" | "all" | "one")`, `shuffle(isOn)`, which gives the order of before back, and leaves a queue with a book or video alone, `move(from, to)`, `remove(index)`, `clear()`,
-  `setSleep({minutes} | {at: "chapter"} | {at: "track"} | null)` and `sleepMore(minutes)`. All but `play`, `add`, `ready()`, `watch` and `state` are there once `await moqui.media.ready()` answered.
+  `setSleep({minutes} | {at: "chapter"} | {at: "track"} | null)`, `sleepMore(minutes)`, `sleepAgain()`, `toChapter(number)`, a place in `state.chapters`, `timeLeft()`, which answers the seconds left of the `{whole, chapter}` at the speed of now, and `bookmark()`. All but `play`, `add`, `ready()`, `watch` and `state` are there once `await moqui.media.ready()` answered.
 - **`moqui.media.state`** is reactive, for a page that marks what plays: `on` (there is a queue; until then nothing else may be there), `items`, `index`, `current` (its `id`, `kind`, `title`, `artwork` ...), `isPlaying`,
-  `status` (`loading`, `preparing`, `waiting`, `signin`, `failed`, `ended` or none), `message`, `position`, `length`, `wholePosition`, `wholeLength`, `conflict`, `chapters`, `chapter`, `repeat`, `isShuffled`, `speed`, `sleep`, `volume`, `isMuted`. The positions change four times a second:
+  `status` (`loading`, `preparing`, `waiting`, `signin`, `failed`, `ended` or none), `message`, `position`, `length`, `wholePosition`, `wholeLength`, `conflict`, `chapters` (of all parts of a group, `{title, start}` in the whole), `chapter`, `repeat`, `isShuffled`, `speed`, `sleep`, `slept`, `aside`, `volume`, `isMuted`. The positions change four times a second:
   read it in a component of its own. `items` is replaced, not changed.
 - **One after another.** Twenty seconds before the end the next file is loaded in a second `<audio>`, which starts at the end of the first by a timer. Measured in Chrome, up to 7 ms are silent
   or up to 15 ms sound together, with WAV, MP3 and Opus alike. A page whose timers are held back, or a file whose length is not known, changes over at the `ended` event, some 10 to 50 ms.
 
+**A queue that is set aside.** A book or a film that is played over music sets the music's queue aside, with its place, order, shuffle and repeat, and a film does so with a book. When what was played over it ends or is closed (`clear()`, the bar's button) it is there again, paused; it never begins by
+itself. A film that a page shows (`showVideo`) is over there until the page gives it back. `state.aside` is `music`, `book` or empty. There is one at the most: a film over a book that was over music brings the book back, and the music is gone. Another book or film in the place of the one that plays changes nothing below; music that is
+played takes the place of both, and music that is added goes to the queue that is set aside.
+
+**The sleep timer** lets the sound fade for ten seconds, stops, and goes 30 seconds back in a book or a film. A chapter ends where the next one begins, also in another part. After it the bar offers the same timer once more (`sleepAgain`). In the last minute five more are added by the bar's button for it, by play, skip, a chapter, a place and the volume, on the page, a headset or a lock screen, and
+by moving the phone, where the browser tells the page of that. A pause always pauses, whoever makes it (a button, headphones that are pulled out, another app, a call); in the last minute it adds the five minutes too. What is left of the timer waits while it is paused and passes while it plays (`sleep.held`, in seconds). A place in a book that is past the end of its file, as that says it, is not left by itself: the player pauses, says so, and tells no place until the person plays or goes elsewhere.
+
+**A bookmark.** An item with a `bookmark` path (as `progress`) has a button for it. `bookmark()` posts `{id, kind, groupId, position, fraction, chapter, clientRef}` with what goes with a place ([A place that is kept](#a-place-that-is-kept)), also later when there is no connection; one that comes twice has the same `clientRef`.
+
 **Progress.** `const off = moqui.media.watch(event => ...)` hears `{type, item: {id, kind, title, line, group}, details, position, length, chapter, speed, moved}`, `details` being what the source answered, `position` and `length` those of
 the item's own file, and `moved` true where the person went there on purpose. `type` is `start` (it is heard, also again after a pause), `progress` (every 15 seconds), `pause` (also when another item takes its place), `seek`, `speed`, `end`, `conflict` (with `conflict`,
-below), and `leave` when the page is hidden or closed while it plays.
+below), `leave` when the page is hidden or closed while it plays, and `bookmark` once the server has a bookmark of `bookmark()`, with the item and `position` that it is of.
 
 **Progress on the server.** An item with a `progress` path (as `source`: a transition under `/apps`, kept over a reload) has it sent there by POST, with no page of its own open: at `start`, every 30 seconds while it plays, and at `pause`, `seek`, `speed`, `end` and `leave`, but nothing before the source answered.
 
@@ -1218,7 +1234,7 @@ is sent after the answer has the new `revision`, and until then the old one.
 **A video** is one element, `moqui.media.videoElement()`. `const giveBack = moqui.media.showVideo(box)` puts it into an element of the page, whose size it takes; `giveBack()` returns it to the bar, where it goes on as a small picture,
 and `giveBack({pause: true})` stops it too. Call it when the page goes. The element has no controls of its own there. The `<track>` elements that a page adds to it are removed when another item takes its place and when it is given back.
 
-**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, for such a page.
+**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, `m-media-chapters` the chapters of the whole, `m-media-left` what is left of the chapter and of the book, and `m-media-tools` its speed, bookmark and sleep timer as the bar has them, for such a page.
 
 **When it cannot play.** It waits for the connection and the sign-in, and tries again by itself, later each time, for ten minutes; then it stops and says so. A copy that is being made is said to be ([A file that does not play](#a-file-that-does-not-play)); music that is not
 ready after a minute is skipped. What is gone or cannot be played is skipped with its name after three seconds, three in a row at most; a part of a book or a video is never skipped by itself. The queue has the reason beside the item (`problem`).
@@ -1226,7 +1242,7 @@ A film that the server converts says so for as long as it takes, with how far it
 
 **Other sounds and tabs.** It claims the sound ([One sound at a time](#one-sound-at-a-time)), so it comes back after a voice message or a ring, and after a call Go on is in the bar. Another tab of the account that is asked to play takes over; both say so.
 
-**Over a reload** the queue comes back paused, for the same account in this browser, in the first tab that has none: `localStorage` has the ids, kinds, titles, lengths, groups, speeds, paths and page parameters, and the order, sealed as drafts are (`moqui.sealUnsent`), and beside it the current id and place; no address and no picture.
+**Over a reload** the queue comes back paused, for the same account in this browser, in the first tab that has none: `localStorage` has the ids, kinds, titles, lengths, groups, chapters of groups, speeds, paths and page parameters, and the order, of the queue and of one that is set aside, sealed as drafts are (`moqui.sealUnsent`), and beside it the current id and place; no address and no picture.
 An item whose source answers 404 then is taken out, and a list whose key is gone is removed. In the desktop and phone apps, whose pages of all servers share one storage, nothing is kept.
 A sign-out in any tab removes it and stops the player in all; another account that signs in here removes it too.
 
@@ -1244,7 +1260,7 @@ fixed to the bottom of the window stands on `var(--m-foot, 0px)`.
 const places = await moqui.mediaProgress.ready()
 places.known("e:" + editionId, opened.revision)                       // the page read the place: its revision, or none
 places.send({ key: "e:" + editionId, path: "/apps/ironstone/Media/place", params: { mediaEditionId, cfi, memberPath, text, fraction, structureTag, moved },
-    onAnswer: ({ conflict, revision }) => { ... } })                   // conflict: nothing was taken; ask with m-media-ask
+    onAnswer: ({ conflict, revision }) => { ... }, onRefused: (error) => { ... } })                   // conflict: nothing was taken; ask with m-media-ask
 places.settle("e:" + editionId, revision)                             // the person said which: go there, or stay and send again
 ```
 
@@ -1255,6 +1271,26 @@ places.settle("e:" + editionId, revision)                             // the per
 - **Order**: one post is under way at a time, and of those that wait the newest of each `key`. What fails as a connection does, or has no answer in 30 seconds, is sent again after 30 seconds or once the browser is online; anything else is given up.
 - **Without a connection** what waits is kept in `localStorage`, sealed as drafts are (`moqui.sealUnsent`), and sent by the next page of the account. A sign-out removes it, with the device's key, and does not ask first; so does the sign-in of another account. In the desktop and phone apps it waits in the page alone.
 - **`m-media-ask`** is the question, as the player's bar has it: `text`, `can-go`, and the events `go` and `stay`, each with `{event, from}`, `from` being the control that had the focus before.
+
+## Marks and notes
+
+`moqui.mediaMarks` has the bookmarks, highlights and notes of a person in one book or audiobook, for every page that shows or takes some (`js/WebrootMediaMarks.js`, loaded by `await moqui.mediaMarks.ready()`). A page sends no mark with a note by itself.
+
+```js
+const marks = moqui.mediaMarks.open({ editionId, title, lists: ["highlights", "bookmarks"],           // the first has those with a color; one list alone has none
+    read: (name) => this[name], write: (name, list) => { this[name] = list },                         // the page's own lists, which it draws; isUnsent: not saved yet
+    placeOf: (one) => ({ cfi, chapter, ... }),                                                        // what is sent with a new one, and what it is drawn by
+    send: async (action, id, fields, { signal }) => json,                                             // save, remove, putBack
+    tell: (notice) => this.$q.notify(notice), mayUndo: (mark, name) => true })
+const typed = await marks.restore()                                                                   // once the page has its lists
+marks.type({ id, note, was })                                                                         // as the person types; note: null as they leave it
+marks.change({ id, note, color, was }, (promise) => { ... })                                          // Save: the field stays open until promise is there
+marks.add({ key, note, color, ...place }, (promise) => { ... })                                       // a new one, by its own key (newKey())
+```
+
+- **A draft goes only when the server has the very text.** Until then it is kept as drafts are (`moqui.drafts`, `home.book.note.`), shown as `isUnsent`, and sent again after 30 seconds, once the browser is online, and as the page is opened the next time. `restore` waits for the drafts to be read, and answers the notes that were typed and never saved.
+- **What `send` has to pass on**: with every save, also of a new mark, `fields.wasList`, what the person saw and what was sent since without an answer; for a new one `fields.ref`, its own key; and in the answer `{id, note, color, isRemoved, isChangedElsewhere}`. mr-mantle's `save#MediaBookmark` has them. An answer without an `id`, or a status below 500 that no waiting helps, is a refusal: the note stays, and goes again by the person.
+- **Another device**: of a mark that was changed there both are kept, and a note to one that was taken away there is a new one. `redraw()` after the page read its lists anew, `remove(id)`, and `close()` as it goes.
 
 ## Floats
 
@@ -2038,9 +2074,13 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   or the address of one that loads a screen, send is looked at without versions: the key fields of the list and all else that is named as
   an ID, where every key field is in it, so a status or a name may change; else all of it (`moqui.watch.tells`). A dialog with nothing of that
   goes by its row: what the row's forms send and where all its links go; so does a row's menu in which nothing posts, with where its own
-  links go. Of a menu with links that
-  post, all that they send counts, also the versions. A script's list is known by its key only with `key-fields`. A question (`confirmation`) that is agreed to is sent only when its button still sends
-  what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
+  links go. Of a menu with links that post, all that they send counts, also the versions. A script's list is known by its key only with `key-fields`. A question (`confirmation`) that is agreed to is sent only when its button still sends
+  what it did as the question was asked; else the user is told to look at the page.
+  So it is where the user is asked for their password (`recent-auth`, or an answer that asks for a recent sign-in): the values, files, address, ticked rows and button are taken as it is pressed (`m-form` `takes`) and exactly these are
+  sent, unless what the user cannot change in the form (`moqui.watch.sends` with its versions) is not what it was, or the button asked
+  another question (`confirmation`: "Pay 100?"), or the form or the button is gone; a plain link is followed only where it led. So a hidden field
+  must be the same each time the page is drawn: a random value or the time of now in one has every redraw refuse the form (a one-time key, `moqui.isOneTime`, may differ). The password question
+  closes when its page is left (Back), and nothing is sent. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
 - A card of a board, like a step or a row of the tree, is its record's where the key fields are known, so its cells and what is open over it

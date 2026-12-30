@@ -443,7 +443,7 @@
         }
         let isHeld = false;
         const hold = () => { if (holder && root.document.activeElement === holder && !(frames.get(units[now][0].index) || {}).port) { isHeld = true; vm.$el.focus({ preventScroll: true }); } };
-        const titleOf = (index) => { const line = lineAt(vm.contents, index, []); return [vm.bookTitle, line && line.label].filter(Boolean).join(", ").slice(0, 300) || L("Book"); };
+        const titleOf = (index) => { const line = lineAt(vm.contents, index, []); return [vm.bookTitle, line && line.label].filter(Boolean).join(", ").slice(0, 300) || L("Book##Media"); };
         function drop(index) {
             const frame = frames.get(index);
             if (!frame) return;
@@ -780,10 +780,13 @@
 
     // ---- the component ----
 
+    // of a mark that the page has and its server has not
+    const unsent = (one) => (one.isUnsent ? h("div", { class: "m-book-under", "data-book-unsent": "" }, L("Not saved yet")) : null);
     const TABS = [["contents", "Contents"], ["bookmarks", "Bookmarks"], ["notes", "Notes"], ["search", "Search"]];
     // The address that is shown and then opened, which are one: of the web and in full, or none. What a browser would complete by the page
     // it is on (https:qapps/logout) is so an address of another site.
     const outside = (href) => { try { const url = new root.URL(String(href)); return url.protocol === "https:" || url.protocol === "http:" ? url.href : ""; } catch (err) { return ""; } };
+    const countText = (count, isMore) => (isMore ? L("{count} places so far", { count }) : count === 1 ? L("One place##Search") : L("{count} places", { count }));
     const inField = (el) => !!el && !!el.closest && !!el.closest("input, textarea, select, [contenteditable='true'], .q-menu, .q-slider, [role=tab]");
 
     const Reader = {
@@ -797,11 +800,11 @@
             position: Object, highlights: { type: Array, default: () => [] }, bookmarks: { type: Array, default: () => [] }, settings: Object,
             title: String, height: String, isReadOnly: Boolean, isClosable: Boolean
         },
-        emits: ["ready", "position", "update:settings", "highlight", "highlight-change", "highlight-remove", "bookmark", "bookmark-remove", "error", "close"],
+        emits: ["ready", "position", "update:settings", "highlight", "highlight-change", "highlight-remove", "note-draft", "bookmark", "bookmark-remove", "error", "close"],
         data() {
             return { phase: "waiting", problem: "", isWaiting: false, isBad: false, bookTitle: "", contents: [], pages: [], landmarks: [], place: null, canGoBack: false,
                 panel: "", isSetting: false, isSilent: false, isBare: false, isNarrow: false, isFull: false, isRtlBook: false, stage: { width: 0, height: 0 },
-                selection: null, mark: null, noteText: "", keptNote: "", isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
+                selection: null, mark: null, was: null, noteText: "", keptNote: "", noteKey: "", noteProblem: "", isSaving: false, isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
                 isSignedOut: false, query: "", asked: "", finds: [], found: null, after: null, unread: 0, isSearching: false, searchProblem: "", pageLabel: "", frameKey: 0,
                 canCopy: true, isLocked: false, isWrong: false, password: "", isOffline: false, progress: null };
         },
@@ -846,7 +849,7 @@
                 if (this.engine) this.engine.close();
                 this.engine = null;
                 if (this.asking) this.asking.abort();
-                Object.assign(this, { selection: null, mark: null, footnote: null, outside: "", notice: null, finds: [], found: null, after: null, asked: "", place: null, canGoBack: false, searchProblem: "", canCopy: true, isLocked: false, isWrong: false, password: "", isOffline: false, progress: null });
+                Object.assign(this, { selection: null, mark: null, isNoting: false, isSaving: false, noteText: "", noteKey: "", noteProblem: "", footnote: null, outside: "", notice: null, finds: [], found: null, after: null, asked: "", place: null, canGoBack: false, searchProblem: "", canCopy: true, isLocked: false, isWrong: false, password: "", isOffline: false, progress: null });
             },
             async start(position) {
                 this.stop();
@@ -955,7 +958,7 @@
             // Whether the note that is open has something typed, which goes only when it is saved or left
             isWriting() { return this.isNoting && !!(this.selection || this.mark) && this.noteText.trim() !== this.keptNote; },
             onSelect(selection) { if (this.isWriting()) return; this.isNoting = false; this.mark = null; this.selection = selection; },
-            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, text: one.text, color: one.color, rect }, noteText: one.note || "", keptNote: (one.note || "").trim(), isNoting: !!one.note }); },
+            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, text: one.text, color: one.color, rect }, was: { color: one.color, note: (one.note || "").trim() }, noteText: one.note || "", keptNote: one.isUnsent ? "" : (one.note || "").trim(), isNoting: !!one.note, noteKey: String(one.id), isSaving: false, noteProblem: one.isUnsent ? L("This note is not saved yet.") : "" }); },
             onNote(note) { this.footnote = note; this.$nextTick(() => { if (this.$refs.footnote) this.$refs.footnote.focus(); }); },
             onOut(href) {
                 href = outside(href);
@@ -1010,6 +1013,8 @@
             onKey({ key, ctrlKey, isFrame }) {
                 const low = key.toLowerCase();
                 if (low === "escape") {
+                    // what somebody typed goes only when they say so
+                    if (this.isWriting()) { this.said = this.noteProblem = L("Save the note, or cancel it."); return true; }
                     if (this.selection || this.mark || this.footnote) { this.selection = this.mark = this.footnote = null; this.engine.unselect(); this.engine.focus(); }
                     else if (this.panel) this.togglePanel(this.panel);
                     else if (this.isFull) this.toggleFull();
@@ -1053,20 +1058,69 @@
 
             // ---- marks, bookmarks ----
             paint(color) {
-                if (this.mark) { this.$emit("highlight-change", { id: this.mark.id, color, note: this.noteText.trim() }); this.mark = Object.assign({}, this.mark, { color }); return; }
+                if (this.mark) {
+                    const key = this.noteKey, saving = this.saveMark(color);
+                    this.mark = Object.assign({}, this.mark, { color });
+                    if (saving) saving.then(null, (err) => { if (this.mark && this.noteKey === key) this.noteFailed(err); });
+                    return;
+                }
+                // what was typed goes with the color
+                if (this.isWriting()) { this.saveNote(color); return; }
                 this.addMark(color, "");
                 this.leaveSelection();
             },
-            // words over two pages of a PDF are a mark in each, the note with the first
-            addMark(color, note) { ((this.selection && this.selection.parts) || [this.selection]).filter(Boolean).forEach((one, n) => this.$emit("highlight", Object.assign(this.engine.markOf(one), { text: one.text, color, note: n ? "" : note, chapter: this.line ? this.line.label : "" }))); },
-            saveNote() {
-                const note = this.noteText.trim().slice(0, 10000);
-                if (this.mark) this.$emit("highlight-change", { id: this.mark.id, color: this.mark.color, note });
-                else this.addMark("yellow", note);
-                this.leaveSelection();
+            // Tell the page of a mark. It may give a promise of when the server has it: then this answers one, else null
+            telling(tell) { const waits = []; tell((promise) => { waits.push(promise); }); return waits.length ? Promise.all(waits) : null; },
+            // words over two pages of a PDF are a mark in each, the note with the first. The key is that of the note that is open, so that one that is saved again is the same one
+            addMark(color, note, key) { return this.telling((until) => this.parts().forEach((one, n) => this.$emit("highlight", Object.assign(this.newMark(one, color, n ? "" : note), key ? { key: n ? key + "." + n : key } : {}), until))); },
+            parts() { return ((this.selection && this.selection.parts) || [this.selection]).filter(Boolean); },
+            newMark(one, color, note) { return Object.assign(this.engine.markOf(one), { text: one.text, color, note, chapter: this.line ? this.line.label : "" }); },
+            // was: the mark as the person had it before them, by which the page's server knows that it was changed elsewhere since. A page that made this one a mark of its own then says its id
+            saveMark(color) {
+                const { mark: { id }, was } = this, note = this.noteText.trim().slice(0, 10000);
+                this.was = { color, note };
+                const saving = this.telling((until) => this.$emit("highlight-change", { id, color, note, was }, until));
+                return saving && saving.then((answers) => { const own = answers.find((one) => one && one.id); if (own && this.mark && this.mark.id === id) this.mark = Object.assign({}, this.mark, { id: own.id }); });
             },
-            leaveSelection() { Object.assign(this, { selection: null, mark: null, isNoting: false, noteText: "" }); if (this.engine) { this.engine.unselect(); this.engine.focus(); } },
-            startNote() { this.isNoting = true; if (!this.mark) this.noteText = this.keptNote = ""; this.$nextTick(() => { const el = this.$refs.pop && this.$refs.pop.querySelector("textarea"); if (el) el.focus(); }); },
+            noteFailed(err) { this.said = this.noteProblem = (err && err.isRefused && err.message) || L("The note is not saved. It stays here, so try again."); },
+            // the field is there with its text until the page's server has the note; one that failed stays, and says so
+            async saveNote(color) {
+                if (this.isSaving) return;
+                const note = this.noteText.trim().slice(0, 10000), key = this.noteKey, isOpen = () => this.noteKey === key && this.isNoting;
+                const saving = this.mark ? this.saveMark(color || this.mark.color) : this.addMark(color || "yellow", note, key);
+                if (!saving) { this.leaveSelection(); return; }
+                Object.assign(this, { isSaving: true, noteProblem: "" });
+                try {
+                    await saving;
+                    if (!isOpen()) return;
+                    this.isSaving = false;
+                    this.keptNote = note;
+                    this.said = L("The note is saved.");
+                    // more may have been typed meanwhile
+                    if (!this.isWriting()) this.leaveSelection();
+                } catch (err) {
+                    if (!isOpen()) return;
+                    this.isSaving = false;
+                    this.noteFailed(err);
+                }
+            },
+            // The page may keep what is typed until it is saved, as { id } of a mark or { key } with the place of a new one. Without a note it is left
+            typeNote(text) {
+                this.noteText = text;
+                if (this.mark) { this.$emit("note-draft", { id: this.mark.id, color: this.mark.color, note: text, was: this.was }); return; }
+                const [one] = this.parts();
+                if (one && this.engine) this.$emit("note-draft", Object.assign(this.newMark(one, "yellow", text), { key: this.noteKey }));
+            },
+            leaveSelection() {
+                if (this.isNoting) this.$emit("note-draft", this.mark ? { id: this.mark.id, note: null } : { key: this.noteKey, note: null });
+                Object.assign(this, { selection: null, mark: null, was: null, isNoting: false, isSaving: false, noteText: "", noteKey: "", noteProblem: "" });
+                if (this.engine) { this.engine.unselect(); this.engine.focus(); }
+            },
+            startNote() {
+                if (!this.isNoting && !this.mark) Object.assign(this, { noteText: "", keptNote: "", noteProblem: "", noteKey: Array.from(root.crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, "0")).join("") });
+                this.isNoting = true;
+                this.$nextTick(() => { const el = this.$refs.pop && this.$refs.pop.querySelector("textarea"); if (el) el.focus(); });
+            },
             copy(text) { root.navigator.clipboard.writeText(text).then(() => { this.said = L("Copied"); }, () => { this.said = L("The text was not copied. Use the keys of your browser."); }); },
             toggleBookmark() {
                 if (this.isReadOnly || !this.place) return;
@@ -1102,7 +1156,7 @@
                 this.finds = this.finds.concat((answer.matchList || []).map((one) => ({ spineIndex: one.spineIndex, cfi: String(one.cfi), label: text(one.label), before: text(one.before), words: text(one.words), after: text(one.after) })));
                 this.after = answer.after || null;
                 this.unread = answer.unreadCount || 0;
-                this.said = this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found");
+                this.said = this.finds.length ? countText(this.finds.length, this.after) : L("Nothing was found");
                 if (this.engine) this.engine.applyFinds();
             },
             // A PDF is looked through a page at a time, by its engine, until there are so many places more or it is at its end
@@ -1120,7 +1174,7 @@
                     this.engine.applyFinds();
                 } while (after && this.finds.length < most);
                 Object.assign(this, { isSearching: false, progress: null });
-                this.said = this.isSilent ? L("This file is of pictures and has no text to search.") : this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found");
+                this.said = this.isSilent ? L("This file is of pictures and has no text to search.") : this.finds.length ? countText(this.finds.length, this.after) : L("Nothing was found");
             },
             endSearch() { Object.assign(this, { query: "", asked: "", finds: [], found: null, after: null }); if (this.engine) this.engine.applyFinds(); },
             goFind(one) { this.found = one; if (this.engine) this.engine.applyFinds(); this.visit(one); },
@@ -1135,9 +1189,9 @@
             button(name, text, run, more) { return h(part("q-btn"), Object.assign({ flat: true, round: true, icon: "sym_o_" + name, "aria-label": text, title: text, onClick: run }, more)); },
             drawBar() {
                 const has = this.bookmarked.length > 0, panel = (name, sign, text) => this.button(sign, text, () => this.togglePanel(name), { "aria-pressed": String(this.panel === name), ["data-book-" + name]: "" });
-                return h("div", { ref: "bar", class: "m-book-bar", role: "toolbar", "aria-label": L("Book") }, [
+                return h("div", { ref: "bar", class: "m-book-bar", role: "toolbar", "aria-label": L("Book##Media") }, [
                     this.isClosable ? this.button("close", L("Close the book"), () => this.$emit("close"), { "data-book-close": "" }) : null,
-                    panel("contents", "toc", L("Contents")),
+                    panel("contents", "toc", L("Contents##Book")),
                     this.canGoBack ? this.button("undo", L("Back to where you were"), () => this.engine.back(), { "data-book-back": "" }) : null,
                     h("div", { class: "m-book-title ellipsis" }, this.bookTitle),
                     this.$slots.actions ? this.$slots.actions({ place: this.place, isDark: this.theme === "dark" }) : null,
@@ -1153,53 +1207,53 @@
                     h("button", { type: "button", class: "m-book-option", "aria-pressed": String(setup[name] === value), ["data-book-set"]: name + ":" + value, onClick: () => this.set({ [name]: value }) }, text)))]);
                 if (this.isPdf) return h("div", { class: "m-book-settings", role: "dialog", "aria-label": L("How the pages look") }, [
                     h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, L("Size")), h("div", { class: "m-book-size" }, [this.button("zoom_out", L("Smaller"), () => this.grow(-10), { "data-book-smaller": "" }), h("span", { "aria-live": "polite" }, (this.place ? this.place.percent : setup.zoom) + "%"), this.button("zoom_in", L("Larger"), () => this.grow(10), { "data-book-larger": "" })])]),
-                    choice(L("Fit"), "fit", [["width", L("Width")], ["page", L("Whole page")]]),
-                    choice(L("Reading"), "flow", [["scrolled", L("Scrolling")], ["paged", L("Pages")]]),
+                    choice(L("Fit##Page"), "fit", [["width", L("Width##Fit")], ["page", L("Whole page")]]),
+                    choice(L("Reading##Flow"), "flow", [["scrolled", L("Scrolling")], ["paged", L("Pages")]]),
                     this.isNarrow ? null : choice(L("Side by side"), "columns", [[0, L("Automatic")], [1, L("One page")], [2, L("Two pages")]]),
-                    choice(L("Color"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["dark", L("Dark")]]),
+                    choice(L("Color##Look"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["dark", L("Dark")]]),
                     this.theme === "dark" ? choice(L("Pages in the dark"), "paper", [["plain", L("As they are")], ["dim", L("Dimmed")], ["invert", L("Inverted")]]) : null
                 ]);
                 return h("div", { class: "m-book-settings", role: "dialog", "aria-label": L("How the text looks") }, [
                     h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, L("Text size")), h("div", { class: "m-book-size" }, [this.button("text_decrease", L("Smaller text"), () => this.grow(-10), { "data-book-smaller": "" }), h("span", { "aria-live": "polite" }, setup.size + "%"), this.button("text_increase", L("Larger text"), () => this.grow(10), { "data-book-larger": "" })])]),
-                    choice(L("Color"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["sepia", L("Sepia")], ["dark", L("Dark")]]),
+                    choice(L("Color##Look"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["sepia", L("Sepia")], ["dark", L("Dark")]]),
                     choice(L("Font"), "family", [["book", L("The book's")], ["serif", L("Serif")], ["sans", L("Easy to read")]]),
-                    choice(L("Line height"), "line", [[0, L("The book's")], [1.3, L("Narrow")], [1.6, L("Medium")], [2, L("Wide")]]),
-                    choice(L("Margins"), "margin", [["narrow", L("Narrow")], ["normal", L("Medium")], ["wide", L("Wide")]]),
-                    choice(L("Reading"), "flow", [["paged", L("Pages")], ["scrolled", L("Scrolling")]]),
+                    choice(L("Line height"), "line", [[0, L("The book's")], [1.3, L("Narrow")], [1.6, L("Medium##Spacing")], [2, L("Wide")]]),
+                    choice(L("Margins"), "margin", [["narrow", L("Narrow")], ["normal", L("Medium##Spacing")], ["wide", L("Wide")]]),
+                    choice(L("Reading##Flow"), "flow", [["paged", L("Pages")], ["scrolled", L("Scrolling")]]),
                     this.isNarrow ? null : choice(L("Side by side"), "columns", [[0, L("Automatic")], [1, L("One page")], [2, L("Two pages")]]),
-                    choice(L("Hyphens"), "isHyphenated", [[true, L("On")], [false, L("Off")]])
+                    choice(L("Hyphens"), "isHyphenated", [[true, L("On##Switch")], [false, L("Off")]])
                 ]);
             },
             drawLine(line, isNow) { return h("li", { key: line.n }, h("button", { type: "button", class: ["m-book-line", isNow ? "is-now" : ""], style: { paddingInlineStart: 12 + line.depth * 16 + "px" }, disabled: line.spineIndex === null && !line.href && !Number.isInteger(line.dest), "aria-current": isNow ? "true" : undefined, onClick: () => this.visit(line) }, line.label || L("Untitled"))); },
             drawContents() {
                 const beginning = this.landmarks.find((one) => one.type === "bodymatter" || one.type === "text");
-                return [this.pages.length || this.isPdf ? h("form", { class: "m-book-ask", onSubmit: (event) => { event.preventDefault(); this.goPrinted(); } }, [h(part("q-input"), { modelValue: this.pageLabel, "onUpdate:modelValue": (value) => { this.pageLabel = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", label: L("Go to page"), class: "col" }), this.button("arrow_forward", L("Go"), () => this.goPrinted())]) : null,
+                return [this.pages.length || this.isPdf ? h("form", { class: "m-book-ask", onSubmit: (event) => { event.preventDefault(); this.goPrinted(); } }, [h(part("q-input"), { modelValue: this.pageLabel, "onUpdate:modelValue": (value) => { this.pageLabel = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", label: L("Go to page"), class: "col" }), this.button("arrow_forward", L("Go##Page"), () => this.goPrinted())]) : null,
                     beginning ? h("button", { type: "button", class: "m-book-line m-book-start", onClick: () => this.visit(beginning) }, L("Beginning of the text")) : null,
                     this.contents.length ? h("ul", { class: "m-book-lines" }, this.contents.map((line) => this.drawLine(line, line === this.line))) : h("p", { class: "m-book-none" }, L("This book has no list of contents."))];
             },
             drawBookmarks() {
                 if (!this.bookmarks.length) return h("p", { class: "m-book-none" }, L("No bookmarks. The B key puts one on this page."));
-                return h("ul", { class: "m-book-lines" }, this.bookmarks.map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit(one) }, [one.chapter ? h("div", { class: "m-book-under" }, one.chapter) : null, h("div", {}, one.label || one.text || L("Bookmark"))]), this.isReadOnly ? null : this.button("delete", L("Remove the bookmark"), () => this.$emit("bookmark-remove", { id: one.id }), { dense: true })])));
+                return h("ul", { class: "m-book-lines" }, this.bookmarks.map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit(one) }, [one.chapter ? h("div", { class: "m-book-under" }, one.chapter) : null, h("div", {}, one.label || one.text || L("Bookmark")), unsent(one)]), this.isReadOnly ? null : this.button("delete", L("Remove the bookmark"), () => this.$emit("bookmark-remove", { id: one.id }), { dense: true })])));
             },
             drawNotes() {
                 if (!this.highlights.length) return h("p", { class: "m-book-none" }, L("No notes. Select some words to mark them."));
                 const order = (a, b) => { try { return this.engine.compare(a, b); } catch (err) { return 0; } };
-                return h("ul", { class: "m-book-lines" }, this.highlights.slice().sort(order).map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit(one) }, [h("div", { class: "m-book-quote", "data-book-color": MARKS[one.color] ? one.color : "yellow" }, String(one.text || "").slice(0, 300)), one.note ? h("div", { class: "m-book-note" }, one.note) : null]),
+                return h("ul", { class: "m-book-lines" }, this.highlights.slice().sort(order).map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit(one) }, [h("div", { class: "m-book-quote", "data-book-color": MARKS[one.color] ? one.color : "yellow" }, String(one.text || "").slice(0, 300)), one.note ? h("div", { class: "m-book-note" }, one.note) : null, unsent(one)]),
                     this.isReadOnly ? null : this.button("delete", L("Remove the mark"), () => this.$emit("highlight-remove", { id: one.id }), { dense: true })])));
             },
             drawSearch() {
                 return [h("form", { class: "m-book-ask", role: "search", onSubmit: (event) => { event.preventDefault(); this.search(); } }, [h(part("q-input"), { modelValue: this.query, "onUpdate:modelValue": (value) => { this.query = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", type: "search", maxlength: 200, label: L("Words in the book"), class: "col", "data-book-query": "" }), this.button("search", L("Search"), () => this.search())]),
                     this.searchProblem ? h("p", { class: "m-book-none", role: "alert" }, this.searchProblem) : null,
-                    this.asked && !this.isSearching && !this.searchProblem ? h("p", { class: "m-book-none" }, [this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : this.isSilent ? L("This file is of pictures and has no text to search.") : L("Nothing was found"), this.unread && !this.isSilent ? " " + L("Pages that could not be searched: {count}", { count: this.unread }) : ""]) : null,
+                    this.asked && !this.isSearching && !this.searchProblem ? h("p", { class: "m-book-none" }, [this.finds.length ? countText(this.finds.length, this.after) : this.isSilent ? L("This file is of pictures and has no text to search.") : L("Nothing was found"), this.unread && !this.isSilent ? " " + L("Pages that could not be searched: {count}", { count: this.unread }) : ""]) : null,
                     h("ul", { class: "m-book-lines" }, this.finds.map((one, n) => h("li", { key: n }, h("button", { type: "button", class: ["m-book-line", one === this.found ? "is-now" : ""], "aria-current": one === this.found ? "true" : undefined, "data-book-find": n, onClick: () => this.goFind(one) }, [one.label && (!n || this.finds[n - 1].label !== one.label) ? h("div", { class: "m-book-under" }, one.label) : null, h("div", {}, ["…" + one.before, h("strong", {}, one.words), one.after + "…"])])))),
                     this.isSearching ? h("div", { class: "m-book-none" }, [h(part("q-spinner"), { size: "24px" }), this.progress ? " " + L("Page {page} of {pages}", { page: this.progress.read, pages: this.progress.count }) : ""]) : this.after ? h(part("q-btn"), { flat: true, noCaps: true, color: "primary", label: L("More"), onClick: () => this.search(true) }) : null];
             },
             drawPanel() {
                 if (!this.panel) return null;
-                const tabs = TABS.filter(([name]) => (name !== "search" || this.searchBook) && (!this.isReadOnly || !["bookmarks", "notes"].includes(name)));
+                const tabs = TABS.filter(([name]) => (name !== "search" || this.canSearch) && (!this.isReadOnly || !["bookmarks", "notes"].includes(name)));
                 const draw = { contents: this.drawContents, bookmarks: this.drawBookmarks, notes: this.drawNotes, search: this.drawSearch }[this.panel];
                 const move = (event) => { const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key]; if (!by) return; event.preventDefault(); const at = tabs.findIndex(([name]) => name === this.panel); this.panel = tabs[(at + by + tabs.length) % tabs.length][0]; this.$nextTick(() => { const el = this.$refs.panel.querySelector("[role=tab][aria-selected=true]"); if (el) el.focus(); }); };
-                return h("aside", { ref: "panel", class: "m-book-panel", "aria-label": L("Contents") }, [
+                return h("aside", { ref: "panel", class: "m-book-panel", "aria-label": L("Contents##Book") }, [
                     h("div", { class: "m-book-tabs" }, [h("div", { role: "tablist", class: "m-book-tablist", onKeydown: move }, tabs.map(([name, text]) => h("button", { type: "button", role: "tab", class: "m-book-tab", tabindex: this.panel === name ? 0 : -1, "aria-selected": String(this.panel === name), "data-book-tab": name, onClick: () => { this.panel = name; } }, L(text)))), this.button("close", L("Close"), () => this.togglePanel(this.panel), { dense: true })]),
                     h("div", { class: "m-book-panel-body", role: "tabpanel" }, draw())
                 ]);
@@ -1209,7 +1263,7 @@
                 const one = this.selection || this.mark;
                 if (!one || !one.rect) return null;
                 // a note has more room than the tools alone, and all of it stays to be seen, also over the words
-                const { width, height } = this.stage, own = this.isNoting && !this.isReadOnly ? NOTE_HEIGHT : 52;
+                const { width, height } = this.stage, own = this.isNoting && !this.isReadOnly ? NOTE_HEIGHT + (this.noteProblem ? 50 : 0) : 52;
                 const above = one.rect.top > own + 16 || one.rect.bottom > height - own - 16, room = Math.max(8, height - own - 8);
                 const x = clamp((one.rect.left + one.rect.right) / 2, Math.min(150, width / 2), Math.max(width - 150, width / 2));
                 const style = Object.assign({ left: x + "px" }, above ? { bottom: clamp(height - one.rect.top + 8, 8, room) + "px" } : { top: clamp(one.rect.bottom + 8, 8, room) + "px" });
@@ -1219,9 +1273,9 @@
                         .concat(this.button("edit_note", L("Note"), () => this.startNote(), { dense: true, "data-book-note": "" }))).concat(words && this.canCopy ? this.button("content_copy", L("Copy"), () => this.copy(words), { dense: true, "data-book-copy": "" }) : null,
                         words && this.canSearch && words.length < 100 ? this.button("search", L("Search for these words"), () => { this.query = words; this.selection = this.mark = null; this.openPanel("search"); this.search(); }, { dense: true }) : null,
                         this.mark && !this.isReadOnly ? this.button("delete", L("Remove the mark"), () => { this.$emit("highlight-remove", { id: this.mark.id }); this.leaveSelection(); }, { dense: true, "data-book-unmark": "" }) : null)),
-                    this.isNoting && !this.isReadOnly ? h("form", { class: "m-book-pop-note", onSubmit: (event) => { event.preventDefault(); this.saveNote(); } }, [h("textarea", { value: this.noteText, rows: 3, maxlength: 10000, "aria-label": L("Note"), onInput: (event) => { this.noteText = event.target.value; }, onKeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this.saveNote(); } } }), h("div", { class: "m-book-pop-row" }, [
+                    this.isNoting && !this.isReadOnly ? h("form", { class: "m-book-pop-note", onSubmit: (event) => { event.preventDefault(); this.saveNote(); } }, [h("textarea", { value: this.noteText, rows: 3, maxlength: 10000, "aria-label": L("Note"), "aria-describedby": this.noteProblem ? "m-book-note-problem" : undefined, onInput: (event) => { this.typeNote(event.target.value); }, onKeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this.saveNote(); } } }), this.noteProblem ? h("div", { id: "m-book-note-problem", class: "m-book-note-problem", "data-book-note-problem": "" }, this.noteProblem) : null, h("div", { class: "m-book-pop-row" }, [
                         h(part("q-btn"), { flat: true, dense: true, noCaps: true, label: L("Cancel"), class: "q-px-sm", "data-book-note-cancel": "", onClick: () => this.leaveSelection() }),
-                        h(part("q-btn"), { type: "submit", unelevated: true, dense: true, noCaps: true, color: "primary", label: L("Save"), class: "q-px-md" })])]) : null
+                        h(part("q-btn"), { type: "submit", unelevated: true, dense: true, noCaps: true, color: "primary", label: L("Save"), loading: this.isSaving, class: "q-px-md" })])]) : null
                 ]);
             },
             // The password of a PDF is typed here at each opening, and goes nowhere but into its frame. A browser offers to save what is typed in a field of the
@@ -1231,7 +1285,7 @@
                 return h("form", { ref: "lock", class: "m-book-state", autocomplete: "off", onSubmit: (event) => { event.preventDefault(); this.givePassword(); } }, [
                     h("p", {}, L("This file is locked with a password.")),
                     h(part("q-input"), { modelValue: this.password, "onUpdate:modelValue": (value) => { this.password = String(value || ""); }, type: isMasked ? "text" : "password", inputClass: "m-book-secret", outlined: true, dense: true, dark: this.theme === "dark", label: L("Password of the file"), autocomplete: isMasked ? "off" : "new-password", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: 200, error: this.isWrong, errorMessage: L("That password does not open the file."), style: "width:min(300px, 90%)", "data-book-password": "" }),
-                    h(part("q-btn"), { type: "submit", unelevated: true, noCaps: true, color: "primary", label: L("Open") })
+                    h(part("q-btn"), { type: "submit", unelevated: true, noCaps: true, color: "primary", label: L("Open##Verb") })
                 ]);
             },
             drawFootnote() {
@@ -1243,7 +1297,7 @@
             drawOutside() {
                 return h(part("q-dialog"), { modelValue: !!this.outside, "onUpdate:modelValue": (isOpen) => { if (!isOpen) this.outside = ""; } }, { default: () => h(part("q-card"), { class: "m-book-outside" }, { default: () => [
                     h(part("q-card-section"), {}, { default: () => [h("h2", { class: "text-h6 q-my-none" }, L("Open this address?")), h("p", { class: "q-mt-sm" }, L("This link leads out of the book.")), h("div", { class: "m-book-address" }, this.outside)] }),
-                    h(part("q-card-actions"), { align: "right" }, { default: () => [h(part("q-btn"), { flat: true, noCaps: true, label: L("Copy"), onClick: () => this.copy(this.outside) }), h(part("q-btn"), { flat: true, noCaps: true, label: L("Stay"), onClick: () => { this.outside = ""; } }), h(part("q-btn"), { unelevated: true, noCaps: true, color: "primary", label: L("Open"), "data-book-open": "", onClick: () => this.openOut(this.outside) })] })
+                    h(part("q-card-actions"), { align: "right" }, { default: () => [h(part("q-btn"), { flat: true, noCaps: true, label: L("Copy"), onClick: () => this.copy(this.outside) }), h(part("q-btn"), { flat: true, noCaps: true, label: L("Stay"), onClick: () => { this.outside = ""; } }), h(part("q-btn"), { unelevated: true, noCaps: true, color: "primary", label: L("Open##Verb"), "data-book-open": "", onClick: () => this.openOut(this.outside) })] })
                 ] }) });
             },
             drawFoot() {
@@ -1264,7 +1318,7 @@
             const edge = (by, name, text) => h("button", { type: "button", class: ["m-book-edge", by < 0 ? "m-book-edge--left" : "m-book-edge--right"], tabindex: -1, "aria-hidden": "true", title: text, onClick: () => this.step(by * aside) }, h("i", { class: "q-icon material-symbols-outlined" }, name));
             if (!this.framed || this.framedKey !== this.frameKey) { this.framedKey = this.frameKey; this.framed = new Promise((resolve) => { this.frameLoaded = resolve; }); }
             const isOpen = this.phase === "open";
-            return h("div", { tabindex: -1, class: ["m-book", "m-book--" + this.theme, this.isNarrow ? "is-narrow" : "", this.isFull ? "is-full" : "", this.panel ? "has-panel" : "", this.isBare && (this.isNarrow || this.isFull) ? "is-bare" : ""], style: { "--m-book-height": this.height || undefined }, onKeydown: this.onKeydown, role: "region", "aria-label": this.bookTitle || L("Book") }, [
+            return h("div", { tabindex: -1, class: ["m-book", "m-book--" + this.theme, this.isNarrow ? "is-narrow" : "", this.isFull ? "is-full" : "", this.panel ? "has-panel" : "", this.isBare && (this.isNarrow || this.isFull) ? "is-bare" : ""], style: { "--m-book-height": this.height || undefined }, onKeydown: this.onKeydown, role: "region", "aria-label": this.bookTitle || L("Book##Media") }, [
                 // the tools that are away are found by a keyboard and a screen reader too
                 this.isBare && (this.isNarrow || this.isFull) ? h("button", { type: "button", class: "m-visually-hidden", "data-book-tools": "", onClick: () => { this.bare(false); this.$nextTick(() => { const first = this.$refs.bar.querySelector("button"); if (first) first.focus(); }); } }, L("Show the tools")) : null,
                 this.drawBar(),
@@ -1274,7 +1328,7 @@
                         this.isNarrow ? null : edge(-1, "chevron_left", aside > 0 ? L("Page back") : L("Page on")),
                         h("div", { ref: "stage", class: "m-book-stage" }, [
                             this.phase === "failed" ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.problem), h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start() })])
-                                : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: versioned("/bookFrame") + (this.isPdf ? (moqui.assetVersion ? "&" : "?") + "kind=pdf" : ""), title: this.bookTitle || L("Book"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
+                                : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: versioned("/bookFrame") + (this.isPdf ? (moqui.assetVersion ? "&" : "?") + "kind=pdf" : ""), title: this.bookTitle || L("Book##Media"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
                             this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : this.isBad === "ended" ? L("The browser stopped at this chapter last time.") : this.isBad === "complicated" ? L("This page of the book is too complicated to be shown.") : L("This page of the book could not be shown.")),
                                 this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Show it anyway"), "data-book-anyway": "", onClick: () => this.engine.showEnded() }) : null,
                                 this.isBad === "complicated" || this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,

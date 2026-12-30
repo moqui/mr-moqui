@@ -64,8 +64,9 @@ mod with_media {
 
     /// What a probe's cache entry is named for, beside the source's location and version: another when a probe says more
     /// than it did (2: the tags of an audio stream; 4: what a browser is asked of a stream, and what one is for) or in other words (3:
-    /// the tags by their own names), so what was kept before is not answered again.
-    pub(crate) const WHAT: &str = "probe 4";
+    /// the tags by their own names), or says it better (5: the length of a sound whose file does not say it), so what was
+    /// kept before is not answered again.
+    pub(crate) const WHAT: &str = "probe 5";
 
     /// How long a lasting failure is answered again with no job.
     pub(crate) const FAILED_FOR: Duration = Duration::from_secs(6 * 3600);

@@ -17,6 +17,8 @@
 // seed or install load (an entity data load that is not a request's: UserSecurityChecks.seedLoadRunning) answers for
 // itself; a Tools load or an entity sync, which restrict sensitive entities, and a service with authorization disabled
 // are held to the rule too.
+const ownedByAdmin = names =>
+    new Error("Changing " + names.join(" or ") + " sends the stored secret to another address: an administrator (ADMIN) changes it")
 function moved(entityValue, originalValue, rule) {
     if (originalValue == null || UserSecurityChecks.seedLoadRunning()) return
     const plain = value => (value == null ? "" : String(value))
@@ -36,8 +38,7 @@ function moved(entityValue, originalValue, rule) {
         return rule.origin ? originOf(before) !== originOf(after) : before !== after
     })
     if (!changed.length) return
-    if (rule.admin && !ec.user.isInGroup("ADMIN"))
-        throw new Error("Changing " + changed.join(" or ") + " sends the stored secret to another address: an administrator (ADMIN) changes it")
+    if (rule.admin && !ec.user.isInGroup("ADMIN")) throw ownedByAdmin(changed)
     const cleared = []
     for (const name of rule.secrets) {
         const stored = plain(originalValue.get(name))
@@ -51,5 +52,23 @@ function moved(entityValue, originalValue, rule) {
         ec.message.addMessage(ec.l10n.localize("The stored secret was cleared because the address changed; enter it again") +
             " (" + cleared.join(", ") + ")", "warning")
 }
+// A new LlmEndpoint row, run before its create: over an endpoint of the conf (its id) that has a key, the conf's address is what
+// the row changes, and it is ADMIN's to change as a stored row's is. A row with a key of its own is sent that one, and what it
+// leaves empty stays the conf's; the registry drops the conf's key for another host whoever wrote the row.
+function overConf(entityValue) {
+    if (UserSecurityChecks.seedLoadRunning() || ec.user.isInGroup("ADMIN")) return
+    const plain = value => (value == null ? "" : String(value))
+    const id = plain(entityValue.get("llmEndpointId"))
+    if (!/^[\w.-]+$/.test(id) || plain(entityValue.get("apiKey")) !== "") return
+    const at = name => "llm-facade/endpoint[" + id + "]@" + name
+    if (!ec.factory.isConfValueSet(at("api-key")) && !ec.factory.isConfValueSet(at("api-key-env"))) return
+    const attributes = {baseUrl: "url", path: "path", authHeader: "auth-header", authScheme: "auth-scheme"}
+    const changed = Object.keys(attributes).filter(name => {
+        const given = plain(entityValue.get(name))
+        return given !== "" && given !== plain(ec.factory.getConfValue(at(attributes[name])))
+    })
+    if (plain(entityValue.get("headersJson")) !== "") changed.push("headersJson")
+    if (changed.length) throw ownedByAdmin(changed)
+}
 
-;({moved})
+;({moved, overConf})

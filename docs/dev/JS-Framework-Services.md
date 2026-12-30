@@ -304,7 +304,7 @@ What a photo says of itself (when and where it was taken, camera, rating, keywor
 `prepare#WebVideo` and `prepare#Subtitles`, which answer `preparing` with how far they are
 ([What a player waits for](../interfaces/Media-Helper.md#what-a-player-waits-for)). The pictures of a page of many photos, videos or covers are
 its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)). An e-book is read by its
-`read#BookPackage`, `get#BookMember` and `search#Book` ([Books](../interfaces/Books.md)).
+`read#BookPackage`, `get#BookMember` and `search#Book`, and `read#PdfInfo` says the title and the count of pages of a PDF ([Books](../interfaces/Books.md)).
 
 ### ExpressionServices: decimal formulas
 

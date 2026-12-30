@@ -51,6 +51,33 @@ function readProblem(dataDocumentId) {
         entityPrettyName
     })
 }
+// Why the user may not export the document, or null: it lists records of an entity that the generic tools leave out (group
+// memberships, secrets, the audit), which only a full backup's holder takes out (SEC-TLS-245), as the entity exports do.
+// Searches, reports and feeds of the document do not ask.
+function exportProblem(dataDocumentId) {
+    if (ec.user.hasPermission("ADMIN_BACKUP_DOWNLOAD")) return null
+    const primary = of(DOCUMENT, dataDocumentId).one()?.primaryEntityName
+    if (!primary || !ec.entity.isEntityDefined(primary)) return null
+    const listed = new Set([ec.entity.getEntityDefinition(primary).getFullEntityName()])
+    for (const {fieldPath} of of("moqui.entity.document.DataDocumentField", dataDocumentId).list()) {
+        // the relationships before the field's name, or before an expression
+        const path = String(fieldPath).split("(")[0]
+        const names = path.split(":")
+        names.pop()
+        let definition = ec.entity.getEntityDefinition(primary)
+        for (const name of names) {
+            const related = definition?.getRelationshipInfo(name)?.relatedEntityName
+            definition = related ? ec.entity.getEntityDefinition(related) : null
+            if (definition) listed.add(definition.getFullEntityName())
+        }
+    }
+    const entityName = Array.from(listed).find(name => WebUtilities.isRestrictedGenericEntity(name))
+    if (!entityName) return null
+    return text("Data document ${dataDocumentId} lists ${entityName}, which only a holder of ADMIN_BACKUP_DOWNLOAD exports", {
+        dataDocumentId,
+        entityName
+    })
+}
 // After a change: the document is still a report as above, or the change is refused with its transaction.
 function requireReport(dataDocumentId) {
     if (administers()) return
@@ -72,4 +99,4 @@ function requireReport(dataDocumentId) {
             throw refused(text("FIELD_PATH: A report on this entity has no field ${fieldPath}", {fieldPath}))
     }
 }
-;({requireGroup, requireChange, documentFields, readProblem, requireReport})
+;({requireGroup, requireChange, documentFields, readProblem, exportProblem, requireReport})

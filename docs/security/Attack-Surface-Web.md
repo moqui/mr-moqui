@@ -117,6 +117,7 @@ The rule is `csrf_rejected`, `insecure_transition` and `runs_actions` in `crates
 - A key-header request (and any other header authentication) skips only the token check. The URL parameter and https refusals apply to it.
 - A response with `save-parameters="true"` (the shell's `menuData`) keeps no parameters of a request another site started or a page loads as a part (`web::get_write_refused`): they would sit under the session's next request.
 - The `Sec-Fetch-Site` (or `Referer`) check is only the cross-site `GET` rule above, the saved parameters and the `/resources` writes. The `Origin` check ([CORS](#cors)) applies only to a request that sends `Origin`.
+- With `webapp-list/webapp[webroot]@https-enabled` `true`, a script servlet or a filter's path over plain http is answered before a filter runs (`script_over_http`, `crates/moqui-core/src/screen/render.rs`): a GET or HEAD is redirected to https, anything else and any request with a credential header (`web::CREDENTIAL_HEADERS`) is 403. A request straight from this machine, a loopback peer that names no proxy's client (`user::from_this_machine`), is exempt.
 - A script servlet gets no token check from the framework; the script decides. A render with no socket (`enforce_request_checks` false: the error page, an in-process render) runs none of these checks.
 
 ### Login lockout and passwords

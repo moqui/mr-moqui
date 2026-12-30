@@ -88,6 +88,41 @@ fn shared_contacts_use_property_names_and_never_literal_credentials() {
     )
     .is_err());
 }
+/// SEC-TLS-238: a webhook that sends credential headers goes over https, by its own URL or a property's; one that sends none
+/// may use plain http.
+#[test]
+fn a_webhook_with_headers_goes_over_https() {
+    let headers = json!({"Authorization":"MONITOR_WEBHOOK_SPEC_AUTH"});
+    let save =
+        |contact: Json| validate_contacts(&json!({"contactPoints":[contact]})).map_err(|error| error.to_string());
+    let https = "https://example.test/alerts";
+    let plain = "http://example.test/alerts";
+    assert_eq!(
+        save(json!({"type":"webhook","url":https,"headerProperties":headers})),
+        Ok(())
+    );
+    assert_eq!(save(json!({"type":"webhook","url":plain})), Ok(()));
+    assert_eq!(
+        save(json!({"type":"webhook","url":plain,"headerProperties":{}})),
+        Ok(())
+    );
+    let refused = save(json!({"type":"webhook","url":plain,"headerProperties":headers})).unwrap_err();
+    assert!(refused.contains("needs an https URL"), "{refused}");
+
+    let property = "monitor.webhook.spec.url";
+    let by_property = json!({"type":"webhook","urlProperty":property,"headerProperties":headers});
+    moqui_lib::env::set_property(property, https);
+    assert_eq!(webhook_url(&by_property).unwrap(), https);
+    moqui_lib::env::set_property(property, plain);
+    assert!(webhook_url(&by_property)
+        .unwrap_err()
+        .to_string()
+        .contains("needs an https URL"));
+    assert_eq!(
+        webhook_url(&json!({"type":"webhook","urlProperty":property})).unwrap(),
+        plain
+    );
+}
 #[test]
 fn shared_items_validate_like_rule_items() {
     for (kind, good) in [
