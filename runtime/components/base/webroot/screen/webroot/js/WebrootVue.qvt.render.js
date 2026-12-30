@@ -19834,7 +19834,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "88c5b344", make: function (Vue) {
+        "m-watch-layer": { hash: "444380c1", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -19926,7 +19926,7 @@
                   modelValue: _ctx.s.conflictShow,
                   "onUpdate:modelValue": $event => ((_ctx.s.conflictShow) = $event),
                   id: "m-watch-conflicts",
-                  title: _ctx.s.conflicts.length || _ctx.s.lost.length ? _ctx.t('Changed by you and someone else') : _ctx.t('No longer on the page'),
+                  title: _ctx.s.conflicts.length ? _ctx.t('Changed while you typed') : _ctx.t('No longer on the page'),
                   width: "720",
                   onOnHide: _ctx.closed
                 }, {

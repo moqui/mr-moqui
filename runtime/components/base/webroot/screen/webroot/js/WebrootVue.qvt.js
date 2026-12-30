@@ -1345,6 +1345,23 @@
     };
     moqui.mergedFragmentComponent = (text, divId) => markRaw({ template: mergedTemplate(text, divId) });
 
+    // Other parameters in the address of the page that is shown: one that the answer of a save adds, the view of a list, the row in its pane.
+    // It is the same page still. Quasar closes each dialog, menu and full screen when $route.fullPath changes, and what is typed there goes
+    // with it, so the route keeps the path it had. Another page has its own, also one at the address that this page had before.
+    let samePage = null;
+    const routePath = (rootVm_) => {
+        const now = rootVm_.currentLinkUrl;
+        if (!samePage || samePage.was === samePage.now) return now;
+        return now === samePage.now ? samePage.was : now === samePage.was ? now + "#" : now;
+    };
+    const writeParameters = (rootVm_, params, address) => {
+        const was = routePath(rootVm_);
+        rootVm_.currentParameters = params;
+        samePage = { was, now: rootVm_.currentLinkUrl };
+        root.history.replaceState(root.history.state, "", address || rootVm_.currentLinkUrl);
+        if (rootVm_.rememberHistory) rootVm_.rememberHistory();
+    };
+
     // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen with update-in-place
     // (X-Moqui-In-Place) is a component that takes another answer of the same screen (take). Vue then compares the two, so only what
     // differs is drawn, and the components that are in both stay, with what was typed in them. After a save that is answered with the
@@ -1588,12 +1605,10 @@
             const shown = Object.assign({}, params);
             delete shown._openDialog;
             if (root.history && root.history.replaceState && moqui.objToSearch(shown) !== rootVm_.currentSearch) {
-                rootVm_.currentParameters = shown;
+                writeParameters(rootVm_, shown);
                 vm.searchUsed = rootVm_.currentSearch;
                 // the menu data is not asked for again: what a condition chose was for the parameters before
                 (rootVm_.navMenuList || []).forEach((entry) => { if (entry.defaultConditional) entry.defaultSubscreen = null; });
-                root.history.replaceState(root.history.state, "", rootVm_.currentLinkUrl);
-                if (rootVm_.rememberHistory) rootVm_.rememberHistory();
             }
             // all at the same time, not one after the other as they load: what was saved is there for each. A panel the page no longer
             // has is gone with its answer, one it gives another address loads that, and a new one loads as it is made.
@@ -9858,9 +9873,7 @@
             replaceParams(params) {
                 const rootVm = this.$root;
                 if (!root.history || !root.history.replaceState) return;
-                rootVm.currentParameters = params;
-                root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
-                if (rootVm.rememberHistory) rootVm.rememberHistory();
+                writeParameters(rootVm, params);
             },
             buttonId(name) { return (this.id || this.uid) + "_" + name; },
             // ---- the rows of a view ----
@@ -11319,9 +11332,7 @@
             levelParam() {
                 const rootVm = this.$root;
                 if ((this.mScreen && this.mScreen.containerId) || !rootVm || !rootVm.currentParameters || !root.history || !root.history.replaceState) return;
-                rootVm.currentParameters = Object.assign({}, rootVm.currentParameters, { treeLevel: this.level });
-                root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
-                if (rootVm.rememberHistory) rootVm.rememberHistory();
+                writeParameters(rootVm, Object.assign({}, rootVm.currentParameters, { treeLevel: this.level }));
             },
             // ---- cells ----
             cellText(row, column) { return (column.fields || []).map((field) => moqui.listViews.text(row, field)).filter((text) => text).join(" "); },
@@ -16340,11 +16351,9 @@
                 });
                 this.followPage();
                 if (moqui.isEmptyObject(missing)) return;
-                this.currentParameters = Object.assign({}, this.currentParameters, missing);
                 const at = root.location;
                 const search = moqui.objToSearch(Object.assign(moqui.searchToObj(at.search.slice(1)), missing));
-                root.history.replaceState(root.history.state, "", at.pathname + "?" + search + at.hash);
-                this.rememberHistory();
+                writeParameters(this, Object.assign({}, this.currentParameters, missing), at.pathname + "?" + search + at.hash);
             },
             // A path that ends in a transition that answers no screen (leavesScreen in the menu data: a download, a record
             // link's resolver, followed from a toast or a plain link) is the browser's own request, under the screens' path.
@@ -16371,7 +16380,7 @@
             },
             getRoute() {
                 return { name: this.currentPathList[this.currentPathList.length - 1], meta: {}, path: this.currentPath, hash: "", query: this.currentParameters,
-                    params: this.bodyParameters || {}, fullPath: this.currentLinkUrl, matched: [{ path: this.currentPath }] };
+                    params: this.bodyParameters || {}, fullPath: routePath(this), matched: [{ path: this.currentPath }] };
             },
             setParameters(parmObj) {
                 this.navLoad = moqui.actLoad;

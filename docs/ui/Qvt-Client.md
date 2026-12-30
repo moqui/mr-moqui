@@ -303,7 +303,9 @@ save adds or removes something before it.
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
   parameter with another value than the address has. A parameter that
   the answer takes away (an empty one in the response, which its `screenParameters` name) goes from the address and the page; one it does not
-  name stays. `_openDialog` is not compared; that dialog opens once the page is drawn. An answer that names a screen over the page which opens
+  name stays. A parameter that the answer adds is written into the address, and the dialogs and menus opened meanwhile stay open with what
+  is typed in them (`writeParameters`: the route Quasar watches keeps its `fullPath`), as they do when a list's view or its Peek pane is
+  written there. `_openDialog` is not compared; that dialog opens once the page is drawn. An answer that names a screen over the page which opens
   it by its default subscreens (a record's own screen, where its first tab is shown) is the page too (`inPlace.samePage`): the menu data
   names each level's `defaultSubscreen` as the user has it. Where a `conditional-default` had a part in it (`defaultConditional`) the
   answer must have the address's own parameters, as with others it may be another tab; from another tab the answer is gone to. Any other
@@ -317,7 +319,8 @@ save adds or removes something before it.
   `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
   are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
   key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
-  list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
+  list that is one form, and what was typed in such a row is offered to be copied. What no form can take any more is offered at once, with
+  what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.
 - **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
