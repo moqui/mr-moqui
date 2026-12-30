@@ -1987,6 +1987,23 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   seconds at most). It follows what the page shows and never what another person saved unseen: a dialog that is open already keeps its
   version, and is refused when that is old. The cells of a row stay as they are, whole, while its menu or a dialog is open, as the row at
   that place may be another record's by then: a dialog opened from that menu has the version from before, and is refused once.
+  While a dialog of the page itself is open with a form (`heldOpen`), the page is not drawn for a change made here. It is drawn once the dialog
+  is closed, or when its form was refused.
+- A form in an open dialog of the page (`m-container-dialog`) keeps the version it was opened with (a hidden field named like a version,
+  revision, stamp or hash) when the page around it is drawn, as what is stored by then may be another person's save that the user has not seen.
+  The server refuses it once, what was typed stays, the user is told to look at the page, and it is sent again with the version of now. It has
+  that at once after a save from the same dialog, and when the user takes the changes with **Refresh** (`moqui.watch.unseen`). So a dialog
+  opened between a save of one's own and its answer is refused once too: the client cannot tell whose version came with the page.
+- What is open over a row is known by the number of the row, which another record may have once the page is drawn. When what it sends of the
+  record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`): for a dialog the key
+  fields of the list where they are known, else all hidden values but versions; for a menu with links that post also the versions; for a dialog
+  that loads a screen its address without versions. A question (`confirmation`) that is agreed to is sent only when its button still sends
+  what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
+  saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
+  its `id`.
+- The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with
+  its cursor, so that what is typed on goes there too. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
+  is closed when the row is another record's (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
   has the present one.
