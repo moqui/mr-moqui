@@ -222,6 +222,10 @@ impl GitProvider {
 
     /// `setup#GitLfs`: a commit of the repository's `.gitattributes` with `filter=lfs` for each of `patterns` it does
     /// not have yet. The commit, `None` when it has them all.
+    ///
+    /// # Errors
+    ///
+    /// An error when the file would be larger than one that is read ([`attributes::over_limit`]), or the commit's.
     pub fn setup_lfs(&self, repository_id: &str, patterns: &[&str]) -> Result<Option<ObjectId>, Error> {
         let repo = self.repo(repository_id)?;
         let path = vec![attributes::FILE.to_string()];
@@ -242,6 +246,13 @@ impl GitProvider {
             None => String::new(),
         };
         let text = attributes::with_lfs_patterns(&existing, patterns);
+        // never a file that is then not read, nor one that is there and is not read called set up
+        if let Some(limit) = attributes::over_limit(&text) {
+            return Err(Error::new(format!(
+                "the {} of {repository_id} would be over {limit} with these patterns, more than is read: make it smaller first",
+                attributes::FILE
+            )));
+        }
         if text == existing {
             return Ok(None);
         }
