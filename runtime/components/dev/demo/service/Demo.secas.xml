@@ -108,6 +108,26 @@ along with this software (see the LICENSE.md file). If not, see
             name-is-pattern="true" when="pre-service">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
     </seca>
+    <!-- a source of the articles its Support pages show, and those articles; what only staff read stays a visitor's to write, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedKnowledgeSource" service="mantle\.request\.KnowledgeServices\.save#ServiceKnowledgeSource" name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuseSource(parameters)</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedArticle" service="org\.moqui\.resource\.WikiServices\.(update#WikiPage|delete#WikiPage|restore#WikiPageVersion|(upload|delete)#WikiPageAttachment)"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuseArticle(parameters)</script></actions>
+    </seca>
+    <!-- what they offer a customer, and a service queue's public form, which anyone with its link opens on the Shop's host, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedSupport" service="mantle\.request\.SupportCaseServices\.save#SupportAppSetting" name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedQueueForm" service="mantle\.request\.RequestServices\.create#IntakeToken" name-is-pattern="true" when="pre-service">
+        <condition><expression>requestCategoryId</expression></condition>
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
     <!-- and the community's groups, repositories, releases, issues made of a task and merge requests. The ones the framework
         calls after another change (ensure#Issue, handle#MergeRequestEvent) only leave the community as it is. -->
     <!-- hemp: demo:process/KeepPublicSites -->

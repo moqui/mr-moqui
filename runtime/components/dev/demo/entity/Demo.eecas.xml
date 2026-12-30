@@ -102,4 +102,48 @@ along with this software (see the LICENSE.md file). If not, see
     <eeca id="DemoPublicPublicSiteProfile" entity="mantle.public.PublicSiteProfile" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSiteProfile', eecaOperation, entityValue, originalValue)</script></actions>
     </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicServiceKnowledgeSource" entity="mantle.request.support.ServiceKnowledgeSource" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.ServiceKnowledgeSource', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicWikiPage" entity="moqui.resource.wiki.WikiPage" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.resource.wiki.WikiPage', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicWikiPageHistory" entity="moqui.resource.wiki.WikiPageHistory" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.resource.wiki.WikiPageHistory', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicSupportAppSetting" entity="mantle.request.support.SupportAppSetting" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.SupportAppSetting', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicSupportAppQueue" entity="mantle.request.support.SupportAppQueue" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.SupportAppQueue', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicServicePolicy" entity="mantle.request.support.ServicePolicy" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.ServicePolicy', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicRequestCategory" entity="mantle.request.RequestCategory" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.RequestCategory', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicDbFormField" entity="moqui.screen.form.DbFormField" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.screen.form.DbFormField', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicDbFormFieldOption" entity="moqui.screen.form.DbFormFieldOption" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.screen.form.DbFormFieldOption', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicCaseStatusMapping" entity="mantle.request.support.CaseStatusMapping" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.CaseStatusMapping', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicOrganization" entity="mantle.party.Organization" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.party.Organization', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
 </eecas>
