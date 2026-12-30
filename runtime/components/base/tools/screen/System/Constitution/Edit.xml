@@ -41,8 +41,10 @@ along with this software (see the LICENSE.md file). If not, see
                         in-map="{documentText: edited.documentText, expectedHash: context.expectedHash}"/></if>
             <if condition="!ec.message.hasError() &amp;&amp; edited.newId &amp;&amp; context.operation == 'addRule'">
                 <set field="ruleId" from="edited.newId"/></if>
+            <!-- the forms in a rule's row post its rule: it is not the one the page has open -->
+            <if condition="['setRuleText', 'setRuleOptions'].includes(context.operation)"><set field="ruleId" from="null"/></if>
         </actions>
-        <default-response url="."><parameter name="locale"/><parameter name="ruleId"/></default-response>
+        <default-response url="."/>
         <error-response url="."/>
     </transition>
 
@@ -81,7 +83,8 @@ along with this software (see the LICENSE.md file). If not, see
                 fallback: own(rule.title) && own(rule.description) && own(rule.instructions) ? '' : 'Falls back',
                 referenceCount: (rule.references || []).length, noteCount: Object.keys(rule.applications || {}).length,
                 first: index == 0, last: index == rules.length - 1}))
-            if (!ruleId && ruleRows.length) ruleId = ruleRows[0].ruleId
+            // none chosen, or the chosen one was removed: the first
+            if (ruleRows.length && !ruleRows.some((row) => row.ruleId === ruleId)) ruleId = ruleRows[0].ruleId
             const rule = (doc.rules || []).find((candidate) => candidate.id == ruleId)
             selectedRuleTitle = rule ? shown(rule.title) : ''
             referenceRows = rule ? (rule.references || []).map((ref, index, refs) => ({referenceId: ref.id, title: own(ref.title),

@@ -5,6 +5,7 @@
 spec({ server: false, timeout: 60 })
 
 const PAGE = files.read("test/client/pages/WebrootInPlace.html")
+const pause = (page, ms) => page.evaluate((ms) => new Promise((done) => setTimeout(() => done(true), ms)), ms)
 const pressed = (page, label, count) => {
     page.evaluate((label) => { named(label).click(); return true }, label)
     page.waitFor((count) => asked.length >= count && idle(), { arg: count })
@@ -182,7 +183,7 @@ feature("a dialog opened while a save is on its way stays open with what is type
             page.waitFor(() => !!document.querySelector("#Because input") && !!text("ShellMenu"))
             page.evaluate((name) => { type("Because", "because of " + name); release(); return true }, name)
             page.waitFor((name) => text("Title") === name && idle(), { arg: name })
-            page.waitFor(250)
+            pause(page, 250)
         }
         page.evaluate(() => { type("Chat", "a note"); return true })
         saves("Second", "&pageIndex=0")

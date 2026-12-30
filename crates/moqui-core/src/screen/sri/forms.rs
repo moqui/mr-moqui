@@ -252,7 +252,7 @@ fn form_map_frame(fields: moqui_lib::object::ValueMap) -> ContextFrame {
     // the fields and `_formMap`, one copy of them made, as a put of each and then of `_formMap` leaves the frame
     let mut entries = fields.clone();
     entries.insert("_formMap".to_string(), Value::Map(fields));
-    ContextFrame::push_entries(entries)
+    ContextFrame::push_row(entries)
 }
 
 /// `sri.openFormList(name, streamed)`: run the form's list and row actions. Returns the handle and the row count.

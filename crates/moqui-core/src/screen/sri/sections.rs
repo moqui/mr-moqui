@@ -475,7 +475,7 @@ fn iterate_section(
     let mut index = 0usize;
     while let Some((item_key, item)) = entries.next()? {
         let has_next = entries.has_next()?;
-        let frame = ContextFrame::push();
+        let frame = ContextFrame::push_row(moqui_lib::object::ValueMap::default());
         let _ = script::set_context_name(entry, item);
         if let (Some(key_name), Some(item_key)) = (key, item_key) {
             let _ = script::set_context_name(key_name, Value::string(item_key));

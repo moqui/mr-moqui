@@ -287,6 +287,10 @@ struct WebSlot {
     saved_names: BTreeSet<String>,
     /// [`own_page_parameter`].
     page_names: BTreeSet<String>,
+    /// [`set_page_values`].
+    page_values: Vec<(String, String)>,
+    /// The parameters came as an address does, with no request to tell them from a body's ([`set_all_in_address`]).
+    all_in_address: bool,
     /// Uploaded files by field name, and `_fileUploadList`.
     multipart: BTreeMap<String, Value>,
     /// What the last response saved for this page, taken from the session when first asked for.
@@ -375,6 +379,8 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
             page_parameters: Vec::new(),
             saved_names: BTreeSet::new(),
             page_names: BTreeSet::new(),
+            page_values: Vec::new(),
+            all_in_address: false,
             multipart: BTreeMap::new(),
             saved: None,
             error_parameters: BTreeMap::new(),
@@ -494,6 +500,52 @@ pub(crate) fn own_page_parameter(name: &str) -> bool {
 /// Whether the request's screens declare `name` as a page parameter ([`own_page_parameter`]).
 pub(crate) fn is_page_parameter(name: &str) -> bool {
     WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.page_names.contains(name)))
+}
+
+/// Keep what the page a row's link was on says of itself (`screen/page_values.rs`), for [`page_value`].
+pub(crate) fn set_page_values(values: Vec<(String, String)>) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.page_values = values;
+        }
+    });
+}
+
+/// The page's own value of `name` as a row's link sent it: empty for none, `None` when the link said nothing of it.
+pub(crate) fn page_value(name: &str) -> Option<String> {
+    WEB.with(|slot| {
+        slot.borrow().as_ref().and_then(|web| {
+            web.page_values
+                .iter()
+                .find(|(given, _)| given == name)
+                .map(|(_, value)| value.clone())
+        })
+    })
+}
+
+/// Take all the parameters as the address's: a render with no socket that is not a post.
+pub(crate) fn set_all_in_address() {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.all_in_address = true;
+        }
+    });
+}
+
+/// The request's parameter `name` when its address named it, in the query or in the header of the page parameters. One that
+/// came in a body, or that the session or a device's registration gave, is none: it is in no address.
+pub(crate) fn address_parameter(name: &str) -> Option<Value> {
+    let found = WEB.with(|slot| {
+        let slot = slot.borrow();
+        let web = slot.as_ref()?;
+        if web.all_in_address {
+            return web.parameters.get(name).cloned();
+        }
+        // from the query itself: in the parameters a form body's value of the same name is with it
+        let query = web.request.as_ref()?.query.iter();
+        pairs_to_parameters(query.filter(|(given, _)| given == name).cloned().collect()).remove(name)
+    });
+    found.or_else(|| page_parameter(name).map(Value::String))
 }
 
 pub fn parameters() -> BTreeMap<String, Value> {

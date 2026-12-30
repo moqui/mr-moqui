@@ -893,7 +893,8 @@
         // The form a transition link posts. With a form id it holds only the hidden fields and a button elsewhere points to it.
         const linkForm = (n, parts, formId) => {
             if (parts.disabled || parts.anchor) return "";
-            const params = parts.url.getParameterMap();
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            const params = parts.url.getPostParameterMap();
             // the background-* attributes of a form-single; any of them posts the link in the background
             const reload = at(n, "background-reload-id") || null;
             const hide = at(n, "background-hide-id") || null;

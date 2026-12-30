@@ -37,6 +37,7 @@ try {
             
             
             
+            
             return $link;
         })();
     if ($l.text || $l.icon || $l.tooltip) $emit($l);
@@ -63,6 +64,8 @@ if (b != null) {
             $link.method = "post";
             if ($isTransition && !$link.method && !sri.isAnchorLink({"name":"link","attrs":{"url":"go","text":"Hidden ${b}","link-type":"hidden-form-link","condition":"b != null"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"b"},"parent":{"name":"form-single","attrs":{"name":"LinkForm"},"parent":{"name":"widgets","attrs":{}}}}}}, $made)
                 && $made.getTransitionMethod() !== "get") $link.method = "post";
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            if ($isTransition) $link.url = $made.getPostUrlWithParams() || "";
             
             return $link;
         })();
@@ -90,6 +93,8 @@ if (b != null) {
             
             if ($isTransition && !$link.method && !sri.isAnchorLink({"name":"link","attrs":{"url":"go","text":"Plain","link-type":"auto"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"c"},"parent":{"name":"form-single","attrs":{"name":"LinkForm"},"parent":{"name":"widgets","attrs":{}}}}}}, $made)
                 && $made.getTransitionMethod() !== "get") $link.method = "post";
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            if ($isTransition && $link.method === "post") $link.url = $made.getPostUrlWithParams() || "";
             
             return $link;
         })();
@@ -116,6 +121,7 @@ if (b != null) {
             
             
             
+            
             return $link;
         })();
     if ($l.text || $l.icon || $l.tooltip) $emit($l);
@@ -133,6 +139,7 @@ if (b != null) {
             const $isTransition = !!$made && $made.isTransition();
             if ($isTransition && !$made.isReadOnly()) $link.writes = true;
             $link.kind = "anchor";
+            
             
             
             
@@ -172,6 +179,8 @@ $closeChildren();
             
             if ($isTransition && !$link.method && !sri.isAnchorLink({"name":"link","attrs":{"url":"go","text":"Standalone"},"parent":{"name":"widgets","attrs":{}}}, $made)
                 && $made.getTransitionMethod() !== "get") $link.method = "post";
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            if ($isTransition && $link.method === "post") $link.url = $made.getPostUrlWithParams() || "";
             
             return $link;
         })();

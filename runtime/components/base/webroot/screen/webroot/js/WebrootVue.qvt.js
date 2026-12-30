@@ -142,6 +142,16 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
+    // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form
+    const postedBy = (control) => {
+        // in a list the button may be outside the form it sends
+        const el = control.form || (control.closest && control.closest("form"));
+        if (!el) return "";
+        const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
+        const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
+        const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey/i.test(one[0])));
+    };
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
     qvt.confirmClick = (event, control, message, stillCurrent) => {
@@ -154,9 +164,14 @@
         const clickOptions = { bubbles: true, cancelable: true, composed: true, view: root, detail: event.detail,
             button: event.button, buttons: event.buttons, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
             shiftKey: event.shiftKey, altKey: event.altKey, clientX: event.clientX, clientY: event.clientY };
+        const posted = postedBy(control);
         moqui.confirmAction(message, control).then((confirmed) => {
-            if (!confirmed || !control.isConnected || control.matches(":disabled, [aria-disabled='true']") ||
-                    (stillCurrent && !stillCurrent())) return;
+            if (!confirmed || (control.isConnected && control.matches(":disabled, [aria-disabled='true']"))) return;
+            // the page was drawn meanwhile: the button is of another record or version, or gone, and that is not what the user agreed to
+            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) {
+                notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
+                return;
+            }
             const replay = new root.MouseEvent("click", clickOptions);
             if (event.qKeyEvent) replay.qKeyEvent = true;
             confirmedClicks.add(replay);
@@ -3551,7 +3566,9 @@
             isDate() { return this.widgetType === "date" || this.widgetType === "date-time"; },
             dateMask() { return this.widgetType === "date-time" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD"; },
             clearLabel() { return moqui.l10n ? moqui.l10n.localize("Clear") : "Clear"; },
-            selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); }
+            selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); },
+            // what it changes: its address and parameters, but for versions
+            changes() { return JSON.stringify([this.url, Object.entries(this.urlParameters || {}).filter(([name]) => !(moqui.watch && moqui.watch.isVersion(name)))]); }
         },
         template:
             '<component :is="labelType"><span ref="button" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
@@ -3575,7 +3592,21 @@
                 '</q-menu>' +
             '</span></component>',
         // the page was drawn in place: what it says now, which a save here may have been shown before
-        watch: { "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); } },
+        watch: {
+            "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); },
+            // It is in a row that is another record's now (it is known by the row's number): what was typed is not for that one. The editor
+            // closes and offers it to be copied.
+            changes(now) {
+                if (!this.open || !this.openedFor || this.openedFor.changes === now) return;
+                const text = this.saving || String(this.editValue ?? "") === this.startValue ? "" : String(this.editValue ?? "");
+                const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
+                this.refused = false;
+                this.loadedOptions = null;
+                this.$refs.editor.hide();
+                if (text && moqui.watch) moqui.watch.offer([option ? option.label : text]);
+            }
+        },
+        created() { this.openedFor = null; },
         mounted() {
             const field = this.$refs.button.closest(".m-field-text");
             const label = field && field.querySelector(".m-field-text-label");
@@ -3594,6 +3625,7 @@
             },
             beforeShow() {
                 this.open = true;
+                this.openedFor = { changes: this.changes, url: this.url, parameters: this.urlParameters };
                 // what was typed the last time and not saved is given up
                 if (!this.refused) this.editValue = this.startValue;
                 this.start(this.current);
@@ -3619,18 +3651,21 @@
                 const editor = this.$refs.editor;
                 const text = value === null || value === undefined ? "" : String(value);
                 if (text === this.startValue) { editor.hide(); return; }
-                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
+                // as it was opened, also when the page was drawn since
+                const { url, parameters, changes } = this.openedFor || this;
+                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, parameters || this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
-                const saved = moqui.request(this.url, { method: "POST", params }).then((result) => {
+                const saved = moqui.request(url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     inPlace.saves++;
-                    this.current = text;
+                    const mine = this.changes === changes;
+                    if (mine) this.current = text;
                     if (editor) editor.hide();
                     const answer = result.json || {};
                     // a select shows the label of the option chosen
                     const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
                     const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
-                    this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
+                    if (mine) this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
@@ -3639,6 +3674,11 @@
                     return true;
                 }, (err) => {
                     this.saving = false;
+                    if (this.changes !== changes) {
+                        moqui.handleAjaxError(err);
+                        if (text && moqui.watch) moqui.watch.offer([text]);
+                        return false;
+                    }
                     this.refused = true;
                     this.editValue = text;
                     moqui.handleAjaxError(err);
@@ -3921,6 +3961,7 @@
         if (!vm || vm.answerTold) return;
         vm.answerTold = true;
         const answer = Object.assign({ form: vm }, info);
+        if (moqui.watch && moqui.watch.sent) moqui.watch.sent(answer);
         moqui.formAnswerListeners.slice().forEach((fn) => {
             try { fn(answer); } catch (err) { console.error("form answer listener failed", err); }
         });
@@ -9355,8 +9396,8 @@
     });
     // A slot of such an answer drawn where the row is, else what is in it. read: the number of the answer, which the slots a card is given
     // tell too (from). The cells of another answer are made anew, since a form in them takes its first values once; but not while
-    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus: they are changed as they are until then,
-    // so that a link or a dialog of an open menu has what the answer says (a version).
+    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus: they stay as they are, whole, until then. The
+    // row at that place may be another record's by now, or have what another person saved, and what is typed would be posted as its own.
     component("m-list-view-slot", {
         name: "mListViewSlot",
         props: { from: Object, name: String, with: Object, read: Number },
@@ -9366,16 +9407,14 @@
                 return (at !== row && row.contains(at) && !inField(at)) || Array.from(root.document.querySelectorAll(".q-dialog, .q-menu")).some((el) => !el.contains(row));
             };
             const drawn = this.drawn_;
-            const { from, name } = this;
-            const read = this.read === undefined ? (!drawn ? 0 : drawn.from === from ? drawn.read : drawn.read + 1) : this.read;
+            const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            // made: the answer they were made of
-            const stays = !!drawn && drawn.made !== read && inUse();
-            if (stays) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
-            this.drawn_ = { from, read, made: stays ? drawn.made : read, key: stays ? drawn.key : read + " " + name };
+            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            else this.drawn_ = { from: this.from, name: this.name, read: asRead };
+            const { from, name, read } = this.drawn_;
             const slot = (from && from[name]) || this.$slots.default;
             if (!slot) return null;
-            return root.Vue.h(root.Vue.Fragment, { key: this.drawn_.key }, slot(this.with || {}));
+            return root.Vue.h(root.Vue.Fragment, { key: read + " " + name }, slot(this.with || {}));
         },
         beforeUnmount() { clearTimeout(this.later_); }
     });
@@ -12267,12 +12306,26 @@
             wanted = null;
             return true;
         };
+        // Whether a dialog of the page itself is open: drawn in place, its form would take the version of now, which may be of a save by another
+        // person that the user has not seen (an approval of what was changed since). Not the one that was refused, nor while a dialog waits for
+        // its address (opened), which this brings.
+        const heldOpen = () => {
+            const again = refused();
+            return !opened.length && moqui.screenForms.some((form) => {
+                if (form === again || !inPage(form)) return false;
+                for (let at = form; at; at = at.$parent) {
+                    if (at.$options.name === "mDynamicDialog") return false;
+                    if (at.$options.name === "mContainerDialog") return !!at.isShown;
+                }
+                return false;
+            });
+        };
         // Whether the page may be made anew: it is not on its way for another list, no form of it is being sent, nothing is open or picked
         // up, no field has the cursor, and what was typed can be put back.
         const free = () => {
             const view = host.changesView();
             if ((view && view.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
-            if (placed()) return !moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE);
+            if (placed()) return !heldOpen() && (!moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE));
             if (moqui.watch && !moqui.watch.canKeep(host.pageVm(whole()))) return false;
             // a list that loads only with the dialog it is in has that load while it is open
             const own = dialogsOf(host).length && !host.canReadLanes() && !inField(root.document.activeElement);

@@ -148,7 +148,7 @@ pub fn seed_status_flows(facade: &EntityFacade) {
 
 thread_local! {
     static CHECKED_DEFERRED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static FAILING_TABLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FAILING_TABLES: std::cell::RefCell<Vec<(String, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// While it lives, every statement this thread sends to an in-memory database that names the table fails, as a
@@ -158,8 +158,13 @@ pub struct FailTable(String);
 impl FailTable {
     /// `table` is the table's name as the SQL writes it (`agent_tool_policy`), matched without regard to case.
     pub fn new(table: &str) -> Self {
+        Self::after(0, table)
+    }
+
+    /// The first `statements` that name the table go through.
+    pub fn after(statements: usize, table: &str) -> Self {
         let table = table.to_ascii_lowercase();
-        FAILING_TABLES.with(|tables| tables.borrow_mut().push(table.clone()));
+        FAILING_TABLES.with(|tables| tables.borrow_mut().push((table.clone(), statements)));
         FailTable(table)
     }
 }
@@ -168,7 +173,7 @@ impl Drop for FailTable {
     fn drop(&mut self) {
         FAILING_TABLES.with(|tables| {
             let mut tables = tables.borrow_mut();
-            if let Some(at) = tables.iter().position(|table| *table == self.0) {
+            if let Some(at) = tables.iter().position(|(table, _)| *table == self.0) {
                 tables.remove(at);
             }
         });
@@ -177,12 +182,17 @@ impl Drop for FailTable {
 
 fn failing_table(sql: &str) -> Option<String> {
     FAILING_TABLES.with(|tables| {
-        let tables = tables.borrow();
+        let mut tables = tables.borrow_mut();
         if tables.is_empty() {
             return None;
         }
         let sql = sql.to_ascii_lowercase();
-        tables.iter().find(|table| sql.contains(table.as_str())).cloned()
+        let (table, before) = tables.iter_mut().find(|(table, _)| sql.contains(table.as_str()))?;
+        if *before > 0 {
+            *before -= 1;
+            return None;
+        }
+        Some(table.clone())
     })
 }
 

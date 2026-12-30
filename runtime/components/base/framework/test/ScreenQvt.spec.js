@@ -28,7 +28,7 @@ function renderList({ saved = true, header = true, denied = false, hideNav = fal
         sri: {
             write: text => { html += text; }, buildUrl: url, makeUrlByType: url,
             getScreenUrlInstance: url, getCurrentScreenUrl: url,
-            getFormHiddenParameters: () => hidden, getListRows: () => null, getFormListHeaderValues: () => ({}),
+            getFormHiddenParameters: () => hidden, getListRows: () => null, formListKeyFields: () => [], getFormListHeaderValues: () => ({}),
             getUserFormListFinds: () => finds, getUserDefaultFormListFindId: () => '', getFormListFindScreenScheduled: () => scheduled,
             getSavedFindFullLocation: (name) => '/qapps/FindThing.xml.form_list$' + name,
             pushSingleFormMapContext() {}, popContext() {}, safeCloseList() {}
@@ -119,7 +119,7 @@ feature('icon-only action links use their tooltip as an accessible name in both 
             let html = '';
             const url = { path: '/qapps/Commons/Panel/Today/markDone', getDisableLink: () => false,
                 isTransition: () => true, getTransitionMethod: () => 'post', isReadOnly: () => false,
-                getParameterMap: () => ({workEffortId: 'review-task'}) };
+                getPostParameterMap: () => ({workEffortId: 'review-task'}) };
             const context = {
                 sri: { write: value => { html += value; }, makeUrlByType: () => url, isAnchorLink: () => false,
                     staticUrl: () => ({ path: url.path, exists: true, isScreen: false, parameters: [] }), staticDisableKey: () => 'mqDisable_action' },

@@ -1846,23 +1846,27 @@ impl EntityFacade {
             }
             Ok::<_, Error>(affected)
         };
-        let mut affected = run(filter.as_ref())?;
+        let told = || {
+            // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the deletes already ran.
+            if let Err(err) = cache::on_delete_keys(self, entity_name, &keys, rows) {
+                tracing::error!(error = %err, "Could not clear or publish the cache for the deletes of {entity_name}");
+            }
+        };
+        // With no transaction the rows of the statements before one that fails are gone for good.
+        let mut affected = run(filter.as_ref()).inspect_err(|_| told())?;
         // The rows inside the filters are deleted by now, as when each is deleted alone, so what follows is done for
         // them before a refusal of the others is returned.
         let mut refused = None;
         if let Some(filter) = filter.filter(|_| usize::try_from(affected).is_ok_and(|affected| affected < keys.len())) {
             match self.undeleted_rows(entity_name, &filter, &keys) {
-                Ok(true) => affected = affected.saturating_add(run(None)?),
+                Ok(true) => affected = affected.saturating_add(run(None).inspect_err(|_| told())?),
                 Ok(false) => {}
                 Err(err) => refused = Some(err),
             }
         }
+        told();
         for key in &keys {
             load_feed::note_touch(self, entity_name, "delete", Some(key), None);
-        }
-        // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the deletes already ran.
-        if let Err(err) = cache::on_delete_keys(self, entity_name, &keys, rows) {
-            tracing::error!(error = %err, "Could not clear or publish the cache for the deletes of {entity_name}");
         }
         after_statement(self, &tx, true);
         match refused {
@@ -2343,38 +2347,15 @@ impl EntityFacade {
                     return Err(Error::new(self.missing_update(entity_name, &cache_values)));
                 }
                 affected = 1;
-            } else if expected_stamp.is_some() {
-                let mut audited = Cow::Borrowed(&*cache_values);
-                if !patches.is_empty() {
-                    audited.to_mut().extend(patches);
-                }
-                self.with_entity(entity_name, |entity, _, _| {
-                    field_rw::audit_write(self, entity, "update", &audited, stored.as_ref())
-                })?;
-            } else if if_missing {
-                if affected == 0 {
-                    (crate::hooks::get().set_hit_detail)(RustOnlyEntityHits::CREATE_CONFLICT);
-                    return Ok(Written::NOTHING);
-                }
-                self.with_entity(entity_name, |entity, _, _| {
-                    field_rw::audit_write(self, entity, "create", &cache_values, None)
-                })?;
+            } else if if_missing && affected == 0 {
+                (crate::hooks::get().set_hit_detail)(RustOnlyEntityHits::CREATE_CONFLICT);
+                return Ok(Written::NOTHING);
             }
         }
-        load_feed::note_touch(self, entity_name, seal_operation, Some(&cache_values), feed_old);
-        if let Some(mut values) = after_values {
-            (crate::hooks::get().run_eca)(
-                self,
-                entity_name,
-                seal_operation,
-                false,
-                &rules,
-                &mut values,
-                pre_row.as_ref(),
-                given,
-            )?;
-        }
-        // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the write already ran.
+        // The row is written: said before anything that may read it, write it again or fail. So a run-after rule finds
+        // it in the cache, and a rule that fails leaves no cached find without a row that stays (its failure is caught and the
+        // transaction goes on), or with one the rollback takes away. As Java's `EntityCache`, a cache clear or cluster
+        // publish that fails is logged.
         let write = RowWrite {
             operation,
             fields: write_columns.as_deref(),
@@ -2387,7 +2368,34 @@ impl EntityFacade {
         if let Err(err) = cache::on_write_shared(self, entity_name, &cache_values, &write) {
             tracing::error!(error = %err, "Could not clear or publish the cache for {operation} of {entity_name}");
         }
+        load_feed::note_touch(self, entity_name, seal_operation, Some(&cache_values), feed_old);
         after_statement(self, &tx, true);
+        // The audit of a conditional write, which had to match first.
+        if gate == WriteGate::Proceed && expected_stamp.is_some() && !probe {
+            let mut audited = Cow::Borrowed(&*cache_values);
+            if !patches.is_empty() {
+                audited.to_mut().extend(patches);
+            }
+            self.with_entity(entity_name, |entity, _, _| {
+                field_rw::audit_write(self, entity, "update", &audited, stored.as_ref())
+            })?;
+        } else if gate == WriteGate::Proceed && if_missing {
+            self.with_entity(entity_name, |entity, _, _| {
+                field_rw::audit_write(self, entity, "create", &cache_values, None)
+            })?;
+        }
+        if let Some(mut values) = after_values {
+            (crate::hooks::get().run_eca)(
+                self,
+                entity_name,
+                seal_operation,
+                false,
+                &rules,
+                &mut values,
+                pre_row.as_ref(),
+                given,
+            )?;
+        }
         // What a create or an update wrote of the stamp, for the value written ([`ReadState::synced`]).
         let stamp = (operation != "delete")
             .then(|| cache_values.get(STAMP).cloned())

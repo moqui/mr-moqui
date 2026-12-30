@@ -517,6 +517,8 @@ if (showMenu) {
             
             if ($isTransition && !$link.method && !sri.isAnchorLink({"name":"link","attrs":{"url":"/a","url-type":"plain","text":"A"},"parent":{"name":"button-menu","attrs":{"text":"More","condition":"showMenu"},"parent":{"name":"widgets","attrs":{},"parent":{"name":"screen","attrs":{"require-authentication":"false"}}}}}, $made)
                 && $made.getTransitionMethod() !== "get") $link.method = "post";
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            if ($isTransition && $link.method === "post") $link.url = $made.getPostUrlWithParams() || "";
             
             return $link;
         })();
