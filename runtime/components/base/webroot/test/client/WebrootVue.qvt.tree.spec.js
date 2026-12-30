@@ -232,22 +232,6 @@ feature("a form refused in a dialog out of a row's menu has that dialog load aga
     },
 })
 
-feature("a dialog of a row's menu opened while a move is on its way has the version from after it, and asks for its screen once", {
-    expect() {
-        const page = lanesPage({ view: "tree" })
-        press("d", "Alt+ArrowUp")
-        page.waitFor(() => sent.length === 1)
-        page.locator("form[name=Tree_t0] .q-btn-dropdown").click()
-        page.locator(".q-menu button").click()
-        page.waitFor(() => !!document.querySelector(".q-dialog"))
-        answer(true)
-        page.evaluate(() => load(["a", "b", "d", "c"]))
-        const forms = () => moqui.screenForms.filter((form) => form.$el.isConnected && form.$attrs.name === "Edit").map((form) => form.fields.version)
-        page.waitFor(() => moqui.screenForms.some((form) => form.$el.isConnected && form.$attrs.name === "Edit"))
-        assert.deepEqual([page.evaluate(forms), page.evaluate(() => document.querySelectorAll(".q-menu").length)], [["2"], 1])
-    },
-})
-
 feature("the ? list has the keys that move a row of a tree or a card of the lanes, while the page shows one", {
     expect() {
         const keys = () => {

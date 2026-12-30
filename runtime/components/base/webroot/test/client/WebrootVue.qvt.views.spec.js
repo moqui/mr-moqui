@@ -200,6 +200,28 @@ feature("the rows of a view read on their own are read again when Entity Watch t
     },
 })
 
+feature("while a menu of a card is open its cells stay those of its record, whole, also when another record is at its place by then", {
+    expect() {
+        const page = viewsPage()
+        const run = (fn) => { page.evaluate(fn) }
+        run(() => moqui.loadScript("/js/WebrootWatch.js", null, () => !!moqui.watch))
+        page.waitFor(() => !!moqui.watch)
+        run(() => { Object.assign(moqui.watch, { on: true, tab: "t", random: () => 0, LOOK: 20 }) })
+        page.locator("#Items_views_board").click()
+        page.waitFor(() => answers.length === 1)
+        run(() => answers[0](cards(["One"])))
+        page.waitFor(() => look().cards.join() === "One cell")
+        run(() => { const menu = document.createElement("div"); menu.className = "q-menu"; menu.id = "Open"; document.body.appendChild(menu) })
+        run(() => { moqui.watch.apply({ lists: true }); Array.from(moqui.watch.parts.values())[0].vm.watchTake() })
+        page.waitFor(() => answers.length === 2)
+        run(() => answers[1](cards(["Two"])))
+        page.waitFor(() => !document.querySelector(".m-board").textContent.includes("One") || new Promise((done) => setTimeout(() => done(true), 700)))
+        assert.deepEqual(page.evaluate(() => look().cards), ["One cell"])
+        run(() => document.getElementById("Open").remove())
+        page.waitFor(() => look().cards.join() === "Two cell")
+    },
+})
+
 feature("a list made anew from the page's first answer is at the view the user picked since", {
     expect() {
         const page = viewsPage()

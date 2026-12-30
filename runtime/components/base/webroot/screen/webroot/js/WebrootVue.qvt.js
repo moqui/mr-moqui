@@ -9331,8 +9331,8 @@
     });
     // A slot of such an answer drawn where the row is, else what is in it. read: the number of the answer, which the slots a card is given
     // tell too (from). The cells of another answer are made anew, since a form in them takes its first values once; but not while
-    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus: they are changed as they are until then,
-    // so that a link or a dialog of an open menu has what the answer says (a version).
+    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus: they stay as they are, whole, until then. The
+    // row at that place may be another record's by now, or have what another person saved, and what is typed would be posted as its own.
     component("m-list-view-slot", {
         name: "mListViewSlot",
         props: { from: Object, name: String, with: Object, read: Number },
@@ -9342,16 +9342,14 @@
                 return (at !== row && row.contains(at) && !inField(at)) || Array.from(root.document.querySelectorAll(".q-dialog, .q-menu")).some((el) => !el.contains(row));
             };
             const drawn = this.drawn_;
-            const { from, name } = this;
-            const read = this.read === undefined ? (!drawn ? 0 : drawn.from === from ? drawn.read : drawn.read + 1) : this.read;
+            const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            // made: the answer they were made of
-            const stays = !!drawn && drawn.made !== read && inUse();
-            if (stays) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
-            this.drawn_ = { from, read, made: stays ? drawn.made : read, key: stays ? drawn.key : read + " " + name };
+            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            else this.drawn_ = { from: this.from, name: this.name, read: asRead };
+            const { from, name, read } = this.drawn_;
             const slot = (from && from[name]) || this.$slots.default;
             if (!slot) return null;
-            return root.Vue.h(root.Vue.Fragment, { key: this.drawn_.key }, slot(this.with || {}));
+            return root.Vue.h(root.Vue.Fragment, { key: read + " " + name }, slot(this.with || {}));
         },
         beforeUnmount() { clearTimeout(this.later_); }
     });
