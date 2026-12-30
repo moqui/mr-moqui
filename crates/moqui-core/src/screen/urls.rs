@@ -332,6 +332,17 @@ impl UrlInstance {
         self.parameters.shift_remove(name);
     }
 
+    /// An entry of a link's `parameter-map`: a null takes off what the parameter would have from the context, so that a link
+    /// leaves a record or a filter behind. (Java's `addParameter` ignores a null, and the link keeps it.) What the page is of
+    /// ([`Self::page_parameters`]) stays, as the browser puts it in a URL that names none.
+    fn set_mapped(&mut self, name: &str, value: &Value) {
+        if !value.is_null() {
+            self.add_parameter(name, value);
+        } else if !self.info.as_deref().is_some_and(|info| info.has_page_parameter(name)) {
+            self.remove_parameter(name);
+        }
+    }
+
     /// Leave out the page, page size and sort of a list ([`LIST_STATE_PARAMETERS`]), which belong to the screen being shown.
     pub fn drop_list_state(&mut self) {
         for name in LIST_STATE_PARAMETERS {
@@ -953,7 +964,7 @@ pub fn make_url_by_type(
             if let Some(map) = script::value_map(&script::eval_value(map_expr)?) {
                 for (key, value) in map {
                     if key != "context" {
-                        url.add_parameter(&key, &value);
+                        url.set_mapped(&key, &value);
                     }
                 }
             }
@@ -1026,10 +1037,15 @@ fn alias_url(state: &RenderState, info: &ScreenUrlInfo) -> Result<Option<UrlInst
             }
         }
     }
+    // the names the map has null take the parameter off, as in the answer the transition would send
+    let mut nulls = Vec::new();
     if let Some(expression) = &response.parameter_map {
         for (name, value) in script::eval_map(expression)? {
             let text = l10n::sent_text(&value);
-            if !text.is_empty() {
+            if value.is_null() {
+                parameters.shift_remove(&name);
+                nulls.push(name);
+            } else if !text.is_empty() {
                 parameters.insert(name, text);
             }
         }
@@ -1056,6 +1072,9 @@ fn alias_url(state: &RenderState, info: &ScreenUrlInfo) -> Result<Option<UrlInst
         if !value.is_empty() {
             url.parameters.entry(name).or_insert(value);
         }
+    }
+    for name in nulls {
+        url.set_mapped(&name, &Value::Null);
     }
     for (name, value) in parameters {
         url.parameters.insert(name, value);

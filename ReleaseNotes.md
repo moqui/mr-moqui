@@ -48,6 +48,8 @@ Before an instance of an earlier build is started on this one:
 - **Load the data that is new**, as nothing loads it by itself: the seed data, and the framework's own setup, `MoquiSetupData.xml`
   ([what to load, in which order](docs/Run-Deploy.md#upgrading)). Without the setup files sent in parts are refused to who is no
   administrator, unfinished ones are never removed, and large files stay in the database.
+- **Look at your own screens' links** where a `parameter-map` has a value that may be null: the parameter is taken off the link then,
+  where it had the page's own before ([What a link carries](docs/dev/JS-Screen-Scripts.md#widget-expressions)).
 
 On by default:
 
