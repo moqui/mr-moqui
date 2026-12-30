@@ -420,7 +420,7 @@ fn sim_call(value: &Value) -> Option<SimCall> {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect(),
         Some(Value::String(text)) if !text.trim().is_empty() => match serde_json::from_str::<Json>(text) {
-            Ok(json) => match moqui_lib::json::from_json(&json) {
+            Ok(json) => match moqui_lib::json::parameters_from_json(&json) {
                 Value::Map(parameters) => parameters.into_iter().collect(),
                 _ => BTreeMap::new(),
             },
@@ -439,7 +439,7 @@ fn list_of(value: Option<&Value>) -> Vec<Value> {
     match value {
         Some(Value::List(items)) => items.clone(),
         Some(Value::String(text)) if !text.trim().is_empty() => match serde_json::from_str::<Json>(text) {
-            Ok(json) => match moqui_lib::json::from_json(&json) {
+            Ok(json) => match moqui_lib::json::parameters_from_json(&json) {
                 Value::List(items) => items,
                 _ => Vec::new(),
             },
@@ -454,7 +454,7 @@ fn map_of(value: Option<&Value>) -> Option<Value> {
         Some(map @ Value::Map(_)) => Some(map.clone()),
         Some(Value::String(text)) if !text.trim().is_empty() => serde_json::from_str::<Json>(text)
             .ok()
-            .map(|json| moqui_lib::json::from_json(&json))
+            .map(|json| moqui_lib::json::parameters_from_json(&json))
             .filter(|value| matches!(value, Value::Map(_))),
         _ => None,
     }

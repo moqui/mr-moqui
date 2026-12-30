@@ -20,7 +20,7 @@ use std::str::FromStr;
 
 use rust_decimal::Decimal;
 
-use crate::object::{basic_convert, data_entries, to_plain_string, Value};
+use crate::object::{basic_convert, data_entries, to_plain_string, Value, WRAP_KEY};
 
 /// JSON for a value. Timestamps, dates, and times are their text; bytes are base64-free and
 /// become null, since no service sends them over JSON. A wrapped object is its data, without its mark.
@@ -51,6 +51,18 @@ pub fn to_json(value: &Value) -> serde_json::Value {
 
 /// A value for JSON. Objects keep their key order.
 pub fn from_json(json: &serde_json::Value) -> Value {
+    read(json, &|_| true)
+}
+
+/// [`from_json`] of what somebody outside the server sent as parameters (a request's body, the arguments of an agent's or
+/// an MCP client's tool, a call from another node), without the framework's own key [`WRAP_KEY`] at any depth. The key
+/// makes nothing of a map that data holds ([`crate::object::WrapMark`]); a service does not get it either.
+pub fn parameters_from_json(json: &serde_json::Value) -> Value {
+    read(json, &|key| key != WRAP_KEY)
+}
+
+/// [`from_json`] of the object entries whose key `keep` holds for.
+fn read(json: &serde_json::Value, keep: &impl Fn(&str) -> bool) -> Value {
     match json {
         serde_json::Value::Null => Value::Null,
         serde_json::Value::Bool(flag) => Value::Bool(*flag),
@@ -65,11 +77,12 @@ pub fn from_json(json: &serde_json::Value) -> Value {
                 Err(_) => number.as_f64().map_or(Value::Null, Value::F64),
             }
         }
-        serde_json::Value::Array(items) => Value::List(items.iter().map(from_json).collect()),
+        serde_json::Value::Array(items) => Value::List(items.iter().map(|item| read(item, keep)).collect()),
         serde_json::Value::Object(entries) => Value::Map(
             entries
                 .iter()
-                .map(|(key, item)| (key.clone(), from_json(item)))
+                .filter(|(key, _)| keep(key))
+                .map(|(key, item)| (key.clone(), read(item, keep)))
                 .collect(),
         ),
     }
@@ -193,10 +206,10 @@ mod tests {
         assert_eq!(canonical_sha256(&json).len(), 64);
     }
 
-    /// A wrapped object is its data as JSON and as text.
+    /// A wrapped object is its data as JSON and as text, and parameters are read as they were sent.
     #[test]
-    fn the_mark_of_a_wrapped_object_is_not_written() {
-        use crate::object::{HostObject, WrapMark, WRAP_KEY};
+    fn a_wrapped_object_is_written_as_its_data_and_parameters_are_read_whole() {
+        use crate::object::{HostObject, WrapMark};
         let mut reference = crate::object::ValueMap::default();
         reference.insert(
             WRAP_KEY.to_string(),
@@ -207,6 +220,10 @@ mod tests {
         let reference = Value::List(vec![Value::Map(reference)]);
         assert_eq!(to_json(&reference), serde_json::json!([{"fileName": "page.md"}]));
         assert_eq!(to_plain_string(&reference), "{fileName=page.md}");
+
+        let sent = serde_json::json!({"a": 1, "list": [{"name": "x", "b": {"c": null, "_d": true}}]});
+        assert_eq!(to_json(&parameters_from_json(&sent)), sent);
+        assert_eq!(to_json(&from_json(&sent)), sent);
     }
 
     #[test]

@@ -57,7 +57,7 @@ use moqui_core::screen::agent_tools::{self, CheckedCall, RunError, ScreenTool, S
 use moqui_core::screen::agent_words::Words;
 use moqui_core::screen::RenderOrigin;
 use moqui_lib::error::Error;
-use moqui_lib::json::{from_json, to_json};
+use moqui_lib::json::{from_json, parameters_from_json, to_json};
 use moqui_lib::object::Value;
 
 #[path = "screen_tool_said.rs"]
@@ -469,7 +469,7 @@ impl Held {
         let arguments = self
             .arguments
             .iter()
-            .map(|(name, value)| (name.clone(), from_json(value)))
+            .map(|(name, value)| (name.clone(), parameters_from_json(value)))
             .collect();
         body(&ToolCall {
             root: &root,
@@ -806,7 +806,11 @@ pub(crate) fn page_state_of(facade: &EntityFacade, run_id: &str) -> Result<BTree
     let follows = kept.filter(|row| crate::text_of(row, "clientId").is_some());
     let text = follows.and_then(|row| crate::text_of(&row, "pageStateJson"));
     if let Some(Json::Object(state)) = text.and_then(|text| serde_json::from_str(&text).ok()) {
-        out.extend(state.iter().map(|(name, value)| (name.clone(), from_json(value))));
+        out.extend(
+            state
+                .iter()
+                .map(|(name, value)| (name.clone(), parameters_from_json(value))),
+        );
     }
     Ok(out)
 }
@@ -1251,7 +1255,7 @@ fn execute(
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(name, value)| (name.clone(), from_json(value)))
+        .map(|(name, value)| (name.clone(), parameters_from_json(value)))
         .collect();
     if edited {
         // a value the edit takes out leaves the parameter to a script of the screen, which the card had no row for
