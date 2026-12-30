@@ -263,12 +263,12 @@ fn a_script_servlet_and_a_filter_are_served_over_https_only_when_it_is_on() {
     };
 
     let mut link = from("GET", "/track/site/code", "203.0.113.5");
-    link.query.push(("token".to_string(), "a b".to_string()));
+    link.raw_query = Some("token=a%20b&to=2&empty=&to=1".to_string());
     let page = serve_at(&world.factory, link, &root);
     assert_eq!(page.status, 302, "{}", page.body_text());
     assert_eq!(
         header_value(&page, "Location").as_deref(),
-        Some("https://erp.example/track/site/code?token=a%20b")
+        Some("https://erp.example/track/site/code?token=a%20b&to=2&empty=&to=1")
     );
     assert_eq!(header_value(&page, "Set-Cookie"), None);
     for (method, path) in [

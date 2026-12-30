@@ -1925,7 +1925,7 @@ are https at `https-host` (else `http-host`) on `https-port`, else the HTTPS lis
 `https-enabled` makes the server redirect a page asked for over http by GET, and refuse anything else over http (a
 transition, a REST call, a write) with 403, so a program with the wrong scheme fails at once. Script servlets (the PASS
 and Smithy APIs) and paths with a filter are held to it too, but for a request from the server's own machine that comes
-through no proxy ([Web-Scripts](interfaces/Web-Scripts.md)).
+by no proxy that names a client ([Web-Scripts](interfaces/Web-Scripts.md)).
 
 | Clients reach the server | Set |
 |---|---|

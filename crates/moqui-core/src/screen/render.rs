@@ -1856,7 +1856,8 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
 
 const HTTPS_ONLY: &str = "This address is served over https only";
 
-/// The URL of `request` over https, at the webapp's https `host` (the request's own when empty) and `port`.
+/// The URL of `request` over https, at the webapp's https `host` (the request's own when empty) and `port`, its query as it
+/// was sent.
 fn https_location(request: &WebRequest, host: String, port: &str) -> String {
     let host = if host.is_empty() {
         web::host_without_port(request.header("host").unwrap_or("localhost")).to_string()
@@ -1868,9 +1869,12 @@ fn https_location(request: &WebRequest, host: String, port: &str) -> String {
     } else {
         format!("{host}:{port}")
     };
-    let location = format!("https://{authority}{}", request.path.split('?').next().unwrap_or(""));
-    let query: BTreeMap<String, String> = request.query.iter().cloned().collect();
-    with_query(location, &query)
+    let mut location = format!("https://{authority}{}", request.path.split('?').next().unwrap_or(""));
+    if let Some(query) = request.raw_query.as_deref().filter(|query| !query.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    location
 }
 
 /// The answer to a request over plain http for a path that a script servlet or a filter serves, when the webapp has https
