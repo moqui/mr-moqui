@@ -1496,7 +1496,7 @@
         aimed() {
             if (!moqui.watch) return;
             const is = moqui.watch.recordsOf();
-            const rows = Array.from(root.document.querySelectorAll(inPlace.ROWS), (el) => ({ el, box: el.getBoundingClientRect() })).filter(({ box }) => box.height > 0 && box.bottom > 0 && box.top < root.innerHeight).slice(0, 100);
+            const rows = Array.from(root.document.querySelectorAll(inPlace.ROWS), (el) => ({ el, box: el.getBoundingClientRect() })).filter(({ box }) => box.height > 0 && box.bottom > 0 && box.top < root.innerHeight);
             const now = Date.now();
             // of two draws in a moment the first one's, as that is what the user saw
             if (!inPlace.before || now > inPlace.before.until) inPlace.before = { rows: rows.map(({ el, box }) => ({ box, is: is(el) })) };

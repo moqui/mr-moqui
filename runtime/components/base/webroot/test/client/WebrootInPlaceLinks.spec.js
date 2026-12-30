@@ -179,7 +179,8 @@ feature("after the user's own save, their Apply or a link of theirs another pers
                 Object.assign(part, { told: null, due: 0 })
                 return seconds
             }).join()
-            const told = async (news) => { shift += 61000; parts().forEach((part) => watch.tell(part, news)); await quiet() }
+            // a save of the user's own comes of what they do; one that comes without is of the page, which asked for something as it was drawn
+            const told = async (news, acted = news.own) => { shift += 61000; if (acted) watch.used(); parts().forEach((part) => watch.tell(part, news)); await quiet() }
             const others = async (times) => { for (; times; times--) { order.name = "Theirs " + shift; await told({ changed: true }) } Object.assign(list, { step: 2, checkedAt: watch.now() }) }
             const out = { loaded: next() }
             await others(2)
@@ -220,6 +221,9 @@ feature("after the user's own save, their Apply or a link of theirs another pers
             moqui.inPlace.reload(vm.activeContainers.Panel)
             await quiet()
             out.reload = next()
+            // the first may be of what they did last
+            for (let times = 3; times; times--) await told({ own: true }, false)
+            out.byItself = next()
             return out
         })
     },
@@ -236,5 +240,6 @@ feature("after the user's own save, their Apply or a link of theirs another pers
         out.applied == "0,0,0,0"
         out.link == "15,15,0,15"
         out.reload == "0,0,0,15"
+        out.byItself == "15,15,15,0"
     }
 })

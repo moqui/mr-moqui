@@ -779,3 +779,21 @@ test("a page on the runtime build refuses a merged fragment", () => {
     assert.equal(moqui.qvtHandlers["merged-fragment"]("<p/>", { divId: "x" }).template, '<div id="x"><p/></div>');
 });
 })();
+
+test("a page's template is compiled as Vue does it, and Vue keeps none of its text", () => {
+    const text = `<div class="a"><p v-for="(one, at) in [1, 2]" :key="at" @click="count++">{{ one }} "quoted" &amp; <b v-if="count > 1">it's</b></p><script type="text/x"></script></div>`.replace("<script type=\"text/x\"></script>", "");
+    const { compile } = Vue;
+    const asked = [];
+    Vue.compile = (template, options) => { asked.push(template); return compile(template, options); };
+    let render = null;
+    try { render = moqui.qvt.compile(text); } finally { Vue.compile = compile; }
+    // what it keeps each under is a short name
+    assert.deepEqual(asked.map((template) => /^#m-compile-\d+$/.test(template)), [true]);
+    assert.equal(document.querySelector("[id^=m-compile]"), null);
+    assert.deepEqual([String(render), render._rc], [String(compile(text)), true]);
+    const el = document.createElement("div");
+    const app = Vue.createApp({ data: () => ({ count: 1 }), render });
+    app.mount(el);
+    el.querySelector("p").click();
+    return Vue.nextTick().then(() => { assert.equal(el.textContent, '1 "quoted" & it\'s2 "quoted" & it\'s'); app.unmount(); });
+});

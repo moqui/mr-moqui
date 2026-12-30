@@ -76,6 +76,7 @@
     const isId = (name) => /id$/i.test(name) && !/(?:status|type|enum)id$/i.test(name);
     // the attributes that a page writes what it says in, as the title of a box and the word on a tab
     const TITLED = ["title", "label", "button-text", "tooltip", "aria-label"];
+    const isField = (el) => el.matches("textarea, select, [contenteditable=true]") || (el.tagName === "INPUT" && !["button", "submit", "reset", "image", "file"].includes(el.type));
     // two names in what tells a record (tells) that no value has: where a form is sent, and whether it is known by its key fields
     const [ACTION, KNOWN, LINKS] = [" action", " known", "links"];
     const sameRecord = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((name) => a[name] === b[name]);
@@ -97,7 +98,13 @@
     // A dialog, as it is known in the page made again: by its id. A row's dialog that loads a screen goes by its address, and by that without
     // the versions in it, which a change makes new, only where the key fields of its list are all in it: else it may be of another record.
     const isRowDialog = (vm) => vm.$options.name === "mDynamicDialog" && inRow(vm.id) && !!vm.url;
+    // So does one whose content is the page's, by the record of its row; one of an entry that only its number tells from the others has none.
+    const isRowsOwn = (vm) => vm.$options.name === "mContainerDialog" && inRow(vm.id);
     const dialogKey = (vm) => {
+        if (isRowsOwn(vm)) {
+            const [row, keys] = [watch.rowOf(vm), keyNames(vm)];
+            return row && watch.rowTells(vm, keys) ? rowless(vm.id) + " " + JSON.stringify(Object.entries(watch.rowRecord(watch.formsByRow(), row, keys)).sort()) : null;
+        }
         if (!isRowDialog(vm)) return vm.id;
         const [path, search] = vm.url.split("?");
         const params = Array.from(new URLSearchParams(search || ""));
@@ -947,7 +954,7 @@
             says(body.querySelectorAll(TITLED.map((name) => "[" + name + "]").join()), TITLED);
             says(body.querySelectorAll("m-number-card"), ["value", "delta", "sparkline"]);
             const html = watch.timeless(body.innerHTML);
-            return isFirst ? html.replace(/<!--[^]*?-->/g, "").replace(/\s*([<>])\s*/g, "$1") : html;
+            return isFirst ? html.replace(/<!--[^]*?-->/g, "").replace(/\s*([<>])\s*/g, "$1").trim() : html;
         },
         uncounted(text) {
             if (!watch.numbers) {
@@ -1413,7 +1420,7 @@
             const lost = isLapsed ? watch.lostWith(parts, kept) : [];
             // the user asked for them, and looks at them; what one of those who edit a form together saved they all saw
             watch.forms().filter((form) => (!quiet || form.coEdit) && watch.pageDialog(form) && parts.some((part) => watch.within(form, part.vm))).forEach((form) => { form.watchTakes_ = true; });
-            const place = watch.place();
+            const place = watch.place(!quiet);
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
             const here = moqui.stillHere();
@@ -1421,7 +1428,7 @@
             watch.kept = watch.kept.filter((item) => item.out || !watch.forms().includes(item.form)).concat(kept.filter(keepable).map((item) => Object.assign(item, { here, until: watch.now() + KEPT_FOR })));
             watch.keptUntil = watch.now() + KEPT_FOR;
             if (lost.length) watch.keep(lost);
-            watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
+            watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map(dialogKey)), []));
             if (quiet && moqui.inPlace) moqui.inPlace.aimed();
             // the other parts that the same news told of are looked at now, and taken with these (check)
             const numbers = quiet ? [] : parts.reduce((all, part) => all.concat((part.pending.told && part.pending.told.numbers) || []), []);
@@ -1522,7 +1529,14 @@
             if (typed.some(isPlaceless)) watch.settleSoon();
         },
         // A dialog is made: whether it was open in the page it was made anew with.
-        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.has(dialogKey(vm)) && !hasTwin(vm) && watch.reopen.delete(dialogKey(vm)); },
+        reopens(vm) {
+            if (!watch.reopen || !watch.reopen.size) return false;
+            const was = () => { const key = watch.now() <= watch.keptUntil ? dialogKey(vm) : null; return key !== null && watch.reopen.has(key) && !hasTwin(vm) && watch.reopen.delete(key); };
+            if (!isRowsOwn(vm)) return was();
+            // the forms that tell its row's record are there a little later
+            vm.$nextTick(() => { if (!vm.$.isUnmounted && was()) Object.assign(vm, { reopened: true, isShown: true }); });
+            return false;
+        },
         // none for one of two that are alike
         dialogKey: (vm) => (hasTwin(vm) ? null : dialogKey(vm)),
         // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
@@ -1844,7 +1858,10 @@
                 const told = watch.tells(sent, keys);
                 if (told) return told;
                 const row = one.$el && one.$el.closest && one.$el.closest(".tbody .tr");
-                return Object.assign(Object.fromEntries(sent.map(({ of, name, value }) => [of + name, value])), row ? watch.rowRecord(watch.formsByRow(), row, keys) : null);
+                const all = Object.assign(Object.fromEntries(sent.map(({ of, name, value }) => [of + name, value])), row ? watch.rowRecord(watch.formsByRow(), row, keys) : null);
+                // of an entry of a section-iterate, in no list, that sends nothing: by what it says
+                const card = !row && !Object.keys(all).length && one.$refs.dialog && one.$refs.dialog.$refs.dialogCard;
+                return card ? { said: watch.timeless(card.$el.textContent) } : all;
             };
             const open = watch.openDialogs("mContainerDialog").filter((dialog) => dialog !== vm && drawn(dialog)).map((dialog) => {
                 const forms = inIt(dialog, watch.pageDialog);
@@ -2082,16 +2099,20 @@
             if (held) held.scroller.scrollTop += now.get(held.text).getBoundingClientRect().top - held.top;
         },
         // Where the page is scrolled to and where the cursor is, put back once the changes are drawn.
-        place() {
+        // Where the user is in the page. asked: they pressed what told them of the changes, and are where they came from to do that.
+        place(asked) {
             const doc = root.document;
-            const el = doc.activeElement;
+            const back = asked && doc.activeElement && doc.activeElement.closest && doc.activeElement.closest(TELLS) ? watch.cameFrom || {} : null;
+            // a field in a row is found by the record of its row (goBack)
+            const isBack = !!back && !!back.el && !back.row && back.el.isConnected && isField(back.el) && !!watch.formOf(back.el);
+            const el = isBack ? back.el : doc.activeElement;
             const form = el && el.closest ? watch.formOf(el) : null;
             const editor = form && editorField(el);
             const at = { x: root.scrollX, y: root.scrollY, rows: watch.rowsInView(), form: form ? nameOf(form) : "", row: form ? watch.listKey(form) : null, box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
             if (editor) at.caret = caretIn(el);
             // a button or a link has no field's name: found again as after a save, but for one of the notice and the chips, which go
-            if (el && el.closest && el.closest(TELLS)) at.back = watch.cameFrom || {};
+            if (back && !isBack) at.back = back;
             else if (!at.field && moqui.focusBack && el && el.closest) moqui.focusBack.keep(el);
             return at;
         },
@@ -2099,21 +2120,23 @@
         // the list. Never to a button, which a second Enter would run.
         goBack({ el, row, is, list }, parts, tries) {
             const doc = root.document;
-            const now = doc.activeElement;
-            if (now && now !== doc.body && now.isConnected && !now.closest(TELLS)) return;
-            const isField = !!el && (el.matches("textarea, select, [contenteditable=true]") || (el.tagName === "INPUT" && !["button", "submit", "reset", "image", "file"].includes(el.type)));
+            const on = doc.activeElement;
+            if (on && on !== doc.body && on.isConnected && !on.closest(TELLS)) return;
+            const isIn = !!el && isField(el);
             const put = (to) => { to.focus({ preventScroll: true }); return doc.activeElement === to; };
-            if (row && (isField || el === row)) {
+            if (row) {
                 const isIt = watch.recordsOf();
                 const there = Array.from(doc.querySelectorAll(".tbody .tr")).filter((one) => isIt(one) === is);
+                const [now] = there.length === 1 ? there : [];
                 const bare = (one) => (one.getAttribute("name") || "").replace(/_\d+$/, "");
-                const to = there.length !== 1 ? null : isField ? Array.from(there[0].querySelectorAll("[name]")).find((one) => bare(one) === bare(el) && one.type !== "hidden") : there[0];
-                if (to && el === row && moqui.listKeys) moqui.listKeys.rove(to);
-                if (to && put(to)) return;
-            } else if (isField && el.isConnected && put(el)) return;
+                const field = now && isIn && Array.from(now.querySelectorAll("[name]")).find((one) => bare(one) === bare(el) && one.type !== "hidden");
+                if (field && put(field)) return;
+                // the row, where the keyboard goes to the rows of the list, for a button or a link in it too
+                if (now && now.hasAttribute("tabindex")) { if (moqui.listKeys) moqui.listKeys.rove(now); if (put(now)) return; }
+            } else if (isIn && el.isConnected && put(el)) return;
             const inPart = parts.map((part) => watch.ownerOf(part).$el).filter((one) => one && one.querySelector);
             const shown = (one) => !!one && one.isConnected && one.getClientRects().length > 0;
-            const to = [list].concat(inPart.concat(doc.body).map((one) => Array.from(one.querySelectorAll(".q-table__container, .m-list-views")).find(shown))).find(shown);
+            const to = [list, list && list.id ? doc.getElementById(list.id) : null].concat(inPart.concat(doc.body).map((one) => Array.from(one.querySelectorAll(".q-table__container, .m-list-views")).find(shown))).find(shown);
             // a page made anew has its lists a little later
             if (!to) { if (tries) setTimeout(() => watch.goBack({ el, row, is, list }, parts, tries - 1), 50); return; }
             if (!to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
@@ -2135,7 +2158,7 @@
                 const later = () => { if (tries) setTimeout(() => focus(tries - 1), 50); };
                 if (!el || !el.focus) { later(); return; }
                 if (el === now) { if (again && ++held < 4) later(); return; }
-                const free = !now || now === root.document.body || !now.isConnected || now.closest("[data-float-body]") || (again && el.closest(".q-dialog") === now.closest(".q-dialog"));
+                const free = !now || now === root.document.body || !now.isConnected || now.closest("[data-float-body]") || now.closest(TELLS) || (again && el.closest(".q-dialog") === now.closest(".q-dialog"));
                 if (!free) return;
                 el.focus({ preventScroll: true });
                 if (at.caret) caretTo(el, at.caret);

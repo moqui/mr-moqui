@@ -12,7 +12,7 @@ const until = async (what, fn) => {
 const $ = (selector) => document.querySelector(selector);
 
 // ---- the server: the records, and the screens that show them ----
-const order = { name: "First", note: "", stamp: "1", lines: [["L1", "5"], ["L2", "7"]], status: "Open", key: 0, open: 3, due: "Dec 30" };
+const order = { name: "First", note: "", stamp: "1", lines: [["L1", "5"], ["L2", "7"]], status: "Open", key: 0, open: 3, due: "Dec 30", jobs: null, about: "", entries: [] };
 const q = (text) => "'" + String(text).replace(/[\\']/g, "\\$&") + "'";
 const line = (name, label) => `<m-text-line name="${name}" label="${label}" v-model="formProps.fields.${name}" :fields="formProps.fields"></m-text-line>`;
 const pages = {
@@ -21,6 +21,10 @@ const pages = {
         line("name", "Name") + line("note", "Note") + "</m-form>" +
         `<div class="q-table__container" data-key-fields="lineId"><m-form name="Lines" id="Lines" action="/lines" :fields-initial="{'_isMulti':'true',${order.lines.map(([id, count], at) => `'lineId_${at}':'${id}','expectedRevision_${at}':'${order.key}','count_${at}':'${count}'`).join(",")}}" v-slot="formProps">` +
         order.lines.map((one, at) => line("count_" + at, "Count")).join("") + "</m-form></div><textarea id=\"loose\"></textarea>" +
+        // a list whose rows the keyboard goes to, each with a button that does something at once, and what the page says of it
+        (order.jobs ? `<div class="q-table__container" id="Jobs"><div class="tbody">` + order.jobs.map((id, at) => `<div class="tr" tabindex="${at ? -1 : 0}"><b>${id}</b><m-form name="Approve_${at}" id="Approve_${at}" action="/approve"><input type="hidden" name="jobId" value="${id}"><button type="submit">Approve</button></m-form><m-container-dialog id="Job_${at}" button-text="Job" title="${id}"><b class="job">${id}</b><m-form name="JobForm_${at}" id="JobForm_${at}" action="/job" :fields-initial="{'jobId':'${id}','say':''}" v-slot="formProps">${line("say", "Say")}</m-form></m-container-dialog></div>`).join("") + "</div></div>" + order.about : "") +
+        // the entries of a section-iterate, which are in no list
+        order.entries.map((id, at) => `<p>${id}</p><m-container-dialog id="Note_${at}" button-text="Note" title="Note"><b class="job">${id}</b></m-container-dialog>`).join("") +
         `<m-container-dialog id="EditDialog" button-text="Edit" title="Edit"><m-form name="InDialog" id="InDialog" action="/edit" :fields-initial="{'name':${q(order.name)},'next':''}" v-slot="formProps">` +
         line("name", "Name") + line("next", "Next step") + "</m-form></m-container-dialog>",
     "/apps/Dialog.qvt": () => `<b id="status">${order.status}</b>`,
@@ -200,11 +204,13 @@ test("the rows of a list are no part of the page around it, in its table and in 
 test("what a page says beside a list that has no rows goes with the first one that comes and the last one that goes", () => {
     const [none, one] = ["", '<div role="row" class="tr">L1</div>'].map((row) => '<div class="q-table__container"><div class="tbody">\n' + row + "</div></div>");
     const say = '<div class="q-pa-sm"><p class="m-muted">Nothing is open</p> <m-link href="?all=Y">Clear filters</m-link>\n</div>\n';
-    const alike = (was, now) => { const [a, b] = [watch.read(was), watch.read(now)]; const isFirst = a.filled !== b.filled; return a.countless(isFirst) === b.countless(isFirst); };
+    const alike = (was, now) => watch.isOfLists(watch.read(was), watch.read(now), (a, b) => a === b);
     const view = (rows) => `<m-list-views id="V" :rows="${rows}" shown="board"></m-list-views>`;
     for (const [was, now, is] of [["<b>A</b>" + none + say, "<b>A</b>" + one, true], ["<div>" + none + "<!-- none --><p>None yet</p></div>", "<div>" + one + "</div>", true], [view("[]") + say, view("[{id:'1'}]"), true],
         // nothing came, or something else of the page is another too
-        [one + say, one, false], [none + say, none, false], ["<b>A</b>" + none + say, "<b>B</b>" + one, false]]) {
+        [one + say, one, false], [none + say, none, false], ["<b>A</b>" + none + say, "<b>B</b>" + one, false],
+        // one that is another now is not one that went
+        [none + "<p>Open</p>", one + "<p>Cancelled, do not ship</p>", false], [none + say + "<p>Open</p>", one + "<p>Cancelled, do not ship</p>", false], [none + say + "<p>4 open</p>", one + "<p>5 open</p>", true]]) {
         assert.equal(alike(was, now), is, was);
         assert.equal(alike(now, was), is, now);
     }
@@ -724,10 +730,13 @@ test("a number outside the lists is what they say too, but not one in a date, an
 });
 
 test("a row that comes in is the chip's with the counts beside its list, and the window's where a record of the page was changed", async () => {
+    // a screen reader says what comes into a region that it knows
+    const region = $(".m-watch-chips[role=status]");
+    assert.deepEqual([region.childElementCount, region.getClientRects().length && region.getBoundingClientRect().height], [0, 0]);
     order.lines.push(["L9", "9"]);
     order.open = 4;
     await checked(() => news(part()));
-    assert.deepEqual([watch.state.notice, watch.state.lists], [null, 1]);
+    assert.deepEqual([watch.state.notice, watch.state.lists, region.isConnected && region.textContent.includes("Something changed")], [null, 1, true]);
     await press("lists");
     await until("the row", () => /Open · 4,/.test($("#open").textContent) && input("count_" + (order.lines.length - 1)));
     // of the record, or when it is not known what was changed
@@ -765,14 +774,175 @@ test("a row that the user made in this tab is drawn in a list that has not shown
     await until("both rows", () => input("count_" + (order.lines.length - 1)));
 });
 
-test("what ran out is read again without a word, and drawn when it is another", async () => {
-    const lapse = (extra) => { watch.used(); news(part(), Object.assign({ changed: false, lapsed: true }, extra)); };
-    const quiet = (why) => assert.deepEqual([watch.state.notice, watch.state.lists, watch.state.conflictShow, !!$(".m-watch-notice")], [null, 0, false, false], why);
-    // what the tests before this one left
+test("another's change that comes with the user's own save is offered as any other; without one the page is drawn as it is now", async () => {
+    const own = () => news(part(), { changed: false, own: true });
+    const theirs = (load) => news(part(), { load, records: [{ entity: "moqui.Order", id: "O1", by: "user" }] });
+    const [was, title] = [watch.HEAR, $("#title").textContent];
+    watch.HEAR = 60000;
+    order.name = "Cancelled, do not ship";
+    const { load, text } = part();
+    await checked(own);
+    await sleep(30);
+    assert.deepEqual([$("#title").textContent, watch.state.notice, part().text === text, part().load > load], [title, null, true, true], "not shown, and not taken for seen");
+    // the news of it are of the load that was shown
+    theirs(load);
+    await until("the notice", () => watch.state.notice);
+    assert.equal($("#title").textContent, title);
+    await press("apply");
+    assert.equal($("#title").textContent, order.name);
+    // told while the page is read again for the user's own
+    order.name = "Cancelled twice";
+    let go = null;
+    hold = new Promise((resolve) => { go = resolve; });
+    later(3 * 60000);
+    const [before, at] = [checks(), part().load];
+    own();
+    await until("the check", () => checks() > before);
+    theirs(at);
+    hold = null;
+    go();
+    await until("the notice", () => watch.state.notice);
+    await press("apply");
+    assert.equal($("#title").textContent, "Cancelled twice");
+    // nobody else's: drawn, though it is more than a list
+    watch.HEAR = was;
+    order.name = "My own words";
+    await checked(own);
+    await until("the page", () => $("#title").textContent === "My own words");
+    assert.deepEqual([watch.state.notice, watch.state.lists], [null, 0]);
+    // and in a screen that loads its data
+    vm.data = true;
+    const data = await until("its data", () => Array.from(watch.parts.values()).find((one) => one.path === "/apps/Data/rows" && one.live));
+    order.lines.push(["L12", "12"]);
+    taken.length = 0;
+    await checked(() => news(data, { changed: false, own: true }));
+    await until("the rows", () => $("#data").textContent === String(order.lines.length));
+    assert.deepEqual([taken, watch.state.lists], [[["/apps/Data/rows"]], 0]);
+    vm.data = false;
+    order.lines.pop();
+    await settle();
+});
+
+test("the first row of a list is the chip's with what the page said without it, and the window's where another word of the page is another", async () => {
+    const change = async (jobs, about) => { Object.assign(order, { jobs, about }); await checked(() => news(part())); };
+    const said = () => [!!watch.state.notice, watch.state.lists];
+    await change([], "<p>No jobs yet</p><p>Open</p>");
+    await press("apply");
+    await change(["J1"], "<p>Open</p>");
+    assert.deepEqual(said(), [false, 1]);
+    await press("lists");
+    await change([], "<p>No jobs yet</p><p>Open</p>");
+    assert.deepEqual(said(), [false, 1], "the last one goes");
+    await press("lists");
+    await change(["J1"], "<p>Cancelled, do not ship</p>");
+    assert.equal(said()[0], true);
+    await press("apply");
+    // the rows that are in view stay where they are, as rows come above them
+    await change(Array.from({ length: 90 }, (one, at) => "J" + (at + 1)), "");
+    await press(watch.state.notice ? "apply" : "lists");
+    // as in a browser that does not do so itself
+    document.documentElement.style.overflowAnchor = "none";
+    const row = (id) => Array.from(document.querySelectorAll("#Jobs .tr")).find((el) => el.querySelector("b").textContent === id);
+    row("J40").scrollIntoView();
+    const top = row("J40").getBoundingClientRect().top;
+    await change(["J01", "J02", "J03"].concat(order.jobs), "");
+    await press("lists");
+    await until("the rows", () => row("J01"));
+    await sleep(50);
+    assert.ok(Math.abs(row("J40").getBoundingClientRect().top - top) < 2, row("J40").getBoundingClientRect().top + " was " + top);
+    scrollTo(0, 0);
+    document.documentElement.style.overflowAnchor = "";
+});
+
+// as the tests before left what was typed in the page
+const nothingTyped = async () => {
     if (watch.state.conflictShow) { watch.choose("theirs"); await press("resolve"); }
     const lines = moqui.screenForms.find((one) => one.$attrs.name === "Lines");
     for (const name of watch.typedNames(lines)) await type(name, lines.fieldsOriginal[name]);
     await until("no question", () => !$(".q-dialog"));
+};
+test("after the chip was pressed by key the focus is in the row or the field it was in, else on the list, and never on a button", async () => {
+    const jobs = async (...all) => { order.jobs = all; await checked(() => news(part())); };
+    const approve = (id) => Array.from(document.querySelectorAll("#Jobs .tr")).find((el) => el.querySelector("b").textContent === id).querySelector("button");
+    // the browser gives the click of a key that is down to the button with the focus
+    const byKey = async (from) => {
+        from.focus();
+        button("lists").focus();
+        await press("lists");
+        await until("no chip", () => !button("lists"));
+        await sleep(40);
+        const at = document.activeElement;
+        return at.matches(".tr") ? at.querySelector("b").textContent : at.name || at.id || at.tagName;
+    };
+    await nothingTyped();
+    await jobs("J1", "J2");
+    await press(watch.state.notice ? "apply" : "lists");
+    await jobs("J0", "J1", "J2");
+    assert.equal(await byKey(approve("J2")), "J2");
+    await jobs("J0", "J1");
+    assert.equal(await byKey(approve("J2")), "Jobs", "its row is gone");
+    await jobs("J1");
+    assert.equal(await byKey(input("note")), "note");
+    assert.equal(asked.filter((one) => one.path === "/approve").length, 0);
+    order.jobs = null;
+    order.about = "";
+    await checked(() => news(part()));
+    await press(watch.state.notice ? "apply" : "lists");
+});
+
+test("a dialog of a row that is open is open again on the page made anew where its record is, and one of an entry that only its number tells is closed", async () => {
+    await nothingTyped();
+    const jobs = async (...all) => { order.jobs = order.entries = all; await checked(() => news(part())); await press(watch.state.notice ? "apply" : "lists"); };
+    const open = () => Array.from(document.querySelectorAll(".q-dialog .job"), (el) => el.textContent).join();
+    await jobs("J1", "J2");
+    const after = [];
+    for (const of of ["Job_1", "Note_1"]) {
+        vm.activeContainers[of].show();
+        await until("the dialog", () => open() === "J2");
+        await jobs("J0", "J1", "J2");
+        await sleep(80);
+        after.push(open());
+        Object.values(vm.activeContainers).forEach((one) => { if (/^(Job|Note)_/.test(one.id)) one.isShown = false; });
+        await until("the page alone", () => !$(".q-dialog"));
+        await jobs("J1", "J2");
+    }
+    assert.deepEqual(after, ["J2", ""]);
+    [order.jobs, order.entries] = [null, []];
+    await checked(() => news(part()));
+    await press(watch.state.notice ? "apply" : "lists");
+});
+
+test("Apply takes also what the same change made of another part, which is looked at a little later", async () => {
+    vm.data = true;
+    const data = await until("its data", () => Array.from(watch.parts.values()).find((one) => one.path === "/apps/Data/rows" && one.live));
+    const both = async (then) => {
+        order.name += "!";
+        order.lines.push(["L" + (20 + order.lines.length), "1"]);
+        later(3 * 60000);
+        const scope = (one) => ({ scope: one.id, load: one.load, changed: true, own: false, lapsed: false, documents: [], records: [{ entity: "moqui.Order", id: "O1", by: "user" }] });
+        client.hear({ watch: "news", number: ++number, scopes: [scope(part()), scope(data)] });
+        data.due = watch.now() + 60000;
+        await until("the notice", () => watch.state.notice);
+        assert.equal(!!data.told, true);
+        await then();
+        await press("apply");
+        await sleep(80);
+    };
+    const shows = () => [$("#title").textContent === order.name, $("#data").textContent === String(order.lines.length), !!watch.state.notice, watch.state.lists];
+    await both(() => {});
+    assert.deepEqual(shows(), [true, true, false, 0]);
+    // what another change made of it too is said as ever
+    await both(() => { news(data); data.due = watch.now() + 60000; });
+    assert.deepEqual(shows(), [true, false, true, 0]);
+    await press("apply");
+    vm.data = false;
+    await settle();
+});
+
+test("what ran out is read again without a word, and drawn when it is another", async () => {
+    const lapse = (extra) => { watch.used(); news(part(), Object.assign({ changed: false, lapsed: true }, extra)); };
+    const quiet = (why) => assert.deepEqual([watch.state.notice, watch.state.lists, watch.state.conflictShow, !!$(".m-watch-notice")], [null, 0, false, false], why);
+    await nothingTyped();
     const title = $("#title");
     await checked(lapse);
     quiet("nothing is another");
@@ -803,7 +973,11 @@ test("what ran out is read again without a word, and drawn when it is another", 
     await sleep(150);
     assert.equal($("#title").textContent, "Offered");
     quiet("not said either");
-    document.body.dispatchEvent(new Event("dragend", { bubbles: true }));
+    // its end may not be told of: the browser has no other event of the pointer while it drags
+    later(2 * 60000);
+    assert.equal(watch.isBusy(), true);
+    document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, screenX: 1, screenY: 1 }));
+    assert.equal(watch.isBusy(), false);
     await until("the page", () => $("#title").textContent === "After the drag");
     await until("the text", () => watch.state.lost.length);
     assert.deepEqual([watch.state.lost.map((item) => item.text), watch.state.notice], [["a loose end"], null]);

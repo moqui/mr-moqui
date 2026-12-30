@@ -538,9 +538,9 @@ const COPIES = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-tree-top 
             '<m-form-list name="Rows" rows="/rows" selection selection-field="id" skip-form><template v-slot:row="r"><div class="td row-name">{{r.fields.name}}</div></template></m-form-list>'+
             '<m-record-card record-entity="Order" record-id="O1" card-url="/card"></m-record-card>'+
             '<m-form id="Add" action="/add" :fields-initial="{product:null,price:null}" v-slot="f"><m-text-line name="product" v-model="f.fields.product"></m-text-line><m-display id="Price" name="price" label="Price" label-wrapper value-url="/price" :depends-on="{product:\\'product\\'}" :fields="f.fields" v-model="f.fields.price" :display="f.fields.price_display"></m-display></m-form>'+'<m-dynamic-container id="Panel"`)
-    .replace("window.asked=[];", `window.asked=[];window.openAt='N2';window.from='';window.columns=[{id:'hidden',label:'Not shown',children:[{id:'b',label:'B'}]},{id:'column_1',label:'Column 1',children:[{id:'a',label:'A'}]}];
+    .replace("window.asked=[];", `window.asked=[];window.rowIds=['x','y'];window.openAt='N2';window.from='';window.columns=[{id:'hidden',label:'Not shown',children:[{id:'b',label:'B'}]},{id:'column_1',label:'Column 1',children:[{id:'a',label:'A'}]}];
     window.reads={'/nodes':()=>{const id=window.body.get('treeNodeId');window.openedAt=window.body.get('treeOpenPath');return id==='#'?[{id:'N1',text:'Top '+order.name,children:true},{id:'N2',text:'Shut',children:true}]:[{id:id+'a',text:'Under '+id+' '+order.name,children:false}];},
-        '/rows':()=>['x','y'].map((id)=>({id,name:id+' '+order.name})),'/card':()=>({title:'Card '+order.name,id:'O1'}),'/price':()=>{asked.push('price');return {value:'7',label:window.body.get('product')+' for '+order.name};}};`)
+        '/rows':()=>rowIds.map((id)=>({id,name:id+' '+order.name})),'/card':()=>({title:'Card '+order.name,id:'O1'}),'/price':()=>{asked.push('price');return {value:'7',label:window.body.get('product')+' for '+order.name};}};`)
     .replace("window.body=init.body instanceof", "if(reads[at.pathname]){window.body=new URLSearchParams(init.body||'');return new Response(JSON.stringify(reads[at.pathname]()),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
     .replace("const answers={", "const answers={'/columns':()=>{window.sentColumns=Object.fromEntries(window.body.entries());columns=sentColumns.ResetColumns?[columns[0]]:JSON.parse(sentColumns.columnsTree);return '/apps/Order?orderId=O1';},")
     .replace(/\['m-form','m-text-line'.*?\]\.forEach\(/, "Object.keys(moqui.qvt.components).forEach(")
@@ -572,12 +572,13 @@ feature("what a tree of nodes, a client's list, a record's card and a price for 
         pressed(page, "Save", 3)
         page.waitFor(() => document.getElementById("N1a").innerText.includes("Third"))
         at.push(current())
-        page.evaluate(() => { openAt = "N1a"; type("Edit", "Second"); return true })
+        // another row comes before them
+        page.evaluate(() => { document.querySelectorAll(".row-name")[1].mine = true; rowIds.unshift("w"); openAt = "N1a"; type("Edit", "Second"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => document.getElementById("N1a").innerText.includes("Second") && document.querySelector(".row-name").textContent.includes("Second") && document.querySelector(".m-record-card").innerText.includes("Second"))
         at.push(current())
         return page.evaluate(({ at, prices }) => ({ at, prices, typed: document.querySelector('#Add input[name="product"]').value, nodes: document.getElementById("Nodes").innerText.split(/\s*\n\s*/).filter((one) => one).join(), same: !!document.getElementById("N1a").mine,
-            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected")).join() }), { at, prices })
+            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected") + (el.mine ? " its own" : "")).join() }), { at, prices })
     },
     then({ at, prices, typed, nodes, same, rows }) {
         // one with nothing to ask for asks nothing
@@ -586,7 +587,7 @@ feature("what a tree of nodes, a client's list, a record's card and a price for 
         at == ["Shut|N2", "Top Third|N1", "Under N1 Second|N1a"]
         nodes == "Top Second,Under N1 Second,Shut"
         same == true
-        rows == "x Second false,y Second true"
+        rows == "w Second false,x Second false,y Second true its own"
     }
 })
 
