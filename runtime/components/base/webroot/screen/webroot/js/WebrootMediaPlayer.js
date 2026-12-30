@@ -211,8 +211,10 @@
         const stop = new root.AbortController();
         let timer = 0;
         const late = new Promise((resolve, reject) => { timer = root.setTimeout(() => { stop.abort(); reject({ status: 0, aborted: true }); }, TIMES.askMs); });
-        const answer = async () => (typeof entry.source === "function" ? entry.source({ id: entry.id, kind: entry.kind })
-            : isPath(entry.source) ? (await moqui.request(entry.source, { method: "POST", params: { id: entry.id, kind: entry.kind }, signal: stop.signal, pageParameters: entry.parameters })).json : null);
+        // of a file that this browser did not play the source may have a copy that it does
+        const asked = Object.assign({ id: entry.id, kind: entry.kind }, entry.unplayedUrl ? { isUnplayed: true } : {});
+        const answer = async () => (typeof entry.source === "function" ? entry.source(asked)
+            : isPath(entry.source) ? (await moqui.request(entry.source, { method: "POST", params: asked, signal: stop.signal, pageParameters: entry.parameters })).json : null);
         try {
             const given = await Promise.race([answer(), late]);
             const details = typeof given === "string" ? { url: given } : given || {};
@@ -328,6 +330,7 @@
             release(last);
             try { details = await ask(entry); } catch (err) { if (my === turn) onRefused(err); return; }
             if (my !== turn) return;
+            if (details.url === entry.unplayedUrl) { giveUp(L("This browser does not play it")); return; }
         }
         // a seek while it was asked is in wanted
         const isSourced = wanted == null, whole = wholeOf(entry);
@@ -504,7 +507,9 @@
         mine.asking = new root.AbortController();
         const { reason } = await moqui.whyNoMedia(mine.el, { signal: mine.asking.signal });
         if (standby !== mine) return;
-        if (reason === "ready") mine.el.load(); else mine.isLost = true;
+        if (reason === "ready") { mine.el.load(); return; }
+        const next = state.items.find((entry) => entry.key === mine.key);
+        if (reason === "unreadable" && next && noteUnplayed(next, mine.details)) { dropStandby(); loadAhead(); } else mine.isLost = true;
     };
     const dropStandby = () => {
         const mine = standby;
@@ -539,7 +544,15 @@
         else if (reason === "network" || reason === "busy") holdOn(reason === "busy" ? "preparing" : "waiting");
         // another revision has another address, and who is signed out is told so by the source
         else if (reason === "missing" && !tries.isAsked) { tries.isAsked = true; again(); }
-        else giveUp(reason === "missing" ? text : L("This browser does not play it"));
+        else if (reason === "missing") giveUp(text);
+        else if (noteUnplayed(state.current, now.details)) again();
+        else giveUp(L("This browser does not play it"));
+    };
+    // The file of an entry is not of a kind that plays here; false for one whose source was asked for another already
+    const noteUnplayed = (entry, details) => {
+        if (entry.unplayedUrl || !details) return false;
+        replace(entry.key, Object.assign({}, entry, { unplayedUrl: details.url }));
+        return true;
     };
     const again = () => { never("retry"); if (state.isPlaying) open(state.index, { at: here(), isAgain: true }); };
     const preparing = () => {

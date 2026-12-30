@@ -1040,7 +1040,8 @@ moqui.media.add(item, { next: true, source })          // after what plays, or w
   the path of a transition (under `/apps`, not `/qapps`), which is sent `id` and `kind` by POST. The answer is the address, or `{url, title, line, artwork, length, chapters, start, speed, revision}`,
   whose values take the place of the item's, but for `start`, before which the item's own goes (`revision`: Progress, below).
   For a group `start` may name the part too, `{id, position}`: it is followed when the book is reached by itself, by its row or by `play` without a part, and not when a part of it was chosen. An address is of this site, `blob:` or `data:`. An error of 401, 408, 425, 429 or 5xx, or none at all, is one to wait for; any other says that the item
-  is not there, with the server's own words from `{message}` that a function throws. **Only a queue whose sources are paths is kept over a reload.**
+  is not there, with the server's own words from `{message}` that a function throws. Of a file that this browser does not play it is asked once more, with `isUnplayed` true beside the id: it answers the
+  address of a copy that plays, or the same one when it has none. **Only a queue whose sources are paths is kept over a reload.**
   `source` and `progress` are asked with the [page parameters](#page-parameters) of the page that added the item, also from another page.
 - **Where one begins.** A book or a video that comes back goes on where it was in this queue, one that was not here yet at its `start`; music always at 0. The current one, chosen again in the queue or by `play` with the same items and a `start`, just goes on. Previous goes to the start,
   but into another book to its place; a repeat and the next part of a group begin at 0, and a `position` that is given, 0 too, is where it begins. Repeat one repeats all of a group.
@@ -2683,7 +2684,7 @@ const {reason, text} = await moqui.whyNoMedia(el, {signal, onPreparing: () => sa
 ```
 
 The address is asked once more. While the answer is 503, as that of `/apps/mediaFile` is while a copy is made for its first play, `onPreparing` is told and the address asked again
-after its `Retry-After`, for ten minutes at most. Then `reason` is:
+after 0.3 seconds, as the copy of a song takes a moment, and then after its `Retry-After`, for ten minutes at most. Then `reason` is:
 
 | `reason` | What a player does |
 |---|---|
