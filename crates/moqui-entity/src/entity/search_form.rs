@@ -336,13 +336,17 @@ impl EntityFind {
     }
 
     /// Java's `shouldCache` once `search_form_map` has set `useCache`: `useCache(true)` on an entity not marked
-    /// `cache="never"`, with no having condition, paging or lock.
+    /// `cache="never"`, with no having condition, paging or lock, and none on records of another entity.
     fn should_cache(&self) -> Result<bool, Error> {
         if self.use_cache != Some(true)
             || !self.having.is_empty()
             || self.limit.is_some()
             || self.offset.is_some()
             || self.lock.is_locking()
+            || self
+                .conditions
+                .iter()
+                .any(|condition| super::cache::reads_others(Some(condition)))
         {
             return Ok(false);
         }

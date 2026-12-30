@@ -13,6 +13,7 @@ const OWNER = P + "OWNER"
 const HOST = P + "HOST"
 const GUEST = P + "GUEST"
 const STRANGER = P + "STRANGER"
+const OUTSIDER = P + "OUTSIDER"
 const SESSION = P + "SESSION"
 const REC = P + "REC"
 const ROOT = "dbresource://moqui/call/recording/" + REC
@@ -75,13 +76,16 @@ spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
         cleanup()
-        for (const userId of [OWNER, HOST, GUEST, STRANGER]) {
-            if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
-                make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Export " + userId.slice(P.length), disabled: "N"})
+        // in a group, as staff are, but for OUTSIDER: who is in none is from outside and has no drive
+        sys(() => ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: P + "STAFF", description: "Spec: exports calls"}).createOrUpdate())
+        for (const userId of [OWNER, HOST, GUEST, STRANGER, OUTSIDER]) {
+            if (sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one())) continue
+            make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Export " + userId.slice(P.length), disabled: "N"})
+            if (userId !== OUTSIDER) make("moqui.security.UserGroupMember", {userGroupMemberId: userId, userGroupId: P + "STAFF", userId, fromDate: 0})
         }
         sys(() => callAccess.grant(OWNER))
         make("moqui.call.CallSession", {callSessionId: SESSION, kindEnumId: "CskGroup", statusId: "CssEnded", startedByUserId: OWNER})
-        const roles = {[OWNER]: "CprHost", [HOST]: "CprHost", [GUEST]: "CprMember"}
+        const roles = {[OWNER]: "CprHost", [HOST]: "CprHost", [OUTSIDER]: "CprHost", [GUEST]: "CprMember"}
         for (const [userId, roleEnumId] of Object.entries(roles))
             make("moqui.call.CallParticipant", {callParticipantId: P + "P_" + userId.slice(P.length), callSessionId: SESSION, userId,
                 roleEnumId, admissionStatusId: "CasAdmitted", displayName: "Export " + userId.slice(P.length)})
@@ -114,10 +118,13 @@ feature("only the recording's owner and the call's hosts may export it; anyone e
             host: as(HOST, "export#Recording", {callRecordingId: REC, exportKind: "audio"}),
             guest: as(GUEST, "export#Recording", {callRecordingId: REC}),
             stranger: as(STRANGER, "export#Recording", {callRecordingId: REC}),
+            outsider: as(OUTSIDER, "export#Recording", {callRecordingId: REC}),
             rows: sys(() => ec.entity.find(EXPORT).condition("callRecordingId", REC).count())
         }
     },
-    then({owner, host, guest, stranger, rows}) {
+    then({owner, host, guest, stranger, outsider, rows}) {
+        // a host from outside has no drive that it could go to
+        outsider.reasonCode == "notAllowed" && outsider.errors.includes("cannot keep files on this server")
         // the owner and a host pass the access rule and meet the missing helper
         owner.reasonCode == "notAvailable"
         host.reasonCode == "notAvailable"

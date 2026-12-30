@@ -164,6 +164,7 @@ impl World {
     fn answer_to(&mut self, ask: Ask, right: Result<&Json, &str>) {
         let right = right.map_err(str::to_string).and_then(rights);
         let asked = self.now;
+        let ask = Arc::new(ask);
         self.rooms.inbox.put(Word::Answer { ask, asked, right });
         self.take();
     }
@@ -445,7 +446,11 @@ fn who_joins_the_same_place_again_does_not_leave_it() {
     again(&mut world, 10);
     world.answer(Ok(&with(guest(), "status", json!("busy"))));
     let right = rights(&with(guest(), "status", json!("call")));
-    world.rooms.inbox.put(Word::Answer { ask: old, asked, right });
+    world.rooms.inbox.put(Word::Answer {
+        ask: Arc::new(old),
+        asked,
+        right,
+    });
     world.take();
     world.pass(200);
     assert_eq!(world.member(&bob, |member| member.person.look.status.clone()), "busy");
@@ -1558,6 +1563,125 @@ fn a_flood_of_joins_holds_up_nobody() {
     }
     // each page once, and once more those that joined again while the first of theirs was asked
     assert!(asks <= 4 + 8, "{asks} for {} joins", 20 * pages.len());
+}
+
+/// An ask that is lost on its way, whatever took it, keeps nobody out: neither who it was for nor those who wait behind it.
+#[test]
+fn a_lost_ask_gives_its_place_back() {
+    let mut world = World::new();
+    let ada = world.join("lost-ada", [1.0, 2.0], &guest());
+    let pages: Vec<Page> = (0..6).map(|at| World::page(&format!("lost-{at}"))).collect();
+    for page in &pages {
+        world.send(
+            page,
+            &json!({ "room": "join", "place": "test/hall", "at": [1, 2], "turn": 0, "no": 1 }),
+        );
+    }
+    let users = |world: &World| -> Vec<String> { world.asks.iter().map(|ask| ask.user.to_string()).collect() };
+    for _ in 0..3 {
+        let asked = users(&world);
+        assert_eq!(asked.len(), 4);
+        world.asks.clear();
+        world.pass(200);
+        let mut again = users(&world);
+        again.sort();
+        assert_eq!(again, asked, "asked for anew, before those who wait");
+    }
+    // one of whom the ask is lost as they leave is asked for no more
+    world.asks.retain(|ask| &*ask.user != "lost-0");
+    world.send(&pages[0], &json!({ "room": "leave" }));
+    world.answer_all(&guest());
+    assert!(!world.is_in(&pages[0]) && pages[1..].iter().all(|page| world.is_in(page)));
+
+    // who is there is asked for again as after an answer that was none, and is not put out for it
+    let mut lost = 0;
+    for _ in 0..60 {
+        world.pass(1000);
+        [&ada]
+            .into_iter()
+            .chain(&pages[1..])
+            .for_each(|page| world.stand(page, [1.0, 2.0]));
+        if lost < 12 {
+            lost += world.asks.len();
+            world.asks.clear();
+        }
+        world.answer_all(&guest());
+    }
+    assert!(lost >= 12 && world.is_in(&ada) && pages[1..].iter().all(|page| world.is_in(page)));
+}
+
+/// Who left before their ask was answered, so that the turns ended, and joins again waits behind that ask: the turns begin
+/// anew, or nobody would find that it was lost.
+#[test]
+fn who_waits_behind_a_lost_ask_is_asked_for_after_the_turns_ended() {
+    let mut world = World::new();
+    let page = World::page("idle-ada");
+    let join = json!({ "room": "join", "place": "test/hall", "at": [1, 2], "turn": 0, "no": 1 });
+    world.send(&page, &join);
+    world.send(&page, &json!({ "room": "leave" }));
+    let ended = (0..200).any(|_| {
+        world.now += TURN;
+        turn(&world.rooms, &world.limits, &world.reach, world.now).idle
+    });
+    assert!(ended && world.asks.len() == 1);
+    page::receive(
+        &world.factory,
+        &world.rooms.inbox,
+        &world.limits,
+        &page.slot,
+        &join,
+        world.now,
+    );
+    let todo = take_words(&world.rooms, &world.limits, world.now);
+    assert!(todo.asks.is_empty() && todo.wakes(), "behind the first ask, with turns");
+    world.asks.clear();
+    world.turn();
+    world.answer_all(&guest());
+    assert!(world.is_in(&page));
+}
+
+/// What a topic tells comes on a thread that has no runtime, as a request worker: whoever joins meanwhile is asked for all the
+/// same.
+#[test]
+fn a_join_taken_on_a_thread_without_a_runtime_is_answered() {
+    let context = ExecutionContextFactory::test_context();
+    let factory = Arc::clone(context.factory());
+    let _ = factory.request_pool().start(1, 4);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let page = World::page("worker-ada");
+    runtime.block_on(async { handle(&factory, &page.slot, "{\"room\":\"leave\"}") });
+    let rooms = rooms(&factory);
+    let message = json!({ "room": "join", "place": "test/hall" });
+    let limits = Limits::of(&factory);
+    page::receive(&factory, &rooms.inbox, &limits, &page.slot, &message, Instant::now());
+    come(&factory, &rooms);
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        // no provider of the test's answers, which is an answer too
+        if !page.slot.latest.take(Instant::now()).is_empty() {
+            break;
+        }
+        assert!(Instant::now() < until, "nobody asked for them");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Names that were asked for and never came are asked for anew, though nobody moves.
+#[test]
+fn lost_names_are_asked_for_anew() {
+    let mut world = World::new();
+    let ada = world.join("names-ada", [1.0, 2.0], &guest());
+    let _bob = world.join("names-bob", [3.0, 4.0], &guest());
+    let mut held = lock(&world.rooms.held);
+    let place = held.places.get_mut("test/hall").unwrap();
+    let member = place.of_socket(ada.slot.id).unwrap();
+    member.names.clear();
+    member.naming = Some(world.now);
+    drop(held);
+    world.pass(4000);
+    assert!(world.member(&ada, |member| member.names.is_empty()), "on their way");
+    world.pass(1400);
+    assert!(world.member(&ada, |member| !member.names.is_empty() && member.naming.is_none()));
 }
 
 /// While a turn decides what everyone sees, nothing a page sends waits for it.

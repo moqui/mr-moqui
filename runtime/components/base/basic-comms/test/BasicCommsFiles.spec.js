@@ -15,8 +15,6 @@ const MESSAGE = "BASIC_COMMS_FILES_M1"
 const ATTACHMENT = "BASIC_COMMS_FILES_M1_A1"
 const NO_FILES = "BASIC_COMMS_FILES_M2"
 const ROOT = "component://basic-comms/screen/BasicComms.xml"
-// a group IronStone keeps out of its Comms, so run#Operation answers from the framework when IronStone is installed too
-const FRAMEWORK_GROUP = "BOSS_PROJECT_CLIENT"
 let personalDriveId
 let otherDriveId
 
@@ -81,20 +79,6 @@ function makeUser(userId, username) {
     )
     if (!open)
         store("moqui.security.UserGroupMember", {userGroupId: "BASIC_COMMS_USERS", userId, fromDate: "2026-01-01 00:00:00"})
-    sys(() => {
-        if (ec.entity.find("moqui.security.UserGroup").condition("userGroupId", FRAMEWORK_GROUP).count() == 0) return
-        if (
-            ec.entity
-                .find("moqui.security.UserGroupMember")
-                .condition("userGroupId", FRAMEWORK_GROUP)
-                .condition("userId", userId)
-                .count() > 0
-        )
-            return
-        const member = ec.entity.makeValue("moqui.security.UserGroupMember")
-        member.setFields({userGroupId: FRAMEWORK_GROUP, userId, fromDate: ec.user.nowTimestamp}, true, null, null)
-        member.create()
-    })
 }
 // where a screen has the attachment for its user (DocumentSources.js fileFor)
 const mailFile = () => sys(() => ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")

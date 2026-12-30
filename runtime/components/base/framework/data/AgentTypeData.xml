@@ -303,10 +303,12 @@ along with this software (see the LICENSE.md file). If not, see
             typeString="info" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" titleTemplate="${title || 'Agent'}"/>
 
     <!-- ========== Permissions ========== -->
-    <!-- ADMIN has no implicit AgentAudit: reading another user's conversations is granted on its own and logged -->
     <moqui.security.UserPermission userPermissionId="AgentUse" description="Use the agents (Assist drawer, chat agents)"/>
     <moqui.security.UserPermission userPermissionId="AgentAdmin" description="Configure models, agents, skills and quotas"/>
+    <!-- AgentAdmin does not imply it: what other users and people from outside said is read with a permission of its own, and each
+        reading is written to AgentAuditLog. To keep it from ADMIN, end this grant with a thru date -->
     <moqui.security.UserPermission userPermissionId="AgentAudit" description="Read other users' agent conversations (logged)"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1285" userGroupId="ADMIN" userPermissionId="AgentAudit" fromDate="0"/>
     <moqui.security.UserPermission userPermissionId="AgentWatchAll" description="Agents may watch any record for changes, without a screen that shows it"/>
     <moqui.security.UserPermission userPermissionId="LlmGatewayUse" description="Call models through the OpenAI-compatible gateway"/>
     <moqui.security.UserPermission userPermissionId="A2aServerUse" description="Call agents over the A2A server"/>

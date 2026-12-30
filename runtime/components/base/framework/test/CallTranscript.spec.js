@@ -68,6 +68,23 @@ const make = (entityName, fields) => sys(() => {
     return row
 })
 const rows = (entityName, fields) => sys(() => Array.from(ec.entity.find(entityName).condition(fields).list()))
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
+/** What run answers while userId is from outside, in a group with EXTERNAL_USER. */
+function fromOutside(userId, run) {
+    const userGroupId = P + "GUESTS"
+    make("moqui.security.UserGroup", {userGroupId, description: "Guests"})
+    make("moqui.security.UserGroupPermission", {userGroupId, userPermissionId: "EXTERNAL_USER", fromDate: 0})
+    unruled(() => make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0}))
+    try {
+        return run()
+    } finally {
+        sys(() => { for (const name of ["UserGroupMember", "UserGroupPermission", "UserGroup"]) ec.entity.find("moqui.security." + name).condition("userGroupId", userGroupId).deleteAll() })
+    }
+}
 const on = (run) => withConf("calls/captions@enabled", "true", run)
 
 /** A speech model: the fake on the built-in engine's local endpoint, bound to feature (plans/archive/Machine-Learning.md §2.6). */
@@ -655,6 +672,30 @@ feature("the transcript is saved to Knowledge and to Files, private to the host;
     }
 })
 
+feature("a host from outside is told that their account keeps no transcript, and saves it only where others let them write", {
+    requires: ["llm"],
+    when() {
+        const count = () => [rows("moqui.resource.wiki.WikiPage", {wikiSpaceId: "NOTES_" + A}).length, rows("moqui.resource.ResourceDrive", {ownerUserId: A}).length]
+        make("moqui.resource.wiki.WikiSpaceUser", {wikiSpaceId: "CTSANY", userId: A, allowView: "Y", allowUpdate: "Y"})
+        const before = count()
+        return fromOutside(A, () => ({
+            before, options: transcripts(A, "get#TranscriptOptions", {callRecordingId: REC}),
+            saves: ["knowledge", "files"].map(target => transcripts(A, "save#Transcript", {callRecordingId: REC, target})),
+            old: transcripts(A, "save#Transcript", {callRecordingId: REC, wikiSpaceId: "NOTES_" + A}),
+            read: transcripts(A, "get#TranscriptDocument", {callRecordingId: REC}).document,
+            shared: transcripts(A, "save#Transcript", {callRecordingId: REC, wikiSpaceId: "CTSANY"}), after: count()
+        }))
+    },
+    then({before, options, saves, old, read, shared, after}) {
+        for (const {reasonCode, errors, saved} of [options, ...saves])
+            assert.deepEqual([reasonCode, errors.trim(), saved], ["notAllowed", "Your account cannot keep a transcript on this server. Ask the people who run it.", undefined])
+        old.errors.includes("may not add pages") && !old.saved
+        read.includes("Transcript B: ")
+        shared.errors == "" && shared.saved.wikiSpaceId == "CTSANY"
+        assert.deepEqual(after, before)
+    }
+})
+
 feature("a summary by a model that is not local is refused until the host was told", {
     requires: ["llm"],
     when() {
@@ -957,6 +998,7 @@ feature("an ended call's live transcript is saved from its history by a host, wh
         const row = Array.from(history.callList || []).find(c => c.callSessionId == theCall.callSessionId) || {}
         const hostView = as(A, "org.moqui.call.CallServices.get#Call", theCall)
         const memberView = as(B, "org.moqui.call.CallServices.get#Call", theCall)
+        const outsideView = fromOutside(A, () => as(A, "org.moqui.call.CallServices.get#Call", theCall))
         const saved = transcripts(A, "save#Transcript", Object.assign({target: "files", filePath: "Spec/ended.md"}, theCall))
         const member = transcripts(B, "save#Transcript", Object.assign({target: "files"}, theCall))
         const root = driveRoot(personalDrive(A))
@@ -964,12 +1006,14 @@ feature("an ended call's live transcript is saved from its history by a host, wh
         sys(() => ec.resource.getLocationReference(root + "/Spec/ended.md").delete())
         // a call that kept none: no transcript to save
         const none = transcripts(A, "get#TranscriptDocument", {callSessionId: REC_SESSION})
-        return {row, hostView, memberView, saved, member, text, none}
+        return {row, hostView, memberView, outsideView, saved, member, text, none}
     },
-    then({row, hostView, memberView, saved, member, text, none}) {
+    then({row, hostView, memberView, outsideView, saved, member, text, none}) {
         row.transcriptSavable == true
         hostView.call.transcriptSavable == true
         memberView.call.transcriptSavable == false
+        // a host from outside, who could keep it nowhere
+        outsideView.call.transcriptSavable == false
         saved.errors == ""
         text.includes("Shall we start?")
         member.reasonCode == "notFound"

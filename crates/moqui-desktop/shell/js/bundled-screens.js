@@ -1330,7 +1330,7 @@ module.exports = {
             // a share from another app (moqui.sim.told 'shared'): its id, text and subject, its files' names, types and
             // sizes and whether they fit a note, and whether they were sent; the ids taken, so a share told again at a
             // load opens once
-            shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false }, sharesTaken: {},
+            shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false, keeping: false, refused: '' }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
@@ -1864,7 +1864,7 @@ module.exports = {
             // a share still open in the dialog is replaced: its copies go, as at a Cancel
             if (this.shareBox.open) this.shareHidden();
             this.shareBox = { open: true, id, text: String(share.text || '').slice(0, 20000), subject: String(share.subject || '').slice(0, 300),
-                files, note: share.note === true, sent: false };
+                files, note: share.note === true, sent: false, keeping: false, refused: '' };
         },
         // a file's size as people read it
         shareSize(bytes) {
@@ -1912,14 +1912,25 @@ module.exports = {
         },
         // the share's first web address, as its source
         shareLink() { const found = /https?:\/\/[^\s<>"]+/i.exec(this.shareBox.text); return found ? found[0] : ''; },
-        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text
+        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text; the dialog stays with the text
+        // until it is kept, and says why when it is not, so that it can go to another place
         shareToNote() {
+            const box = this.shareBox;
+            if (box.keeping) return;
             const text = this.shareBox.text.replace(/[\\`*_\[\]<>#|]/g, (c) => '\\' + c);
             const params = { markdown: text, sourceTitle: this.shareBox.subject || t('Shared'), sourceUrl: this.shareLink() };
-            this.shareBox.open = false;
+            box.keeping = true;
+            box.refused = '';
             moqui.request('/rest/s1/moqui/wiki/capture', { method: 'POST', params }).then(() => {
+                box.open = false;
                 this.$q.notify({ type: 'positive', message: t("Kept in today's note"), timeout: 4000 });
-            }, (err) => this.failed(err));
+            }, (err) => {
+                const why = String((err && err.json && err.json.errors) || t("This was not kept in today's note"));
+                box.keeping = false;
+                box.refused = why;
+                // closed meanwhile, or another share is in it
+                if (this.shareBox !== box || !box.open) this.failed(why);
+            });
         },
         // a task of the share: the + menu's task in an app window, the share as its page context
         shareToTask() {
@@ -4650,6 +4661,24 @@ module.exports = {
                                     _: 1
                                   }))
                                 : _createCommentVNode("", true),
+                              (_ctx.shareBox.refused)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 2,
+                                    class: "q-pt-none text-negative m-shell-share-refused",
+                                    role: "alert"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.shareBox.refused), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              (_ctx.shareBox.keeping)
+                                ? (_openBlock(), _createBlock(_component_q_linear_progress, {
+                                    key: 3,
+                                    indeterminate: ""
+                                  }))
+                                : _createCommentVNode("", true),
                               _createVNode(_component_q_list, null, {
                                 default: _withCtx(() => [
                                   (_ctx.shareFilesKept)
@@ -4680,6 +4709,7 @@ module.exports = {
                                     ? (_openBlock(), _createBlock(_component_q_item, {
                                         key: 1,
                                         clickable: "",
+                                        disable: _ctx.shareBox.keeping,
                                         class: "m-shell-share-note",
                                         onClick: $event => (_ctx.shareBox.files.length ? _ctx.shareSend('note') : _ctx.shareToNote())
                                       }, {
@@ -4698,7 +4728,7 @@ module.exports = {
                                           })
                                         ]),
                                         _: 1
-                                      }, 8, ["onClick"]))
+                                      }, 8, ["disable", "onClick"]))
                                     : _createCommentVNode("", true),
                                   (!_ctx.shareBox.files.length)
                                     ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
@@ -7185,7 +7215,7 @@ const messageTemplate = `
                     <!-- a voice note or other sound plays here (an encrypted room's once decrypted) -->
                     <div v-else-if="room.isAudio(file)" class="column q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId" @click.stop>
                         <div class="row items-center no-wrap">
-                            <audio v-if="room.mediaUrl(file) && !room.unplayable[file.chatAttachmentId]" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"
+                            <audio v-if="room.mediaUrl(file) && !room.unplayable[file.chatAttachmentId]" data-sound="voice" :src="room.mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="max-width:min(300px, 100%);height:40px"
                                     @error="room.unplayable[file.chatAttachmentId] = true"></audio>
                             <!-- one the browser cannot play (AMR while its copy is made, Media §2.5): its download -->
                             <q-btn v-else-if="room.unplayable[file.chatAttachmentId]" flat dense no-caps icon="sym_o_download" class="m-tonal" :label="file.fileName" @click="room.download(file)"></q-btn>
@@ -9096,7 +9126,7 @@ const roomTemplate = `
                         <q-item-section style="min-width:0"><q-item-label class="ellipsis">{{file.fileName || t('File')}}</q-item-label>
                             <q-item-label caption class="ellipsis">{{sizeText(file.fileSize)}} · {{nameOf(file.senderUserId, file.senderName)}} · {{shortWhen(file.sentDate)}}</q-item-label>
                             <div v-if="side === 'voice'" class="q-mt-xs m-chat-audio" :data-file="file.chatAttachmentId">
-                                <audio v-if="mediaUrl(file)" :src="mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="width:100%;height:36px"></audio>
+                                <audio v-if="mediaUrl(file)" data-sound="voice" :src="mediaUrl(file)" controls preload="metadata" :aria-label="file.fileName" style="width:100%;height:36px"></audio>
                                 <q-btn v-else flat dense no-caps size="sm" color="primary" icon="sym_o_play_arrow" :label="t('Play the voice note')" @click="openMedia(file)"></q-btn>
                             </div></q-item-section>
                         <q-item-section side top><div class="row no-wrap">
@@ -9410,7 +9440,7 @@ const roomTemplate = `
             </div>
             <div class="col row items-center justify-center" style="min-height:0">
                 <img v-if="onceView.url && onceView.kind === 'photo'" :src="onceView.url" alt="" draggable="false" style="max-width:100%;max-height:100%;object-fit:contain;pointer-events:none">
-                <video v-else-if="onceView.url" :src="onceView.url" autoplay playsinline controls controlslist="nodownload noplaybackrate" disablepictureinpicture
+                <video v-else-if="onceView.url" data-sound="video" :src="onceView.url" autoplay playsinline controls controlslist="nodownload noplaybackrate" disablepictureinpicture
                         style="max-width:100%;max-height:100%" @ended="closeViewOnce"></video>
                 <q-spinner v-else size="40px"></q-spinner>
             </div>
@@ -9487,7 +9517,7 @@ const roomTemplate = `
             <div class="col relative-position row items-center justify-center" style="min-height:0">
                 <m-image-markup v-if="markingImage" :key="viewerFile.chatAttachmentId" :src="mediaUrl(viewerFile)" :name="viewerFile.fileName" :busy="markupBusy" @save="saveMarkup" @close="markingImage=false"/>
                 <img v-if="isImage(viewerFile) && mediaUrl(viewerFile)" :src="mediaUrl(viewerFile)" :alt="viewerFile.fileName" style="max-width:100%;max-height:100%;object-fit:contain">
-                <video v-else-if="isVideo(viewerFile) && mediaUrl(viewerFile)" :key="viewerFile.chatAttachmentId" :src="mediaUrl(viewerFile)" controls playsinline style="max-width:100%;max-height:100%"></video>
+                <video v-else-if="isVideo(viewerFile) && mediaUrl(viewerFile)" data-sound="video" :key="viewerFile.chatAttachmentId" :src="mediaUrl(viewerFile)" controls playsinline style="max-width:100%;max-height:100%"></video>
                 <q-spinner v-else size="40px"></q-spinner>
                 <q-btn v-if="viewer.index > 0" round flat icon="sym_o_chevron_left" size="lg" class="absolute-left q-my-auto m-chat-viewer-prev" style="height:56px;top:0;bottom:0"
                         :aria-label="t('Previous')" @click="viewerStep(-1)"></q-btn>
@@ -18084,6 +18114,7 @@ module.exports = {
                                                             (_ctx.mediaUrl(file))
                                                               ? (_openBlock(), _createElementBlock("audio", {
                                                                   key: 0,
+                                                                  "data-sound": "voice",
                                                                   src: _ctx.mediaUrl(file),
                                                                   controls: "",
                                                                   preload: "metadata",
@@ -19873,6 +19904,7 @@ module.exports = {
                               : (_ctx.onceView.url)
                                 ? (_openBlock(), _createElementBlock("video", {
                                     key: 1,
+                                    "data-sound": "video",
                                     src: _ctx.onceView.url,
                                     autoplay: "",
                                     playsinline: "",
@@ -20267,6 +20299,7 @@ module.exports = {
                                     }, null, 8, ["src", "alt"]))
                                   : (_ctx.isVideo(_ctx.viewerFile) && _ctx.mediaUrl(_ctx.viewerFile))
                                     ? (_openBlock(), _createElementBlock("video", {
+                                        "data-sound": "video",
                                         key: _ctx.viewerFile.chatAttachmentId,
                                         src: _ctx.mediaUrl(_ctx.viewerFile),
                                         controls: "",
@@ -23008,6 +23041,7 @@ module.exports = {
                                                   (_ctx.room.mediaUrl(file) && !_ctx.room.unplayable[file.chatAttachmentId])
                                                     ? (_openBlock(), _createElementBlock("audio", {
                                                         key: 0,
+                                                        "data-sound": "voice",
                                                         src: _ctx.room.mediaUrl(file),
                                                         controls: "",
                                                         preload: "metadata",
@@ -31185,7 +31219,7 @@ module.exports = {
                       ? (_openBlock(), _createElementBlock("div", {
                           key: 0,
                           class: _normalizeClass(["fixed-bottom-right row items-end no-wrap", _ctx.isPhone ? '' : 'q-pr-md']),
-                          style: {"z-index":"3000","pointer-events":"none"}
+                          style: {"z-index":"3000","pointer-events":"none","bottom":"var(--m-foot, 0px)"}
                         }, [
                           (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.docks, (dock) => {
                             return (_openBlock(), _createElementBlock("div", {
@@ -33102,8 +33136,8 @@ module.exports = {
             emits: ['minimize', 'popout', 'popin', 'close'],
             computed: {
                 dockStyle() {
-                    if (this.phone) return { width: '100vw', height: this.minimized ? 'auto' : '100vh' };
-                    return this.minimized ? { width: '280px' } : { width: '540px', height: 'min(600px, 82vh)' };
+                    if (this.phone) return { width: '100vw', height: this.minimized ? 'auto' : 'calc(100vh - var(--m-foot, 0px))' };
+                    return this.minimized ? { width: '280px' } : { width: '540px', height: 'min(600px, 82vh - var(--m-foot, 0px))' };
                 }
             },
             methods: { t },

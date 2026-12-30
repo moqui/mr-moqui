@@ -2038,6 +2038,90 @@ test("Back layers: the last shown layer closes first, a hidden one waits, one it
     assert.equal(watchers.length, 0);
 });
 
+test("a photo over its page is one entry of the history, after a reload too: Back closes it, or what is above it, and one opened by its address has none", async () => {
+    const begun = window.location.href, path = window.location.pathname, confirm = moqui.confirmAction;
+    const popped = () => new Promise((resolve) => window.addEventListener("popstate", () => setTimeout(resolve, 0), { once: true }));
+    const go = async (act) => { const pop = popped(); act(); await pop; };
+    const keyNow = () => window.location.pathname + "?" + window.location.search.slice(1);
+    const page = (asked) => {
+        const shell = { currentParameters: { year: "2026" }, currentLinkPath: path.replace(/\/$/, ""), key: keyNow(), rememberHistory() { shell.key = keyNow(); },
+            get currentLinkUrl() { return shell.currentLinkPath + "?" + moqui.objToSearch(shell.currentParameters); } };
+        const its = { id: null, loads: 0, answer: null };
+        const show = (id) => { its.id = id; address.sync(); };
+        const address = moqui.layerAddress({ shell, name: "photo", asked, layer: ".photo", params: () => ({ year: "2026" }), shown: () => its.id, close: () => show(null),
+            open: async (id) => { if (its.answer) await its.answer; if (address.asks(id)) show(id); } });
+        // as the shell does, which loads what the address says when it is another than it knows
+        const onPop = () => { if (!moqui.layerAddress.popped() && shell.key !== keyNow()) its.loads++; };
+        window.addEventListener("popstate", onPop);
+        return { its, show, address, stop() { address.stop(); window.removeEventListener("popstate", onPop); } };
+    };
+    const photo = () => new URLSearchParams(window.location.search).get("photo");
+    let one = page(null), dialog = null;
+    const now = () => [one.its.id, photo(), one.its.loads];
+    const onEscape = (event) => { if (event.key === "Escape" && dialog) { dialog.remove(); dialog = null; } };
+    window.addEventListener("keydown", onEscape);
+    try {
+        const before = history.length;
+        one.show("a");
+        one.show("b");
+        assert.equal(history.length, before + 1, "the ones that follow take the entry over");
+        assert.equal(photo(), "b");
+        await go(() => history.back());
+        assert.deepEqual(now(), [null, null, 0], "Back closes it over the same page");
+        await go(() => history.forward());
+        assert.deepEqual(now(), ["b", "b", 0], "Forward opens it again");
+        // a dialog above it: Back closes that one alone, and asks when something was typed in it
+        const typed = () => {
+            dialog = document.createElement("div");
+            dialog.className = "q-dialog";
+            dialog.innerHTML = '<div class="q-dialog__inner"><input></div>';
+            document.body.appendChild(dialog);
+            return dialog.querySelector("input");
+        };
+        const back = async () => { await go(() => history.back()); if (photo() !== "b") await popped(); };
+        typed();
+        await back();
+        assert.deepEqual([...now(), dialog], ["b", "b", 0, null]);
+        const asks = [];
+        let isAgreed = false;
+        moqui.confirmAction = async (message) => { asks.push(message); return isAgreed; };
+        typed().dispatchEvent(new Event("input", { bubbles: true }));
+        await back();
+        assert.deepEqual([...now(), asks.length, !!dialog], ["b", "b", 0, 1, true], "what was typed stays until the person agrees");
+        isAgreed = true;
+        await back();
+        assert.deepEqual([...now(), asks.length, !!dialog], ["b", "b", 0, 2, false]);
+        // the page is loaded again with the photo open: closed by its own button its entry goes as well
+        one.stop();
+        one = page("b");
+        await one.address.open("b");
+        await go(() => one.show(null));
+        assert.deepEqual([...now(), history.length], [null, null, 0, before + 1]);
+        // Forward, and Back before the photo is there
+        let come;
+        one.its.answer = new Promise((resolve) => { come = resolve; });
+        await go(() => history.forward());
+        await go(() => history.back());
+        come();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.deepEqual(now(), [null, null, 0], "an answer that nothing asks for any more is dropped");
+        one.stop();
+        history.pushState(null, "", path + "?year=2026&photo=a");
+        one = page("a");
+        await one.address.open("a");
+        const length = history.length;
+        one.show("b");
+        one.show(null);
+        assert.deepEqual([photo(), history.length], [null, length], "no entry is added, and the page stays");
+    } finally {
+        one.stop();
+        moqui.confirmAction = confirm;
+        window.removeEventListener("keydown", onEscape);
+        if (dialog) dialog.remove();
+        history.replaceState(null, "", begun);
+    }
+});
+
 test("Back layers: what is in front goes first; with the tray open only its layers close, and with none pop answers false (Esc then closes the tray); within keeps it to an element", () => {
     const back = moqui.back;
     const closed = [];

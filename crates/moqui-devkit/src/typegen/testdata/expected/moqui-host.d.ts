@@ -795,6 +795,8 @@ interface MoquiEntityFacade {
         makeCondition(field: string, operator: string, value: unknown, orNull?: boolean, ignoreCase?: boolean): EntityCondition;
         /** A SQL fragment used as written, as in a view entity's aliases; null for empty text. */
         makeConditionWhere(sql: string): EntityCondition | null;
+        /** A record of an entity (no view) names the row, by `on` (a field of the find to one of the record), and meets the condition, or the equalities of a map; with none any record does. The record is read without the entity filters. */
+        makeConditionExists(entityName: string, on: MoquiMap, condition?: EntityCondition | MoquiMap | null): EntityCondition;
         /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
         makeContains(fields: string | string[], text: string | null): EntityCondition | null;
         /** A map or a record in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and); null is skipped, and anything else is an error. */
@@ -1281,8 +1283,8 @@ interface MoquiUserFacade {
     internalLoginUser(username: string, secondFactorVerified?: boolean): boolean;
     /** Bounded delegation (SEC-ADM-05): why the current user may not act as or on the account `userId` (a privileged group they are not in, a sealed permission they lack, held by a current group of the account), or null when they may. */
     heldBeyond(userId: string): string | null;
-    /** Whether the user's account is one from outside: it holds EXTERNAL_USER, or is in no group besides ALL_USERS. A failed read counts as outside; false without a user. */
-    isOutsideAccount(): boolean;
+    /** Whether the user's account, or that of the user given, is one from outside: it holds EXTERNAL_USER, or is in no group besides ALL_USERS. A failed read counts as outside; false without a user. */
+    isOutsideAccount(userId?: string | null): boolean;
     /** Whether the session's user turned the permission off for agents (Assist settings) and this session is narrowed so: hasPermission is false for it then. False outside a narrowing and for a permission that restricts. */
     isPermissionWithheld(userPermissionId: string): boolean;
     /** The artifact groups the session's user turned off for agents (Assist settings), in id order, when this session is narrowed so; empty otherwise. Their allow and always-allow records do not count for the user, so code that reads ArtifactAuthz records itself leaves them out. */

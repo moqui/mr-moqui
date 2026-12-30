@@ -658,7 +658,8 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
         );
     }
 
-    // content is shown for the viewer's own call; another user's needs AgentAudit, and its read is logged
+    // content is shown for the viewer's own call; another user's needs AgentAudit, which ADMIN has as shipped, and its read is logged
+    crate::common::end_grants(&factory, "AgentAudit");
     let detail = |id: &str| {
         let (status, page) = get(address, &john, &format!("/System/Llm/Calls/CallDetail?callId={id}"));
         assert!(status == 200 && !page.contains("Error rendering"), "{status}: {page}");
@@ -684,40 +685,7 @@ fn the_llm_tables_the_registry_the_usage_and_the_screens_on_postgres() {
             .len()
     };
     assert_eq!(audit_rows(), 0);
-    {
-        let context = factory.new_context();
-        let _entered = context.enter();
-        let facade = factory.entity().unwrap();
-        let _authz = context.disable_authz();
-        for (entity, fields) in [
-            (
-                "moqui.security.UserGroup",
-                vec![("userGroupId", "GATE_AUDIT"), ("description", "Gate auditors")],
-            ),
-            (
-                "moqui.security.UserGroupMember",
-                vec![
-                    ("userGroupId", "GATE_AUDIT"),
-                    ("userId", "EX_JOHN_DOE"),
-                    ("fromDate", "2020-01-01 00:00:00"),
-                ],
-            ),
-            (
-                "moqui.security.UserGroupPermission",
-                vec![
-                    ("userGroupId", "GATE_AUDIT"),
-                    ("userPermissionId", "AgentAudit"),
-                    ("fromDate", "2020-01-01 00:00:00"),
-                ],
-            ),
-        ] {
-            let mut row = facade.make_value(entity).unwrap();
-            for (name, value) in fields {
-                row.set(name, Value::string(value));
-            }
-            row.create(&facade).unwrap();
-        }
-    }
+    crate::common::renew_grants(&factory, "AgentAudit");
     assert!(detail("GATE_OTHER_CALL").contains("OTHER_REQUEST_TEXT"));
     assert_eq!(audit_rows(), 1);
 }

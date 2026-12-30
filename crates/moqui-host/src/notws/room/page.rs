@@ -115,7 +115,7 @@ pub(super) enum Word {
     },
     /// The service answered `ask`, asked at `asked`.
     Answer {
-        ask: Ask,
+        ask: Arc<Ask>,
         asked: Instant,
         right: Right,
     },
@@ -141,10 +141,16 @@ impl Inbox {
         lock(&self.words).push(word);
     }
 
+    /// Who comes for the words is there, so that a word left from here on has somebody else come: also when this one fails
+    /// before it takes them.
+    pub(super) fn came(&self) {
+        self.coming.store(false, Ordering::Release);
+    }
+
     /// The words, for who has the lock of the places, so that they are taken in their order.
     pub(super) fn take(&self) -> Vec<Word> {
         // first, so that a word left after this has somebody come for it
-        self.coming.store(false, Ordering::Release);
+        self.came();
         std::mem::take(&mut *lock(&self.words))
     }
 }

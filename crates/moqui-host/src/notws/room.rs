@@ -33,7 +33,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -400,10 +400,21 @@ struct Rooms {
     inbox: Inbox,
     /// The turns go on: set by who finds them stopped, and unset with the lock when nobody is anywhere.
     running: AtomicBool,
+    /// The server's, on which the sockets are. What is told of a topic comes on the thread that tells it, a request worker's
+    /// as a rule, which has none.
+    runtime: OnceLock<tokio::runtime::Handle>,
     subscriptions: Mutex<Vec<notify::Subscription>>,
     /// In a test, what is to be asked, which it answers itself.
     #[cfg(test)]
     by_hand: Mutex<Option<Vec<Ask>>>,
+}
+
+impl Rooms {
+    /// What the work off this thread runs on; none before the first frame of a page.
+    fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        let kept = self.runtime.get().cloned();
+        kept.or_else(|| tokio::runtime::Handle::try_current().ok())
+    }
 }
 
 fn rooms(factory: &ExecutionContextFactory) -> Arc<Rooms> {
@@ -471,8 +482,17 @@ struct Todo {
     unnamed: Vec<Unnamed>,
     posts: Vec<cluster::Post>,
     voices: voice::Due,
+    /// Someone joins and is not let in yet.
+    waits: bool,
     /// Nobody is anywhere, so the turns end.
     idle: bool,
+}
+
+impl Todo {
+    /// Whether there is to be a turn. One who waits behind another ask of theirs needs it too, as that may be lost.
+    fn wakes(&self) -> bool {
+        !self.asks.is_empty() || self.waits || self.voices.wakes
+    }
 }
 
 /// Further than any place reaches, so that whole centimetres always fit.
@@ -519,6 +539,9 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
     }
     if let Ok(message) = serde_json::from_str::<Json>(text) {
         let rooms = rooms(factory);
+        if let (None, Ok(runtime)) = (rooms.runtime.get(), tokio::runtime::Handle::try_current()) {
+            let _ = rooms.runtime.set(runtime);
+        }
         let comes = if message["room"] == "voice" {
             voice::receive(factory, &rooms.inbox, slot, &message, long, now)
         } else {
@@ -531,17 +554,19 @@ pub(super) fn handle(factory: &Arc<ExecutionContextFactory>, slot: &Arc<Slot>, t
     true
 }
 
-/// Come for the words that wait, off the socket's task: it does not wait for the lock.
+/// Come for the words that wait, off this thread, a socket's task or one that tells of a topic: it does not wait for the lock.
 fn come(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>) {
+    let runtime = rooms.runtime();
     let (with, rooms) = (Arc::clone(factory), Arc::clone(rooms));
     let take = move || {
+        rooms.inbox.came();
         let limits = Limits::now(&with);
         let todo = take_words(&rooms, &limits, Instant::now());
         go(&with, &rooms, todo);
     };
-    match tokio::runtime::Handle::try_current() {
-        Ok(runtime) => drop(runtime.spawn_blocking(take)),
-        Err(_) => take(),
+    match runtime {
+        Some(runtime) => drop(runtime.spawn_blocking(take)),
+        None => take(),
     }
 }
 
@@ -657,6 +682,7 @@ impl Held {
 
     fn ask_next(&mut self, todo: &mut Todo) {
         self.asking.next(&self.joining, &mut self.places, todo);
+        todo.waits = !self.joining.is_empty();
     }
 
     /// The socket is in no place any more and joins none, told `why` when it does not know.
@@ -1338,14 +1364,12 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
             } else if member.is_to_be_asked(now) {
                 member.asking = true;
                 member.tried = now;
-                asking.again(Ask {
-                    visit: member.visit,
-                    socket: member.socket,
-                    place: Arc::clone(name),
-                    user: Arc::clone(&member.person.user),
-                    session: member.slot.session_id.clone(),
-                    again: true,
-                });
+                asking.again(name, member.visit);
+            }
+            // names that were asked for and did not come are asked for anew
+            if member.naming.is_some_and(|since| past(since) >= ASK_AGAIN) {
+                member.naming = None;
+                place.changed = true;
             }
         }
         if moved {
@@ -1373,17 +1397,17 @@ fn turn(rooms: &Rooms, limits: &Limits, reach: &cluster::Reach, now: Instant) ->
     todo
 }
 
-/// Do what a frame or a turn left to do.
+/// Do what a frame or a turn left to do. An ask that is not made here gives its place back ([`Ask`]).
 fn go(factory: &Arc<ExecutionContextFactory>, rooms: &Arc<Rooms>, todo: Todo) {
     #[cfg(test)]
     if let Some(asks) = lock(&rooms.by_hand).as_mut() {
         asks.extend(todo.asks);
         return;
     }
+    let wakes = todo.wakes();
     cluster::post(factory, todo.posts);
-    let wakes = !todo.asks.is_empty() || todo.voices.wakes;
     voice::go(factory, rooms, todo.voices);
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+    let Some(runtime) = rooms.runtime() else {
         return;
     };
     if wakes && !rooms.running.swap(true, Ordering::AcqRel) {
@@ -1517,9 +1541,9 @@ pub(super) fn start(factory: &Arc<ExecutionContextFactory>) {
     hear(notify::SESSION_END, |factory, _| {
         // not on the thread that ended it, which may not wait for a turn
         let with = Arc::clone(factory);
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn_blocking(move || sessions_ended(&with))),
-            Err(_) => sessions_ended(&with),
+        match rooms(factory).runtime() {
+            Some(runtime) => drop(runtime.spawn_blocking(move || sessions_ended(&with))),
+            None => sessions_ended(&with),
         }
     });
 }
