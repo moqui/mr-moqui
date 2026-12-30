@@ -63,8 +63,14 @@ fn every_file_in_the_manifest_exists_with_its_recorded_sha256() {
         let id = lib["id"].as_str().unwrap();
         assert!(!lib["license"].as_str().unwrap().is_empty(), "{id} has no license");
         if id != "license-texts" {
-            assert!(lib["tarballIntegrity"].as_str().unwrap().starts_with("sha512-"), "{id}");
-            assert!(lib["source"].as_str().unwrap().starts_with("https://"), "{id}");
+            let source = lib["source"].as_str().unwrap();
+            assert!(source.starts_with("https://"), "{id}");
+            // a library that no registry has is kept in build/libs/assets, at the commit its source names
+            if let Some(commit) = lib["commit"].as_str() {
+                assert!(commit.len() == 40 && source.ends_with(commit), "{id}");
+            } else {
+                assert!(lib["tarballIntegrity"].as_str().unwrap().starts_with("sha512-"), "{id}");
+            }
         }
         for file in lib["files"].as_array().unwrap() {
             if file["pack"]

@@ -19,6 +19,7 @@
 //! member's in the zip, which `get#BookMember` takes. No browser knows the scheme, so an address that the reader's page
 //! left as it is loads nothing.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use base64::prelude::{Engine, BASE64_STANDARD};
@@ -31,6 +32,8 @@ const SCHEME: &str = "book:";
 /// The longest address that is looked at, and the longest picture or font that is written in the address itself.
 const MOST_ADDRESS: usize = 4096;
 const MOST_DATA: usize = 4 << 20;
+/// The sheets that one page or sheet names itself.
+const MOST_SHEETS: usize = 64;
 
 /// What a member is by the manifest and its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +168,9 @@ pub(super) enum Found {
 pub(super) struct Refs {
     own: String,
     members: HashMap<String, Kind>,
+    sheets: RefCell<Vec<String>>,
+    /// Whether what names them is a page of a fixed layout, or a style sheet of one.
+    pub(super) is_fixed: bool,
 }
 
 impl Refs {
@@ -172,7 +178,13 @@ impl Refs {
         Self {
             own: own.to_string(),
             members,
+            sheets: RefCell::default(),
+            is_fixed: false,
         }
+    }
+
+    pub(super) fn fixed(self, is_fixed: bool) -> Self {
+        Self { is_fixed, ..self }
     }
 
     pub(super) fn find(&self, address: &str) -> Found {
@@ -207,6 +219,26 @@ impl Refs {
             return place.map_or_else(|| Found::Member(self.kind(&path), written(&path, None)), Found::Own);
         }
         Found::Member(self.kind(&path), written(&path, place.as_deref()))
+    }
+
+    /// The address of a style sheet to take in, which a page or a sheet does once however often it names it.
+    pub(super) fn sheet(&self, address: &str) -> Option<String> {
+        let Found::Member(Kind::Style, written) = self.find(address) else {
+            return None;
+        };
+        let path = written.strip_prefix(SCHEME)?.split('#').next()?;
+        let path = crate::web::percent_decode_path(path);
+        let mut sheets = self.sheets.borrow_mut();
+        if sheets.contains(&path) || sheets.len() >= MOST_SHEETS {
+            return None;
+        }
+        sheets.push(path);
+        Some(written)
+    }
+
+    /// The paths of the sheets that were taken in, in their order.
+    pub(super) fn sheets(self) -> Vec<String> {
+        self.sheets.into_inner()
     }
 
     fn kind(&self, path: &str) -> Kind {
