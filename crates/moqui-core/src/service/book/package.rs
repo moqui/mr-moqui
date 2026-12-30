@@ -279,7 +279,7 @@ impl Book {
             .or_else(of_name)
     }
 
-    #[cfg(any(test, feature = "image"))]
+    #[cfg(feature = "image")]
     pub(super) fn cover_member(&self) -> Option<&Member> {
         Some(&self.members[self.cover?])
     }
