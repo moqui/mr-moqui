@@ -222,20 +222,18 @@ function hiddenOwners(userId, ownerUserIds) {
     return new Set(out ? Array.from(out.hiddenOwnerUserIdList || []).map(String) : ids)
 }
 const isHiddenFrom = (share, userId) => hiddenOwners(userId, [share.ownerUserId]).has(share.ownerUserId)
-/** Of chat rooms those that are a conversation of two, whose entry names a person as the person's own does. */
+/** Of chat rooms those whose only people are two (get#RoomsOfTwo), whose entry names a person as the person's own does. */
 function roomsOfTwo(chatRoomIds) {
     if (!chatRoomIds.length) return new Set()
-    const direct = Array.from(
-        find(CHAT_ROOM).condition("chatRoomId", "in", chatRoomIds).condition("roomTypeEnumId", "CrtDirect").selectField("chatRoomId").list()
-    ).map(row => row.chatRoomId)
-    return new Set(direct.filter(chatRoomId => find(CHAT_MEMBER).condition("chatRoomId", chatRoomId).count() <= 2))
+    const out = ec.service.sync().name("org.moqui.chat.ChatServices.get#RoomsOfTwo").parameters({chatRoomIdList: chatRoomIds}).disableAuthz().call()
+    return new Set(out ? Array.from(out.roomList || []).map(room => room.chatRoomId) : chatRoomIds)
 }
 
 /**
  * The users a chat room entry reaches now (LsaChatRoom): the room's current members (not left, the room not out of their
  * sight by a block or the spam filter), read at each read and push, so a person who joins is reached at the next one
  * with no audience row written, and one who leaves, is taken out or blocks the room is not; never the owner, and nobody
- * the owner blocked or who blocked the owner; in a conversation of two not one whom the owner's shares do not reach by name
+ * the owner blocked or who blocked the owner; in a room whose only people are two not one whom the owner's shares do not reach by name
  * (hiddenOwners). With userId, that user only; with reachedBy, those who had joined by that
  * time (epoch millis).
  */
@@ -258,7 +256,7 @@ function roomEntryUserIds(share, row, userId, reachedBy) {
         Array.from(blocks.execute("blockersOf", {senderUserId: share.ownerUserId, userIdList: ids}).userIdList || [])
     )
     const open = ids.filter(id => !blocked.has(id) && !blockers.has(id))
-    return open.length === 1 && roomsOfTwo([row.chatRoomId]).size ? open.filter(id => !isHiddenFrom(share, id)) : open
+    return open.length && roomsOfTwo([row.chatRoomId]).size ? open.filter(id => !isHiddenFrom(share, id)) : open
 }
 
 /**
@@ -1741,7 +1739,7 @@ function findShared() {
     const me = ec.user.userId
     const now = nowMillis()
     const ids = new Set()
-    // by the caller's own name or a conversation of two, until its owner is known (hiddenOwners)
+    // by the caller's own name or a room of two, until its owner is known (hiddenOwners)
     const named = []
     // when each share's audience first reached the caller: a person's entry by its fromDate, a group's by its snapshot
     const reach = {}

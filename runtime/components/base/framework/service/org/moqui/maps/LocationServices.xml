@@ -331,7 +331,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="HiddenOwners" allow-remote="false">
         <description>Internal, asked where a live location is read and at each push: of ownerUserIdList those whose shares do not
-            reach userId by the person's own name (LsaUser, LsaXmpp, and a conversation of two). It answers nobody. An application
+            reach userId by the person's own name (LsaUser, LsaXmpp, and a chat room whose only people are two). It answers nobody. An application
             that keeps two people apart adds to hiddenOwnerUserIdList in a service ECA after it (when="post-service"); the share
             stays, and reaches the person again once it does not. A group and a room with others in it are not asked.</description>
         <in-parameters>

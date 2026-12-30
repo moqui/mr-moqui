@@ -177,6 +177,16 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Access ========== -->
 
+    <service verb="get" noun="RoomsOfTwo" allow-remote="false" authenticate="anonymous-all">
+        <description>Internal: of chatRoomIdList the rooms whose only people are two, or one, {chatRoomId, userIdList}: a direct or private room, or one of a
+            type that an application adds, never a public one or one of a record (RoomReach.js roomsOfTwo; an agent, a device and a closed account are
+            nobody). What is said and shown there is for one person by name. An application that keeps the people of a room by a rule of its own
+            takes it out of roomList in a service ECA after it (when="post-service").</description>
+        <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
+        <out-parameters><parameter name="roomList" type="List"/></out-parameters>
+        <actions><script>roomList = Array.from(ec.resource.script('component://framework/service/org/moqui/chat/RoomReach.js').roomsOfTwo(Array.from(chatRoomIdList)),
+            ([chatRoomId, userIdList]) =&gt; ({chatRoomId, userIdList}))</script></actions>
+    </service>
     <service verb="get" noun="RoomAccess">
         <description>What a user (the current user; another only with authorization disabled) may do in a room. level: 0
             none, 1 read (a public room, or a record room whose record the user may see, without being a member), 2 member,
