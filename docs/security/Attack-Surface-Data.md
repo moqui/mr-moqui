@@ -66,7 +66,7 @@ A find adds `EntityFilter` conditions only when all of these hold (`crates/moqui
 - a find of a `moqui.*` entity;
 - a find whose authorizing frame has no record, or a record with no filter set.
 
-For a find that qualifies, each filter set of the record is taken in turn:
+For a find that qualifies, each filter set of the record is taken in turn. A set that the record, or another set, names and that does not exist closes the find (no rows, and the log names the set):
 
 - A set whose `applyCond`, on `ArtifactAuthzFilter` or on `EntityFilterSet`, evaluates false is skipped, and its filters are not applied.
 - An `applyCond` and a `filterMap` are evaluated over `ec.user.context` alone, in a context of their own: a name the screen or service running the find set is not seen (`crates/moqui-core/src/user/filter.rs`, `with_user_context`).

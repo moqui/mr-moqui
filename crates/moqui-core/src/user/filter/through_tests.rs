@@ -542,6 +542,22 @@ fn a_set_has_the_filters_of_the_one_it_includes() {
     });
 }
 
+/// An authorization that names a set there is not finds nothing, as one that includes such a set: its records are not shown
+/// as if that filter were not there.
+#[test]
+fn a_find_whose_filter_set_does_not_exist_has_no_rows() {
+    World::new().run(|world| {
+        world.orders();
+        assert_eq!(world.found("Order", "orderId"), ["1"]);
+        let mut set = world.facade.make_value(FILTER_SET).unwrap();
+        set.set("entityFilterSetId", Value::string("HOLD_GONE"));
+        world.unfiltered(|| world.bind("HOLD_GONE"));
+        assert!(world.found("Order", "orderId").is_empty());
+        world.unfiltered(|| set.create(&world.facade).unwrap());
+        assert_eq!(world.found("Order", "orderId"), ["1"]);
+    });
+}
+
 /// A map that lists records from the database has those there are when it is asked, in a transaction that adds one and for
 /// a user whose organizations change in it.
 #[test]
