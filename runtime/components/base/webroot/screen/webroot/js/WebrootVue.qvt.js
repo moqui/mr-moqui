@@ -1356,8 +1356,14 @@
     };
     const writeParameters = (rootVm_, params, address) => {
         const was = routePath(rootVm_);
+        const before = rootVm_.currentLinkUrl;
         rootVm_.currentParameters = params;
         samePage = { was, now: rootVm_.currentLinkUrl };
+        // what goes by the address has it: the changes that wait in a list, and a form that posts it (a note, with the link to its record)
+        Array.from(laneQueues.values()).forEach((queue) => queue.follows());
+        (moqui.screenForms || []).forEach((form) => [form.fields, form.fieldsOriginal].forEach((values) => Object.keys(values || {}).forEach((name) => {
+            if (values[name] === before) values[name] = samePage.now;
+        })));
         root.history.replaceState(root.history.state, "", address || rootVm_.currentLinkUrl);
         if (rootVm_.rememberHistory) rootVm_.rememberHistory();
     };
@@ -1455,10 +1461,6 @@
             const at = levels.length <= last && deepest && !/<m-subscreens-/.test(deepest.text()) ? levels.length - 1 : last;
             const body = rootVm_ && rootVm_.bodyParameters;
             if (!(inPlace.of(levels[at]) || inPlace.own(levels[at])) || !moqui.isEmptyObject(body || {})) return null;
-            // the lanes load the page for their changes, and a tree while it has some
-            const el = levels[at].$el && levels[at].$el.parentElement;
-            if (el && el.querySelector('.m-list-views[data-view="lanes"]')) return null;
-            if (Array.from(laneQueues.values()).some((queue) => queue.changes.length)) return null;
             return inPlace.above(rootVm_, levels[at]) ? levels[at] : null;
         },
         // The parameters for the screen again when url is the one shown at (a URL): what the address has and those of url, with which it
@@ -1535,7 +1537,10 @@
             const over = (drawn, goesOn) => {
                 rootVm_.loading = Math.max(0, rootVm_.loading - 1);
                 if (vm.inPlaceAsked_ === mine) vm.inPlaceAsked_ = null;
-                if (done && !goesOn) done(drawn);
+                if (goesOn) return;
+                if (done) done(drawn);
+                // the changes of a list that waited for the page (laneQueueOf)
+                Array.from(laneQueues.values()).forEach((queue) => queue.run());
             };
             const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
             rootVm_.loading++;
@@ -1557,6 +1562,7 @@
                 const behind = late || inPlace.saves !== saves;
                 if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, mine.unasked); if (again) again(); return; }
                 if (next) {
+                    vm.inPlaceBehind_ = late || behind;
                     inPlace.put(vm, next.text(), mine.unasked || late);
                     vm.$nextTick(() => {
                         const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
@@ -1584,6 +1590,8 @@
             for (let at = vm.$parent; at; at = at.$parent) if (inPlace.of(at)) return at;
             return null;
         },
+        // whether the screen in place around a component is asked for, and not drawn yet
+        coming(vm) { const at = vm && inPlace.around(vm); return !!at && !!at.inPlaceAsked_; },
         // The dialogs and menus around what was saved, which would go with the page.
         closeAround(from, vm) {
             for (let at = from; at && at !== vm; at = at.$parent) {
@@ -4482,7 +4490,7 @@
                         // the page would have closed the dialog as it loaded
                         if (this.mDialog) this.mDialog.$emit("update:modelValue", false);
                     } else if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) {
-                        if (!moqui.responseHasErrors(resp)) laneQueues.forEach((queue) => queue.savedHere(this));
+                        if (good && !placed) laneQueues.forEach((queue) => queue.savedHere(this));
                         // the pane beside a list
                         const pane = good && this.mAnswer ? inPlace.around(this) : null;
                         if (placed) { this.placeSave(sent); inPlace.answer(this, inPlace.asked(resp), (drawn) => { if (!(drawn && this.mInPlace) && this.placedSave) this.savedInPlace(); }); }
@@ -9902,14 +9910,18 @@
                 this.dirty = false;
                 this.rowsNew(!keeps);
                 this.old = true;
-                this.freshen();
+                // the queue of the lanes or the tree reads them, with the changes it has
+                const queued = !!this.laneQueue && this.changesShown();
+                if (!keeps || !queued) this.freshen();
                 // what is typed in the cards goes on in those made in their place
                 if (this.ask) this.ask.keeps = true;
-                // a list without lanes has a queue until the page has its moves
-                if (this.laneQueue) this.$nextTick(() => {
-                    if (!this.laneQueue || this.gone) return;
-                    this.laneQueue.drawn();
-                    if (!this.viewList.includes("lanes") && this.laneQueue.idle()) { this.laneQueue.leftBy(this); this.laneQueue = null; }
+                if (!this.laneQueue) return;
+                const { laneQueue } = this;
+                const page = inPlace.around(this);
+                const tree = queued && this.current === "tree" && this.$refs.tree;
+                laneQueue.drawn(!keeps || !queued, !!page && page.inPlaceBehind_, this.$nextTick().then(() => (tree && laneQueue.changes.length ? tree.readAgain(true) : null))).then(() => {
+                    // a list without lanes has a queue until the page has its moves
+                    if (this.laneQueue === laneQueue && !this.gone && !this.viewList.includes("lanes") && laneQueue.idle()) { laneQueue.leftBy(this); this.laneQueue = null; }
                 });
             },
             // The views draw from other rows, also the one shown (all): what was moved is in them. The rows asked for apart are read again
@@ -10447,8 +10459,8 @@
                 const active = root.document && root.document.activeElement;
                 const held = active && active.closest && active.closest(".m-peek-pane") ? active.closest("[id]") : null;
                 const focusId = id || (held && held.closest(".m-peek-pane") ? held.id : "");
-                // the pane stays with a page that is drawn in place, which the list's queue does not do (reloadRows)
-                const stays = !!this.reload || (!this.laneQueue && !!inPlace.page(this.$root));
+                // the pane stays with a page that is drawn in place, which the queue of a list in a container does not do (reloadRows)
+                const stays = !!this.reload || (!(this.laneQueue && this.shownAt().containerId) && !!inPlace.page(this.$root));
                 if (!url) {
                     if (!stays) { this.keepPane(this.paneUrl({})); focusDrawnAgain(focusId); }
                     this.reloadRows();
@@ -11975,8 +11987,9 @@
     // the order, so each is posted from a list that has the one before. A change shows at once and waits; in its turn it is posted with the
     // parameters and the rows of the list as last read, and once it is answered the list is read again in place, then the next one goes. The
     // lists of a page may all check one hash, so one change of the page is on its way at a time, and the others are read before their next.
-    // The page, whose other parts may show or post what changed, loads again when the user has paused: never while a field has the cursor or
-    // something is open, and what was typed in its forms stays (moqui.watch.keepWhile).
+    // The page, whose other parts may show or post what changed, is asked for again when the user has paused. One that is drawn in place
+    // (moqui.inPlace) keeps what is open or typed in it, the view and what waits, which goes on from its rows (drawn). Another loads anew:
+    // never while a field has the cursor or something is open, and what was typed in its forms stays (moqui.watch.keepWhile).
     // A form of the page that is sent gives up the page's load on its way, and the page and the next change wait for its answer. Saved: the
     // list is read before the next change, which may name what the form saved. Refused, maybe for what a change made old: the list is read
     // first, since the server gives what the form posted to the next request, and the page loads then though the cursor is in that form or
@@ -12004,8 +12017,9 @@
     // How often a queue looks after what is on its way, when it says that it saves, how long the user does nothing before the page loads
     // again, and before it does for a form that waits for it (tests set them).
     moqui.laneTimes = { LOOK: 500, SLOW: 1000, PAUSE: 1000, SOON: 200 };
-    const laneQueueOf = (id, where) => {
-        if (laneQueues.has(id)) return laneQueues.get(id);
+    const laneQueueOf = (listId, where) => {
+        if (laneQueues.has(listId)) return laneQueues.get(listId);
+        let id = listId;
         const { LOOK, SLOW, PAUSE, SOON } = moqui.laneTimes;
         const rules = moqui.laneChanges;
         // a page made anew for something else had another queue
@@ -12054,7 +12068,7 @@
                 timer = null;
                 root.removeEventListener("beforeunload", closing);
             }
-            if (!host && !timer) laneQueues.delete(id);
+            if (!host && !timer && laneQueues.get(id) === queue) laneQueues.delete(id);
         };
         // whether the page or the container that shows the list is still loading it
         const coming = () => {
@@ -12079,6 +12093,11 @@
             }
             watch();
         };
+        // Whether the page that loads again is drawn in place: what is open or typed in it stays, and so do the lanes or the tree with what
+        // waits, so it does not wait until the user is out of a field. A list in a container loads with that.
+        const placed = () => !where.containerId && !host.reload && !!host.mInPlace && !!inPlace.page(rootVm());
+        // it is on its way: nothing is read or loaded for the list meanwhile, and what it was read for goes on from it (drawn)
+        const comes = () => inPlace.coming(host);
         const read = () => {
             const by = host;
             const lanes = by.changesShown() && by.canReadLanes();
@@ -12128,6 +12147,7 @@
             if (places && !queue.changes.some((change) => change.state) && host.changesReady()) rename();
             const change = rules.next(queue.changes);
             if (change && ((laneSent && laneSent.here()) || formsOut())) return;
+            if ((stale || !change) && comes()) return;
             if (queue.changes.length && (stale || !change)) { read(); return; }
             if (!change) { if (reread) read(); else rest(); return; }
             if (change.dialog) {
@@ -12162,7 +12182,7 @@
                 behind = true;
                 around = pageMade();
                 // without an answer or a session there is nothing to read now: that is done before the next change
-                if (lost || !host || reading || page || !host.changesShown()) run(); else { read(); watch(); }
+                if (lost || !host || reading || page || comes() || !host.changesShown()) run(); else { read(); watch(); }
             });
         };
         // all is saved: the view picked meanwhile opens, or the page loads again once the user does nothing here
@@ -12217,14 +12237,19 @@
         const free = () => {
             const view = host.changesView();
             if ((view && view.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
+            if (placed()) return !moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE);
             if (moqui.watch && !moqui.watch.canKeep(host.pageVm(whole()))) return false;
             // a list that loads only with the dialog it is in has that load while it is open
             const own = dialogsOf(host).length && !host.canReadLanes() && !inField(root.document.activeElement);
             return moqui.pageRefreshDue(root.document) || pausedIn(refused()) || (own && pausedIn(host));
         };
         const load = () => {
-            page = true;
             due = late = twice = false;
+            if (placed() && inPlace.again(rootVm(), (ok) => {
+                // the page did not load: the list is there as it was last read
+                if (!ok && host && !comes()) { stale = false; queue.changes = rules.loaded(queue.changes); run(); }
+            }, false, true)) return;
+            page = true;
             quiet = 0;
             since = Date.now();
             if (host.$refs.lanes) host.$refs.lanes.again = true;
@@ -12266,9 +12291,9 @@
             // something of the page was saved: the list is read before the next change
             outdated() { stale = late = true; },
             // a dialog's form was refused, maybe for what the list gave it: the list is read
-            retake() { stale = true; if (host && !reading && !page) read(); watch(); },
+            retake() { stale = true; if (host && !reading && !page && !comes()) read(); watch(); },
             // a new step was saved
-            changed() { host.rowsChanged("lanes"); savedNow(); stale = true; if (!reading && !page) read(); watch(); },
+            changed() { host.rowsChanged("lanes"); savedNow(); stale = true; if (!reading && !page && !comes()) read(); watch(); },
             // whether it holds up the changes of other lists: not once its page was left
             here: () => !!host || coming(),
             // a form was sent, or has its answer or none
@@ -12286,10 +12311,10 @@
                     if (!json || !json.screenUrl) { behind = true; around = pageMade(); }
                     return;
                 }
-                if (page) twice = true;
+                if (page || (host && comes())) twice = true;
                 if (!host) return;
                 // a page that has all that was saved is right: it was refused for something else
-                const sent = reading || page || queue.changes.some((change) => change.state);
+                const sent = reading || page || comes() || queue.changes.some((change) => change.state);
                 if (!sent && !(host.apart(form) ? around === pageMade() : host.reload ? stale : behind)) return;
                 wanted = form;
                 due = reread = stale = true;
@@ -12336,13 +12361,34 @@
                 run();
             },
             sending: () => queue.changes.some((change) => change.state === "sent"),
-            // The page was drawn in place, asked for after all that was saved: the rows have it, and what waits goes on from them.
-            drawn() {
-                if (page || reading) return;
-                queue.changes = rules.loaded(queue.changes);
-                stale = false;
-                if (!wanted && !queue.changes.length) due = behind = reread = false;
-                run();
+            // The page was drawn in place, which is for the list what shownBy is with one made anew: what was saved is in it, and what waits
+            // goes on from its rows, once the levels of a tree are here too (whole). rows: they are of the view shown, else that is read.
+            // old: it was asked for before the last of what was saved, and is asked for again.
+            drawn(rows, old, whole) {
+                if (page || reading || !host) return Promise.resolve();
+                reading = true;
+                stale = !!old || !rows;
+                return whole.catch(() => null).then(() => {
+                    reading = false;
+                    if (!stale) queue.changes = rules.loaded(queue.changes);
+                    if (!old) {
+                        // it may have what a form posted that was refused meanwhile: the list is read, and the page once more
+                        const more = twice;
+                        twice = false;
+                        due = behind = more;
+                        reread = more || !rows;
+                        if (wanted && !more && !(host && host.apart(wanted) && around === pageMade())) wanted = null;
+                    }
+                    run();
+                });
+            },
+            // the address has another parameter, and is of the same page: so is the list
+            follows() {
+                if (!host || host.lanesId() === id) return;
+                if (laneQueues.get(id) === queue) laneQueues.delete(id);
+                id = host.lanesId();
+                queue.id = id;
+                laneQueues.set(id, queue);
             },
             // whether nothing is left to do, for a list that has a queue only while something is
             idle: () => !queue.changes.length && !due && !wanted && !reread && !reading && !page,

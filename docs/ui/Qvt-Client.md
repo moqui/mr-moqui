@@ -305,12 +305,11 @@ save adds or removes something before it.
   the answer takes away (an empty one in the response, which its `screenParameters` name) goes from the address and the page; one it does not
   name stays. A parameter that the answer adds is written into the address, and the dialogs and menus opened meanwhile stay open with what
   is typed in them (`writeParameters`: the route Quasar watches keeps its `fullPath`), as they do when a list's view or its Peek pane is
-  written there. `_openDialog` is not compared; that dialog opens once the page is drawn. An answer that names a screen over the page which opens
+  written there; a form that posts the address (`currentLinkUrl`, as a note does for its link) posts the one of now. `_openDialog` is not compared; that dialog opens once the page is drawn. An answer that names a screen over the page which opens
   it by its default subscreens (a record's own screen, where its first tab is shown) is the page too (`inPlace.samePage`): the menu data
   names each level's `defaultSubscreen` as the user has it. Where a `conditional-default` had a part in it (`defaultConditional`) the
   answer must have the address's own parameters, as with others it may be another tab; from another tab the answer is gone to. Any other
-  answer loads as before, and so does one while the page's list shows lanes, or while moves in a tree or in lanes
-  wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
+  answer loads as before.
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
   key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
@@ -333,7 +332,8 @@ save adds or removes something before it.
   the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
   `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
-  asked for again when that was saved meanwhile (`inPlace.saves`). A move in a tree that waits for its list's rows goes on from the page's. The open card of an event follows its event.
+  asked for again when that was saved meanwhile (`inPlace.saves`). A change in lanes or a tree that waits to be saved
+  stays where it was put and goes on from the page's rows ([List views](#the-changes-of-the-lanes-and-of-a-tree)). The open card of an event follows its event.
 - **What is given once** (a link just made, a code, a draft in a form's fields) has the class `m-shown-once` on the element with it. The page is
   always drawn as it is now, so the next answer takes it away, as a page load does. An answer that has such an element is drawn though another
   save crossed it, and then the page is asked for again. An answer the user did not ask for (that one, `moqui.inPlace.reload`, a panel's
@@ -1866,11 +1866,16 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   user pauses, and then the next one goes.
 - One change of the page is on its way at a time, and a list is read before its next change when something of another was saved: two
   lists of a page may check one hash.
-- The page loads again when nothing was changed for a second, since other parts of it may show or post what changed. It waits while a
-  dialog is open or a field has the cursor, and while something is typed that could not be put back (outside a form, or in a row with no
-  key); a load on its way is given up when the user goes into a field, types or sends a form. The view is made anew then, scrolled where
-  it was with the focus on its step or row. The queue is kept apart from it, so a change made meanwhile waits for the new one and goes
-  on there.
+- The page is asked for again when nothing was changed for a second, since other parts of it may show or post what changed. One with
+  `update-in-place` is drawn in place ("Pages updated in place" above): it waits only while a form is sent, something is carried or the
+  user types, and the lanes or the tree stay as they are, with the focus, an open dialog and the changes that wait. So they
+  do when a form of the page is saved. A change waits while the page is on its way and is then posted from the page's rows and parameters
+  (`drawn`), or from the view's own once they are read, when the server wrote those of another view. A queue goes by the page's address
+  and takes the new one when a save adds a parameter (`follows`).
+- Any other page, and a list in a container, loads anew. It waits while a dialog is open or a field has the cursor, and while
+  something is typed that could not be put back (outside a form, or in a row with no key); a load on its way is given up when the user
+  goes into a field, types or sends a form. The view is made anew then, scrolled where it was with the focus on its step or row. The queue
+  is kept apart from it, so a change made meanwhile waits for the new one and goes on there.
 - What was typed in the page's forms is put in those made anew, with Entity Watch off too (`moqui.watch.keepWhile`, `WebrootWatch.js`),
   chosen files as well, and a value that was changed elsewhere meanwhile is asked about. A form is known by its name and by the
   container or dialog it is in, and the text stays at its page and record (`moqui.pageAt`): it is not put in a form of another one, nor
