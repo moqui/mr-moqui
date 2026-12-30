@@ -336,21 +336,6 @@ pub(crate) fn outside(
 
 fn request_of(tool: &dyn AgentTool, args: &Json) -> ApprovalRequest {
     let name = &tool.spec().name;
-    let changes = args
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(field, value)| ChangeRow {
-            field: field.clone(),
-            label: field.clone(),
-            proposed: match value {
-                _ if crate::tools::data::secret_name(field) => "(left out)".to_string(),
-                Json::String(text) => crate::tools::format::cut(text, 2000),
-                other => crate::tools::format::cut(&other.to_string(), 2000),
-            },
-            ..ChangeRow::default()
-        })
-        .collect();
     let what = tool.title(args).map(|title| format!(": {title}")).unwrap_or_default();
     ApprovalRequest {
         target_kind: TargetKind::Tool,
@@ -358,7 +343,7 @@ fn request_of(tool: &dyn AgentTool, args: &Json) -> ApprovalRequest {
         classification: Classification::External,
         args: args.clone(),
         summary: format!("Ask another system with {name}{what}"),
-        changes,
+        changes: ChangeRow::of_arguments(args),
         preview: PreviewMode::None,
         outside_read: true,
         ..ApprovalRequest::default()

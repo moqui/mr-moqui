@@ -1700,13 +1700,7 @@ pub(crate) fn run_actions_transition(state: &RenderState, path: &str) -> Result<
     let reads = template.as_ref().map_or(&none, |template| &template.reads);
     let first_pre = first_pre_index(state);
     // As a render does first: the user's default saved find, or the one the request names, and the saved page size.
-    let target_parameters: Vec<String> = info
-        .target_screen
-        .parameters
-        .iter()
-        .map(|parameter| parameter.name.clone())
-        .collect();
-    super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
+    super::saved_finds::apply_on_render(state)?;
     for (index, def) in defs.iter().enumerate() {
         if index >= first_pre {
             state.screen_path_index.set(index);

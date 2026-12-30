@@ -1171,6 +1171,47 @@ fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
     assert!(err.message().contains("missing object"), "{}", err.message());
 }
 
+/// The patterns are added up to the lines that are read, and past them refused, with nothing committed. A file that is in
+/// LFS already reads as its content whatever the attributes say.
+#[test]
+fn lfs_patterns_are_added_up_to_what_is_read() {
+    let fixture = fixture("lfs-limits");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "many", "db", None, None);
+    let resources = fixture.context.factory().resource();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let lines = |count: usize| -> String { (0..count).map(|at| format!("media/{at}.bin filter=lfs\n")).collect() };
+    let attributes = "git://many/.gitattributes";
+    resources.write_bytes(attributes, lines(9_999).as_bytes()).unwrap();
+    assert!(provider.setup_lfs("many", &["*.mp4"]).unwrap().is_some());
+    let film = b"a film".repeat(100);
+    resources.write_bytes("git://many/film.mp4", &film).unwrap();
+    let err = provider.setup_lfs("many", &["*.mov"]).unwrap_err();
+    assert!(
+        err.message().contains("over 10000 lines on filter"),
+        "{}",
+        err.message()
+    );
+    let read = |location: &str| resources.get(location).unwrap().read_bytes().unwrap();
+    assert_eq!(read(attributes).iter().filter(|&&byte| byte == b'\n').count(), 10_000);
+
+    // one pushed past the limit is not read: what is in LFS reads on, and a new file is an ordinary object
+    resources.write_bytes(attributes, lines(10_001).as_bytes()).unwrap();
+    assert_eq!(read("git://many/film.mp4"), film);
+    resources.write_bytes("git://many/media/1.bin", &film).unwrap();
+    assert_eq!(read("git://many/media/1.bin"), film);
+    let store = super::db::DbStore::new(fixture.entity.clone(), "many", super::db::object_cache());
+    let head = store.read_ref("refs/heads/main").unwrap().unwrap();
+    let tree = ops::read_commit(&store, &head).unwrap().tree;
+    let object = |path: &[&str]| {
+        let path: Vec<String> = path.iter().map(|part| (*part).to_string()).collect();
+        let (_, blob) = ops::resolve(&store, &tree, &path).unwrap().unwrap();
+        ops::object(&store, &blob, Kind::Blob).unwrap()
+    };
+    assert_eq!(object(&["media", "1.bin"]), film);
+    assert_ne!(object(&["film.mp4"]), film, "its pointer");
+}
+
 #[test]
 fn lfs_files_through_git_locations_are_content_blobs_behind_pointers() {
     let fixture = fixture("lfs-files");

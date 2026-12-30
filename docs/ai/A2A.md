@@ -221,8 +221,8 @@ The other direction: an agent here delegates to a remote A2A 1.0 agent through a
   parameter (`message`, all the remote needs: it sees nothing else of the conversation) with `describe_tools` and calls
   them through `run_tool`. The agent's tool policy applies to the name (`a2a__*` patterns work), with the class
   EXTERNAL.
-- **Approval**: a delegation is EXTERNAL, which counts as a write: it asks for the user's approval with the message as
-  its arguments (no sim preview), and runs only once approved, or at once for a background agent whose policy says
+- **Approval**: a delegation is EXTERNAL, which counts as a write: it asks for the user's approval with the whole
+  message as its arguments (no sim preview), and runs only once approved, or at once for a background agent whose policy says
   `policy`. An approval that waits while an admin moves the row to another origin, or while the policy stops offering
   it, runs nothing.
 - **Addresses**: the card URL is the admin's only; https, no user info, no internal address unless the row sets

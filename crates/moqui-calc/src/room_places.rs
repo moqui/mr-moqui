@@ -569,17 +569,23 @@ impl Places {
     }
 
     /// What the ops `ops`, followed as one row, changed on the sheet that was at `at`, and the rows and columns they took
-    /// out of it, as they were before.
+    /// out of it, as they were before: all of it when they took the sheet out.
     pub(super) fn written(&self, at: usize, ops: &[Json]) -> Vec<Cells> {
         let Some(sheet) = self.sheets.get(at) else {
             return Vec::new();
         };
         let mut areas: Vec<Cells> = sheet.touched.values().flat_map(|touch| touch.areas.clone()).collect();
         for ((_, part), (of, gone)) in &self.gone {
-            let Gone::Lines(lines, _) = gone else { continue };
             if *of != at {
                 continue;
             }
+            let lines = match gone {
+                Gone::Lines(lines, _) => lines,
+                Gone::Sheet => {
+                    areas.push((1, 1, i64::MAX, i64::MAX));
+                    continue;
+                }
+            };
             let rows = ops.get(*part).is_some_and(|op| kind_of(op).ends_with("Rows"));
             areas.extend(lines.iter().map(|&(was, _, len)| {
                 if rows {

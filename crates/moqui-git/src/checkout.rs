@@ -268,14 +268,16 @@ fn write_commit_within(
             } else if entry.mode.is_link() || entry.mode.is_commit() {
                 written.skipped.push(relative);
             } else {
-                let content = ops::object(store, &entry.oid, Kind::Blob)?;
-                bytes = bytes.saturating_add(content.len() as u64);
+                // before the read, so that a file over the limit is never held whole
+                let size = store.object_size(&entry.oid)?.unwrap_or(0);
+                bytes = bytes.saturating_add(size);
                 if bytes > limits.bytes {
                     return Err(Error::new(format!(
                         "the files of {commit} are over {} bytes; nothing more is written",
                         limits.bytes
                     )));
                 }
+                let content = ops::object(store, &entry.oid, Kind::Blob)?;
                 if content.starts_with(b"version https://git-lfs.github.com/spec/") {
                     written.lfs_pointers.push(relative.clone());
                 }

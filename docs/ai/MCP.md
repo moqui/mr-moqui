@@ -628,7 +628,7 @@ The code is `crates/moqui-llm/src/mcp/client.rs` (the client), `crates/moqui-llm
   by `__`. A part that had to change, a name over 64 characters, or one another remote took ends in `_` and a hash of
   the parts as they were, so `get.user` and `get_user`, or two servers' `search`, never collide.
 - **Classification**: EXTERNAL unless the row says otherwise, so each call asks for the user's approval (its arguments
-  on the card, no sim preview) and runs once approved. An admin may mark a tool READ (or WRITE or DESTRUCTIVE, which a
+  whole on the card, one with a secret's name as `(hidden)`, no sim preview) and runs once approved. An admin may mark a tool READ (or WRITE or DESTRUCTIVE, which a
   policy treats as such).
 - **A READ remote tool** runs at once with no approval. It is still an outbound effect, and the fence decides it this
   way: it runs under the read fence with a permit for its own server's origin only

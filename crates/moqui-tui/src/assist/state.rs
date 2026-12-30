@@ -112,6 +112,9 @@ impl Run {
     }
 }
 
+/// The most characters of a value in its line of a card: Details has a longer one whole.
+const LINE_MAX: usize = 400;
+
 /// One "Field: current → proposed" line of an approval.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Change {
@@ -129,15 +132,32 @@ pub struct Change {
 }
 
 impl Change {
-    /// A card's line of it: `Status: Open → Closed`. Of a proposal of several lines, as what a file changes, the first with
-    /// how many more there are.
+    /// A card's line of it: `Status: Open → Closed`.
     pub fn line(&self) -> String {
-        let shown = |value: &str| match value.split_once('\n') {
-            Some((first, rest)) => format!("{first} (… {} more lines, in the web app)", rest.lines().count()),
-            None if value.is_empty() => "(empty)".to_string(),
-            None => value.to_string(),
-        };
         format!("{}: {} → {}", self.label, shown(&self.current), shown(&self.proposed))
+    }
+
+    /// Whether its line has only the beginning of a value: of what is proposed, or of what is there now, as a delete has it.
+    pub fn is_long(&self) -> bool {
+        let long = |value: &str| value.contains('\n') || value.chars().count() > LINE_MAX;
+        long(&self.proposed) || long(&self.current)
+    }
+}
+
+/// A value in a card's line: of one of several lines, as what a file changes, or a long one, the beginning, with how much
+/// more there is.
+pub fn shown(value: &str) -> String {
+    if value.is_empty() {
+        return "(empty)".to_string();
+    }
+    let (first, rest) = value.split_once('\n').unwrap_or((value, ""));
+    let more = first.chars().count().saturating_sub(LINE_MAX);
+    let start: String = first.chars().take(LINE_MAX).collect();
+    match (more, rest.lines().count()) {
+        (0, 0) => start,
+        (0, lines) => format!("{start} (… {lines} more lines, in Details)"),
+        (more, 0) => format!("{start} (… {more} more characters, in Details)"),
+        (more, lines) => format!("{start} (… {more} more characters and {lines} more lines, in Details)"),
     }
 }
 

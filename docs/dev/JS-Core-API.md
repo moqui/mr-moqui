@@ -1175,7 +1175,7 @@ Screen renders from a script: a report as text or bytes, an email body, a test o
 
 | Member | |
 |---|---|
-| `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters, fenced, screensOnly}` in this execution context: `{status, contentType, text, bytes}`. `fenced`: under the read fence with every writing transition held, as an agent's render (nothing it runs writes or reaches outside); `screensOnly`: a path whose target is a transition answers 404 and runs nothing |
+| `render(options)` | Renders `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone, parameters, savedFind, fenced, screensOnly}` in this execution context: `{status, contentType, text, bytes}`. `fenced`: under the read fence with every writing transition held, as an agent's render (nothing it runs writes or reaches outside); `screensOnly`: a path whose target is a transition answers 404 and runs nothing; `savedFind`: as the builder's |
 | `pathTarget(rootScreen, path)` | What a path of screen names reaches under the root screen (the webroot's when empty): `"screen"`, `"transition"`, `"file"`, or null when it does not resolve; reads definitions only |
 | `pathLocation(rootScreen, path)` | The location of the screen a path of screen names names under the root screen (the webroot's when empty; its last name's, not a default subscreen under it, through a `no-sub-path` wrapper), or null when it does not resolve (logged) or ends in a transition, a file or an extra path (an apps root's subscreen by name: the app's root); resolves the path as a request would, which may evaluate a `conditional-default`, and runs no actions |
 | `makeRender()` | A builder over `render` (below) |
@@ -1200,7 +1200,8 @@ The builder of `makeRender()`. A render mode named `xsl-fo` is `html-print`.
 | `rootScreenFromHost(host)`, `webappName(name)` | The root screen the webapp (`webroot` by default) has for a host, when no root screen is set; the default root for a path the host's root leaves to it (`framework-routes`, a shared static file) |
 | `screenPath(path)` | The path under the root: text, or a list of names |
 | `renderMode(mode)` | The render mode |
-| `parameters(map)` | The request parameters |
+| `parameters(map)` | The request parameters. A `formListFindId` there is applied when the find is the user's or shared with a group of theirs |
+| `savedFind(id)` | A saved find to render with, whoever it is of: never an id that a request gives |
 | `baseLinkUrl(url)` | The base of the links in the output |
 | `lastStandalone(value)` | The `lastStandalone` parameter |
 | `render()` | The output as text |
