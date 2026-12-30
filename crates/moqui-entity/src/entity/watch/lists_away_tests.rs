@@ -112,7 +112,7 @@ impl Members {
         self.shows(user, 1);
         self.render(user, 1, body);
         assert!(!self.shows(user, 1));
-        // of its records those are told once more that were written in the last half minute
+        // of its records those are told once more that were written a moment ago
         drop(self.socket.watches().take_news());
     }
 
@@ -154,7 +154,8 @@ impl Members {
             "no socket is there"
         );
         self.exchange();
-        self.socket.watches().take_news_at(at)
+        // what was said just now is of a moment after `at`
+        self.socket.watches().take_news_at(at.max(now()))
     }
 
     /// What there is to say of the pages. Answers how much of it was refused.
@@ -258,16 +259,17 @@ fn a_right_that_is_taken_away_or_a_session_that_ends_is_the_end_of_it() {
     renderer.watches().clear_session("s1");
     assert_eq!(renderer.watches().stats().lists, 0);
     let lapsed = |at: u64| users(&members.news_at(at), |scope| scope.lapsed && !scope.changed);
+    // it is told as soon as that is heard
     assert_eq!(
-        lapsed(now()),
+        lapsed(now() + 100),
         ["cid"],
         "nothing more is known of it where the lists were"
     );
     // whichever member says so, a tab is to read again once a minute at most
     members.open("cid", || open_tasks(renderer));
     renderer.watches().clear_session("s1");
-    assert_eq!(lapsed(now()), nobody());
-    assert_eq!(lapsed(now() + LAST_END), ["cid"]);
+    assert_eq!(lapsed(now() + 100), nobody());
+    assert_eq!(lapsed(now() + 2 * LAST_END), ["cid"]);
     socket.watches().clear_session("s1");
     task(renderer, "K4", "Open");
     assert_eq!(members.told(), nobody());
@@ -459,4 +461,48 @@ fn the_limits_count_on_the_member_with_the_lists() {
     }
     assert_eq!(renderer.watches().stats().tabs, 21);
     create(renderer, THING, &[("thingId", text("T1"))]);
+}
+
+/// A member that has the sockets of tabs is lost: the lists that are held here for them go, and those of others stay.
+#[test]
+fn the_lists_go_with_the_member_that_has_the_sockets() {
+    let members = members();
+    let Members { renderer, .. } = &members;
+    members.open("ann", || open_tasks(renderer));
+    let watches = renderer.watches();
+    watches.home_gone(RENDERER);
+    assert_eq!(watches.stats().lists, 1, "that is not the one with its socket");
+    watches.home_gone(SOCKET);
+    assert_eq!((watches.stats().lists, watches.stats().tabs), (0, 0));
+}
+
+/// Another member did not know that lists here go by an entity, and may have written rows of it: who has a list of it is to read
+/// that again, and nobody else.
+#[test]
+fn only_lists_that_another_member_did_not_know_of_are_read_again() {
+    let members = members();
+    let Members { socket, .. } = &members;
+    let watches = socket.watches();
+    for (user, name) in [("ann", TASK), ("bob", THING)] {
+        let body = || filtered(socket, name, None, None);
+        let seen = read_page(socket, user, body);
+        assert!(watches.register(part(&tab(user, user), "main", 1), seen));
+        assert!(!members.shows(user, 1));
+    }
+    let wants = watches.wants(true).unwrap();
+    let there = members.renderer.watches();
+    let of = |wants: Vec<super::super::super::Wanted>| -> Vec<String> {
+        let unknown = there.wanted_by(&members.renderer, SOCKET, wants);
+        unknown.iter().map(|name| name.to_string()).collect()
+    };
+    let (task, others): (Vec<super::super::super::Wanted>, Vec<super::super::super::Wanted>) =
+        wants.iter().cloned().partition(|one| *one.entity == *TASK);
+    of(others);
+    assert_eq!(of(wants.clone()), [TASK], "the one it did not know");
+    assert_eq!(of(wants), nobody());
+    assert_eq!(of(task), nobody(), "less than before");
+    watches.unheard(&[Arc::from(TASK)]);
+    let lapsed = |at: u64| users(&watches.take_news_at(at), |scope| scope.lapsed && !scope.changed);
+    assert_eq!(lapsed(now() + 100), ["ann"]);
+    assert_eq!(lapsed(now() + 2 * LAST_END), nobody());
 }

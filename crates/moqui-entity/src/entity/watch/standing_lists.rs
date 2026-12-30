@@ -166,7 +166,7 @@ impl Pages {
             };
             let again = match why {
                 Why::Rights => RIGHTS_AGAIN,
-                Why::Grounds | Why::Unsaid | Why::Renderer => GROUNDS_AGAIN,
+                Why::Grounds | Why::Unsaid | Why::Renderer | Why::Gap => GROUNDS_AGAIN,
             };
             let at = now + random.hash_one(watch) % (LAST_END + 1);
             let at = self.ended.get(watch).map_or(at, |last| at.max(last + again));

@@ -2965,21 +2965,39 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
 
     // after a gap the rights may be others too, so every page is to be read again, within a minute
     super::recover_missed(Some(ctx.factory()), &facade).unwrap();
-    assert!(watches.take_news().is_empty());
     assert!(watches.take_news_after(60_001)[0].scopes[0].lapsed);
     std::thread::sleep(Duration::from_millis(100));
     hear(rendered("inst-watch", 4));
     assert!(watches.show(key.clone(), session(), 1, live(4)).is_empty());
     drop((watches.take_news(), people()));
-    // what the peer said meanwhile may be lost: it is asked, and what was written here without knowing that is looked for
-    let asks = serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [], "asks": true });
+    // what the peer said meanwhile may be lost: it is asked, and hears of the lists that were not known here
+    let asks = serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [], "asks": true, "again": true });
     assert_eq!(turn(), [asks]);
-    hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true }));
-    assert_eq!(turn(), std::slice::from_ref(&look));
+    let word = |fields: &[&str]| serde_json::json!({ "from": "inst-watch-peer", "tabs": true, "lists": [[JOB, fields, [], false]] });
+    hear(word(&["jobName"]));
+    let unheard = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "unheard": [JOB] });
+    assert_eq!(turn(), [unheard]);
+    hear(word(&["jobName", "statusId"]));
+    assert!(turn().is_empty(), "nothing was missed since");
+    super::recover_missed(Some(ctx.factory()), &facade).unwrap();
+    turn();
+    hear(word(&["statusId"]));
+    assert!(turn().is_empty(), "nothing that was not known");
+    // nor is one that missed some told to look: it did that
+    hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true, "asks": true, "again": true }));
+    assert!(turn().iter().all(|body| body.get("all").is_none()));
+    std::thread::sleep(Duration::from_millis(100));
+    drop(watches.take_news_after(200_000));
+    hear(rendered("inst-watch", 5));
+    assert!(watches.show(key.clone(), session(), 1, live(5)).is_empty());
+    drop((watches.take_news(), people()));
     for (target, told) in [("inst-other", 0), ("inst-watch", 1)] {
         hear(serde_json::json!({ "target": target, "from": "inst-watch-peer", "all": true }));
-        assert_eq!(watches.take_news().len(), told, "{target}");
+        assert_eq!(watches.take_news_after(300_000).len(), told, "{target}");
     }
+    hear(rendered("inst-watch", 6));
+    assert!(watches.show(key.clone(), session(), 1, live(6)).is_empty());
+    drop((watches.take_news(), people()));
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": false }));
     assert_eq!(people(), (vec![0], Vec::new()), "he is not seen any more");
     write("W4");

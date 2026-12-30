@@ -1146,7 +1146,7 @@ fn a_change_on_another_member_is_told_to_the_tabs_here() {
     assert!(shared.all && shared.changes.is_empty());
     here.receive(&facades[0], &shared);
     let news = here.take_news();
-    assert!(news[0].scopes[0].changed, "{news:?}");
+    assert!(news[0].scopes[0].lapsed, "{news:?}");
 
     // that anything may have changed is told to a page too that was being made when it was heard
     let making = made_up(here, 0, 3);
@@ -1160,6 +1160,53 @@ fn a_change_on_another_member_is_told_to_the_tabs_here() {
     there.share(false);
     change(there, [1]);
     assert_eq!(there.take_shared(true), None);
+}
+
+/// What another member rendered was on its way here for a moment: a change of that time is told, and one of a while before it is not
+/// told at each read again.
+#[test]
+fn a_page_of_another_member_is_not_told_of_what_it_shows_already() {
+    let facades: [EntityFacade; 2] = open_members("");
+    let [here, there] = [&facades[0], &facades[1]].map(EntityFacade::watches);
+    let key = tab("ada", "t1");
+    let mut load = 0;
+    let mut told = |ago: u64, age: u64| {
+        load += 1;
+        let of = Arc::new(super::Change::default());
+        moqui_lib::sync::lock(&here.ring).push(super::now() - ago, super::Record::Key(made_up_key(load)), &of);
+        let read = there.seen_now(vec![(made_up_key(load), 0)], Vec::new());
+        let seen = here.seen_elsewhere(read.records().to_vec(), Vec::new(), there.age_of(&read) + age);
+        assert!(here.register(part(&key, "s1", load), seen));
+        here.show(key.clone(), session("s"), 1, live(&[("s1", load)], load));
+        !here.take_news().is_empty()
+    };
+    assert!(told(1_000, 0));
+    assert!(!told(5_000, 0));
+    // read from a replica, or long under way
+    assert!(told(5_000, 4_000));
+}
+
+/// After a gap a few pages are read again at once, and of many not all at the same moment.
+#[test]
+fn many_pages_are_read_again_one_after_the_other_after_a_gap() {
+    for (tabs, at_once) in [(50_u64, 50), (2_000, 200)] {
+        let facade = open();
+        let watches = facade.watches();
+        for at in 0..tabs {
+            let key = tab(&format!("u{at}"), "one");
+            assert!(watches.register(part(&key, "main", 1), made_up(watches, at, 1)));
+            watches.show(key, session("s1"), 1_000 + at, live(&[("main", 1)], 1));
+        }
+        watches.all_changed();
+        let began = super::now();
+        let counts: Vec<usize> = (0..=60)
+            .map(|second| watches.take_news_at(began + second * 1_000).len())
+            .collect();
+        assert_eq!(counts.iter().sum::<usize>() as u64, tabs, "{counts:?}");
+        assert!(counts.iter().all(|count| *count <= at_once), "{counts:?}");
+        let last = counts.iter().rposition(|count| *count > 0).unwrap();
+        assert!(last as u64 <= tabs * 12 / 1_000 + 1, "{counts:?}");
+    }
 }
 
 /// The process's memory in use, in bytes.

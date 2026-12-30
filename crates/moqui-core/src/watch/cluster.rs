@@ -62,7 +62,12 @@ struct Others {
     renderers: HashMap<String, Instant>,
     /// Those of `with_tabs` whose last word this member may have missed.
     unheard: HashSet<String>,
+    /// This member missed some messages and has not asked yet.
+    missed: bool,
 }
+
+/// The entities of one member's word: a cluster has not nearly so many, and each costs a little.
+const MOST_WANTED: usize = 10_000;
 
 /// Kept with the factory, as its listener is.
 struct Sharing {
@@ -143,6 +148,7 @@ pub fn turn(factory: &ExecutionContextFactory) {
             let gone = std::mem::take(&mut *others);
             watches.share(false);
             left(watches, gone.with_tabs.keys(), true);
+            gone.with_tabs.keys().for_each(|member| watches.home_gone(member));
             gone.renderers
                 .keys()
                 .for_each(|member| watches.renderer_gone(member, None));
@@ -153,7 +159,7 @@ pub fn turn(factory: &ExecutionContextFactory) {
     let tabs = watches.has_tabs();
     watches.among_others(tabs);
     let is_private = cluster::is_private_way(&peers);
-    let (say, joins) = {
+    let (say, joins, missed) = {
         let mut others = lock(&sharing.others);
         let unheard = |heard: &Instant| heard.elapsed() >= HEARD_WITHIN;
         let gone: Vec<String> = others
@@ -165,6 +171,7 @@ pub fn turn(factory: &ExecutionContextFactory) {
         others.with_tabs.retain(|member, _| !gone.contains(member));
         watches.share(!others.with_tabs.is_empty());
         left(watches, gone.iter(), others.with_tabs.is_empty());
+        gone.iter().for_each(|member| watches.home_gone(member));
         others.renderers.retain(|member, heard| {
             let is_gone = unheard(heard);
             if is_gone {
@@ -183,7 +190,7 @@ pub fn turn(factory: &ExecutionContextFactory) {
         if say {
             others.said = Some((tabs, Instant::now()));
         }
-        (say, joins)
+        (say, joins, std::mem::take(&mut others.missed))
     };
     // what the lists of a page go by that nobody else had yet is said at once
     let wants = watches.wants(say);
@@ -195,6 +202,10 @@ pub fn turn(factory: &ExecutionContextFactory) {
         if joins {
             // the others may hold it for the one it was before it was started again, so it asks who has tabs
             word["asks"] = json!(true);
+            if missed {
+                // its tabs look again already
+                word["again"] = json!(true);
+            }
         }
         publish(&facade, word);
     }
@@ -203,8 +214,8 @@ pub fn turn(factory: &ExecutionContextFactory) {
     }
 }
 
-/// This member missed some messages of others: it asks again who has tabs and what their lists go by, and has those look again,
-/// for which it may have written something meanwhile without knowing that.
+/// This member missed some messages of others: it asks again who has tabs and what their lists go by, and says to those of whose lists
+/// it did not know that, as it may have written rows of theirs meanwhile.
 pub(crate) fn missed_some(factory: &ExecutionContextFactory) {
     if let Some(sharing) = sharing(factory) {
         let mut others = lock(&sharing.others);
@@ -213,6 +224,7 @@ pub(crate) fn missed_some(factory: &ExecutionContextFactory) {
             return;
         }
         others.said = None;
+        others.missed = true;
         others.unheard = others.with_tabs.keys().cloned().collect();
     }
 }
@@ -230,7 +242,7 @@ fn wants_of(list: &[Json]) -> Vec<Wanted> {
         let names = value.and_then(Json::as_array).into_iter().flatten();
         names.filter_map(Json::as_str).map(Arc::from).collect()
     };
-    let wants = list.iter().filter_map(|one| {
+    let wants = list.iter().take(MOST_WANTED).filter_map(|one| {
         Some(Wanted {
             entity: Arc::from(one.get(0)?.as_str()?),
             fields: names(one.get(1)),
@@ -606,11 +618,16 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
         watches.let_go(&renderer.member, &left);
         return;
     }
+    if body.get("unheard").is_some() {
+        watches.unheard(&names(body, "unheard"));
+        return;
+    }
     let from = Arc::clone(&renderer.member);
     if let (Some(tabs), Some(sharing)) = (body.get("tabs").and_then(Json::as_bool), sharing(factory)) {
-        let asks = body.get("asks").and_then(Json::as_bool).unwrap_or_default();
+        let is = |name: &str| body.get(name).and_then(Json::as_bool).unwrap_or_default();
+        let (asks, again) = (is("asks"), is("again"));
         watches.renderer_gone(&from, Some(&renderer.run));
-        let new = {
+        let (new, is_unheard) = {
             let mut others = lock(&sharing.others);
             if let Some(heard) = others.renderers.get_mut(&*from) {
                 *heard = Instant::now();
@@ -618,27 +635,34 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
             if tabs {
                 let heard = (Instant::now(), watches.take_interest());
                 let is_unheard = others.unheard.remove(&*from);
-                let new = others.with_tabs.insert(from.to_string(), heard).is_none() || is_unheard;
+                let new = others.with_tabs.insert(from.to_string(), heard).is_none();
                 watches.share(true);
-                if new {
+                if new || is_unheard {
                     watches.announce_people(true);
                 }
-                new
+                (new, is_unheard)
             } else {
                 let gone = others.with_tabs.remove_entry(&*from).map(|(member, _)| member);
                 watches.share(!others.with_tabs.is_empty());
                 left(watches, gone.iter(), others.with_tabs.is_empty());
-                false
+                (false, false)
             }
         };
         // of one of an earlier version nothing is known
-        if tabs {
-            watches.wanted_by(facade, &from, wants_of(list(body, "lists")));
-        }
+        let unknown = match tabs {
+            true => watches.wanted_by(facade, &from, wants_of(list(body, "lists"))),
+            false => Vec::new(),
+        };
         let own = cluster::member_id(facade).unwrap_or_default();
-        if new || (tabs && asks) {
+        if new || (tabs && asks && !again) {
             // what was committed here before its word came was kept for nobody
             answer(facade, &from, json!({ "from": own, "all": true }));
+        } else if is_unheard && !unknown.is_empty() {
+            answer(
+                facade,
+                &from,
+                json!({ "from": own, "unheard": unknown.iter().map(|name| &**name).collect::<Vec<&str>>() }),
+            );
         }
         if asks && watches.has_tabs() {
             let wants = wants_json(&watches.wanted());

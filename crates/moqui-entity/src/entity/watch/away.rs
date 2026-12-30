@@ -279,6 +279,11 @@ impl Watches {
         });
     }
 
+    /// The member `home` is gone: nobody has the sockets of its tabs, and what is held here for them goes.
+    pub fn home_gone(&self, home: &str) {
+        self.with_tabs(|tabs| tabs.remove_tabs(&self.index, |tab| tab.home.as_deref() == Some(home)));
+    }
+
     /// The member `member` is gone, or with `run` every run of it but that one: what it had of the lists of tabs with sockets here
     /// nobody has. Each of those parts is to be read again, at a random moment within a minute.
     pub fn renderer_gone(&self, member: &str, run: Option<&str>) {

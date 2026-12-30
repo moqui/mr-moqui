@@ -52,6 +52,17 @@ pub struct Wanted {
     pub asks: bool,
 }
 
+impl Wanted {
+    /// Whether what is sent for this is all that `other` wants.
+    fn has(&self, other: &Self) -> bool {
+        let all = |held: &[Arc<str>], names: &[Arc<str>]| names.iter().all(|name| held.contains(name));
+        self.entity == other.entity
+            && all(&self.fields, &other.fields)
+            && all(&self.seen_by, &other.seen_by)
+            && (self.asks || !other.asks)
+    }
+}
+
 /// What the lists of an entity on this member go by, with how many of them do.
 #[derive(Default, Clone)]
 pub(super) struct Needs {
@@ -299,18 +310,22 @@ impl Watches {
         named.collect()
     }
 
-    /// The lists of the member `member` go by `wanted`: what is written here is sent with that from now on.
-    pub fn wanted_by(&self, facade: &EntityFacade, member: &str, wanted: Vec<Wanted>) {
+    /// The lists of the member `member` go by `wanted`: what is written here is sent with that from now on. Answers the entities of
+    /// which some of it was not known here.
+    pub fn wanted_by(&self, facade: &EntityFacade, member: &str, wanted: Vec<Wanted>) -> Vec<Arc<str>> {
         let Some(key) = self.hash_key() else {
-            return;
+            return Vec::new();
         };
-        if lock(&self.lists.others)
-            .members
-            .get(member)
-            .is_some_and(|(held, _)| *held == wanted)
-        {
-            return;
-        }
+        let unknown = {
+            let others = lock(&self.lists.others);
+            let held = others.members.get(member).map_or(&[][..], |(held, _)| held);
+            if *held == wanted[..] {
+                return Vec::new();
+            }
+            let is_new = |one: &&Wanted| !held.iter().any(|held| held.has(one));
+            let new = wanted.iter().filter(is_new).map(|one| Arc::clone(&one.entity));
+            new.collect()
+        };
         let mut made = HashMap::new();
         for one in &wanted {
             // one that is not known here, or whose records are not watched, is not written here either
@@ -334,6 +349,7 @@ impl Watches {
         let mut others = lock(&self.lists.others);
         others.members.insert(member.to_string(), (wanted, made));
         self.lists.set_others(others.all());
+        unknown
     }
 
     /// The member `member` has no lists any more.

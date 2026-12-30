@@ -107,6 +107,8 @@ const REPLICA_LAG: u64 = 30_000;
 const LATE: u64 = 5_000;
 /// What ends within this time, in milliseconds, is not left to the host's next turn without news.
 const ENDS_SOON: u64 = 5_000;
+/// How long what another member rendered may be on its way here.
+const MEMBER_LAG: u64 = 3_000;
 /// The steps ([`Judging`]) that a page whose lists a replica gave may take to look for what that did not have.
 const BEHIND_STEPS: usize = 500_000;
 
@@ -389,7 +391,7 @@ impl Watches {
             focus,
             forms: Vec::new(),
             mark: self.mark(),
-            replica: false,
+            lag: None,
             lists: Vec::new(),
             basis: None,
             _interest: None,
@@ -511,13 +513,11 @@ impl Watches {
         // in the index first, then the changes: a commit puts its changes there first and looks in the index after
         let missed = {
             let ring = lock(&self.ring);
-            let changes = ring
-                .since(seen.mark, seen.replica.then_some(REPLICA_LAG))
-                .map(|entries| {
-                    entries
-                        .map(|entry| (entry.record, Arc::clone(&entry.change)))
-                        .collect::<Vec<(Record, Arc<Change>)>>()
-                });
+            let changes = ring.since(seen.mark, seen.lag).map(|entries| {
+                entries
+                    .map(|entry| (entry.record, Arc::clone(&entry.change)))
+                    .collect::<Vec<(Record, Arc<Change>)>>()
+            });
             changes.ok()
         };
         let told = self.with_tabs(|tabs| match missed {

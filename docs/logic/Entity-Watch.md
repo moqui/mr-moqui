@@ -308,12 +308,15 @@ Each server holds the watches of the tabs whose sockets it has. While it has any
 tab open on any other server nothing is sent. What a server committed before it heard that another has tabs was kept for nobody,
 so it tells that one to have its tabs look at everything once. A server that starts asks the others whether they have tabs, and
 they say so again when one comes. A request that another server answers sends the records it read to the one with the
-tab's socket, and keeps the lists. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
+tab's socket, and keeps the lists. A server that missed messages has its own tabs read their pages again. It asks the others too who has tabs, and where
+it did not know what the lists of one go by, that one has the tabs with those lists read again, as rows of theirs may have been written without a
+word of them; nobody else looks. Up to 100 parts of pages do so at once, and more of them one after the other within a minute. The servers with tabs also tell each other the ids of the
 users at each record, and forget those of a server they have not heard for a minute and a half.
 
 The servers name a record to each other by a hash, which is the same on all of them as each makes it with the key it derives
 from the cluster's stored secret when it joins. A server that cannot read the secret then says so in its log: its tabs are told of
-the changes made on it only.
+the changes made on it only. Start all of them again when the secret (`session-config@cookie-key`) is changed: one that runs on hashes
+with the key it started with, and one that has another does not know its records, which nothing says.
 
 The [lists](#lists) of a tab's page are told of what another server wrote too. With its word that it has tabs a server says what their lists go by:
 for each entity the names of fields, and no value. The others then send with each row that they write the hash of each of those fields, as it was and as it
@@ -347,7 +350,7 @@ The key is never sent of an entity whose key is a secret (its name says token, s
   and when the session ends or a right is taken away; if nobody says anything, after `expire-minutes` (15). When it is gone itself (a deploy, a crash),
   each of its parts is read again at a random moment of the minute after that is known, which is at once when it was started again and else a minute and a
   half after its last word: so what came into such a list may show two and a half minutes later. A server that names a part it did not render is refused, and
-  that is logged.
+  that is logged. When it is the one with the socket that is lost, the lists held for its tabs go as soon as that is known.
 
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
 own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all,

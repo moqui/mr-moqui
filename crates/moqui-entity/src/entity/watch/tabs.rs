@@ -264,6 +264,8 @@ pub(super) enum Why {
     Unsaid,
     /// The member that had its lists is gone ([`super::away`]).
     Renderer,
+    /// What other members said, or did not say, was missed.
+    Gap,
 }
 
 /// The time within which a part of a page is told to be read again, in milliseconds, at a random moment for each, however many
@@ -272,6 +274,9 @@ pub(super) enum Why {
 pub(super) const LAST_END: u64 = 60_000;
 /// So of one that the other members of a cluster did not know yet, after they do.
 const UNSAID_END: u64 = 5_000;
+/// After a gap this many parts of pages are read again at once, and of more so many milliseconds are given to each, within [`LAST_END`].
+const GAP_AT_ONCE: u64 = 100;
+const GAP_EACH: u64 = 12;
 /// How long a tab is left alone after it was told so, for rights that move again and for filters.
 pub(super) const RIGHTS_AGAIN: u64 = 10_000;
 pub(super) const GROUNDS_AGAIN: u64 = 60_000;
@@ -574,6 +579,11 @@ impl Tabs {
     /// all the time.
     pub(super) fn end_later(&mut self, gone: &[(u32, Why)], now: u64) {
         let random = RandomState::new();
+        // a few pages at once, as somebody may look at one of them
+        let of_gap = match gone.len() as u64 {
+            0..=GAP_AT_ONCE => 0,
+            many => LAST_END.min(many * GAP_EACH),
+        };
         for (set, why) in gone {
             let Some(held) = self.sets.get_mut(*set).filter(|held| held.ends.is_none()) else {
                 continue;
@@ -581,12 +591,13 @@ impl Tabs {
             let random = random.hash_one(held.serial);
             let mut at = match why {
                 Why::Rights | Why::Grounds | Why::Renderer => now + random % (LAST_END + 1),
+                Why::Gap => now + random % (of_gap + 1),
                 Why::Unsaid => now + SETTLE + random % (UNSAID_END + 1),
             };
             let last = self.tabs.get(held.tab).map_or(0, |tab| tab.ended);
             let again = match why {
                 Why::Rights => RIGHTS_AGAIN,
-                Why::Grounds | Why::Unsaid | Why::Renderer => GROUNDS_AGAIN,
+                Why::Grounds | Why::Unsaid | Why::Renderer | Why::Gap => GROUNDS_AGAIN,
             };
             if last > 0 {
                 at = at.max(last + again);

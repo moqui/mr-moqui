@@ -24,6 +24,7 @@
 //! none, as there were too many or the member is of another version, it is only known that the entity changed: all its finds
 //! are in doubt then, and the lists with no filter are told.
 
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -40,8 +41,9 @@ use super::plan::Plan;
 use super::read::Seen;
 use super::ring::{Mark, Record};
 use super::sealed;
+use super::tabs::Why;
 use super::written::{grounds, judge, Grounds, Hash, Hashed, Judged, ListNews, Print};
-use super::{now, Watches, REPLICA_LAG};
+use super::{now, Watches, MEMBER_LAG};
 
 /// The changes that wait to be sent; past it the other members are told that anything may have changed.
 const WAITING: usize = 8_192;
@@ -471,22 +473,44 @@ impl Watches {
         out
     }
 
-    /// Anything may have changed, as after a gap in what other members said: every tab is to look again, also one whose
-    /// page is being made now.
+    /// Anything may have changed, as after a gap in what other members said: every tab is to read its page again, also one whose
+    /// page is being made now. Where there are many not all at once ([`Why::Gap`]).
     pub fn all_changed(&self) {
         // before the sets are looked at, as a registration goes into them first and looks here after
         lock(&self.ring).lose(now());
         self.lists.doubt_every();
-        let change = Arc::<Change>::default();
-        let told = self.with_tabs(|tabs| {
-            let sets: Vec<u32> = tabs.sets.iter().map(|(place, _)| place).collect();
-            let mut told = false;
-            for set in sets {
-                told |= super::tell(tabs, set, None, &change);
+        self.end_after_gap(|_| true);
+    }
+
+    /// Another member did not know that lists here go by `entities`, or by some fields of them, and may have written rows of theirs
+    /// without saying what those are: the tabs with such lists are to read them again.
+    pub fn unheard(&self, entities: &[Arc<str>]) {
+        let mut of = HashSet::new();
+        let mut sets = Vec::new();
+        for entity in entities.iter().map(|name| self.number(name)) {
+            self.doubt_all(entity);
+            for list in self
+                .lists
+                .of(entity)
+                .iter()
+                .flat_map(|of| of.facets())
+                .map(|facet| &facet.list)
+            {
+                self.lists.sets(list.key, &mut sets);
+                of.extend(sets.drain(..));
             }
-            told
+        }
+        self.end_after_gap(|set| of.contains(&set));
+    }
+
+    fn end_after_gap(&self, is_of_it: impl Fn(u32) -> bool) {
+        let is_any = self.with_tabs(|tabs| {
+            let sets = tabs.sets.iter().map(|(place, _)| place);
+            let gone: Vec<(u32, Why)> = sets.filter(|set| is_of_it(*set)).map(|set| (set, Why::Gap)).collect();
+            tabs.end_later(&gone, now());
+            !gone.is_empty()
         });
-        if told {
+        if is_any {
             self.wake();
         }
     }
@@ -494,12 +518,11 @@ impl Watches {
     /// How long ago, in milliseconds, what `seen` holds was read, at the most.
     #[must_use]
     pub fn age_of(&self, seen: &Seen) -> u64 {
-        let lag = if seen.replica { REPLICA_LAG } else { 0 };
-        now().saturating_sub(seen.mark.at) + lag
+        now().saturating_sub(seen.mark.at) + seen.lag.unwrap_or(0)
     }
 
     /// What a render on another member read, `age` milliseconds ago ([`Self::age_of`]), for a tab whose socket is here. Its
-    /// changes since are looked for from half a minute before that, as those of a replica's read.
+    /// changes since are looked for from a little before that, as it was on its way.
     #[must_use]
     pub fn seen_elsewhere(&self, records: Vec<(u64, u32)>, focus: Vec<Focus>, age: u64) -> Seen {
         let mark = self.mark();
@@ -511,7 +534,7 @@ impl Watches {
                 number: mark.number,
                 at: mark.at.saturating_sub(age),
             },
-            replica: true,
+            lag: Some(MEMBER_LAG),
             lists: Vec::new(),
             basis: None,
             _interest: None,

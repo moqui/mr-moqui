@@ -31,7 +31,7 @@ use super::lists::{Basis, Hold, Holder, LeftOut, Lists};
 use super::news::Focus;
 use super::ring::Mark;
 use super::times::{typed, Times, Unsure};
-use super::{HeldLists, Interest, Watches};
+use super::{HeldLists, Interest, Watches, REPLICA_LAG};
 
 struct Reading {
     watches: Arc<Watches>,
@@ -71,7 +71,8 @@ pub struct Seen {
     pub(super) focus: Vec<Focus>,
     pub(super) forms: Vec<Arc<Form>>,
     pub(super) mark: Mark,
-    pub(super) replica: bool,
+    /// How long before the mark what was changed may still not be in it, in milliseconds: in a read of a replica, or of another member.
+    pub(super) lag: Option<u64>,
     /// The lists, each by its condition. They go with this when no tab takes it.
     pub(super) lists: Vec<Hold>,
     /// What it was read by; none for what no render here read.
@@ -123,7 +124,7 @@ impl Seen {
             focus: Vec::new(),
             forms: Vec::new(),
             mark: self.mark,
-            replica: self.replica,
+            lag: self.lag,
             lists: std::mem::take(&mut self.lists),
             basis: self.basis.take(),
             _interest: self._interest.take(),
@@ -245,7 +246,7 @@ impl Reader {
                     .map(Arc::new)
                     .collect(),
                 mark: reading.mark,
-                replica: reading.replica,
+                lag: reading.replica.then_some(REPLICA_LAG),
                 basis: Some(reading.basis),
                 _interest: Some(reading.interest),
             },
@@ -255,7 +256,7 @@ impl Reader {
                 focus: Vec::new(),
                 forms: Vec::new(),
                 mark: Mark { number: 0, at: 0 },
-                replica: false,
+                lag: None,
                 lists: Vec::new(),
                 basis: None,
                 _interest: None,
