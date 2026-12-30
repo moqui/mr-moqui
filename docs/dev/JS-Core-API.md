@@ -321,8 +321,10 @@ helpers.recalculate(orderId)
 
 A resource reference is data (`location`, `fileName`, `exists`, `directory`, `file`, `contentType`, `text`, `binary`,
 and `size` and `lastModified`, read when asked for) with Java's `ResourceReference` methods. It keeps them in the
-context, in a list or a map there, and as a parameter or a result of a service, an asynchronous one too. As JSON it is
-its data alone, so a service run as a job, whose parameters are stored, takes the `location`:
+context, in a list or a map there, and as a parameter or a result of a service, an asynchronous one with `callFuture()`
+too. As JSON it is its data alone, so a call whose parameters may be stored takes the `location`: a service run as a
+job; an asynchronous `call()`, `registerOnCommit()` or `registerOnRollback()`, which is stored when the service queue is
+full or the server stops; and a call whose `tx-commit` rules read it, since they may run from the outbox:
 
 | Member | |
 |---|---|
