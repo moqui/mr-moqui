@@ -124,7 +124,8 @@ statements, review text. It goes on a form field (`form-single` and `form-list`)
   screen (its widgets and the subscreens in them). The `tui` macros do this (`ScreenTui.js`); the person's own terminal and browser
   show everything as always.
 - **`data`** names a list's opted-out fields from the render (`aiOff`) and answers `ai_opt_out` for a `where` or
-  `order` on one, so a filter cannot tell the text by the rows it keeps. Its entity reads never read, find or sort by an
+  `order` on one, so a filter cannot tell the text by the rows it keeps. A list in an agent's render shows no rows when the
+  request, or the saved find it applies, finds or sorts by one. Its entity reads never read, find or sort by an
   opted-out entity field, as for an encrypted one.
 - **Update with AI** (`propose#AiFieldValue`) refuses an opted-out entity field before any model call, and leaves the
   record's opted-out fields out of the text it sends for another field; an approval's record snapshot leaves them out.

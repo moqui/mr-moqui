@@ -69,6 +69,8 @@ const SCREEN_JS: &str = r#"(function (proto) {
             baseLinkUrl: (v) => { o.baseLinkUrl = v; return b; },
             lastStandalone: (v) => { o.lastStandalone = String(v); return b; },
             parameters: (v) => { o.parameters = v; return b; },
+            // the saved find a schedule renders with, whoever it is of
+            savedFind: (v) => { o.savedFind = v; return b; },
             render: () => ec.screen.render(o).text,
             // The bytes of the render: a binary mode's document such as xlsx, or a text mode's UTF-8.
             renderBytes: () => ec.screen.render(o).bytes
@@ -171,7 +173,9 @@ fn is_render_mode_valid(call: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 /// `ec.screen.render(options)`: `{screenPath, renderMode, rootScreen, baseLinkUrl, lastStandalone,
-/// parameters, fenced, screensOnly}` to `{status, contentType, text}`. The render runs in this execution context.
+/// parameters, savedFind, fenced, screensOnly}` to `{status, contentType, text}`. The render runs in this execution context.
+/// `savedFind` is a saved find (`formListFindId`) that is applied whoever it is of, where one in `parameters` is applied
+/// only when it is the user's or one of their groups'.
 /// `fenced` runs it under the read fence with every writing transition held (as an agent's render: nothing it runs may
 /// write or reach outside); `screensOnly` answers 404 for a path whose target is a transition, which then runs nothing.
 fn render(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -194,6 +198,7 @@ fn render(call: &mut Call<'_>) -> Result<Ret, HostError> {
         let mut render = crate::screen::make_render(&factory)
             .screen_path(text("screenPath"))
             .parameters(parameters)
+            .saved_find(text("savedFind"))
             .base_url(text("baseLinkUrl"));
         if !text("rootScreen").is_empty() {
             render = render.root_screen(text("rootScreen"));

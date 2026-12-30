@@ -63,7 +63,7 @@ spec({
 
 // one run of a schedule of the user, as the job makes it
 function run(userId, emailSubject, fields = {}) {
-    const screenScheduledId = "SSC_" + userId + (fields.pageParameters || "").slice(-1)
+    const screenScheduledId = fields.screenScheduledId || "SSC_" + userId + (fields.pageParameters || "").slice(-1)
     ec.user.logoutUser()
     capture.clear()
     sys(() => {
@@ -136,6 +136,31 @@ feature("a schedule made in a page of one place sends that place's rows, and not
         gone.messages.length == 0
         gone.text == null
         gone.recorded == 1
+    }
+})
+
+feature("a schedule of a saved find sends the rows it finds, whoever the find is of", {
+    when() {
+        const file = () => ec.resource.getLocationReference("dbresource://report/ssc-find.csv")
+        sys(() => {
+            make("moqui.screen.form.FormListFind", {formListFindId: "SSC_FIND", formLocation: LIST + ".form_list$UserAccountList",
+                description: "SSC another's find"})
+            make("moqui.screen.form.FormListFindField", {formListFindId: "SSC_FIND", fieldName: "username", fieldValue: "ssc.other",
+                fieldOperator: "equals"})
+            make("moqui.screen.form.FormListFindUser", {formListFindId: "SSC_FIND", userId: "SSC_OTHER"})
+        })
+        const sent = run("SSC_VIEWER", "Found", {screenScheduledId: "SSC_FIND_RUN", formListFindId: "SSC_FIND", saveToLocation: file().getLocation()})
+        return sys(() => {
+            const text = file().getExists() ? file().getText() : ""
+            if (text) file().delete()
+            return {...sent, text}
+        })
+    },
+    then({errors, messages, text}) {
+        errors == ""
+        messages.length == 1
+        text.includes("ssc.other")
+        !text.includes("ssc.closed")
     }
 })
 

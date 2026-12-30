@@ -194,7 +194,7 @@ fn a_saved_find_keeps_its_parameters_and_can_be_the_default_then_deleted() {
         crate::script::set_context_name("root", Value::string(site.root.clone())).unwrap();
         crate::script::set_context_name("findId", Value::string(id.clone())).unwrap();
         let text = crate::script::eval_value(
-            "ec.screen.makeRender().rootScreen(root).screenPath('').renderMode('text').parameters({formListFindId: findId}).render()",
+            "ec.screen.makeRender().rootScreen(root).screenPath('').renderMode('text').savedFind(findId).render()",
         )
         .unwrap();
         let text = moqui_lib::object::to_plain_string(&text);
@@ -415,6 +415,110 @@ fn a_find_is_scheduled_or_made_a_default_only_by_a_user_it_belongs_to() {
         site.rows("moqui.screen.ScreenScheduled", "formListFindId", &id).len(),
         1
     );
+}
+
+impl Site {
+    fn make(&self, entity: &str, fields: &[(&str, &str)]) {
+        let mut row = self.world.facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&self.world.facade).unwrap();
+    }
+
+    fn get_as(&self, username: &str, query: &[(&str, &str)]) -> String {
+        let mut get = request("GET", "/");
+        let query = query.iter();
+        get.query = query
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        self.send_as(username, get).2
+    }
+}
+
+/// A find that the request names is applied for its owner and for the members of a group it is shared with. For another
+/// user it is as if none were named, so their own default is. What the server renders with is applied for anyone.
+#[test]
+fn a_find_the_request_names_is_the_users_or_a_groups_and_the_servers_is_anyones() {
+    let site = Site::new("named");
+    site.world.user("bob", None);
+    site.world.user("cy", Some("FIND_GROUP"));
+    let id = site.save_find("Ada's");
+    site.make(
+        "moqui.screen.form.FormListFindUserGroup",
+        &[("formListFindId", &id), ("userGroupId", "FIND_GROUP")],
+    );
+    let named = [("formListFindId", id.as_str())];
+    assert!(site.get_as("ada", &named).contains("a=foo"), "its owner's");
+    assert!(site.get_as("cy", &named).contains("a=foo"), "a member's of its group");
+    assert!(site.get_as("bob", &named).contains("a= size"), "none for another");
+    let (_, location) = site.post_as("bob", "/formSaveFind", "formLocation=Rows&a=bar&_findDescription=Mine");
+    let own = location.split("formListFindId=").nth(1).unwrap();
+    let own = own.split('&').next().unwrap();
+    site.post_as(
+        "bob",
+        "/formSaveFind",
+        &format!("formLocation=Rows&formListFindId={own}&MakeDefault=Y"),
+    );
+    assert!(site.get_as("bob", &[]).contains("a=bar"), "their default");
+    assert!(site.get_as("bob", &named).contains("a=bar"), "and still their default");
+
+    // a schedule of the server's own, which runs with nobody signed in
+    let output = crate::screen::make_render(&site.world.factory)
+        .root_screen(site.root.clone())
+        .render_mode("html")
+        .saved_find(id.clone())
+        .render()
+        .unwrap();
+    assert!(output.body_text().contains("a=foo"), "{}", output.body_text());
+}
+
+/// An agent's list with a field that is kept from AI shows no rows when the user's saved find finds or sorts by it, as when
+/// the request does; by another field it shows them, and the user's own render does either way.
+#[test]
+fn an_agents_list_goes_by_no_saved_find_of_a_field_kept_from_ai() {
+    let site = Site::new("kept-from-ai");
+    let screen = SCREEN.replace("<field name=\"c\">", "<field name=\"c\" ai-opt-out=\"true\">");
+    std::fs::write(&site.root, screen).unwrap();
+    for (id, field, order) in [("BY_C", "c", ""), ("SORT_C", "a", "b,-c"), ("BY_A", "a", "b")] {
+        site.make(
+            "moqui.screen.form.FormListFind",
+            &[("formListFindId", id), ("formLocation", "x"), ("orderByField", order)],
+        );
+        site.make(
+            "moqui.screen.form.FormListFindField",
+            &[
+                ("formListFindId", id),
+                ("fieldName", field),
+                ("fieldValue", "1"),
+                ("fieldOperator", "begins"),
+            ],
+        );
+        site.make(
+            "moqui.screen.form.FormListFindUser",
+            &[("formListFindId", id), ("userId", "ada")],
+        );
+    }
+    let context = site.world.factory.new_context();
+    let _entered = context.enter();
+    crate::user::internal_login_user("ada").unwrap();
+    let shows = |origin: crate::screen::RenderOrigin, id: &str| {
+        let output = crate::screen::make_render(&site.world.factory)
+            .root_screen(site.root.clone())
+            .render_mode("tui")
+            .parameters([("formListFindId".to_string(), Value::string(id))].into())
+            .origin(origin)
+            .render()
+            .unwrap();
+        output.body_text().contains("A1")
+    };
+    let agent = || crate::screen::RenderOrigin::Agent {
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    assert_eq!((shows(agent(), "BY_C"), shows(agent(), "SORT_C")), (false, false));
+    assert!(shows(agent(), "BY_A"));
+    assert!(shows(crate::screen::RenderOrigin::Internal, "BY_C"));
 }
 
 #[test]

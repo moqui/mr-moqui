@@ -219,27 +219,55 @@ pub(crate) fn find_parameters(form_list_find_id: &str) -> Result<IndexMap<String
     Ok(out)
 }
 
-/// At the start of a render of `target_location`: the user's default saved find when the request names none, `_clear`,
-/// and the saved find's parameters when the request has none of its own (`target_parameters`, the screen's own
-/// parameters, do not count). Then `pageSize`: a request value is saved as the `screen.user.page.size` preference, and
-/// with none the preference is the page size.
-pub(crate) fn apply_on_render(
-    target_location: &str,
-    target_parameters: &[String],
-    with_request: bool,
-) -> Result<(), Error> {
+/// The saved find of a render.
+#[derive(Default)]
+pub(crate) struct RenderFind {
+    /// The one that the server's own code renders with ([`super::ScreenRender::saved_find`]).
+    pub(crate) given: Option<String>,
+    /// What the find applied by [`apply_on_render`] finds by: its parameters (`note`, `note_op`), and its order.
+    pub(crate) parameters: Vec<String>,
+    pub(crate) order: String,
+}
+
+/// Whether a saved find is the user's: one of their own, or shared with a group they are in.
+fn find_is_users(facade: &EntityFacade, find_id: &str) -> Result<bool, Error> {
+    let own = match user_id() {
+        Some(user) => find_by_user(facade, find_id, &user)?,
+        None => false,
+    };
+    Ok(own || find_by_group(facade, find_id)?)
+}
+
+/// At the start of a render: the saved find the server renders with, else the one the request names, which is as if it
+/// named none when it is not the user's ([`find_is_users`]), else the user's default for the target screen; `_clear` is
+/// none. The find's parameters apply when the request has none of its own (the screen's own parameters do not count).
+/// Then `pageSize`: a request value is saved as the `screen.user.page.size` preference, and with none the preference is
+/// the page size.
+pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), Error> {
     let Ok(facade) = facade() else {
         return Ok(());
     };
+    let target = &state.url_info.target_screen;
     let user = user_id();
+    let given = state.saved_find.borrow().given.clone();
     let mut find_id = context_text("formListFindId");
+    if let Some(given) = given {
+        script::set_context_name("formListFindId", Value::string(&given))?;
+        find_id = given;
+    } else if !find_id.is_empty() && find_id != "_clear" {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        if !find_is_users(&facade, &find_id)? {
+            find_id.clear();
+            script::set_context_name("formListFindId", Value::Null)?;
+        }
+    }
     if find_id.is_empty() {
         if let Some(user) = &user {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
             let default = rows(
                 &facade,
                 "moqui.screen.form.FormListFindUserDefault",
-                &[("userId", user), ("screenLocation", target_location)],
+                &[("userId", user), ("screenLocation", &target.location)],
             )?;
             if let Some(found) = default.first() {
                 find_id = text(found, "formListFindId");
@@ -255,7 +283,7 @@ pub(crate) fn apply_on_render(
         let parameters = find_parameters(&find_id)?;
         let has_own = parameters.keys().any(|name| {
             name != "formListFindId"
-                && !target_parameters.contains(name)
+                && !target.parameters.iter().any(|parameter| parameter.name == *name)
                 && script::context_value(name).is_some_and(|value| !moqui_lib::object::is_empty(&value))
         });
         if !has_own {
@@ -268,15 +296,17 @@ pub(crate) fn apply_on_render(
             if let Some(find) = find.first() {
                 let order = text(find, "orderByField");
                 if !order.is_empty() && context_text("orderByField").is_empty() {
-                    script::set_context_name("orderByField", Value::string(order))?;
+                    script::set_context_name("orderByField", Value::string(&order))?;
+                    state.saved_find.borrow_mut().order = order;
                 }
             }
             for (name, value) in parameters {
                 script::set_context_name(&name, Value::string(value))?;
+                state.saved_find.borrow_mut().parameters.push(name);
             }
         }
     }
-    if with_request && user.is_some() {
+    if user.is_some() {
         let page_size = crate::web::parameters()
             .get("pageSize")
             .map(moqui_lib::object::to_plain_string)
@@ -301,7 +331,6 @@ pub(crate) fn user_form_list_finds(saved_location: &str) -> Result<Vec<Value>, E
         return Ok(Vec::new());
     };
     let facade = facade()?;
-    let groups = crate::user::current_user_groups()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let finds = rows(
         &facade,
@@ -311,20 +340,8 @@ pub(crate) fn user_form_list_finds(saved_location: &str) -> Result<Vec<Value>, E
     let mut out: Vec<(String, Value)> = Vec::new();
     for find in finds {
         let id = text(&find, "formListFindId");
-        let by_user = !rows(
-            &facade,
-            "moqui.screen.form.FormListFindUser",
-            &[("formListFindId", &id), ("userId", &user)],
-        )?
-        .is_empty();
-        let by_group = rows(
-            &facade,
-            "moqui.screen.form.FormListFindUserGroup",
-            &[("formListFindId", &id)],
-        )?
-        .iter()
-        .any(|row| groups.contains(&text(row, "userGroupId")));
-        if !by_user && !by_group {
+        let by_user = find_by_user(&facade, &id, &user)?;
+        if !by_user && !find_by_group(&facade, &id)? {
             continue;
         }
         let mut parameters: moqui_lib::object::ValueMap = find_parameters(&id)?
@@ -766,7 +783,7 @@ fn schedule_find(
         add_error(&format!("Saved find with ID {find_id} not found, not scheduling"));
         return Ok(None);
     };
-    if !find_by_user(facade, &find_id, user)? && !find_by_group(facade, &find_id)? {
+    if !find_is_users(facade, &find_id)? {
         add_error(&format!(
             "You are not associated with Saved Find {find_id}, not scheduling"
         ));
@@ -848,7 +865,7 @@ fn make_default(
         add_error(&format!("Saved find with ID {find_id} not found, not making default"));
         return Ok(None);
     }
-    if !find_by_user(facade, find_id, user)? && !find_by_group(facade, find_id)? {
+    if !find_is_users(facade, find_id)? {
         add_error(&format!(
             "You are not associated with Saved Find {find_id}, not making default"
         ));
