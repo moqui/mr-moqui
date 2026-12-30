@@ -27,12 +27,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::shell::MenuAct;
 use super::{Overlay, Session};
 use crate::forms::{FormInfo, Index, Scope};
 use crate::model::{Cell, ListRow, Node};
-use crate::state::Purpose;
+use crate::state::{Purpose, Then};
 
-/// What a row's record is known by.
+/// What a row's record is known by, or an entry's of a `section-iterate`: what it repeats is as a row of a list here, under the
+/// name it shares ([`Index::repeats`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Record {
     /// The values its forms post that they do not show, but those that are the screen's own, which all rows have.
@@ -45,6 +47,9 @@ struct Record {
 
 impl Record {
     fn of(index: &Index, list: &str, at: usize, screen: &BTreeMap<String, String>) -> Option<Self> {
+        if let Some(id) = repeat_of(index, list, at) {
+            return Some(Self::of_repeat(index, id, screen));
+        }
         let info = index.lists.get(list)?;
         let row = info.rows.get(at)?;
         if !row.id.is_empty() && row.id != at.to_string() {
@@ -82,6 +87,70 @@ impl Record {
             texts_of(cell, &mut shown);
         }
         Some(Self { posted, key, shown })
+    }
+
+    /// The entry that a repeated dialog or form is of: what its forms post and its links lead to.
+    fn of_repeat(index: &Index, id: &str, screen: &BTreeMap<String, String>) -> Self {
+        let mut record = Self::default();
+        let scope = Scope::Dialog(id.to_string());
+        let within = index.order.iter().filter(|item| item.scope == scope);
+        let nodes: BTreeSet<&String> = within.map(|item| &item.node).collect();
+        let is_its = |form: &&FormInfo| form.id == id || form.fields.iter().any(|field| nodes.contains(field));
+        for form in index.forms.values().filter(is_its) {
+            record.leads_to(&form.transition_url);
+            for (name, value) in &form.hidden {
+                record.posts(name, value);
+            }
+        }
+        for link in nodes.iter().filter_map(|node| index.links.get(*node)) {
+            record.leads_to(&link.url);
+        }
+        // the body that it loads says nothing more
+        if let Some(info) = index.dynamic.get(id) {
+            record.posted.clear();
+            record.leads_to(&info.url);
+        }
+        record.shown.extend(index.dialogs.get(id).cloned());
+        record.settle(screen)
+    }
+
+    fn of_link(index: &Index, id: &str, screen: &BTreeMap<String, String>) -> Self {
+        let mut record = Self::default();
+        if let Some(link) = index.links.get(id) {
+            record.leads_to(&link.url);
+            record.shown = vec![link.text.clone(), link.confirm.clone()];
+        }
+        record.settle(screen)
+    }
+
+    /// One more value under a name; the forms and links of one entry may each have their own.
+    fn posts(&mut self, name: &str, value: &str) {
+        let known = self.posted.entry(name.to_string()).or_default();
+        if !known.split('\n').any(|one| one == value) {
+            known.push('\n');
+            known.push_str(value);
+        }
+    }
+
+    fn leads_to(&mut self, url: &str) {
+        let (path, query) = url.split_once('?').unwrap_or((url, ""));
+        self.posts("/", path);
+        for (name, value) in crate::nav::query_parameters(query) {
+            self.posts(&name, &value);
+        }
+    }
+
+    /// Without what says nothing of the record.
+    fn settle(mut self, screen: &BTreeMap<String, String>) -> Self {
+        for value in self.posted.values_mut() {
+            // in one order, as that of the forms and links is by their ids
+            let mut each: Vec<&str> = value.split('\n').filter(|one| !one.is_empty()).collect();
+            each.sort_unstable();
+            *value = each.join("\n");
+        }
+        self.posted
+            .retain(|name, value| !value.is_empty() && !is_passing(name) && screen.get(name) != Some(value));
+        self
     }
 
     /// The row of `now` with this record, which was at `at` among the rows `before`. None when it is not there, or that
@@ -178,6 +247,10 @@ fn is_passing(name: &str) -> bool {
 }
 
 fn dialogs_of<'a>(index: &'a Index, list: &str, at: usize) -> &'a [String] {
+    if let Some(id) = repeat_of(index, list, at) {
+        let is_dialog = index.dialogs.contains_key(id);
+        return if is_dialog { std::slice::from_ref(id) } else { &[] };
+    }
     index
         .row_dialogs
         .get(&(list.to_string(), at))
@@ -188,6 +261,8 @@ fn dialogs_of<'a>(index: &'a Index, list: &str, at: usize) -> &'a [String] {
 fn fields_of(index: &Index, list: &str, at: usize) -> BTreeMap<String, String> {
     let multi = index.lists.get(list).is_some_and(|list| list.multi);
     let own = index.rows.get(&(list.to_string(), at)).map(|row| row.fields.clone());
+    let form = repeat_of(index, list, at).and_then(|id| index.forms.get(id));
+    let own = own.or_else(|| form.map(|form| form.fields.clone()));
     let mut places = vec![own.unwrap_or_default()];
     for id in dialogs_of(index, list, at) {
         let mut seen = BTreeSet::new();
@@ -210,6 +285,18 @@ fn fields_of(index: &Index, list: &str, at: usize) -> BTreeMap<String, String> {
     out
 }
 
+/// The dialog or the form of an entry of a `section-iterate`.
+fn repeat_of<'a>(index: &'a Index, name: &str, at: usize) -> Option<&'a String> {
+    index.repeats.get(name)?.get(at)
+}
+
+/// Where the record of the row or the entry at `at` is now. An entry that cannot be told from another is not taken for it, but
+/// where all of them are what they were.
+fn place_of(index: &Index, list: &str, at: usize, was: &[Record], now: &[Record]) -> Option<usize> {
+    let may_stay = !index.repeats.contains_key(list) || was == now;
+    was[at].find(may_stay.then_some(at), was, now)
+}
+
 /// A row of a list that came again: the list, where the row was and among which, and where it is now.
 type Move<'a> = (&'a String, usize, Arc<[Record]>, Option<usize>);
 
@@ -228,6 +315,8 @@ impl Session {
     /// The lists came again, `before` being what was on screen: the edits, the row's editor and its open dialogs go with
     /// their records, and the cursor.
     pub(super) fn follow_rows(&mut self, before: &Index) {
+        self.close_questions(before);
+        let on = self.focus_id().split('#').next().unwrap_or_default().to_string();
         self.follow_cursors(before);
         let dirty: BTreeSet<String> = self
             .edits
@@ -237,8 +326,9 @@ impl Session {
         self.rows_apart.retain(|key, _| dirty.contains(key));
         let mut moves: Vec<Move<'_>> = Vec::new();
         let mut dialogs = BTreeMap::new();
-        for list in before.lists.keys() {
-            let rows: Vec<usize> = (0..before.lists[list].rows.len())
+        for list in before.lists.keys().chain(before.repeats.keys()) {
+            let is_repeat = before.repeats.contains_key(list);
+            let rows: Vec<usize> = (0..count_of(before, list))
                 .filter(|at| {
                     let is_open = |overlay: &Overlay| match overlay {
                         Overlay::Row(id, row) => id == list && row == at,
@@ -246,7 +336,10 @@ impl Session {
                         _ => false,
                     };
                     self.overlays.iter().any(is_open)
-                        || fields_of(before, list, *at).values().any(|id| dirty.contains(id))
+                        || fields_of(before, list, *at)
+                            .values()
+                            .any(|id| dirty.contains(id) || (is_repeat && *id == on))
+                        || (is_repeat && dialogs_of(before, list, *at).contains(&on))
                 })
                 .collect();
             if rows.is_empty() {
@@ -256,7 +349,7 @@ impl Session {
             let now = records_of(&self.index, list, self.parameters());
             let places: BTreeMap<usize, Option<usize>> = rows
                 .into_iter()
-                .map(|at| (at, was[at].find(Some(at), &was, &now)))
+                .map(|at| (at, place_of(before, list, at, &was, &now)))
                 .collect();
             for (at, to) in &places {
                 let ids = to.map(|to| dialogs_of(&self.index, list, to)).unwrap_or_default();
@@ -278,7 +371,7 @@ impl Session {
             moves.extend(places.into_iter().map(|(at, to)| (list, at, Arc::clone(&was), to)));
         }
         self.follow_dialogs(&dialogs);
-        self.follow_focus(before, &moves);
+        self.follow_entry(before, &on, &dialogs, &moves);
         let mut keys = BTreeMap::new();
         let mut gone = Vec::new();
         for (list, at, among, to) in moves {
@@ -405,20 +498,98 @@ impl Session {
         }
     }
 
-    /// The focus stays in the field it is in when its row is another's place now.
-    fn follow_focus(&mut self, before: &Index, moves: &[Move<'_>]) {
-        let on = self.focus_id().to_string();
-        let (node, part) = on.split_at(on.find('#').unwrap_or(on.len()));
-        for (list, at, _, to) in moves {
-            let Some(to) = to.filter(|to| to != at) else { continue };
-            let fields = fields_of(before, list, *at);
-            let Some((field, _)) = fields.iter().find(|(_, id)| *id == node) else {
-                continue;
+    /// The focus goes with its row, or its entry of a `section-iterate`, and to no other's: `on` is the node that has it.
+    fn follow_entry(
+        &mut self,
+        before: &Index,
+        on: &str,
+        dialogs: &BTreeMap<String, Option<String>>,
+        moves: &[Move<'_>],
+    ) {
+        let to = if let Some(name) = name_of_link(before, on) {
+            self.link_now(before, name, on)
+        } else if let Some(to) = dialogs.get(on) {
+            to.clone()
+        } else {
+            let mut fields = moves.iter().filter_map(|(name, at, _, to)| {
+                let was = fields_of(before, name, *at);
+                let (field, _) = was.iter().find(|(_, id)| *id == on)?;
+                Some(to.and_then(|to| fields_of(&self.index, name, to).remove(field)))
+            });
+            let Some(to) = fields.next() else {
+                return;
             };
-            if let Some(id) = fields_of(&self.index, list, to).remove(field) {
-                self.focus[self.focus_at].key = format!("{id}{part}");
-            }
+            to
+        };
+        if to.as_deref() == Some(on) {
             return;
+        }
+        if let Some(item) = self.focus.get_mut(self.focus_at) {
+            item.key = to.map_or_else(String::new, |to| item.key.replacen(on, &to, 1));
+        }
+    }
+
+    /// The id that a repeated link has now, `name` being what it shares with the others; None when it is gone, or that cannot be
+    /// said.
+    fn link_now(&self, before: &Index, name: &str, id: &str) -> Option<String> {
+        let ids = before.repeated_links.get(name)?;
+        let at = ids.iter().position(|one| one == id)?;
+        let none = Vec::new();
+        let ids_now = self.index.repeated_links.get(name).unwrap_or(&none);
+        let of = |index: &Index, ids: &[String]| -> Vec<Record> {
+            ids.iter()
+                .map(|id| Record::of_link(index, id, self.parameters()))
+                .collect()
+        };
+        let (was, now) = (of(before, ids), of(&self.index, ids_now));
+        let to = was[at].find((was == now).then_some(at), &was, &now)?;
+        ids_now.get(to).cloned()
+    }
+
+    /// Close the questions, menus and lists of choices that are open over the screen when what they were opened for has another
+    /// place now: they know it by its id, which may be another record's.
+    fn close_questions(&mut self, before: &Index) {
+        let is_other = |id: &str| {
+            let id = id.split('#').next().unwrap_or(id);
+            if let Some(name) = name_of_link(before, id) {
+                return self.link_now(before, name, id).as_deref() != Some(id);
+            }
+            // of a link in a row's dialog
+            let within = before.order.iter().find(|item| item.node == id).map(|item| &item.scope);
+            before.lists.keys().chain(before.repeats.keys()).any(|list| {
+                let has = |at: &usize| {
+                    let is_it =
+                        |dialog: &String| dialog == id || matches!(within, Some(Scope::Dialog(of)) if of == dialog);
+                    dialogs_of(before, list, *at).iter().any(is_it)
+                        || fields_of(before, list, *at).values().any(|field| field == id)
+                };
+                let Some(at) = (0..count_of(before, list)).find(has) else {
+                    return false;
+                };
+                let was = records_of(before, list, self.parameters());
+                let now = records_of(&self.index, list, self.parameters());
+                place_of(before, list, at, &was, &now) != Some(at)
+            })
+        };
+        let is_meant = |overlay: &Overlay| match overlay {
+            Overlay::Confirm(confirm) => match (&confirm.then, &confirm.kind) {
+                (Then::FollowLink(id) | Then::Submit(id), _) => !is_other(id),
+                (Then::Save(save), _) => !save.pressed.as_ref().is_some_and(|id| is_other(id)),
+                _ => true,
+            },
+            Overlay::Menu(menu) => menu.items.iter().all(|item| match &item.act {
+                MenuAct::Link(id) | MenuAct::Dialog(id) => !is_other(id),
+                _ => true,
+            }),
+            Overlay::DropDown(drop) => !is_other(&drop.field),
+            Overlay::Picker(picker) => !is_other(&picker.key),
+            Overlay::Editor(editor) => !is_other(&editor.field),
+            _ => true,
+        };
+        let stay: Vec<bool> = self.overlays.iter().map(is_meant).collect();
+        if stay.contains(&false) {
+            let mut stay = stay.into_iter();
+            self.overlays.retain(|_| stay.next().unwrap_or(true));
         }
     }
 
@@ -480,10 +651,22 @@ impl Session {
     }
 }
 
+/// The name that a link shares with those of the other entries or rows, when its id is numbered.
+fn name_of_link<'a>(index: &'a Index, id: &str) -> Option<&'a str> {
+    let mut all = index.repeated_links.iter();
+    let (name, _) = all.find(|(_, ids)| ids.iter().any(|one| one == id))?;
+    Some(name)
+}
+
+/// How many rows a list has, or a `section-iterate` entries with this dialog or form.
+fn count_of(index: &Index, list: &str) -> usize {
+    let rows = index.lists.get(list).map(|list| list.rows.len());
+    rows.or_else(|| index.repeats.get(list).map(Vec::len)).unwrap_or(0)
+}
+
 /// The records of a list's rows. `screen`: the parameters of the screen.
 fn records_of(index: &Index, list: &str, screen: &BTreeMap<String, String>) -> Vec<Record> {
-    let rows = index.lists.get(list).map_or(0, |list| list.rows.len());
-    (0..rows)
+    (0..count_of(index, list))
         .map(|at| Record::of(index, list, at, screen).unwrap_or_default())
         .collect()
 }
