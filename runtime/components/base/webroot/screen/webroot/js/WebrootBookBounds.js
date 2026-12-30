@@ -75,6 +75,11 @@
     const MOST_BOXES = 8, MOST_TURNED = 20, MOST_LOOKS = 5000000;
     const PLAIN_BOX = "display:block!important;float:none!important;position:static!important;overflow:visible!important;";
     const PLAIN_TEXT = "direction:inherit!important;unicode-bidi:normal!important;";
+    // The points of all lines of a drawing and of a page: a map of the world has some 85,000. Then those from which on the lines of more than
+    // LONG_LINE points are thin, and the most that are in dashes, each of which is drawn by itself. A letter has an outline too.
+    const MOST_LINES_DRAWN = 100000, MOST_LINES_OF_ALL = 150000, MOST_LINES_WIDE = 20000, MOST_LINES_DASHED = 2000, LONG_LINE = 300, LINES_OF_LETTER = 5;
+    const THIN_LINE = "stroke-width:1px!important;vector-effect:non-scaling-stroke!important;";
+    const LINE_LISTS = ["points", "stroke-dasharray", "transform", "x", "y", "dx", "dy", "rotate"];
     // Whether the page is of a fixed layout: some are drawn twenty times as large and made small again
     let isFixed = false;
     const RECKONED = new Set(["calc", "min", "max", "clamp", "abs", "mod", "rem", "round"]);
@@ -318,13 +323,15 @@
             isOver: () => room < 0
         };
     }
-    // The looks that declarations give: "box" for one that is neither block nor inline, "turned" for text that is turned about
+    // The looks that declarations give: "box" for one that is neither block nor inline, "turned" for text that is turned about, "dashed" for
+    // lines in dashes
     function looksOf(css) {
         const looks = new Set();
         split(css, ";").forEach((one) => {
             const at = one.indexOf(":"), property = one.slice(0, Math.max(0, at)).trim().toLowerCase(), words = one.slice(at + 1).toLowerCase().split(/[^a-z0-9-]+/), has = (...some) => words.some((word) => some.includes(word));
             if ((property === "display" && !has("block", "inline", "list-item", "none")) || (property === "float" && !has("none")) || (property === "position" && has("absolute", "fixed")) || (/^overflow(-[xy])?$/.test(property) && has("auto", "scroll"))) looks.add("box");
             else if (property === "direction" || property === "unicode-bidi") looks.add("turned");
+            else if (property === "stroke-dasharray" && !has("none")) looks.add("dashed");
         });
         return Array.from(looks);
     }
@@ -489,9 +496,10 @@
     const restyle = (el, css) => el.setAttribute("style", (el.getAttribute("style") || "").replace(/;*$/, ";") + css);
     const BOXES = new Set(["table", "ruby", "fieldset"]), TABLE_PARTS = new Set(["caption", "col", "colgroup", "rb", "rp", "rt", "rtc", "tbody", "td", "tfoot", "th", "thead", "tr"]);
     // Give each element that is too deep in boxes of their own kind, or in text that is turned about, its plain form, and mark a first line or
-    // letter within another's. A browser lays out such a box more than once for each that it is in. False when there are too many rules for it.
+    // letter within another's. A browser lays out such a box more than once for each that it is in. Answers the elements whose lines are in dashes,
+    // null when there are too many rules for it.
     function settleLooks(all, looks) {
-        const index = indexOf(looks), within = new Map(), none = { boxes: 0, turned: 0, isFirst: false, isTable: false };
+        const index = indexOf(looks), within = new Map(), dashed = new Set(), none = { boxes: 0, turned: 0, isFirst: false, isTable: false, isDashed: false };
         for (const el of all) {
             const now = Object.assign({}, within.get(el.parentElement) || none), name = el.localName, space = el.namespaceURI;
             const found = new Set(index.of(el).concat(looksOf(el.getAttribute("style") || "")));
@@ -502,15 +510,17 @@
             if (isBox && now.boxes >= MOST_BOXES) { restyle(el, PLAIN_BOX); now.isTable = false; } else if (isBox) now.boxes++;
             if (isTurned && now.turned >= MOST_TURNED) restyle(el, PLAIN_TEXT); else if (isTurned) now.turned++;
             if (found.has("first")) { if (now.isFirst) el.setAttribute(WITHIN, ""); now.isFirst = true; }
+            if (found.has("dashed") || (el.getAttribute("stroke-dasharray") || "none").trim() !== "none") now.isDashed = true;
+            if (now.isDashed) dashed.add(el);
             within.set(el, now);
         }
-        return !index.isOver();
+        return index.isOver() ? null : dashed;
     }
     const wayOf = (name) => ({ href: "again", mask: "surface", "clip-path": "surface", filter: "filter", fill: "paint", stroke: "paint" }[name] || (/^marker(-start|-mid|-end)?$/.test(name) ? "marker" : null));
     // Count what the parts of drawings take in of each other, each time for all that is in it, and take away the names by which it would be too
-    // much, those that go round in a circle, and those that follow each other too often. Answers how much is drawn again, -1 when there are too
-    // many rules for it.
-    function links(root, all, styles) {
+    // much, those that go round in a circle, and those that follow each other too often. Answers what each element draws, and how much is drawn
+    // again; null when there are too many rules for it.
+    function links(root, all, styles, dashed) {
         const named = new Map(), drawn = new Map(), open = new Set(), next = [root];
         for (const el of all) { const id = el.getAttribute("id"); if (id && !named.has(id)) named.set(id, el); }
         const index = indexOf(styles.map((one) => [one.selector, one]));
@@ -537,8 +547,9 @@
                 continue;
             }
             next.pop();
-            const line = el.getAttribute("d") || el.getAttribute("points"), sums = { elements: 1, points: line ? Math.floor(numbers(line)[1] / 2) + 1 : 2, deep: 0 };
-            for (const child of el.children) { const one = drawn.get(child); if (one) { sums.elements += one.elements; sums.points += one.points; sums.deep = Math.max(sums.deep, one.deep); } }
+            const line = el.getAttribute("d") || el.getAttribute("points"), sums = { elements: 1, points: line ? Math.floor(numbers(line)[1] / 2) + 1 : 2, lines: linesIn(el) + LINES_OF_LETTER * lettersOf(el), dashed: 0, deep: 0 };
+            if (dashed.has(el)) sums.dashed = sums.lines;
+            for (const child of el.children) { const one = drawn.get(child); if (one) { sums.elements += one.elements; sums.points += one.points; sums.lines += one.lines; sums.dashed += one.dashed; sums.deep = Math.max(sums.deep, one.deep); } }
             found.forEach((target, name) => {
                 // none for one that is still open: it would be in itself
                 const inner = drawn.get(target), way = wayOf(name);
@@ -552,24 +563,64 @@
                 left -= cost;
                 sums.elements += cost;
                 if (way === "again") sums.points += inner.points;
+                const times = way === "marker" ? sums.points : 1;
+                sums.lines += inner.lines * times;
+                sums.dashed += (dashed.has(el) ? inner.lines : inner.dashed) * times;
                 sums.deep = Math.max(sums.deep, inner.deep + 1);
             });
             drawn.set(el, sums);
         }
-        return index.isOver() ? -1 : MOST_DRAWN - left;
+        return index.isOver() ? null : { drawn, again: MOST_DRAWN - left };
     }
-    function settle(root, { rules, tables, links: named, looks }) {
+    // The points of the lines of an element: of a path as many as its commands or as two numbers each, whichever is more
+    function linesIn(el) {
+        if (el.namespaceURI !== SVG) return 0;
+        let lines = 2;
+        for (const { name, value: text } of el.attributes) {
+            if (name === "d") lines += Math.max((text.match(/[a-df-z]/gi) || []).length, Math.floor(numbers(text)[1] / 2));
+            else if (LINE_LISTS.includes(name)) lines += Math.floor(numbers(text)[1] / 2);
+        }
+        return lines;
+    }
+    // The letters of a drawing that are drawn in this element itself
+    const lettersOf = (el) => {
+        let count = 0;
+        if (el.namespaceURI === SVG && !["title", "desc", "style"].includes(el.localName)) for (let node = el.firstChild; node; node = node.nextSibling) if (node.nodeType === 3 || node.nodeType === 4) count += node.data.replace(/\s+/g, "").length;
+        return count;
+    };
+    // Hold the lines of drawings to what is drawn in some seconds, which no script can tell: a drawing with too many, or that is too much with
+    // those before it, is not shown. Of a page with much of them long lines are as thin as can be, which costs a browser little however they
+    // cross, and none is in dashes when many are. Answers how many are left.
+    function lines(all, drawn) {
+        const parts = all.filter((el) => el.namespaceURI === SVG);
+        let count = 0, dashed = 0;
+        parts.forEach((el) => {
+            const sums = drawn.get(el);
+            if (!sums || (el.parentElement && el.parentElement.namespaceURI === SVG)) return;
+            if (sums.lines > MOST_LINES_DRAWN || count + sums.lines > MOST_LINES_OF_ALL) { restyle(el, "display:none!important;"); return; }
+            count += sums.lines;
+            dashed += sums.dashed;
+        });
+        if (count > MOST_LINES_WIDE) parts.forEach((el) => { if (linesIn(el) > LONG_LINE) restyle(el, THIN_LINE); });
+        if (dashed > MOST_LINES_DASHED) parts.forEach((el) => restyle(el, "stroke-dasharray:none!important;"));
+        return count;
+    }
+    // Hold a page to its limits by what was seen of its styles; `lines` of that has the points of the lines in its drawings then
+    function settle(root, seen) {
+        const { rules, tables, links: named, looks } = seen;
         const all = [root].concat(Array.from(root.querySelectorAll("*"))), text = textOf(root);
         if (rules * all.length > MOST_MATCHES || text === Infinity) return 0;
         const places = cells(all);
-        if (places === Infinity || (tables && places > MOST_PLACES) || !settleLooks(all, looks)) return 0;
-        const drawn = all.some((el) => el.namespaceURI === SVG) ? links(root, all, named) : 0;
-        if (drawn < 0) return 0;
+        if (places === Infinity || (tables && places > MOST_PLACES)) return 0;
+        const dashed = settleLooks(all, looks), found = !dashed ? null : all.some((el) => el.namespaceURI === SVG) ? links(root, all, named, dashed) : { drawn: new Map(), again: 0 };
+        if (!found) return 0;
+        seen.lines = lines(all, found.drawn);
         // each element as often as it is deep, which is what a browser goes over for it
-        const deep = new Map(), tablesIn = all.filter((el) => el.localName === "table").length;
+        const deep = new Map(), count = (name) => all.filter((el) => el.localName === name).length;
         let cost = 0;
         for (const el of all) { const depth = (deep.get(el.parentElement) || 0) + 1; deep.set(el, depth); cost += depth; }
-        return cost + Math.floor(text / 50) + 10 * drawn + 50 * tablesIn + Math.floor(rules * all.length / 1000);
+        // a bracket or another sign of a formula may be put together from parts, as high as what it is around
+        return cost + Math.floor(text / 50) + 10 * found.again + Math.floor(seen.lines / 4) + 50 * count("table") + 10 * count("mo") + Math.floor(rules * all.length / 1000);
     }
     // Before anything else is done with a page: how many elements it has, and how deep they go
     function isLargeTree(root) {

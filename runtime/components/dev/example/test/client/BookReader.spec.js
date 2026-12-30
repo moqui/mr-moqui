@@ -8,7 +8,8 @@ const password = params.password ?? "moqui"
 let page
 
 const count = () => page.evaluate(() => document.querySelector(".m-book-foot-line").innerText.replace(/\s+/g, " ").trim())
-const isAt = (text) => page.waitFor((text) => document.querySelector(".m-book-foot-line")?.innerText.replace(/\s+/g, " ").includes(text), { arg: text })
+// (0% is not the end of 100%)
+const isAt = (text) => page.waitFor((text) => ` ${document.querySelector(".m-book-foot-line")?.innerText.replace(/\s+/g, " ")}`.includes(` ${text}`), { arg: text })
 // a click that waits for nothing: what it brings is waited for by name
 const press = (selector) => page.evaluate((selector) => { document.querySelector(selector).click(); return true }, selector)
 

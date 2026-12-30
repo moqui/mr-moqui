@@ -664,6 +664,48 @@ fn the_parts_of_a_drawing_take_in_so_much_of_each_other() {
 }
 
 #[test]
+fn the_lines_of_drawings_are_so_many() {
+    let count = |text: &str, part: &str| text.matches(part).count();
+    let line = |points: usize| format!("M0 0{}", "L1.5.5".repeat(points));
+    let svg = |inner: &str| format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inner}</svg>");
+    // a map as they are: many lines of some thousand points, of which the long ones are thin then
+    let country = format!("<path d=\"{}\"/>", line(4000));
+    let (thin, away) = ("stroke-width:1px!important", "display:none!important");
+    let few = shown(&svg(&country.repeat(4))).unwrap();
+    assert_eq!((count(&few, thin), count(&few, away)), (0, 0));
+    let map = shown(&svg(&format!("{}<path d=\"{}\"/>", country.repeat(20), line(9)))).unwrap();
+    assert_eq!((count(&map, thin), count(&map, away)), (20, 0));
+    // more than a drawing has, by a part that is drawn again too, and more than a page has
+    assert_eq!(count(&shown(&svg(&country.repeat(26))).unwrap(), away), 1);
+    let again = format!("<g id=\"a\">{country}</g>{}", "<use href=\"#a\"/>".repeat(25));
+    assert_eq!(count(&shown(&svg(&again)).unwrap(), away), 1);
+    assert_eq!(count(&shown(&svg(&country.repeat(20)).repeat(3)).unwrap(), away), 2);
+    // commands count without a number too
+    assert_eq!(
+        count(
+            &shown(&svg(&format!("<path d=\"M0 0{}\"/>", "z".repeat(100_001)))).unwrap(),
+            away
+        ),
+        1
+    );
+    // dashes, by a rule or an attribute of what is around: a few stay, letters have an outline too
+    let plain = "stroke-dasharray:none!important";
+    let dashed = |inner: &str| {
+        let ruled = shown(&format!(
+            "<style>.d{{stroke-dasharray:3 2}}</style>{}",
+            svg(&format!("<g class=\"d\">{inner}</g>"))
+        ))
+        .unwrap();
+        let said = shown(&svg(&format!("<g stroke-dasharray=\"3 2\">{inner}</g>"))).unwrap();
+        assert_eq!(count(&ruled, plain), count(&said, plain));
+        count(&said, plain) > 0
+    };
+    assert!(
+        !dashed("<path d=\"M0 0L1 1\"/>") && dashed(&country) && dashed(&format!("<text>{}</text>", "a ".repeat(500)))
+    );
+}
+
+#[test]
 fn a_page_that_is_too_much_is_refused() {
     let is_over = |body: &str| shown(body) == Err(Fault::TooComplicated);
     assert!(!is_over(&format!(
@@ -711,6 +753,10 @@ fn the_reader_has_the_same_lists() {
         ("MOST_TURNED", looks::MOST_TURNED as usize),
         ("MOST_COMPOUNDS", selectors::MOST_COMPOUNDS),
         ("MOST_ATTRIBUTES", selectors::MOST_ATTRIBUTES),
+        ("MOST_LINES_DRAWN", bounds::MOST_LINES_DRAWN as usize),
+        ("MOST_LINES_OF_ALL", bounds::MOST_LINES_OF_ALL as usize),
+        ("MOST_LINES_WIDE", bounds::MOST_LINES_WIDE as usize),
+        ("MOST_LINES_DASHED", bounds::MOST_LINES_DASHED as usize),
     ] {
         assert!(script.contains(&format!("{name} = {most}")), "{name}");
     }

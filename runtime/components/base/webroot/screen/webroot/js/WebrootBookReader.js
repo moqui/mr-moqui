@@ -114,7 +114,7 @@
     // What a page may ask for in all, and say in a second
     const MOST_NEEDS = 6000, MOST_HEARD = 120;
     // A person whose browser stops at a chapter has to close the tab, and would be caught there again at the next opening. So the reader notes
-    // in this browser's storage that it is about to lay a chapter out, and takes the note away when the chapter answers. A note that is
+    // in this browser's storage that it is about to lay a chapter out, and takes the note away when the chapter was drawn. A note that is
     // still there is of a page that ended in between: that chapter is laid out only when the person asks for it. Of the book a note has the
     // hash of its pages, of the chapter its number.
     const NOTE = "moqui.book.open.", LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2, 10), NOTE_DAYS = 30, STILL = 5000;
@@ -301,8 +301,22 @@
         // Work and questions by their order, as many are of one moment
         let order = 0;
         const ask = (frame) => frame.port.postMessage({ t: "alive", n: order });
-        // The note of a chapter goes once it answers what it was asked at `until` or later
+        // The note of a chapter goes once it was drawn; of one that is not shown, once it answers what it was asked at `until` or later
         function note(frame) { frame.until = Infinity; if (!frame.isNoted) { frame.isNoted = true; notes.add(frame.note, book, frame.index); } }
+        const isUndrawn = (frame) => !!frame.seenAt && Date.now() - frame.seenAt > STILL;
+        function see(frame) {
+            note(frame);
+            frame.seenAt = Date.now();
+            // the frame has its place first
+            root.requestAnimationFrame(() => root.requestAnimationFrame(() => { if (frames.get(frame.index) === frame) frame.port.postMessage({ t: "seen" }); }));
+        }
+        // One that nobody sees any more is not drawn
+        function unsee(frame) { frame.seenAt = 0; if (frame.isNoted && frame.isLaid) { frame.until = ++order; ask(frame); } }
+        // Nor is anything where the tab is hidden, but for one that somebody gave up
+        const onHidden = () => frames.forEach((frame) => {
+            if (!frame.port || !frame.isLaid || frame.isBad || !isShown(frame.index)) return;
+            if (!root.document.hidden) { if (!frame.isDrawn) see(frame); } else if (!isUndrawn(frame)) unsee(frame);
+        });
         function unnote(frame) { if (frame.isNoted) { frame.isNoted = false; notes.remove(frame.note); } }
         function ensure(index, at) {
             if (frames.has(index)) return frames.get(index);
@@ -314,7 +328,7 @@
             }
             const item = items[index], id = ++lastId, channel = new root.MessageChannel();
             const frame = { id, index, port: channel.port1, at: at || { edge: "start" }, isLaid: false, size: null, place: null, given: {}, heard: 0, needs: 0, since: Date.now(), isReady: false,
-                silent: 0, began: 0, note: LOAD + "." + myself + "." + id, isNoted: false, until: 0 };
+                silent: 0, began: 0, note: LOAD + "." + myself + "." + id, isNoted: false, until: 0, seenAt: 0, isDrawn: false };
             frame.laid = new Promise((resolve) => { frame.settle = resolve; });
             frame.placed = new Promise((resolve) => { frame.arrive = resolve; });
             frames.set(index, frame);
@@ -357,6 +371,7 @@
         // asked for again in this book, and what was read is shown anew.
         let beaten = 0;
         notes.beat();
+        root.document.addEventListener("visibilitychange", onHidden);
         const beat = root.setInterval(() => {
             const time = Date.now(), isLate = time - beaten > BEAT * 1.8;
             beaten = time;
@@ -366,7 +381,7 @@
                 if (!frame.isReady || !frame.port) return;
                 if (isLate || root.document.hidden) frame.silent = 0; else frame.silent += 1;
                 ask(frame);
-                if (frame.isNoted && frame.silent > 2) silent.add(frame.note);
+                if (frame.isNoted && (frame.silent > 2 || isUndrawn(frame))) silent.add(frame.note);
                 // of those that are silent it is the one that said last that it goes to work: they have a thread together
                 if (frame.silent > MOST_SILENT && (!stuck || frame.began > stuck.began)) stuck = frame;
             });
@@ -442,8 +457,9 @@
                 const message = Object.assign({ t: "member", id: data.id }, found);
                 if (found && found.bytes && !kept.has(data.path)) frame.port.postMessage(message, [found.bytes]); else frame.port.postMessage(message);
             } else if (data.t === "size") { frame.size = { width: num(data.width, 1, 20000), height: num(data.height, 1, 20000) }; placeFrames(); }
-            else if (data.t === "alive") { if (data.n >= frame.began) silent.delete(frame.note); if (data.n >= frame.until) unnote(frame); }
+            else if (data.t === "alive") { if (data.n >= frame.began && !isUndrawn(frame)) silent.delete(frame.note); if (data.n >= frame.until) unnote(frame); }
             else if (data.t === "work") frame.began = ++order;
+            else if (data.t === "drawn") { frame.isDrawn = true; frame.seenAt = 0; unnote(frame); }
             else if (data.t === "waiting") unnote(frame);
             else if (data.t === "laid") { if (!isShown(index)) frame.until = ++order; frame.isLaid = true; ask(frame); frame.ms = data.ms; Object.keys(given).forEach((name) => tellFrame(frame, name)); frame.settle(true); }
             else if (data.t === "failed") { console.warn("m-book-reader: a page was not shown", items[index].path, text(data.why, 200)); unnote(frame); spoil(frame, data.why === "complicated"); }
@@ -557,8 +573,9 @@
             list.forEach((frame) => { frame.isSeen = frame.wasSeen = true; });
             Array.from(frames.keys()).forEach((one) => { if (!isShown(one)) { const frame = frames.get(one); frame.isSeen = false; if (!beside().includes(one)) drop(one); } });
             placeFrames();
-            // what is drawn for the first time may stop the browser too: it answers for that once it was drawn
-            list.forEach((frame) => { if (frame.isNoted) root.requestAnimationFrame(() => root.requestAnimationFrame(() => { frame.until = ++order; if (frames.get(frame.index) === frame) ask(frame); })); });
+            // what is drawn for the first time may stop the browser too
+            list.forEach((frame) => { if (frame.port && !frame.isBad && !frame.isDrawn && !root.document.hidden) see(frame); });
+            frames.forEach((frame) => { if (frame.port && !isShown(frame.index)) unsee(frame); });
             // the keys go on in the page that is there now
             if (isHeld && root.document.activeElement === vm.$el) holder.focus();
             isHeld = false;
@@ -677,6 +694,7 @@
                 signal.abort();
                 root.clearTimeout(ahead);
                 root.clearInterval(beat);
+                root.document.removeEventListener("visibilitychange", onHidden);
                 notes.beaten = 0;
                 Array.from(frames.keys()).forEach(drop);
                 if (control) { control.onmessage = null; control.close(); }

@@ -45,6 +45,8 @@ pub(super) enum Look {
     Turned,
     /// A first line or a first letter.
     First,
+    /// A line in dashes, each of which is drawn by itself; it is so for all that is within.
+    Dashed,
 }
 
 /// The selectors of the rules that give each look.
@@ -73,12 +75,12 @@ impl Looks {
         self.0.dedup();
     }
 
-    /// Give each element of `tree` that is too deep in others its plain form.
+    /// Give each element of `tree` that is too deep in others its plain form. Answers which nodes have their lines in dashes.
     ///
     /// # Errors
     ///
     /// [`Fault::TooComplicated`]: there are too many rules for so many elements.
-    pub(super) fn settle(&self, tree: &mut Tree, ids: &[usize]) -> Result<(), Fault> {
+    pub(super) fn settle(&self, tree: &mut Tree, ids: &[usize]) -> Result<Vec<bool>, Fault> {
         let mut index = Index::default();
         for (look, head) in &self.0 {
             index.add(head, look);
@@ -113,6 +115,8 @@ impl Looks {
             } else if is_turned {
                 is_in.turned += 1;
             }
+            let dashes = element.attr("stroke-dasharray");
+            is_in.dashed |= looks.contains(&Look::Dashed) || dashes.is_some_and(|dashes| dashes.trim() != "none");
             let marks = is_first && is_in.first;
             is_in.first |= is_first;
             within[*id] = is_in;
@@ -125,7 +129,7 @@ impl Looks {
                 }
             }
         }
-        Ok(())
+        Ok(within.into_iter().map(|within| within.dashed).collect())
     }
 }
 
@@ -135,6 +139,7 @@ struct Within {
     boxes: u32,
     turned: u32,
     first: bool,
+    dashed: bool,
     /// Whether the parent is a table or a part of one: its own parts are then no boxes of their own.
     table: bool,
 }
@@ -190,6 +195,7 @@ fn looks_of(block: &str) -> Vec<Look> {
             "position" if has(&["absolute", "fixed"]) => Look::Box,
             "overflow" | "overflow-x" | "overflow-y" if has(&["auto", "scroll"]) => Look::Box,
             "direction" | "unicode-bidi" => Look::Turned,
+            "stroke-dasharray" if !has(&["none"]) => Look::Dashed,
             _ => continue,
         };
         if !looks.contains(&look) {

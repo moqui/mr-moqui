@@ -9,9 +9,9 @@
  * It takes a port once, from the document around it. m-book-reader (js/WebrootBookReader.js) sends over it
  *   alive {n}   to be answered with the same   now   that a page laid out ahead is the one that is read
  *   none   that there is no such page   show {page: {text, isDrawing, path, base, language, ids}, view, at, marks, isAhead}   what to show, once
- *   view {view}   go {at, reason}   turn {by, reason}   marks {kind, list}   member {id, text | bytes, contentType}   unselect
+ *   view {view}   go {at, reason}   turn {by, reason}   marks {kind, list}   member {id, text | bytes, contentType}   unselect   seen (it is shown now, to be answered with drawn)
  * and is told
- *   ready   work (it begins something that may take long)   waiting (a page ahead that costs much, until now)   need {id, path, what, isLater}   size {width, height} (of a fixed page)   laid {ms}   place {...}   edge {by}
+ *   ready   drawn (what is shown is on the screen)   work (it begins something that may take long)   waiting (a page ahead that costs much, until now)   need {id, path, what, isLater}   size {width, height} (of a fixed page)   laid {ms}   place {...}   edge {by}
  *   link {path, fragment}   note {text, path, fragment}   out {href}   select {cfi, text, rect}   mark {id, rect}
  *   tap {x, isTouch}   key {key, ctrlKey, shiftKey}   failed {why}
  * at, a place to go to: {cfi, text, fragment, share, edge}, the first that is found, in that order.
@@ -153,7 +153,7 @@
             seen.looks.push(...one.looks);
         });
         if (!Bounds.settle(root, seen)) return "";
-        return { text: new window.XMLSerializer().serializeToString(root), parts: root.getElementsByTagName("*").length };
+        return { text: new window.XMLSerializer().serializeToString(root), parts: root.getElementsByTagName("*").length + Math.floor(seen.lines / 4) };
     }
 
     // ---- the page's own guard ----
@@ -864,6 +864,20 @@
         window.addEventListener("keydown", onKey, { capture: true });
         say({ t: "failed", why });
     };
+    // Say when what is shown was drawn. A browser draws beside the scripts, which answer long before a large drawing is there; but it holds the
+    // frames back that change something as long as an earlier one is not drawn. So a dot that nobody sees changes twice, and the third frame
+    // says that the first was drawn.
+    function seen() {
+        const dot = new window.CSSStyleSheet();
+        let count = 0;
+        const next = () => {
+            if (++count === 3) { document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).filter((one) => one !== dot); say({ t: "drawn" }); return; }
+            dot.replaceSync(':root::after{content:""!important;display:block!important;position:fixed!important;left:0!important;top:0!important;width:1px!important;height:1px!important;background:rgba(128,128,128,' + (count === 1 ? ".004" : ".008") + ")!important}");
+            window.requestAnimationFrame(next);
+        };
+        document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).concat(dot);
+        window.requestAnimationFrame(next);
+    }
     async function show(message) {
         if (page || isFailed) return;
         const begin = window.performance.now();
@@ -930,6 +944,7 @@
             else if (data.t === "fonts") data.list.forEach((one) => { const face = new window.FontFace(one.family, one.bytes, { style: one.style, weight: "200 800", unicodeRange: one.range }); document.fonts.add(face); face.load().then(again, () => {}); });
             else if (!laid) return;
             else if (data.t === "unselect") window.getSelection().removeAllRanges();
+            else if (data.t === "seen") seen();
             else if (data.t === "view") { view = data.view; isAtEnd = false; relayout(); }
             else if (data.t === "go") go(data.at, data.reason || "go");
             else if (data.t === "turn") turn(data.by, data.reason);

@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use super::looks::{self, Looks};
 use super::selectors::{past_string, split, Index};
-use super::tree::{Space, Tree, What};
+use super::tree::{Element, Space, Tree, What};
 use super::Fault;
 
 /// The elements of a page, and how deep they go.
@@ -46,6 +46,16 @@ const MOST_MATCHES: u64 = 40_000_000;
 /// What a page draws by names, in elements: see [`Page::links`].
 const MOST_DRAWN: u64 = 30_000;
 const MOST_LINKS_DEEP: u32 = 16;
+/// The points of all lines of a drawing and of a page: a map of the world has some 85,000. Then those from which on the lines of more than
+/// [`LONG_LINE`] points are thin, and the most that are in dashes.
+pub(super) const MOST_LINES_DRAWN: u64 = 100_000;
+pub(super) const MOST_LINES_OF_ALL: u64 = 150_000;
+pub(super) const MOST_LINES_WIDE: u64 = 20_000;
+pub(super) const MOST_LINES_DASHED: u64 = 2000;
+const LONG_LINE: u64 = 300;
+/// What the outline of a letter counts as.
+const LINES_OF_LETTER: u64 = 5;
+const THIN_LINE: &str = "stroke-width:1px!important;vector-effect:non-scaling-stroke!important;";
 /// The looks at a selector for an element.
 const MOST_LOOKS: u64 = 5_000_000;
 /// The places of a table, its columns, and the places of what a style makes a table.
@@ -503,7 +513,8 @@ fn numbers(text: &str) -> (f64, usize) {
         let written = &text[from..at];
         let end = written.match_indices('.').nth(1).map_or(written.len(), |(end, _)| end);
         most = most.max(written[..end].parse().unwrap_or(0.0));
-        count += 1;
+        let is_after = from > 0 && bytes[from - 1] == b'.';
+        count += (written.matches('.').count() + usize::from(is_after)).max(1);
     }
     (most, count)
 }
@@ -555,7 +566,11 @@ impl Way {
 #[derive(Clone, Copy, Debug, Default)]
 struct Drawn {
     elements: u64,
+    /// Where a marker may be.
     points: u64,
+    /// The points of its lines, and of those in dashes.
+    lines: u64,
+    dashed: u64,
     /// How many names follow each other.
     deep: u32,
 }
@@ -601,9 +616,10 @@ pub(super) fn settle(tree: &mut Tree, styles: &Styles, sheets: Looks) -> Result<
     }
     let mut looks = styles.looks.clone();
     looks.add(sheets);
-    looks.settle(tree, &ids)?;
+    let dashed = looks.settle(tree, &ids)?;
     if has_drawing {
-        links(tree, &ids, &styles.links)?;
+        let drawn = links(tree, &ids, &styles.links, &dashed)?;
+        lines(tree, &ids, &drawn);
     }
     Ok(Size {
         elements: elements as u64,
@@ -729,12 +745,12 @@ fn is_large(tree: &Tree, id: usize) -> bool {
 }
 
 /// Count what the parts of drawings take in of each other, each time for all that is in it, and take away the names by which it would be
-/// more than [`MOST_DRAWN`], those that go round in a circle, and those that follow each other too often.
+/// more than [`MOST_DRAWN`], those that go round in a circle, and those that follow each other too often. Answers what each node draws.
 ///
 /// # Errors
 ///
 /// [`Fault::TooComplicated`]: there are too many rules for so many elements.
-fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) -> Result<(), Fault> {
+fn links(tree: &mut Tree, ids: &[usize], styles: &[Link], dashed: &[bool]) -> Result<Vec<Option<Drawn>>, Fault> {
     let mut named: HashMap<String, usize> = HashMap::new();
     for id in ids {
         if let Some(name) = tree.element(*id).and_then(|element| element.attr("id")) {
@@ -773,11 +789,23 @@ fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) -> Result<(), Fault> {
             all.elements = 1;
             let line = element.attr("d").or_else(|| element.attr("points"));
             all.points = line.map_or(2, |line| numbers(line).1 as u64 / 2 + 1);
+            all.lines = lines_of(element);
         }
+        if let What::Text(words) = &tree.nodes[id].what {
+            let parent = tree.nodes[id].parent.and_then(|parent| tree.element(parent));
+            if parent.is_some_and(|parent| {
+                parent.space == Space::Svg && !matches!(parent.name.as_str(), "title" | "desc" | "style")
+            }) {
+                all.lines = LINES_OF_LETTER * words.chars().filter(|c| !c.is_whitespace()).count() as u64;
+            }
+        }
+        all.dashed = if dashed[id] { all.lines } else { 0 };
         for child in &tree.nodes[id].children {
             let child = drawn[*child].unwrap_or_default();
             all.elements = all.elements.saturating_add(child.elements);
             all.points = all.points.saturating_add(child.points);
+            all.lines = all.lines.saturating_add(child.lines);
+            all.dashed = all.dashed.saturating_add(child.dashed);
             all.deep = all.deep.max(child.deep);
         }
         for (name, way, target) in found {
@@ -802,6 +830,10 @@ fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) -> Result<(), Fault> {
                     all.points = all
                         .points
                         .saturating_add(if way == Way::Again { within.points } else { 0 });
+                    let times = if way == Way::Marker { all.points } else { 1 };
+                    let inner = if dashed[id] { within.lines } else { within.dashed };
+                    all.lines = all.lines.saturating_add(within.lines.saturating_mul(times));
+                    all.dashed = all.dashed.saturating_add(inner.saturating_mul(times));
                     all.deep = all.deep.max(within.deep + 1);
                 }
                 None => unlink(tree, id, &name),
@@ -809,7 +841,72 @@ fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) -> Result<(), Fault> {
         }
         drawn[id] = Some(all);
     }
-    Ok(())
+    Ok(drawn)
+}
+
+/// The points of the lines of an element: of a path as many as its commands or as two numbers each, whichever is more.
+fn lines_of(element: &Element) -> u64 {
+    if element.space != Space::Svg {
+        return 0;
+    }
+    let commands = |line: &str| {
+        let letters = line
+            .bytes()
+            .filter(|byte| byte.is_ascii_alphabetic() && !matches!(byte, b'e' | b'E'));
+        letters.count()
+    };
+    let is_list = |name: &str| {
+        matches!(
+            name,
+            "points" | "stroke-dasharray" | "transform" | "x" | "y" | "dx" | "dy" | "rotate"
+        )
+    };
+    let lists: usize = element
+        .attrs
+        .iter()
+        .map(|attr| match attr.name.as_str() {
+            "d" => commands(&attr.value).max(numbers(&attr.value).1 / 2),
+            name if is_list(name) => numbers(&attr.value).1 / 2,
+            _ => 0,
+        })
+        .sum();
+    2 + lists as u64
+}
+
+/// Hold the lines of drawings to what is drawn in some seconds, which no script can tell: a drawing with too many, or that is too much with
+/// those before it, is not shown. Of a page with much of them long lines are as thin as can be, which costs a browser little however they
+/// cross, and none is in dashes when many are.
+fn lines(tree: &mut Tree, ids: &[usize], drawn: &[Option<Drawn>]) {
+    let is_svg = |tree: &Tree, id: usize| tree.element(id).is_some_and(|element| element.space == Space::Svg);
+    let (mut all, mut dashed) = (0_u64, 0_u64);
+    for id in ids {
+        if !is_svg(tree, *id) || tree.nodes[*id].parent.is_some_and(|parent| is_svg(tree, parent)) {
+            continue;
+        }
+        let drawing = drawn[*id].unwrap_or_default();
+        if drawing.lines > MOST_LINES_DRAWN || all.saturating_add(drawing.lines) > MOST_LINES_OF_ALL {
+            if let What::Element(element) = &mut tree.nodes[*id].what {
+                looks::style(element, "display:none!important;");
+            }
+            continue;
+        }
+        all += drawing.lines;
+        dashed = dashed.saturating_add(drawing.dashed);
+    }
+    for id in ids {
+        let What::Element(element) = &mut tree.nodes[*id].what else {
+            continue;
+        };
+        if element.space != Space::Svg {
+            continue;
+        }
+        if all > MOST_LINES_WIDE && lines_of(element) > LONG_LINE {
+            looks::style(element, THIN_LINE);
+        }
+        if dashed > MOST_LINES_DASHED {
+            looks::style(element, "stroke-dasharray:none!important;");
+        }
+    }
 }
 
 /// The parts that the element `id` names, each by the attribute or the property.

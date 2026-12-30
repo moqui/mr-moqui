@@ -68,9 +68,9 @@ use crate::resource::source::ByteSource;
 pub(crate) use away::{work_apart, APART};
 
 /// The end of the name that a book's package is kept by. Raise the number when what is read of one changes.
-const KEPT: &str = ".book-5.json";
+const KEPT: &str = ".book-6.json";
 /// Raise this when what cleaning leaves of a member changes: a browser then asks for it anew.
-const CLEANED: u32 = 5;
+const CLEANED: u32 = 6;
 /// The longest words that are looked for, in characters, and the most finds of an answer.
 const MOST_QUERY: usize = 200;
 const MOST_FINDS: usize = 200;

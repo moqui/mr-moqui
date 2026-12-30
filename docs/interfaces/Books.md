@@ -97,6 +97,8 @@ net below; it may still make a browser slow for a while, or stop the tab once.
 | Reckoning, generated text, counters | One product; 200 characters; 4 lists of counters | The declaration goes |
 | Variables, columns, grids, flexible boxes, animation, blending, layers of their own, effects on the ground behind | None | The declaration goes |
 | Parts of drawings that name each other: `use`, `symbol`, patterns, gradients, markers, masks, clip paths, filters | Each time counts for all that is in the part, 30,000 elements in a page, a step of a filter as 1500; 16 one in another; none in itself | The name is taken away, the element stays |
+| The points of the lines in drawings: the commands of a path or its pairs of numbers, the lists of a `polygon`, a transform or the places of letters, a letter as five, each time that a part is drawn again | 100,000 in a drawing, 150,000 in a page. A map of the world has some 85,000 | The drawing is not shown |
+| Long lines (over 300 points) in a page with over 20,000 points; dashes | Thin: 1 px; 2000 points | As thin as that, however wide they were; no dashes in the page |
 | Drawings as pictures | As a page; 25,000 elements shown in a page, 1000 in one that a style names | Not shown |
 | `colspan`, `rowspan`, `span`, and what a style makes a table | 100; 1000 columns, 400,000 places in a table | The spans go; then the page is refused |
 | Text: all of it, that of drawings, lines, one word, marks of direction, accents on a letter | 3 million characters; 20,000; 100,000; 20,000; 2000; 200 | The page is refused |
@@ -110,9 +112,12 @@ too long.
 - **What is ahead is cheap.** A page is laid out before it is read only when its cost is low: each element as often as it is deep, with the
   tables, the drawings, the text and the rules, up to 15,000. A chapter mostly comes to some 2500, and a large one waits until it is read.
 - **A net.** Before a chapter is laid out, and before it is first shown, the reader notes the book (`structureTag`), the chapter's number and the
-  time in this browser's storage, under the account, and takes the note away when the chapter answers. A note of a page that has ended
-  means that the browser stopped there: the reader then does not lay that chapter out by itself, and offers to show it anyway or to go
-  on to the next one. A tab that is open beside it answers for its own notes. A note has no title, and goes at a sign-out or after 30 days.
+  time in this browser's storage, under the account, and takes the note away when the chapter was drawn, or answers where it is not shown. A
+  browser draws beside its scripts, which answer long before a large drawing is there; so the page changes a dot in two frames, and the browser
+  gives the third only when the first was drawn. A note of a page that has ended means that the browser stopped there: the reader then does not
+  lay that chapter out by itself, and offers to show it anyway or to go on to the next one. So it is too when somebody closes the tab after
+  waiting some five seconds for the chapter. A tab that is open beside it answers for its own notes. A note has no title, and goes at a
+  sign-out or after 30 days.
 - **A watchdog.** The reader asks each page for a sign of life every second. When one gives none for some eight seconds in which the application's own
   thread ran, the outer frame is replaced, the page that said last that it goes to work counts as too complicated, and what was read is shown anew. It helps where frames
   have a process of their own (Chrome); in Firefox the limits and the net do.
