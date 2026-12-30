@@ -2152,6 +2152,7 @@ unmounted() { if (this.stopListening) this.stopListening(); },
 | `disableDisplay()`, `enableDisplay()` | Alerts off and on (do not disturb); the listeners still get every message |
 | `onState(fn)` | `fn(state, client)` as the socket opens (`"open"`) and closes (`"closed"`); returns a function that removes it. The chat store sends what waited and reads what it missed on `"open"`. `isOpen()` says whether it is open now |
 | `wake()` | Opens a socket that is closed or gave up, at once and with its six tries again |
+| `renew()` | Another socket in place of the one there is, for a user who signed in again on the page: the listeners of `onState` hear `"closed"`, then `"open"` |
 | `send(message)` | The object as a JSON text frame: true when it went now, false when it waits for the next open (the last 200 wait, and go after that open's subscribe). Without a socket it opens one. `m-coedit` sends its frames this way |
 
 A closed socket tries again after 30 seconds, six times; the browser coming back online (the window's `online` event) reopens it at once,
