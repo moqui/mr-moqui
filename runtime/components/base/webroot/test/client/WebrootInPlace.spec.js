@@ -405,6 +405,35 @@ feature("a container goes on from the address a link gave it, drawn in place as 
     }
 })
 
+feature("a container that is sent to another record and on from there, or read again, before that record has come: the one shown is not drawn as the other", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(PAGE.replace("inPlace&&at.pathname==='/apps/Order.qvt'", "at.pathname==='/apps/Panel.qvt'").replace("'<i id=\"PanelText\">'+order.status+'</i>'", "'<i id=\"PanelText\">'+asked[asked.length-1]+'</i><input id=\"Box\">'"))
+        page.waitFor(() => text("PanelText") === "Panel.qvt" && idle())
+        const found = page.evaluate(() => {
+            // the answers come as they are let go, in any order
+            const own = window.fetch, held = [], panel = vm.activeContainers.Panel, wait = () => new Promise((resolve) => setTimeout(resolve, 30))
+            window.fetch = (url, init) => own(url, init).then((answer) => new Promise((resolve) => held.push(() => resolve(answer))))
+            const now = (box) => [text("PanelText"), panel.shownUrl, panel.curUrl, box.isConnected].join(" ")
+            const run = (first, next, order) => {
+                let box
+                panel.load(first)
+                return wait().then(() => { held.splice(0).forEach((go) => go()); return wait() }).then(() => { box = document.getElementById("Box"); panel.load("/apps/Panel?rec=2"); return wait() }).then(next).then(wait)
+                    .then(() => { const [one, two] = held.splice(0); const goes = order === "last" ? [two, one] : [one, two]; goes[0](); return wait().then(() => { const kept = box.isConnected && text("PanelText") !== "Panel.qvt?" + first.split("?")[1]; goes[1](); return wait().then(() => now(box) + " " + kept) }) })
+            }
+            const on = () => panel.load("/apps/Panel?rec=2&page=2"), again = () => panel.reload()
+            return run("/apps/Panel?rec=1", on, "last").then((last) => run("/apps/Panel?rec=3", on, "first").then((first) => run("/apps/Panel?rec=4", again, "last").then((read) => ({ last, first, read }))))
+        })
+        return { found }
+    },
+    then({ found }) {
+        const at = "?rec=2&page=2"
+        found.last == "Panel.qvt" + at + " /apps/Panel" + at + " /apps/Panel" + at + " false false"
+        found.first == found.last
+        found.read == "Panel.qvt?rec=2 /apps/Panel?rec=2 /apps/Panel?rec=2 false false"
+    }
+})
+
 // a form that adds a page of a space, whose pages are fetched for the space, and one that adds to a list, of which there is none yet
 const ADDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form id="Add" name="Add" action="/note" :fields-initial="{space:null,page:null}" v-slot="f">'+
                 '<m-drop-down name="space" id="space" label="Space" v-model="f.fields.space" :fields="f.fields" :options="[{value:\\'S1\\',label:\\'One\\'},{value:\\'S2\\',label:\\'Two\\'}]"></m-drop-down>'+

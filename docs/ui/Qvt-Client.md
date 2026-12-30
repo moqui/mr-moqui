@@ -346,7 +346,8 @@ save adds or removes something before it.
   (`inPlace.panels`, at the same time as the page; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container`
   loads its screen again, in place unless that screen is opted out, or the new one when the page gives it another address. A link that loads
   a screen into it (`load-id`) draws it in place when the address only has more in it than now, and makes it anew for any other; either
-  way the container goes on from that address.
+  way the container goes on from that address. While another screen or record is on its way to it nothing is drawn in place (`goesOn`): the
+  one shown is not made that other, nor its forms.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
   the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of

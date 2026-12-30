@@ -1594,7 +1594,8 @@
                 // the changes of a list that waited for the page (laneQueueOf)
                 Array.from(laneQueues.values()).forEach((queue) => queue.run());
             };
-            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
+            // a container that was sent to another screen meanwhile is not asked for that one here
+            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted && (isPage || moqui.parseHref(vm.curUrl).path === at);
             rootVm_.loading++;
             let since = 0;
             const take = (now) => {
@@ -3283,6 +3284,8 @@
         }
     });
 
+    // the address of a container's screen without the container's own id in it
+    const bareUrl = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
     component("m-dynamic-container", {
         name: "mDynamicContainer",
         inject: { mAnswer: { default: null }, mInPlace: { default: null } },
@@ -3311,17 +3314,30 @@
             // (a cached one) is made again by a moment without it. unasked: not by what the user did in it (inPlace.refresh)
             reload(unasked) {
                 const url = this.curUrl;
-                if (!url) return;
-                if (inPlace.of(this)) { inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) inPlace.panels(this); }, null, unasked === true); return; }
+                if (!url || this.goesOn(url, unasked)) return;
                 const load = moqui.actLoad;
                 this.again_ = moqui.loadComponent(url, (comp) => {
                     if (this.curUrl !== url) return;
                     this.load_ = load;
                     if (moqui.watch) moqui.watch.draws(this);
-                    if (comp !== this.curComponent) { moqui.drawFor(load, this, () => { this.curComponent = comp; }); return; }
+                    if (comp !== this.curComponent) { moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = url; }); return; }
                     this.curComponent = moqui.EmptyComponent;
                     this.$nextTick(() => moqui.drawFor(load, this, () => { this.curComponent = comp; }));
                 }, this.id, load, this);
+            },
+            // The screen shown is asked for again and drawn in place, at url, which is its address or that with more in it, and nothing changed or
+            // taken away; it is the container's address from now on. False when it is not that, also while another screen or record is on its
+            // way (curUrl): its answer is not for the forms of the one shown.
+            goesOn(url, unasked) {
+                if (!inPlace.of(this) || (this.curUrl !== this.shownUrl && this.curUrl !== this.placed_)) return false;
+                if (url !== this.curUrl) {
+                    const [now, asked] = [this.curUrl, url].map((text) => moqui.searchToObj(moqui.parseHref(bareUrl(text)).search));
+                    if (!inPlace.same(this.$root, this.curUrl, url) || !Object.keys(now).every((name) => name in asked)) return false;
+                    this.placed_ = url;
+                    this.curUrl = url;
+                }
+                inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) { if (this.curUrl === url) this.shownUrl = url; inPlace.panels(this); } }, null, unasked === true);
+                return true;
             },
             // changes made elsewhere (WebrootWatch.js)
             watchTake(answer) {
@@ -3334,16 +3350,8 @@
             load(url, method) {
                 if (method !== "post") {
                     // not at the address the page gives it: the page made again has it back there (WebrootWatch.js, carry)
-                    const bare = (text) => String(text || "").replace(/[?&]_dynamic_container_id=[^&]*/, "");
-                    this.sent_ = method !== "again" && bare(url) !== bare(this.url);
-                    // the screen shown, with more in its address and nothing of it changed or taken away: in place, and at that address from now on
-                    const [now, asked] = [this.curUrl, url].map((text) => moqui.searchToObj(moqui.parseHref(bare(text)).search));
-                    if (inPlace.of(this) && inPlace.same(this.$root, this.curUrl, url) && Object.keys(now).every((name) => name in asked)) {
-                        if (url !== this.curUrl) this.placed_ = url;
-                        this.curUrl = url;
-                        inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) { if (this.curUrl === url) this.shownUrl = url; inPlace.panels(this); } });
-                        return;
-                    }
+                    this.sent_ = method !== "again" && bareUrl(url) !== bareUrl(this.url);
+                    if (this.goesOn(url)) return;
                     this.keeps_ = method === "again";
                     if (this.curUrl === url) this.reload(); else this.curUrl = url;
                     return;
@@ -3362,7 +3370,8 @@
             // the page drawn in place gives it another address: gone to, unless it shows a screen of the user's choice
             url(now, before) { if (this.mInPlace && now && now !== this.curUrl && (before || "") === (this.curUrl || "")) this.load(now); },
             curUrl(newUrl) {
-                const placed = this.placed_;
+                // asked for already, to be drawn in place (goesOn)
+                if (newUrl && newUrl === this.placed_) return;
                 this.placed_ = null;
                 if (!newUrl || newUrl.length === 0) {
                     this.curComponent = moqui.EmptyComponent;
@@ -3370,13 +3379,13 @@
                     if (moqui.watch) moqui.watch.clear(this);
                     return;
                 }
-                // asked for already, to be drawn in place (load)
-                if (placed === newUrl) return;
                 const load = moqui.loadFor(this);
                 const keeps = this.keeps_;
                 this.keeps_ = false;
                 // another screen or record: what was typed in the one before is not put in its forms (moqui.watch.draws)
                 moqui.loadComponent(newUrl, (comp) => {
+                    // sent on to another meanwhile
+                    if (this.curUrl !== newUrl) return;
                     this.load_ = load;
                     if (keeps && moqui.watch) moqui.watch.draws(this);
                     moqui.drawFor(load, this, () => { this.curComponent = comp; this.shownUrl = newUrl; });
