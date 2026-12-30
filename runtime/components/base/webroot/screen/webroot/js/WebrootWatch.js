@@ -68,7 +68,7 @@
     // a value named as an ID, of the record or of what it belongs to: not the kind or the status it has
     const isId = (name) => /id$/i.test(name) && !/(?:status|type|enum)id$/i.test(name);
     // two names in what tells a record (tells) that no value has: where a form is sent, and whether it is known by its key fields
-    const [ACTION, KNOWN] = [" action", " known"];
+    const [ACTION, KNOWN, LINKS] = [" action", " known", "links"];
     // the hidden values of a form that has them only as inputs (a link that posts), which it is sent with
     const hiddenIn = (form) => (Object.keys(form.fields).length || !form.$el || !form.$el.querySelectorAll ? [] : Array.from(form.$el.querySelectorAll('input[type="hidden"][name]')));
     // the name of a row's form, link or dialog without the number of its row: List_3, or List_actions_3_remove of a link that posts
@@ -1471,7 +1471,7 @@
             return { rows, sent, endsOf };
         },
         // Which record a row is of, as tells has it: by what its forms send and those its buttons send, its part of a form for all rows, and the
-        // first link in it.
+        // links in it, the first one and all (not those of a list in the row).
         rowRecord(by, row, keys) {
             const isAll = (form) => form.fields._isMulti === "true" && form.$el !== row;
             const inIt = by.rows.get(row) || [];
@@ -1487,11 +1487,16 @@
             }
             const link = row.querySelector("a[href]");
             if (link) {
-                const [path, search] = link.getAttribute("href").split("?");
-                sent.push({ of: "link", name: "", value: path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&") });
+                sent.push({ of: "link", name: "", value: watch.linksTo([link]) });
+                sent.push({ of: LINKS, name: "", value: watch.linksTo(Array.from(row.querySelectorAll("a[href]")).filter((one) => one.closest(".tbody .tr") === row.closest(".tbody .tr"))) });
             }
             return watch.tells(sent, keys);
         },
+        // where links go, without the versions of records
+        linksTo: (links) => links.map((one) => {
+            const [path, search] = one.getAttribute("href").split("?");
+            return path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&");
+        }).join(" "),
         // The page is about to be drawn in place: which record the row is of that has the focus, on itself or in a field, a button or a link of
         // it, and which rows are of what while a drop-down or a calendar is open. The function it gives is called once that is done. The focus
         // goes with its record, in a field with the cursor, as what is typed on, Enter or e would be for the record that is at its number by
@@ -1548,13 +1553,18 @@
             const ids = (is) => Object.fromEntries(Object.entries(is || {}).filter(([name, value]) => value && isId(name)));
             const sameId = (is) => Object.keys(ids(was)).length > 0 && same(ids(was), ids(is));
             const byId = !was[KNOWN] && near.filter((one) => sameId(watch.rowRecord(by, one, keys))).length === 1;
+            // nor by all its links, as one of them may go to another value of it by then, where the first one tells the rows from each other
+            const { [LINKS]: links, ...rest } = was;
+            const sameLink = (is) => { const { [LINKS]: its, ...other } = is || {}; return same(rest, other); };
+            const byLink = !!links && near.filter((one) => sameLink(watch.rowRecord(by, one, keys))).length === 1;
             return (then) => {
                 const now = doc.activeElement;
                 const stays = box.isConnected && same(was, watch.rowRecord(then, box, keys));
                 if ((stays && (now === el || !el.isConnected)) || (now !== el && now && now !== doc.body)) return;
                 const all = stays ? [] : beside().filter((one) => one.isConnected).map((part) => ({ part, is: watch.rowRecord(then, part, keys) }));
                 const exact = all.filter(({ is }) => same(was, is));
-                const there = exact.length || !byId ? exact : all.filter(({ is }) => sameId(is));
+                const likely = exact.length || !byLink ? exact : all.filter(({ is }) => sameLink(is));
+                const there = likely.length || !byId ? likely : all.filter(({ is }) => sameId(is));
                 const to = stays ? box : there.length === 1 ? there[0].part : null;
                 if (to === box && now === el) return;
                 const controls = to ? Array.from(to.querySelectorAll(CONTROLS)) : [];

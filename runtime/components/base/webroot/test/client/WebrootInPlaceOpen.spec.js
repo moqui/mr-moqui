@@ -153,6 +153,52 @@ feature("a dialog open over a row closes when another of the same party is there
     }
 })
 
+// a list with no forms in it, whose rows are told by their links alone: the user, and the entry that the dialog shows
+const ENTRIES = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="tbody">'+rows.map(([user,entry],at)=>'<div class="tr"><a href="/apps/User?userId='+user+'">'+user+'</a> <a href="/apps/Entry?id='+entry+'">'+entry+'</a><m-container-dialog id="Text_'+at+'" button-text="Text"><p>'+entry+'</p></m-container-dialog></div>').join('')+'</div><m-dynamic-container id="Panel"`)
+feature("a dialog open over a row that has only links closes when another entry of the same user is there, and the focus on a link goes with its entry, also when a save changed another link of it", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ENTRIES)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            let turn = 0
+            const drawn = async (now) => { rows = now; const name = "Turn " + ++turn; order.name = name; moqui.inPlace.reload(vm.activeContainers.Panel); while (text("Title") !== name || !idle()) await wait(5); await wait(20) }
+            const open = async (was, now) => {
+                await drawn(was)
+                const dialog = vm.activeContainers.Text_0
+                dialog.isShown = true
+                await wait(20)
+                await drawn(now)
+                const stays = dialog.isShown
+                dialog.isShown = false
+                await wait(5)
+                return stays
+            }
+            // the link that has the focus after, as "row: text", of the second one in the first row
+            const focus = async (was, now) => {
+                await drawn(was)
+                document.querySelectorAll(".tbody .tr a")[1].focus()
+                await drawn(now)
+                const el = document.activeElement, row = el.closest(".tr")
+                return row ? Array.from(row.parentElement.children).indexOf(row) + ": " + el.textContent : "none"
+            }
+            const [first, second, other] = [["U1", "E1"], ["U1", "E2"], ["U2", "E3"]]
+            return { moved: await open([first, second], [second, first]), added: await open([first, other], [second, first, other]), same: await open([first, second], [first, second, other]),
+                goes: await focus([first, second], [second, first]), changed: await focus([first, other], [other, ["U1", "E1b"]]), gone: await focus([first, second], [other, second]) }
+        })
+    },
+    then({ moved, added, same, goes, changed, gone }) {
+        [moved, added, same] == [false, false, true]
+        goes == "1: E1"
+        // the user tells the rows from each other, before and after
+        changed == "1: E1b"
+        // it is in its place, and not on another entry of the user
+        gone == "0: E3"
+    }
+})
+
 // each row has a menu with a link that posts, a dialog that loads a screen of its own, a button that asks before it posts, and one that needs a
 // recent sign-in
 const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';window.keyed='';window.refused=false;")

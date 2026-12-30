@@ -2034,7 +2034,8 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
 - What is open over a row is known by the number of the row, which another record may have once the page is drawn. When what it sends of the
   record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`). What a dialog's forms,
   or the address of one that loads a screen, send is looked at without versions: the key fields of the list and all else that is named as
-  an ID, where every key field is in it, so a status or a name may change; else all of it (`moqui.watch.tells`). Of a menu with links that
+  an ID, where every key field is in it, so a status or a name may change; else all of it (`moqui.watch.tells`). A dialog with nothing of that
+  goes by its row: what the row's forms send and where all its links go. Of a menu with links that
   post, all that they send counts, also the versions. A script's list is known by its key only with `key-fields`. A question (`confirmation`) that is agreed to is sent only when its button still sends
   what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
