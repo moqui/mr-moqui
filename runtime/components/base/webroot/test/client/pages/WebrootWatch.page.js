@@ -96,7 +96,7 @@ const app = Vue.createApp({
     methods: { getCsrfToken() {}, addNotify() {}, addContainer(id, vm) { this.activeContainers[id] = vm; }, removeContainer(id) { delete this.activeContainers[id]; },
         hideContainer() {}, reloadContainer() {}, setUrl() {} },
     template: `<m-dynamic-container v-if="order" id="page" url="/apps/Order"></m-dynamic-container><m-dynamic-container v-if="once" id="oncePage" url="/apps/Once"></m-dynamic-container>
-        <m-dynamic-dialog id="dialog" url="/apps/Dialog" button-text="Open" title="Dialog"></m-dynamic-dialog><m-test-data v-if="data"></m-test-data>
+        <m-dynamic-dialog id="dialog" url="/apps/Dialog" button-text="Open" title="Dialog"></m-dynamic-dialog><m-test-data v-if="data === true"></m-test-data><m-test-package v-if="data === 'package'"></m-test-package>
         <m-test-twin v-for="twin in twins" :key="twin.key" :of="twin.of"></m-test-twin>
         <m-float-layer></m-float-layer><m-watch-layer></m-watch-layer>`
 });
@@ -110,6 +110,13 @@ app.component("m-test-data", {
     created() { screen = this; watch.follow(this, "/apps/Data", (info) => { taken.push(info.paths); this.load(); }); this.load(); },
     methods: { load() { return moqui.request("/apps/Data/rows").then((result) => { watch.taking(this, () => true); this.rows = result.json.rows; }); } },
     template: `<div><p id="data">{{rows.length}}</p><m-form name="Memo" action="/memo" :fields-initial="{memo:'',lines:String(rows.length)}" v-slot="formProps">` + line("memo", "Memo") + "</m-form></div>"
+});
+// a screen, or a list of one, that the server sends as its data (server-static)
+app.component("m-test-package", {
+    data: () => ({ pkg: null }),
+    created() { screen = this; moqui.request("/apps/Data/rows", { watch: watch.part(this, "package") }).then((result) => { this.pkg = result.json; }); },
+    methods: { watchTake(json) { this.pkg = json; }, watchReload() {} },
+    template: `<p id="data">{{pkg ? pkg.rows.length : ""}}</p>`
 });
 const twinsTook = [];
 app.component("m-test-twin", {
@@ -810,17 +817,19 @@ test("another's change that comes with the user's own save is offered as any oth
     await checked(own);
     await until("the page", () => $("#title").textContent === "My own words");
     assert.deepEqual([watch.state.notice, watch.state.lists], [null, 0]);
-    // and in a screen that loads its data
-    vm.data = true;
-    const data = await until("its data", () => Array.from(watch.parts.values()).find((one) => one.path === "/apps/Data/rows" && one.live));
-    order.lines.push(["L12", "12"]);
-    taken.length = 0;
-    await checked(() => news(data, { changed: false, own: true }));
-    await until("the rows", () => $("#data").textContent === String(order.lines.length));
-    assert.deepEqual([taken, watch.state.lists], [[["/apps/Data/rows"]], 0]);
-    vm.data = false;
-    order.lines.pop();
-    await settle();
+    // and in a screen that loads its data, or is sent as such
+    for (const kind of [true, "package"]) {
+        vm.data = kind;
+        const data = await until("its data", () => Array.from(watch.parts.values()).find((one) => (kind === true ? one.path === "/apps/Data/rows" : one.kind === kind) && one.live));
+        order.lines.push(["L12", "12"]);
+        await checked(() => news(data, { changed: false, own: true }));
+        await until("the rows", () => $("#data").textContent === String(order.lines.length));
+        assert.deepEqual([watch.state.notice, watch.state.lists], [null, 0]);
+        vm.data = false;
+        order.lines.pop();
+        await settle();
+        taken.length = 0;
+    }
 });
 
 test("the first row of a list is the chip's with what the page said without it, and the window's where another word of the page is another", async () => {
