@@ -74,7 +74,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="probe" noun="Media" type="rust" location="moqui_host::media::services::probe_media" transaction="ignore">
         <description>What a file is: info is the helper's answer (container, durationMs, bitRate, streams with their
             index, kind, codec, width, height, rotation, frameRate, sampleRate, channels, bitRate, durationMs and language,
-            tags, chapters, coverArt), with durationMs, hasVideo, hasAudio and the first video stream's width and height
+            tags by their names in lower case as FFmpeg gives them (title, album_artist, creation_time), chapters, coverArt), with durationMs, hasVideo, hasAudio and the first video stream's width and height
             beside it. Kept for the source's version (get#CachedProbes), so a version probed before is answered with no
             job, and requests for one being made share its job; a file the helper cannot read (badInput) is answered so
             again for six hours with no job. No transaction, so no connection is held while the helper works.</description>
@@ -411,10 +411,39 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- Sound files, in moqui-core (crates/moqui-core/src/service/sound), with no media helper. The source and the refusals are
+        as above; a file that is not read answers reasonCode and message with no error: unsupported (of another kind),
+        badInput (damaged), failed. -->
+    <service verb="read" noun="SoundInfo" type="rust" location="moqui_core::service::sound::read_sound_info" transaction="ignore">
+        <description>What a sound file says of itself, for the usual kinds: MP3, MP4 (M4A, M4B), FLAC, Ogg with Vorbis or Opus,
+            WAV and AIFF, with the tags of ID3 (2.2 to 2.4, and those of old), of APE in an MP3, of FLAC and Vorbis, of iTunes and of a WAV's list. Some
+            kilobytes of the file are read and no sound. The answer is shaped as the info of probe#Media, which reads
+            every other kind, and a length that this does not know (AAC as a stream). The texts are a stranger's: plain text of at
+            most 1,000 characters with no control character. A picture in the file is what get#DerivedPicture shows of it.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"><description>Only from a caller with authorization disabled</description></parameter>
+            <parameter name="versionName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="contentType"/>
+            <parameter name="durationMs" type="Long"><description>As the file's header says; of an MP3 without a count of its
+                frames by its size, which is wrong where its rate changes</description></parameter>
+            <parameter name="tags" type="Map"><description>Those there are of title, artist, album, album_artist, composer, genre, date, track
+                (3/12), disc and compilation (1). Several values have "; " between them</description></parameter>
+            <parameter name="chapters" type="List"><description>{startMs, endMs, title}, at most 2,000, in their order: of ID3, of the comments of an
+                Ogg, and of an MP4 by Nero's list or QuickTime's track</description></parameter>
+            <parameter name="coverArt" type="Boolean"><description>Whether there is a picture in the file</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <!-- Derived pictures (HM-DERIVED of IronStone HOME's Media; docs/interfaces/Media-Helper.md, "Derived pictures"), in
         moqui-core (src/service/derived) and so in every package, with no helper but for a video's poster. -->
     <service verb="get" noun="DerivedPicture" type="rust" location="moqui_core::service::derived::get_derived_picture" transaction="ignore">
-        <description>A photo, a video's poster or a cover's image file as a picture that fits size by size, for a page of many:
+        <description>A photo, a video's poster, a cover's image file or the cover in a sound file as a picture that fits size by size, for a page of many:
             upright, in sRGB, without metadata, never larger than the file's own; a JPEG, or a lossless WebP where some of it is
             transparent. Made at the first request, with the smaller sizes, and kept (media/derived-pictures) until
             the room is needed: under the content, so a moved file keeps its pictures and equal files share them. The size and
@@ -428,7 +457,7 @@ along with this software (see the LICENSE.md file). If not, see
             The access is checked as for the other services here, and a refused request adds an error. All else answers a
             reasonCode and message with no error: busy (others are being made; ask again in a second or two, with the
             placeholder shown until then, which is answered too when it is known), unsupported (no picture of a kind that is
-            read, a sound), notAvailable (a video without the media helper, a HEIC or any picture in a build that reads none,
+            read, a sound file with no cover), notAvailable (a video without the media helper, a HEIC or any picture in a build that reads none,
             no store), badInput (damaged), refused (over 64 megapixels or 183 MiB), failed, and for a video what
             make#Thumbnail answers. badInput, unsupported and refused are answered again for six hours without another try.
 

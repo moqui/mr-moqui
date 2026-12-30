@@ -23,6 +23,7 @@
 use super::{tiff, Fault};
 use crate::resource::arrival;
 use crate::resource::source::ByteSource;
+use crate::service::window::Window;
 
 /// The most parts of a file that are looked through. A png has one of its picture's data every 8 KB or so.
 const MOST_PARTS: usize = 65_536;
@@ -30,8 +31,6 @@ const MOST_PARTS: usize = 65_536;
 const MOST_BLOCK: usize = 2 * 1024 * 1024;
 /// The largest HEIC, which is read whole: as the image module's largest picture.
 const MOST_WHOLE: u64 = 192_000_000;
-/// The bytes read at a time where little is asked for: many small parts take few reads of a far storage.
-const WINDOW: usize = 16 * 1024;
 
 const JPEG_EXIF: &[u8] = b"Exif\0\0";
 const JPEG_XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -195,12 +194,8 @@ impl Parts {
 
 /// The parts of the photo in `content`.
 pub(super) fn of(content: &dyn ByteSource) -> Result<Parts, Fault> {
-    let mut file = Window {
-        content,
-        at: 0,
-        held: Vec::new(),
-    };
-    let head = content.read_at(0, 512).map_err(unread)?;
+    let mut file = Window::new(content);
+    let head = content.read_at(0, 512)?;
     let kind = Kind::of(&head).ok_or(Fault::Unsupported)?;
     let mut parts = Parts {
         kind,
@@ -239,44 +234,7 @@ pub(super) fn of(content: &dyn ByteSource) -> Result<Parts, Fault> {
 
 /// All of a file, whose size the caller has looked at.
 pub(super) fn whole(content: &dyn ByteSource) -> Result<Vec<u8>, Fault> {
-    content
-        .read_at(0, usize::try_from(content.len()).unwrap_or(usize::MAX))
-        .map_err(unread)
-}
-
-fn unread(err: moqui_lib::error::Error) -> Fault {
-    Fault::Failed(format!("the photo could not be read: {}", err.message()))
-}
-
-/// A file read a window at a time.
-pub(super) struct Window<'a> {
-    content: &'a dyn ByteSource,
-    at: u64,
-    held: Vec<u8>,
-}
-
-impl Window<'_> {
-    /// The `size` bytes at `at`; none when the file ends before their end.
-    pub(super) fn get(&mut self, at: u64, size: usize) -> Result<Option<&[u8]>, Fault> {
-        let inside = |window: &Self| {
-            let from = usize::try_from(at.checked_sub(window.at)?).ok()?;
-            let to = from.checked_add(size)?;
-            (to <= window.held.len()).then_some(from..to)
-        };
-        if inside(self).is_none() {
-            if at.checked_add(size as u64).is_none_or(|end| end > self.content.len()) {
-                return Ok(None);
-            }
-            self.held = self.content.read_at(at, size.max(WINDOW)).map_err(unread)?;
-            self.at = at;
-        }
-        Ok(inside(self).and_then(|range| self.held.get(range)))
-    }
-
-    /// The `N` bytes at `at`, to be read as a number.
-    pub(super) fn array<const N: usize>(&mut self, at: u64) -> Result<Option<[u8; N]>, Fault> {
-        Ok(self.get(at, N)?.and_then(|bytes| bytes.try_into().ok()))
-    }
+    Ok(content.read_at(0, usize::try_from(content.len()).unwrap_or(usize::MAX))?)
 }
 
 /// The application segments of a jpeg, which come before the picture's data. One that breaks off has what was found.
