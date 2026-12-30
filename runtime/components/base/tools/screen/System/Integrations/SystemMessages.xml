@@ -74,7 +74,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ]]></script>
             </if>
         </actions>
-        <default-response url="."/>
+        <!-- the review is over once it is taken: back to the list -->
+        <default-response url="."><parameter name="bulkIds" from="null"/><parameter name="bulkAction" from="null"/><parameter name="bulkReason" from="null"/></default-response>
         <error-response url="."/>
     </transition>
 
@@ -91,7 +92,11 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="newIncomingMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
-        <service-call name="org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage"/>
+        <!-- the form's names are its own: under the names of the list's filters the answer would be the list of that type and remote;
+            remoteMessageId is a script's to give -->
+        <service-call name="org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage"
+                in-map="{systemMessageTypeId:newTypeId, systemMessageRemoteId:(newRemoteId || null),
+                    remoteMessageId:(context.remoteMessageId || null), messageText:messageText}"/>
         <default-response url="."/>
     </transition>
 
@@ -222,7 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" style="m-muted" text="The text is received as a message of the type from the remote, then consumed by the type's service, as if the remote had sent it."/>
                                 <!-- hemp: tools:outline/SystemMessages#ety0f -->
                                 <form-single name="NewIncomingMessageForm" transition="newIncomingMessage">
-                                    <field name="systemMessageTypeId">
+                                    <field name="newTypeId" from="systemMessageTypeId">
                                         <default-field title="Message type">
                                             <drop-down>
                                                 <entity-options key="${systemMessageTypeId}" text="${description}">
@@ -233,7 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
                                             </drop-down>
                                         </default-field>
                                     </field>
-                                    <field name="systemMessageRemoteId">
+                                    <field name="newRemoteId" from="systemMessageRemoteId">
                                         <default-field title="Remote">
                                             <drop-down allow-empty="true">
                                                 <entity-options key="${systemMessageRemoteId}" text="${description}">

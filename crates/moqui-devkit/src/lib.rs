@@ -38,6 +38,7 @@ pub mod entity_lint;
 pub mod form_defaults;
 pub mod groovy_convert;
 pub mod hemp;
+mod in_place_lint;
 pub mod index;
 mod lint_hazards;
 pub mod project;

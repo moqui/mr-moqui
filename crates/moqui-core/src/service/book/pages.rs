@@ -14,9 +14,12 @@
 
 //! A page of a book or one of its style sheets, from its bytes to clean text.
 
+use super::bounds::{Size, Styles};
+use super::css::Place;
+use super::looks::Looks;
 use super::refs::{Kind, Refs};
 use super::tree::{Rules, Space, Tree};
-use super::{clean, css, opf, Fault};
+use super::{bounds, clean, css, opf, Fault};
 
 /// The text of a file by the mark it begins with, what it says of itself, or UTF-8; and Windows' Latin letters for one that is
 /// not what it says.
@@ -84,9 +87,26 @@ pub(super) fn cleaned(bytes: &[u8], kind: Kind, refs: &Refs) -> Result<Tree, Fau
     Ok(tree)
 }
 
-/// A style sheet, cleaned.
-pub(super) fn style(bytes: &[u8], refs: &Refs) -> String {
-    css::sheet(&text_of(bytes), refs)
+/// The tree of a page of `kind` that is to be shown, cleaned and held to what a browser can do, and what it comes to; `sheets` has the
+/// looks of the style sheets that it may take in.
+///
+/// # Errors
+///
+/// As [`cleaned`], and [`Fault::TooComplicated`].
+pub(super) fn settled(bytes: &[u8], kind: Kind, refs: &Refs, sheets: Looks) -> Result<(Tree, Size), Fault> {
+    // a tree that is more than one of this server's holds is more than a browser's too
+    let mut tree = read_as(&text_of(bytes), kind).map_err(|fault| match fault {
+        Fault::TooLarge => Fault::TooComplicated,
+        other => other,
+    })?;
+    let styles = clean::clean(&mut tree, refs);
+    let size = bounds::settle(&mut tree, &styles, sheets)?;
+    Ok((tree, size))
+}
+
+/// A style sheet, cleaned, and what it comes to.
+pub(super) fn style(bytes: &[u8], refs: &Refs) -> (String, Styles) {
+    css::sheet(&text_of(bytes), refs, Place::Sheet)
 }
 
 /// The size of a page of a fixed layout, as it says itself.

@@ -244,6 +244,9 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         return Ok(None);
     };
 
+    // before the path's actions run, as a default is chosen for a page asked for
+    let defaults = level_defaults(state, &info, full_path.len());
+
     // A subscreen's own condition reads what the screens above it set in their always-actions (the app root's appRoot,
     // a 360's tab list), as when the page renders; so when a listed subscreen has one, the always-actions of the path
     // below the root (whose own ran for this transition) run first, as a render runs them. So do they for an app root with
@@ -350,12 +353,19 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             }
         }
 
-        let cur_url = urls::resolve_names_at(state, full_path[..=index].to_vec(), 0, true)?;
-        let sui = match &cur_url.info {
-            Some(sui) => std::sync::Arc::clone(sui),
-            None => ScreenUrlInfo::resolve(&state.factory, &root, &full_path[..=index], 0)?,
-        };
-        let (image, image_type) = menu_image(state, sui.menu_image.as_ref());
+        // the level's own address leads on to its default subscreen; one that cannot be chosen (its condition fails) leaves the
+        // entry without an icon and parameters, and the rest of the menu as it is
+        let resolved = urls::resolve_names_at(state, full_path[..=index].to_vec(), 0, true).and_then(|url| {
+            let sui = match &url.info {
+                Some(sui) => std::sync::Arc::clone(sui),
+                None => ScreenUrlInfo::resolve(&state.factory, &root, &full_path[..=index], 0)?,
+            };
+            Ok((url.parameter_string(), menu_image(state, sui.menu_image.as_ref())))
+        });
+        let (query, (image, image_type)) = resolved.unwrap_or_else(|err| {
+            tracing::error!("Error resolving {current_path} for the menu data: {err}");
+            (String::new(), menu_image(state, None))
+        });
         let localized = l10n::localize(&ssi.menu_title)?;
         let title = if localized.is_empty() {
             l10n::localize(&cur_screen.default_menu_title)?
@@ -367,7 +377,6 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         entry.insert("title".into(), text(&title));
         entry.insert("subscreens".into(), Value::List(subscreens));
         entry.insert("path".into(), text(&current_path));
-        let query = cur_url.parameter_string();
         entry.insert(
             "pathWithParams".into(),
             text(&if query.is_empty() {
@@ -377,6 +386,17 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             }),
         );
         entry.insert("hasTabMenu".into(), Value::Bool(cur_screen.has_tab_menu));
+        // the subscreen this level opens with, by which the client knows a save's answer that names the level as the page it
+        // shows (moqui.inPlace); defaultConditional: with other parameters it may be another
+        if let Some((name, conditional)) = defaults
+            .get(index)
+            .and_then(|level| Some((level.name.as_ref()?, level.conditional)))
+        {
+            entry.insert("defaultSubscreen".into(), text(name));
+            if conditional {
+                entry.insert("defaultConditional".into(), Value::Bool(true));
+            }
+        }
         entry.insert("renderModes".into(), render_modes(&cur_screen.render_modes));
         entry.insert("image".into(), image);
         entry.insert("imageType".into(), image_type);
@@ -514,6 +534,22 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
     out.push(Value::Map(entry));
     super::root_parameters::tell(&info);
     Ok(Some(Value::List(out)))
+}
+
+/// The default subscreen of each of the first `levels` screens of `info` below the root but the last, as this user has it now
+/// ([`super::url::default_subscreen`]). A condition that fails is logged, and that level has none.
+fn level_defaults(state: &RenderState, info: &ScreenUrlInfo, levels: usize) -> Vec<super::url::DefaultSubscreen> {
+    let default = |level: &std::sync::Arc<ScreenDef>| {
+        super::url::default_subscreen(&state.factory, level).unwrap_or_else(|err| {
+            tracing::warn!(
+                "Error finding the default subscreen of {} while getting menu data: {err}",
+                level.location
+            );
+            super::url::DefaultSubscreen::default()
+        })
+    };
+    let above = info.path_defs.iter().skip(1).take(levels.saturating_sub(1));
+    above.map(default).collect()
 }
 
 /// Whether a subscreen listed in the menu data of `info` (the subscreens of each of its first `levels` screens below the

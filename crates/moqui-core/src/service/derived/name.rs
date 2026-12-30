@@ -16,14 +16,17 @@
 //!
 //! Pictures are kept under the SHA-256 of the bytes they were made of, and what is read of a book under its name alone. A name is
 //! what the storage answers that the file's present content is, by [`ContentKind`]. A true content address
-//! holds wherever the file is. The size and time of a file on a disk, which two files may share, and whatever is not known to
-//! be an address, hold only together with the location: else somebody could be shown the picture of another's file. A file
-//! that was moved on a disk is read once more, found by its hash, and not decoded. A caller's tag names nothing, but for what is
-//! to be removed after its file went.
+//! holds wherever the file is. The size and times of a file on a disk, which two files may share, and whatever is not known to
+//! be an address, hold only together with the location: else somebody could be shown the picture of another's file. Where
+//! the disk keeps no mark of a file ([`disk::is_marked`]) one may have taken the other's place unseen, so its ends are read
+//! too ([`quick_tag`]). A file that was moved on a disk is read once more, found by its hash, and not decoded. A caller's
+//! tag names nothing, but for what is to be removed after its file went.
 
 use super::store::Store;
 use super::Why;
 use crate::context::{ContentKind, Error, ErrorKind, Opened, ResourceFacade};
+use crate::resource::disk;
+use crate::resource::source::quick_tag;
 
 fn not_found() -> Why {
     Why::new("notFound", "File not found")
@@ -60,7 +63,11 @@ impl Name {
                         content_key(store, &address.id)
                     }
                     ContentKind::GitObject => store.key(&format!("git\n{}", address.id)),
-                    ContentKind::FileTime => file_key(store, location, &address.tag),
+                    ContentKind::FileTime if disk::is_marked(&address.tag) => file_key(store, location, &address.tag),
+                    ContentKind::FileTime => {
+                        let quick = quick_tag(&*open(resources, location)?.source).map_err(Why::failed)?;
+                        file_key(store, location, &format!("{}\n{quick}", address.tag))
+                    }
                 };
                 (key, Some(address.tag))
             }

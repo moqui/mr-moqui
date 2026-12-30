@@ -156,6 +156,7 @@ feature("a user who may not view the repository is not shown the root, and one w
         const posted = ec.screen
             .makeTest()
             .rootScreen("component://dev-aide/screen/DevAide.xml")
+            .renderMode("tui")
             .render(
                 "Repositories/addHostedRoot",
                 {hostedBranch: JSON.stringify([REPO, "main"]), hostedLabel: "Spec hosted"},
@@ -176,8 +177,10 @@ feature("a user who may not view the repository is not shown the root, and one w
         return {posted, label: mine.label, outsider, outsiderListed, outsiderRoot, peer, relabel}
     },
     then({posted, label, outsider, outsiderListed, outsiderRoot, peer, relabel}) {
-        posted.status == 302
+        posted.status == 200
         posted.errorMessages.length == 0
+        // the form to add with, which an address opens, is not open again in the page drawn in place
+        JSON.parse(posted.output).screenParameters.addHosted === ""
         label == "Spec hosted"
         outsider == false
         outsiderListed == false

@@ -983,6 +983,8 @@
         // them for the same user's next sign-in: a sign-in as another user removes them (claimUnsent, as the shell starts).
         // UNSENT_USER holds the user they are of: empty after a sign-out.
         UNSENT_OUTBOX: "moqui.chat.outbox.",
+        // where the person is in a video or a book, not sent for want of a connection (WebrootMediaProgress.js), with <userId>/: no loss worth a question at a sign-out
+        UNSENT_PLACES: "moqui.mediaProgress.",
         UNSENT_USER: "moqui.unsent.user",
         // this page's user, whoever signs in elsewhere later
         unsentOwner: null,
@@ -1026,9 +1028,9 @@
         removeUnsent(keepOutboxOf) {
             [() => root.localStorage, () => root.sessionStorage].forEach((storageOf) => {
                 try {
-                    const storage = storageOf(), kept = keepOutboxOf ? moqui.scopedKey(moqui.UNSENT_OUTBOX + keepOutboxOf + "/") : null;
-                    [].concat(...moqui.drafts.prefixes().concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
-                        .filter((key) => !kept || key.indexOf(kept) !== 0).forEach((key) => storage.removeItem(key));
+                    const storage = storageOf(), kept = keepOutboxOf ? [moqui.UNSENT_OUTBOX, moqui.UNSENT_PLACES].map((prefix) => moqui.scopedKey(prefix + keepOutboxOf + "/")) : [];
+                    [].concat(...moqui.drafts.prefixes().concat([moqui.UNSENT_OUTBOX, moqui.UNSENT_PLACES]).map((prefix) => moqui.storageKeys(storage, prefix)))
+                        .filter((key) => !kept.some((prefix) => key.indexOf(prefix) === 0)).forEach((key) => storage.removeItem(key));
                 } catch (err) { /* no storage */ }
             });
             moqui.drafts.cache = null;

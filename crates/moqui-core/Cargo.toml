@@ -91,6 +91,10 @@ aes-gcm = { workspace = true, optional = true }
 # seal credential file must not belong to (seal/methods/mod.rs).
 rustix = { workspace = true, features = ["fs", "process"] }
 
+[target.'cfg(windows)'.dependencies]
+# The number of a file on its volume (resource/disk/beneath_windows.rs), without unsafe code here. Already in the graph under walkdir.
+winapi-util = "0.1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # mm: mlock of the root key's page (seal/memory.rs, plans/archive/Sealed-Secrets.md §3.5). No crate is added.
 rustix = { workspace = true, features = ["mm"] }

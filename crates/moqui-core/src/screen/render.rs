@@ -415,6 +415,8 @@ pub struct RenderState {
     /// The full path of the page a tui parent level is loaded for, below `url_info`'s path ([`super::frame::level_page`]):
     /// the menu items' `inPath` is on it. Unset for any other render.
     pub page_path: std::cell::OnceCell<Vec<String>>,
+    /// The paths above the page that open it by default, for the terminal client's page updated in place.
+    pub(super) opened_from: RefCell<Vec<super::url::OpenedFrom>>,
     /// Set by actions that sent their own response, so the screen is not rendered.
     pub dont_do_render: Cell<bool>,
     /// The add count (`MessageFacade::errors_added`) of the last error a section's box showed (`sri::sections`
@@ -521,6 +523,7 @@ impl RenderState {
             macro_location,
             screen_path_index: Cell::new(0),
             page_path: std::cell::OnceCell::new(),
+            opened_from: RefCell::default(),
             dont_do_render: Cell::new(false),
             errors_shown: Cell::new(0),
             skipped_calls_at_start: ExecutionContext::with_current(|ec| ec.message().skipped_calls()).unwrap_or(0),
@@ -1372,6 +1375,10 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     let last = defs.len().saturating_sub(1);
     // The saved find of the request or the user's default for the target, before any action reads its parameters.
     super::saved_finds::apply_on_render(state)?;
+    // before the path's actions run, as a default is chosen for a page asked for
+    if state.render_mode == "tui" && info.target_screen.update_in_place {
+        *state.opened_from.borrow_mut() = super::url::opened_from(&state.factory, info);
+    }
     // what was held before the path's actions (a failed login of the request, which goes on anonymous) is not the
     // path's refusal: only an error its always-actions or pre-actions add stops it
     let mark = error_mark();
@@ -1569,6 +1576,16 @@ fn wrap_json_envelope(state: &RenderState) {
     );
     if let Some(ago) = crate::watch::ago_words() {
         envelope["ago"] = ago;
+    }
+    // a save answered with one of them is answered with this page (`update_in_place` in the terminal client)
+    let opened: Vec<serde_json::Value> = state
+        .opened_from
+        .borrow()
+        .iter()
+        .map(|from| serde_json::json!({ "path": from.path, "conditional": from.conditional }))
+        .collect();
+    if !opened.is_empty() {
+        envelope["screen"]["openedFrom"] = opened.into();
     }
     web::replace_body(envelope.to_string().into_bytes());
 }

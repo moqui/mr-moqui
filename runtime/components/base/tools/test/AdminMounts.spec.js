@@ -67,12 +67,11 @@ function make(entityName, fields) {
     row.create()
 }
 // A render or post as the signed-in user with authorization on: its errors and output.
-function screen(root, path, parameters, method) {
+function screen(root, path, parameters, method, mode) {
     ec.artifactExecution.enableAuthz()
-    const result = ec.screen
-        .makeTest()
-        .rootScreen(root)
-        .render(path, parameters || {}, method || null)
+    const test = ec.screen.makeTest().rootScreen(root)
+    if (mode) test.renderMode(mode)
+    const result = test.render(path, parameters || {}, method || null)
     const output = String(result.output || "")
     const failed = output.match(/(Error rendering|Exception in render)[^\n<]*/g) || []
     const errors = Array.from(result.errorMessages || [])
@@ -295,8 +294,9 @@ feature("a System screen's raw transition is refused under a mount that mounts i
         const ownMessage = screen(
             system,
             "Settings/Localization/createLocalizedMessage",
-            {original, locale: "es", localized: "directly"},
-            "post"
+            {original, newLocale: "es", localized: "directly"},
+            "post",
+            "tui"
         )
         const messageText = sys(() => ec.entity.find(MESSAGE).condition({original, locale: "es"}).one()?.localized)
         return {
@@ -335,6 +335,8 @@ feature("a System screen's raw transition is refused under a mount that mounts i
         afterOwn == "past a forged mount"
         ownGroup.errors == "" && groupDescription == "directly"
         ownMessage.errors == "" && messageText == "directly"
+        // the answer names no locale, which is the list's filter: the page would be another one after each new locale
+        !("locale" in JSON.parse(ownMessage.output).screenParameters)
     }
 })
 

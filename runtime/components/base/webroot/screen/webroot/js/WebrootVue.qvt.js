@@ -87,6 +87,10 @@
         }
     };
     moqui.beforeLogoutHooks.add(() => moqui.shellIndicators.clear());
+    // What the book reader noted of the chapters at which the browser stopped (js/WebrootBookReader.js, which this page may not have loaded)
+    moqui.beforeLogoutHooks.add(() => {
+        try { moqui.storageKeys(root.localStorage, "moqui.book.open." + String((moqui.config && moqui.config.userId) || "") + "/").forEach((key) => root.localStorage.removeItem(key)); } catch (err) { /* no storage */ }
+    });
 
     moqui.getQuasarColor = (bootstrapColor) => {
         // Quasar colors: primary, secondary, accent, dark, positive, negative, info, warning
@@ -138,6 +142,16 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
+    // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form
+    const postedBy = (control) => {
+        // in a list the button may be outside the form it sends
+        const el = control.form || (control.closest && control.closest("form"));
+        if (!el) return "";
+        const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
+        const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
+        const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey/i.test(one[0])));
+    };
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
     qvt.confirmClick = (event, control, message, stillCurrent) => {
@@ -150,9 +164,14 @@
         const clickOptions = { bubbles: true, cancelable: true, composed: true, view: root, detail: event.detail,
             button: event.button, buttons: event.buttons, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
             shiftKey: event.shiftKey, altKey: event.altKey, clientX: event.clientX, clientY: event.clientY };
+        const posted = postedBy(control);
         moqui.confirmAction(message, control).then((confirmed) => {
-            if (!confirmed || !control.isConnected || control.matches(":disabled, [aria-disabled='true']") ||
-                    (stillCurrent && !stillCurrent())) return;
+            if (!confirmed || (control.isConnected && control.matches(":disabled, [aria-disabled='true']"))) return;
+            // the page was drawn meanwhile: the button is of another record or version, or gone, and that is not what the user agreed to
+            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) {
+                notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
+                return;
+            }
             const replay = new root.MouseEvent("click", clickOptions);
             if (event.qKeyEvent) replay.qKeyEvent = true;
             confirmedClicks.add(replay);
@@ -792,7 +811,8 @@
             const lay = listColumns.layout(table);
             const columns = table._mCols;
             if (!lay || !columns || lay.heads.length - lay.offset !== columns.length) return;
-            const was = table._mColsOut || [];
+            const was = (!table._mColsNew && table._mColsOut) || [];
+            table._mColsNew = false;
             const given = table._mColsDeclared || {};
             const fields = Array.isArray(given.fields) ? given.fields : [];
             const params = listColumns.paramsOf(table);
@@ -893,10 +913,11 @@
             scrolled.forEach(([top, left], el) => { el.scrollTop = top; el.scrollLeft = left; });
         },
         observer: null,
-        // what the measure of a grid's rows depends on: their number and their text, not the +n control's
+        // what the measure of a grid's rows depends on: their number and their text (another of the same length may need another width),
+        // not the +n control's
         textOf(table) {
             const more = table.querySelector(":scope > .thead .m-cols-more");
-            return listColumns.rowsOf(table).length + ":" + (table.textContent.length - (more ? more.textContent.length : 0));
+            return listColumns.rowsOf(table).length + ":" + (more ? table.textContent.replace(more.textContent, "") : table.textContent);
         },
         // A grid's life (the v-m-columns directive): the box its room is read from observed for its width, its declared priorities
         // and the fields of its columns kept, and measured again when its rows or their text changed (an update that only typed in
@@ -935,6 +956,8 @@
             const again = text !== table._mColsText || JSON.stringify(declared) !== JSON.stringify(table._mColsDeclared);
             table._mColsDeclared = declared;
             table._mColsText = text;
+            // other rows: the columns are chosen as for a list just drawn, and none needs more room to come back
+            if (again) table._mColsNew = true;
             listColumns.schedule(table, again);
         },
         detach(table) {
@@ -1353,6 +1376,29 @@
     };
     moqui.mergedFragmentComponent = (text, divId) => markRaw({ template: mergedTemplate(text, divId) });
 
+    // Other parameters in the address of the page that is shown: one that the answer of a save adds, the view of a list, the row in its pane.
+    // It is the same page still. Quasar closes each dialog, menu and full screen when $route.fullPath changes, and what is typed there goes
+    // with it, so the route keeps the path it had. Another page has its own, also one at the address that this page had before.
+    let samePage = null;
+    const routePath = (rootVm_) => {
+        const now = rootVm_.currentLinkUrl;
+        if (!samePage || samePage.was === samePage.now) return now;
+        return now === samePage.now ? samePage.was : now === samePage.was ? now + "#" : now;
+    };
+    const writeParameters = (rootVm_, params, address) => {
+        const was = routePath(rootVm_);
+        const before = rootVm_.currentLinkUrl;
+        rootVm_.currentParameters = params;
+        samePage = { was, now: rootVm_.currentLinkUrl };
+        // what goes by the address has it: the changes that wait in a list, and a form that posts it (a note, with the link to its record)
+        Array.from(laneQueues.values()).forEach((queue) => queue.follows());
+        (moqui.screenForms || []).forEach((form) => [form.fields, form.fieldsOriginal].forEach((values) => Object.keys(values || {}).forEach((name) => {
+            if (values[name] === before) values[name] = samePage.now;
+        })));
+        root.history.replaceState(root.history.state, "", address || rootVm_.currentLinkUrl);
+        if (rootVm_.rememberHistory) rootVm_.rememberHistory();
+    };
+
     // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen with update-in-place
     // (X-Moqui-In-Place) is a component that takes another answer of the same screen (take). Vue then compares the two, so only what
     // differs is drawn, and the components that are in both stay, with what was typed in them. After a save that is answered with the
@@ -1360,6 +1406,8 @@
     const inPlace = {
         // the saves answered so far: a page asked for before one may show what there was before it
         saves: 0,
+        // how long an answer waits for a card or an event that is dragged, or whose move is not answered
+        WAIT: 15000,
         // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
         // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now, and
         // so is a part of the record layout (m-record-body), as an alert may come before it.
@@ -1421,25 +1469,30 @@
             return typeof text === "string" && /<m-subscreens-/.test(text) &&
                 !text.replace(/<!--[\s\S]*?-->/g, "").replace(/<\/?(?:div|m-subscreens-(?:panel|tabs|active))\b[^<>]*>/g, "").trim();
         },
-        // The levels above the one that shows the page's screen that show something of the record too (a title over its tabs), each to
-        // be drawn again with it; null when one of them does not take an answer in place.
-        above(rootVm_) {
-            const levels = rootVm_.activeSubscreens.slice(0, rootVm_.currentPathList.length - 1);
+        // The levels above vm, the one that shows the page's screen (page), that show something of the record too (a title over its
+        // tabs), each to be drawn again with it; null when one of them does not take an answer in place.
+        above(rootVm_, vm) {
+            const levels = rootVm_.activeSubscreens.slice(0, vm.pathIndex);
             const kept = (level) => moqui.componentCache.containsKey(rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, level.pathIndex + 1).join("/"));
             const drawn = levels.filter((level) => !kept(level) && !inPlace.frame(level));
             return drawn.every(inPlace.of) ? drawn : null;
         },
+        // The screen of a level that is a component with a shellRefresh() of its own (a .qvue), which reads its data again by that.
+        own(level) {
+            const shown = level && level.$ && level.$.subTree && level.$.subTree.component;
+            const screen = shown && (shown.exposeProxy || shown.proxy);
+            return screen && typeof screen.shellRefresh === "function" ? screen : null;
+        },
         // The level of the page that shows its screen, when that and those above it that show something take an answer in place, else null.
+        // Where the last one shown has no place for its default tab (one the app does not offer), the page is that one.
         page(rootVm_) {
             const levels = (rootVm_ && rootVm_.activeSubscreens) || [];
-            const at = ((rootVm_ && rootVm_.currentPathList) || []).length - 1;
+            const last = ((rootVm_ && rootVm_.currentPathList) || []).length - 1;
+            const deepest = inPlace.of(levels[levels.length - 1]);
+            const at = levels.length <= last && deepest && !/<m-subscreens-/.test(deepest.text()) ? levels.length - 1 : last;
             const body = rootVm_ && rootVm_.bodyParameters;
-            if (!inPlace.of(levels[at]) || !moqui.isEmptyObject(body || {})) return null;
-            // a board, lanes and a calendar have their moves on their way and load the page for them, and a tree while it has some
-            const el = levels[at].$el && levels[at].$el.parentElement;
-            if (el && el.querySelector('.m-list-views[data-view]:not([data-view="list"]):not([data-view="tree"])')) return null;
-            if (Array.from(laneQueues.values()).some((queue) => queue.changes.length)) return null;
-            return inPlace.above(rootVm_) ? levels[at] : null;
+            if (!(inPlace.of(levels[at]) || inPlace.own(levels[at])) || !moqui.isEmptyObject(body || {})) return null;
+            return inPlace.above(rootVm_, levels[at]) ? levels[at] : null;
         },
         // The parameters for the screen again when url is the one shown at (a URL): what the address has and those of url, with which it
         // shows the same record. null when it is another page: another path, or a parameter with another value.
@@ -1451,86 +1504,186 @@
             const asked = moqui.searchToObj(to.search);
             const empty = (value) => value === undefined || value === null || String(value) === "";
             if (Object.keys(asked).some((name) => name !== "_openDialog" && !empty(asked[name]) && !empty(now[name]) && String(asked[name]) !== String(now[name]))) return null;
+            // one that is named with nothing in it is taken away (asked)
+            Object.keys(asked).forEach((name) => { if (empty(asked[name])) delete now[name]; });
             return Object.assign(now, Object.fromEntries(Object.entries(asked).filter(([, value]) => !empty(value))));
         },
-        // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js).
-        put(vm, text) {
+        // The same for the page shown and the url of a save's answer, which may name a screen over the page's that opens it by its default
+        // subscreens: a record's own screen, where its first tab is shown. The menu data says what each level opens with. A default that
+        // a condition chose is this page only for the address's own parameters.
+        samePage(rootVm_, url) {
+            const at = rootVm_.currentLinkUrl;
+            const parse = (text) => moqui.parseHref(rootVm_.getLinkPath ? rootVm_.getLinkPath(text) : text);
+            const [here, to] = [parse(at), parse(url)];
+            if (here.path === to.path) return inPlace.same(rootVm_, at, url);
+            const menu = rootVm_.navMenuList || [];
+            const from = menu.findIndex((entry) => parse(entry.path).path === to.path);
+            const opens = from < 0 ? [] : menu.slice(from, -1);
+            if (!opens.length || parse(menu[menu.length - 1].path).path !== here.path || opens.some((entry, index) => entry.defaultSubscreen !== menu[from + index + 1].name)) return null;
+            if (opens.some((entry) => entry.defaultConditional)) {
+                const given = (search) => JSON.stringify(Object.entries(moqui.searchToObj(search)).filter(([name, value]) =>
+                    name !== "_openDialog" && !(name in (moqui.pageParameters || {})) && value !== undefined && value !== null && String(value) !== "").sort());
+                if (given(here.search) !== given(to.search)) return null;
+            }
+            return inPlace.same(rootVm_, at, here.path + (to.search ? "?" + to.search : ""));
+        },
+        // The URL of a save's answer with the parameters it takes away (an empty one in the response) named with nothing in them: its
+        // screenUrl leaves those out, and only its screenParameters say so. For same and answer; a page that loads anew goes by screenUrl.
+        asked(answer) {
+            const url = (answer && answer.screenUrl) || "";
+            const named = url ? moqui.searchToObj(moqui.parseHref(url).search) : {};
+            const gone = Object.entries((url && answer.screenParameters) || {}).filter(([name, value]) => name !== "_openDialog" && value === "" && !(name in named));
+            return gone.reduce((text, [name]) => text + (text.indexOf("?") >= 0 ? "&" : "?") + encodeURIComponent(name) + "=", url);
+        },
+        // What the page shows only once (m-shown-once: a link just made, a code), as text to copy: its lines, but for the names of icons, and
+        // what is in its fields.
+        shownOnce: () => Array.from(root.document.querySelectorAll(".m-shown-once"), (el) => {
+            const icons = Array.from(el.querySelectorAll(".q-icon"), (icon) => icon.textContent);
+            const fields = Array.from(el.querySelectorAll('input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"]), textarea'), (field) => field.value);
+            return el.innerText.split("\n").filter((line) => !icons.includes(line)).concat(fields).filter((line) => line.trim()).join("\n");
+        }),
+        // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js). unasked:
+        // the user did not ask for it, so what it takes away that is shown only once is offered to be copied.
+        put(vm, text, unasked) {
             const { take } = inPlace.of(vm);
+            const once = unasked && moqui.watch ? inPlace.shownOnce() : [];
             // a form that comes with it does not take the cursor
             formFocus.reload();
             if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
+            if (once.length) vm.$nextTick(() => { const now = inPlace.shownOnce(); moqui.watch.offer(once.filter((one) => one && !now.includes(one))); });
         },
         // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
-        // when a save was answered meanwhile and the screen is asked for once more.
-        refresh(vm, params, done, again) {
+        // when a save was answered meanwhile and the screen is asked for once more. unasked: not for a save of the user's in a form or a
+        // field (put).
+        refresh(vm, params, done, again, unasked) {
             const rootVm_ = vm.$root;
             const comp = vm.activeComponent || vm.curComponent;
-            const mine = vm.inPlaceAsked_ = {};
+            const mine = vm.inPlaceAsked_ = { unasked };
             const { saves } = inPlace;
             const isPage = !!vm.activeComponent;
             const page = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : "";
             // a level above the page's own is asked for as loadActive does
             const above = isPage && vm.pathIndex < rootVm_.currentPathList.length - 1;
             const at = above ? rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, vm.pathIndex + 1).join("/") : page || moqui.parseHref(vm.curUrl).path;
-            const over = (drawn, goesOn) => { rootVm_.loading = Math.max(0, rootVm_.loading - 1); if (done && !goesOn) done(drawn); };
-            const there = () => vm.inPlaceAsked_ === mine && (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
+            const over = (drawn, goesOn) => {
+                rootVm_.loading = Math.max(0, rootVm_.loading - 1);
+                if (vm.inPlaceAsked_ === mine) vm.inPlaceAsked_ = null;
+                if (goesOn) return;
+                if (done) done(drawn);
+                // the changes of a list that waited for the page (laneQueueOf)
+                Array.from(laneQueues.values()).forEach((queue) => queue.run());
+            };
+            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
             rootVm_.loading++;
-            moqui.loadComponent({ path: at, search: moqui.objToSearch(params), extraPath: isPage && !above ? (rootVm_.extraPathList || []).join("/") : "", pagePath: above ? page : undefined, renderModes: null, failed: () => over(false) }, (now) => {
-                if (!there()) { over(false); return; }
-                if (inPlace.saves !== saves) { over(false, true); inPlace.refresh(vm, params, done, again); if (again) again(); return; }
-                if (now && now.mqInPlace) {
-                    inPlace.put(vm, now.mqInPlace.text());
+            let since = 0;
+            const take = (now) => {
+                const next = now && now.mqInPlace;
+                // it shows something only once, so it is drawn though it is behind, before the page of now
+                const once = !!next && /\bm-shown-once\b/.test(next.text());
+                // asked for again since
+                const late = vm.inPlaceAsked_ !== mine;
+                if (!there() || (late && !once)) { over(false); return; }
+                // a card or an event is being dragged, or its save is not answered yet: the page asked for may be from before that
+                if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.sending()))) {
+                    since = since || Date.now();
+                    if (Date.now() - since < inPlace.WAIT) { setTimeout(() => take(now), 50); return; }
+                    // a drag whose end was missed holds up no other
+                    listViewsShown.forEach((list) => list.waitedFor());
+                }
+                const behind = late || inPlace.saves !== saves;
+                if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, mine.unasked); if (again) again(); return; }
+                if (next) {
+                    vm.inPlaceBehind_ = late || behind;
+                    inPlace.put(vm, next.text(), mine.unasked || late);
                     vm.$nextTick(() => {
                         const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
                         if (dialog && "isShown" in dialog) dialog.isShown = true;
                         over(true);
                     });
+                    // the page of now is on its way already, or is asked for
+                    if (late && vm.inPlaceAsked_) vm.inPlaceAsked_.unasked = true;
+                    else if (behind) {
+                        const { _openDialog, ...shown } = params;
+                        inPlace.refresh(vm, shown, null, again, true);
+                        if (again) again();
+                    }
                     return;
                 }
                 // the user may not see it any more, or it is another page now
                 if (isPage) { rootVm_.activeSubscreens.splice(vm.pathIndex + 1); vm.activeComponent = now || moqui.NotFound; vm.useKey++; } else vm.curComponent = now || moqui.NotFound;
                 over(false);
-            }, isPage ? undefined : vm.id, moqui.actLoad, vm);
+            };
+            moqui.loadComponent({ path: at, search: moqui.objToSearch(params), extraPath: isPage && !above ? (rootVm_.extraPathList || []).join("/") : "", pagePath: above ? page : undefined, renderModes: null, failed: () => over(false) }, take,
+                isPage ? undefined : vm.id, moqui.actLoad, vm);
         },
         // the nearest that shows a screen in place around a component
         around(vm) {
             for (let at = vm.$parent; at; at = at.$parent) if (inPlace.of(at)) return at;
             return null;
         },
+        // whether the screen in place around a component is asked for, and not drawn yet
+        coming(vm) { const at = vm && inPlace.around(vm); return !!at && !!at.inPlaceAsked_; },
         // The dialogs and menus around what was saved, which would go with the page.
         closeAround(from, vm) {
             for (let at = from; at && at !== vm; at = at.$parent) {
                 const name = at.$options && at.$options.name;
                 if (name === "mContainerDialog" || name === "mDynamicDialog" || name === "QMenu") at.hide();
+                // one of a component (a list's quick create)
+                else if (name === "mDialog") at.$emit("update:modelValue", false);
             }
         },
         // After a save that was answered with url: true when that is the page shown, which is then drawn again in place, with the
-        // dialog the answer asks for (_openDialog). done as for refresh. The panels of the page that load their own data load it again.
-        answer(from, url, done, alone) {
+        // dialog the answer asks for (_openDialog). done and unasked as for refresh. The panels of the page that load their own data load it
+        // again.
+        answer(from, url, done, alone, unasked) {
             const rootVm_ = from.$root;
             const vm = inPlace.page(rootVm_);
-            const params = vm && url ? inPlace.same(rootVm_, rootVm_.currentLinkUrl, url) : null;
+            const params = vm && url ? inPlace.samePage(rootVm_, url) : null;
             if (!params) return false;
             inPlace.closeAround(from, vm);
             const shown = Object.assign({}, params);
             delete shown._openDialog;
             if (root.history && root.history.replaceState && moqui.objToSearch(shown) !== rootVm_.currentSearch) {
-                rootVm_.currentParameters = shown;
+                writeParameters(rootVm_, shown);
                 vm.searchUsed = rootVm_.currentSearch;
-                root.history.replaceState(root.history.state, "", rootVm_.currentLinkUrl);
-                if (rootVm_.rememberHistory) rootVm_.rememberHistory();
+                // the menu data is not asked for again: what a condition chose was for the parameters before
+                (rootVm_.navMenuList || []).forEach((entry) => { if (entry.defaultConditional) entry.defaultSubscreen = null; });
             }
             // all at the same time, not one after the other as they load: what was saved is there for each. A panel the page no longer
             // has is gone with its answer, one it gives another address loads that, and a new one loads as it is made.
-            const above = inPlace.above(rootVm_);
+            const above = inPlace.above(rootVm_, vm);
+            if (!inPlace.of(vm)) { inPlace.ownAgain(vm, above, params, shown, done, alone, unasked); return true; }
             const panels = () => { if (!alone) above.concat(vm).forEach(inPlace.panels); };
-            inPlace.refresh(vm, params, done, panels);
-            above.forEach((level) => inPlace.refresh(level, shown));
+            inPlace.refresh(vm, params, done, panels, unasked);
+            above.forEach((level) => inPlace.refresh(level, shown, null, null, unasked));
             panels();
             return true;
         },
+        // The same for a page that reads its data again itself (own): that, once, and the levels above it in place, whose dialog opens.
+        ownAgain(vm, above, params, shown, done, alone, unasked) {
+            const rootVm_ = vm.$root;
+            try { inPlace.own(vm).shellRefresh(); } catch (err) { console.error("shellRefresh of " + rootVm_.currentPath + " failed", err); }
+            Promise.all(above.map((level) => new Promise((ended) => inPlace.refresh(level, shown, ended, null, unasked)))).then((drawn) => vm.$nextTick(() => {
+                const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
+                if (dialog && "isShown" in dialog) dialog.isShown = true;
+                if (done) done(!drawn.includes(false));
+            }));
+            if (!alone) above.concat(vm).forEach(inPlace.panels);
+        },
         // the page again, after a change that is answered without it; alone: its panels are read again already, or show nothing of it
-        again(rootVm_, done, alone) { return inPlace.answer({ $root: rootVm_ }, rootVm_.currentLinkUrl, done, alone); },
+        again(rootVm_, done, alone, unasked) { return inPlace.answer({ $root: rootVm_ }, inPlace.here(rootVm_), done, alone, unasked); },
+        // the page's address, without the dialog that it opened once
+        here: (rootVm_) => (rootVm_.currentLinkUrl || "").replace(/([?&])_openDialog=[^&#]*&?/, "$1").replace(/[?&]$/, ""),
+        // For a component that changed something itself, or was told of a change, in place of $root.reloadSubscreens(): the page again, in
+        // place when it can be, with the dialog the component is in closed, else loaded as by that. True when it is drawn in place.
+        reload(vm) {
+            const rootVm_ = vm.$root;
+            // a page on its way may be from before the change
+            inPlace.saves++;
+            if (inPlace.answer(vm, inPlace.here(rootVm_), null, false, true)) return true;
+            if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
+            return false;
+        },
         // what is in vm and loads its own data: chatter, files, a container
         panels(vm) {
             Object.values(vm.$root.activeContainers || {}).forEach((one) => {
@@ -3108,7 +3261,8 @@
         props: { id: { type: String, required: true }, url: String, answer: Function },
         // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
-        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer }; },
+        // mInPlace: a page drawn in place draws nothing of the screen in it, which gives its own when it is drawn so too (inPlace.component)
+        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer, mInPlace: null }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
             // The shell's refresh of a container it keeps (a tray tab, on a shellCounts push and the poll while the socket is down):
@@ -3120,14 +3274,14 @@
                     try { screen.shellRefresh(); } catch (err) { console.error("shellRefresh of " + this.id + " failed", err); }
                     return;
                 }
-                this.reload();
+                this.reload(true);
             },
             // the screen again: the content shown stays until the new one is there (a tray tab keeps its place); the same component
-            // (a cached one) is made again by a moment without it
-            reload() {
+            // (a cached one) is made again by a moment without it. unasked: not by what the user did in it (inPlace.refresh)
+            reload(unasked) {
                 const url = this.curUrl;
                 if (!url) return;
-                if (inPlace.of(this)) { inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) inPlace.panels(this); }); return; }
+                if (inPlace.of(this)) { inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) inPlace.panels(this); }, null, unasked === true); return; }
                 const load = moqui.actLoad;
                 this.again_ = moqui.loadComponent(url, (comp) => {
                     if (this.curUrl !== url) return;
@@ -3140,7 +3294,7 @@
             },
             // changes made elsewhere (WebrootWatch.js)
             watchTake(answer) {
-                if (inPlace.of(this)) inPlace.put(this, answer.text); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
+                if (inPlace.of(this)) inPlace.put(this, answer.text, true); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
             },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
@@ -3200,7 +3354,7 @@
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
-        provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null, mInPlace: null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
@@ -3261,12 +3415,15 @@
                     this.$nextTick(() => { if (this.$refs.dialog) this.$refs.dialog.focusFirst(); });
                 }, this.id, load, this);
             },
+            // just after a change in a list's lanes or tree the address is of before it (a file's hash): the content comes with the one of now
             isShown(newShown) {
-                this.curUrl = newShown ? this.url : "";
+                const later = newShown && Array.from(laneQueues.values()).map((queue) => queue.ahead(this)).find(Boolean);
+                this.curUrl = newShown && !later ? this.url : "";
+                if (later) later.then(() => this.$nextTick()).then(() => { if (this.isShown && !this.curUrl) this.curUrl = this.url; });
                 if (!newShown) keepOpen.close(this);
             }
         },
-        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; this.load_ = null; },
+        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; this.load_ = null; if (moqui.watch) moqui.watch.dialogs.add(this); },
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
@@ -3279,23 +3436,40 @@
             // taken away open by the screen loading again (not closed by the user): the dialog made anew opens again
             if (this.isShown) moqui.openedDialogs.forget(this);
             this.$root.removeContainer(this.id, this);
-        }
+        },
+        // not before: what was typed in it leaves with all the others still there
+        unmounted() { if (moqui.watch) moqui.watch.dialogs.delete(this); }
     });
 
     component("m-tree-top", {
         name: "mTreeTop",
         template: '<ul :id="id" class="tree-list"><m-tree-item v-for="model in itemList" :key="model.id" :model="model" :top="top"></m-tree-item></ul>',
+        inject: { mInPlace: { default: null } },
         props: { id: { type: String, required: true }, items: { type: [String, Array], required: true }, openPath: String, parameters: Object },
         data() { return { urlItems: null, currentPath: null }; },
         computed: {
             top() { return this; },
             itemList() { if (this.urlItems) return this.urlItems; return Array.isArray(this.items) ? this.items : []; }
         },
+        // the page was drawn in place: its nodes are read again, and each reads its own (m-tree-item), so that what is open stays open.
+        // The node the user picked stays the current one, unless the page is now opened at another
+        watch: { "mInPlace.count"() {
+            if (this.openPath !== this.given_) this.currentPath = this.given_ = this.openPath;
+            this.fetchItems(this.currentPath);
+        } },
+        methods: {
+            fetchItems(openPath) {
+                if (!moqui.isString(this.items)) { this.urlItems = null; return; }
+                const asked = this.asked_ = {};
+                const params = Object.assign({ treeNodeId: "#", treeOpenPath: openPath }, this.parameters);
+                moqui.request(this.items, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (this.asked_ === asked) this.urlItems = result.json; }, moqui.handleAjaxError);
+            }
+        },
         mounted() {
+            this.given_ = this.openPath;
             if (!moqui.isString(this.items)) return;
             this.currentPath = this.openPath;
-            const params = Object.assign({ treeNodeId: "#", treeOpenPath: this.openPath }, this.parameters);
-            moqui.request(this.items, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { this.urlItems = result.json; }, moqui.handleAjaxError);
+            this.fetchItems(this.openPath);
         }
     });
 
@@ -3313,6 +3487,7 @@
                 '</span>' +
                 '<ul v-show="open" v-if="hasChildren"><m-tree-item v-for="child in children" :key="child.id" :model="child" :top="top"></m-tree-item></ul>' +
             '</li>',
+        inject: { mInPlace: { default: null } },
         props: { model: Object, top: Object },
         data() { return { open: false, loadedChildren: null }; },
         computed: {
@@ -3323,18 +3498,23 @@
             selected() { return this.top.currentPath === this.model.id; }
         },
         watch: {
-            open(newVal) {
-                if (!newVal) return;
-                const url = this.top.items;
-                if (this.children && moqui.isBoolean(this.children) && moqui.isString(url)) {
-                    const liAttr = this.model.li_attr;
-                    const params = Object.assign({ treeNodeId: this.model.id, treeNodeName: liAttr && liAttr.treeNodeName ? liAttr.treeNodeName : "", treeOpenPath: this.top.currentPath }, this.top.parameters);
-                    // an answer that is not a list leaves the node a folder that fetches again on the next open
-                    moqui.request(url, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (Array.isArray(result.json)) this.loadedChildren = result.json; }, moqui.handleAjaxError);
-                }
+            open(newVal) { if (newVal && this.children && moqui.isBoolean(this.children)) this.fetchChildren(); },
+            // what it loaded may be old: an open one shows that until it has it again, a closed one asks as it is opened
+            "mInPlace.count"() {
+                if (!this.loadedChildren) return;
+                if (this.open) this.fetchChildren(); else this.loadedChildren = null;
             }
         },
         methods: {
+            fetchChildren() {
+                const url = this.top.items;
+                if (!moqui.isString(url)) return;
+                const asked = this.asked_ = {};
+                const liAttr = this.model.li_attr;
+                const params = Object.assign({ treeNodeId: this.model.id, treeNodeName: liAttr && liAttr.treeNodeName ? liAttr.treeNodeName : "", treeOpenPath: this.top.currentPath }, this.top.parameters);
+                // an answer that is not a list leaves the node a folder that fetches again on the next open
+                moqui.request(url, { method: "POST", params, load: moqui.loadFor(this) }).then((result) => { if (this.asked_ === asked && Array.isArray(result.json)) this.loadedChildren = result.json; }, moqui.handleAjaxError);
+            },
             toggle() { if (this.isFolder) this.open = !this.open; },
             setSelected() { this.top.currentPath = this.model.id; this.open = true; }
         },
@@ -3398,7 +3578,9 @@
             isDate() { return this.widgetType === "date" || this.widgetType === "date-time"; },
             dateMask() { return this.widgetType === "date-time" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD"; },
             clearLabel() { return moqui.l10n ? moqui.l10n.localize("Clear") : "Clear"; },
-            selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); }
+            selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); },
+            // what it changes: its address and parameters, but for versions
+            changes() { return JSON.stringify([this.url, Object.entries(this.urlParameters || {}).filter(([name]) => !(moqui.watch && moqui.watch.isVersion(name)))]); }
         },
         template:
             '<component :is="labelType"><span ref="button" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
@@ -3422,7 +3604,21 @@
                 '</q-menu>' +
             '</span></component>',
         // the page was drawn in place: what it says now, which a save here may have been shown before
-        watch: { "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); } },
+        watch: {
+            "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); },
+            // It is in a row that is another record's now (it is known by the row's number): what was typed is not for that one. The editor
+            // closes and offers it to be copied.
+            changes(now) {
+                if (!this.open || !this.openedFor || this.openedFor.changes === now) return;
+                const text = this.saving || String(this.editValue ?? "") === this.startValue ? "" : String(this.editValue ?? "");
+                const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
+                this.refused = false;
+                this.loadedOptions = null;
+                this.$refs.editor.hide();
+                if (text && moqui.watch) moqui.watch.offer([option ? option.label : text]);
+            }
+        },
+        created() { this.openedFor = null; },
         mounted() {
             const field = this.$refs.button.closest(".m-field-text");
             const label = field && field.querySelector(".m-field-text-label");
@@ -3441,6 +3637,7 @@
             },
             beforeShow() {
                 this.open = true;
+                this.openedFor = { changes: this.changes, url: this.url, parameters: this.urlParameters };
                 // what was typed the last time and not saved is given up
                 if (!this.refused) this.editValue = this.startValue;
                 this.start(this.current);
@@ -3466,26 +3663,34 @@
                 const editor = this.$refs.editor;
                 const text = value === null || value === undefined ? "" : String(value);
                 if (text === this.startValue) { editor.hide(); return; }
-                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
+                // as it was opened, also when the page was drawn since
+                const { url, parameters, changes } = this.openedFor || this;
+                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, parameters || this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
-                const saved = moqui.request(this.url, { method: "POST", params }).then((result) => {
+                const saved = moqui.request(url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     inPlace.saves++;
-                    this.current = text;
+                    const mine = this.changes === changes;
+                    if (mine) this.current = text;
                     if (editor) editor.hide();
                     const answer = result.json || {};
                     // a select shows the label of the option chosen
                     const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
                     const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
-                    this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
+                    if (mine) this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
-                    const shown = this.mAnswer && this.mAnswer(answer.screenUrl || "", this.id);
-                    if (answer.screenUrl && !shown && !inPlace.answer(this, answer.screenUrl)) this.$root.setUrl(answer.screenUrl);
+                    const shown = this.mAnswer && this.mAnswer(inPlace.asked(answer), this.id);
+                    if (answer.screenUrl && !shown && !inPlace.answer(this, inPlace.asked(answer))) this.$root.setUrl(answer.screenUrl);
                     return true;
                 }, (err) => {
                     this.saving = false;
+                    if (this.changes !== changes) {
+                        moqui.handleAjaxError(err);
+                        if (text && moqui.watch) moqui.watch.offer([text]);
+                        return false;
+                    }
                     this.refused = true;
                     this.editValue = text;
                     moqui.handleAjaxError(err);
@@ -3768,6 +3973,7 @@
         if (!vm || vm.answerTold) return;
         vm.answerTold = true;
         const answer = Object.assign({ form: vm }, info);
+        if (moqui.watch && moqui.watch.sent) moqui.watch.sent(answer);
         moqui.formAnswerListeners.slice().forEach((fn) => {
             try { fn(answer); } catch (err) { console.error("form answer listener failed", err); }
         });
@@ -4330,7 +4536,7 @@
                 if (good) inPlace.saves++;
                 // the page shown takes it in place (update-in-place)
                 const placed = good && !wizard && !keep && !stays && !this.mAnswer && !!resp && !!resp.screenUrl && !!inPlace.page(this.$root) &&
-                    !!inPlace.same(this.$root, this.$root.currentLinkUrl, resp.screenUrl);
+                    !!inPlace.samePage(this.$root, inPlace.asked(resp));
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button
@@ -4344,11 +4550,11 @@
                         // the page would have closed the dialog as it loaded
                         if (this.mDialog) this.mDialog.$emit("update:modelValue", false);
                     } else if (!wizard && !keep && resp.screenUrl && resp.screenUrl.length > 0) {
-                        if (!moqui.responseHasErrors(resp)) laneQueues.forEach((queue) => queue.savedHere(this));
+                        if (good && !placed) laneQueues.forEach((queue) => queue.savedHere(this));
                         // the pane beside a list
                         const pane = good && this.mAnswer ? inPlace.around(this) : null;
-                        if (placed) { this.placeSave(sent); inPlace.answer(this, resp.screenUrl, (drawn) => { if (!drawn && this.placedSave) this.savedInPlace(); }); }
-                        else if (!(this.mAnswer && this.mAnswer(resp.screenUrl))) this.$root.setUrl(resp.screenUrl);
+                        if (placed) { this.placeSave(sent); inPlace.answer(this, inPlace.asked(resp), (drawn) => { if (!(drawn && this.mInPlace) && this.placedSave) this.savedInPlace(); }); }
+                        else if (!(this.mAnswer && this.mAnswer(inPlace.asked(resp)))) this.$root.setUrl(resp.screenUrl);
                         else if (pane) { this.placeSave(sent); inPlace.closeAround(this, pane); }
                     }
                     else if (!wizard && !keep && moqui.followableLink(resp.redirectUrl)) root.location.href = moqui.followableLink(resp.redirectUrl);
@@ -4548,9 +4754,16 @@
 
     component("m-form-column-config", {
         name: "mFormColumnConfig",
+        inject: { mInPlace: { default: null } },
         // column entries have id, label and children
         props: { id: String, action: String, columnsInitial: { type: Array, required: true }, formLocation: { type: String, required: true }, findParameters: Object },
         data() { return { columns: moqui.deepCopy(this.columnsInitial) }; },
+        created() { this.taken = JSON.stringify(this.columnsInitial); },
+        // The page was drawn in place: the columns that are stored now, but for what the user arranged and did not save.
+        watch: { "mInPlace.count"() {
+            if (this.$refs.mForm.placedSave || JSON.stringify(this.columns) === this.taken) this.resetColumns();
+            this.taken = JSON.stringify(this.columnsInitial);
+        } },
         template:
             '<m-form ref="mForm" :id="id" :action="action"><p class="m-muted">{{t(\'Choose which fields appear and arrange them within each column.\')}}</p><div class="m-column-config-fields">' +
                 '<q-list v-for="(column, columnIdx) in columns" :key="column.id" bordered dense class="q-mb-sm rounded-borders">' +
@@ -4624,12 +4837,16 @@
             saveColumns() {
                 this.generalFormFields();
                 const fields = this.$refs.mForm.fields;
+                delete fields.ResetColumns;
                 fields.SaveColumns = "SaveColumns";
                 fields.columnsTree = JSON.stringify(this.columns);
                 this.$refs.mForm.submitGo();
             },
             resetToDefault() {
                 this.generalFormFields();
+                // the form stays after a save that draws the page in place
+                delete this.$refs.mForm.fields.SaveColumns;
+                delete this.$refs.mForm.fields.columnsTree;
                 this.$refs.mForm.fields.ResetColumns = "ResetColumns";
                 this.$refs.mForm.submitGo();
             },
@@ -4650,6 +4867,7 @@
     // buttons set the page, and rows can be selected when selection is true: selectedRows() are the selected rows.
     component("m-form-list", {
         name: "mFormList",
+        inject: { mInPlace: { default: null } },
         props: { name: { type: String, required: true }, id: String, rows: { type: [String, Array], required: true }, search: Object, listName: String,
             action: String, multi: Boolean, skipForm: Boolean, skipHeader: Boolean, headerForm: Boolean, headerDialog: Boolean,
             savedFinds: Boolean, selectColumns: Boolean, allButton: Boolean, csvButton: Boolean, textButton: Boolean, pdfButton: Boolean,
@@ -4742,7 +4960,14 @@
                 this.selected = this.rowList.map(() => false);
                 this.paginate = paginate;
             },
-            fetchRows() {
+            // the rows again after the page was drawn in place: those ticked stay so, and what is typed in the rows' forms
+            takeAgain(data) {
+                const keyOf = (row) => JSON.stringify(this.selectionField ? row[this.selectionField] : row);
+                const ticked = new Set(this.selectedRows().map(keyOf));
+                const take = () => { this.takeRows(data); this.selected = this.rowList.map((row) => ticked.has(keyOf(row))); };
+                if (moqui.watch) moqui.watch.redraws(this, take); else take();
+            },
+            fetchRows(again) {
                 if (Array.isArray(this.rows)) { this.takeRows(this.rows); return; }
                 let url = this.rows;
                 if (url.indexOf("/") === -1) url = this.$root.currentPath + "/actions/" + url;
@@ -4750,7 +4975,7 @@
                 moqui.request(url, { params: this.searchObj, load: moqui.loadFor(this) }).then((result) => {
                     this.loading = false;
                     const json = result.json;
-                    this.takeRows(json);
+                    if (again) this.takeAgain(json); else this.takeRows(json);
                     const count = Number(result.headers.get("X-Total-Count"));
                     if (!this.paginate && count && !Number.isNaN(count)) {
                         const header = (name) => Number(result.headers.get(name));
@@ -4778,7 +5003,12 @@
             selectedRows() { return this.rowList.filter((row, i) => this.selected[i]); }
         },
         watch: {
-            rows(newRows) { if (Array.isArray(newRows)) this.takeRows(newRows); else this.fetchRows(); },
+            rows(newRows) { if (newRows === this.rowsDrawn) return; if (Array.isArray(newRows)) this.takeRows(newRows); else this.fetchRows(); },
+            // the page was drawn in place, which the rows' watch, run after this one, has nothing to add to
+            "mInPlace.count"() {
+                this.rowsDrawn = this.rows;
+                if (Array.isArray(this.rows)) this.takeAgain(this.rows); else this.fetchRows(true);
+            },
             search() { this.searchObj = Object.assign({}, this.search); this.fetchRows(); }
         },
         mounted() {
@@ -4919,6 +5149,11 @@
                 event.stopPropagation();
                 this.onInput(next);
             },
+            // a mask with nothing filled in, which the input gives for an emptied date, is no value
+            onInput(value) {
+                this.local = typeof value === "string" && !/[^\W_]/.test(value) ? "" : value;
+                this.$emit("update:modelValue", this.local);
+            },
             onDate(value) { this.onInput(value); if (this.$refs.qDateProxy) this.$refs.qDateProxy.hide(); },
             onTime(value) { this.onInput(value); if (this.$refs.qTimeProxy) this.$refs.qTimeProxy.hide(); }
         }
@@ -5028,6 +5263,7 @@
 
     component("m-date-period", {
         name: "mDatePeriod",
+        inject: { mForm: { default: null }, mInPlace: { default: null } },
         props: { fields: { type: Object, required: true }, name: { type: String, required: true }, id: String, allowEmpty: Boolean,
             fromThruType: { type: String, default: "date" }, form: String, tooltip: String, label: String },
         data() { return { fromThruMode: false, fieldsOriginal: Object.assign({}, this.fields) }; },
@@ -5107,13 +5343,20 @@
             },
             hideDate() { if (this.$refs.qDateProxy) this.$refs.qDateProxy.hide(); },
             clearAll() { ["_pdate", "_poffset", "_period", "_from", "_thru"].forEach((suffix) => { this.fields[this.name + suffix] = null; }); },
-            changed(name) { return moqui.equalsOrPlaceholder(this.fields[name], this.fieldsOriginal[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1"); }
+            changed(name) {
+                // the first values of its form, which has others once the page is drawn in place
+                const first = this.mForm && this.mForm.fields === this.fields && this.mForm.fieldsOriginal ? this.mForm.fieldsOriginal : this.fieldsOriginal;
+                return moqui.equalsOrPlaceholder(this.fields[name], first[name]) ? "" : (this.$q.dark.isActive ? "blue-10" : "blue-1");
+            },
+            // not an unfilled mask
+            has(...suffixes) { return suffixes.some((suffix) => !moqui.equalsOrPlaceholder(this.fields[this.name + suffix], null)); }
         },
-        mounted() {
-            const fromDate = this.fields[this.name + "_from"];
-            const thruDate = this.fields[this.name + "_thru"];
-            if ((fromDate && fromDate.length) || (thruDate && thruDate.length)) this.fromThruMode = true;
-        }
+        // the page was drawn in place, and its form has the values of now: the mode that shows them
+        watch: { "mInPlace.count": { flush: "post", handler() {
+            if (this.has("_from", "_thru")) this.fromThruMode = true;
+            else if (this.has("_period", "_poffset", "_pdate")) this.fromThruMode = false;
+        } } },
+        mounted() { if (this.has("_from", "_thru")) this.fromThruMode = true; }
     });
 
     // A time range of two date math texts (now-7d, now/d, a date): one labeled field named by the range ("Last 7 days", or the two
@@ -5314,6 +5557,7 @@
     component("m-drop-down", {
         name: "mDropDown",
         mixins: [fieldMixin],
+        inject: { mInPlace: { default: null } },
         props: { modelValue: [Array, String, Number], options: { type: Array, default: () => [] }, combo: Boolean, allowEmpty: Boolean, multiple: Boolean,
             // required checks the selected value; as a plain attribute it would reach the search input, which is empty once a value is chosen
             required: Boolean,
@@ -5340,24 +5584,66 @@
                 '<template v-slot:no-option><q-item><q-item-section class="text-grey">No results</q-item-section></q-item></template>' +
                 '<template v-if="$slots.after" v-slot:after><slot name="after"></slot></template>' +
             '</q-select>',
-        watch: { modelValue(now) {
+        // drawnAt: the count of the page as it was last drawn, which is behind while it is drawn in place
+        watch: { "mInPlace.count": { flush: "post", handler(count) { this.drawnAt = count; } }, modelValue(now) {
             // nothing is stored: the option it starts with, as when it is made
-            if (!this.hasValue(now) && storedNow(this.fields)) { this.startValue(); return; }
+            if (!this.hasValue(now) && storedNow(this.fields)) { this.theirs = false; this.startValue(); return; }
+            this.keepOption(this.leftOptions);
             this.theirs = this.isTheirs();
             if (this.theirs) this.labelTheirs();
         }, options(list, before) {
+            // the page was drawn in place with others: they are what is stored, also when there are none
+            if (this.optionsUrl && this.mInPlace && this.mInPlace.count !== this.drawnAt && JSON.stringify(list) !== JSON.stringify(before)) { this.startAgain(); return; }
             // A parent form render can recreate its initial-options array, empty or with the option of the value it starts with.
             // Options that were fetched (a search's pages, what another field's change brought) are not discarded when that
             // unchanged seed is rendered again: the value chosen from them would show as its bare key.
             if (this.optionsUrl && (!(list && list.length) || JSON.stringify(list) === JSON.stringify(before))) return;
             if (this.serverSearch && this.optionsUrl) this.setNewOptions(list);
             else { this.curOptions = list; this.allOptions = list; }
+            // the first ones there are come with the page drawn in place: it starts with one, as when it is made
+            if (this.mInPlace && this.mInPlace.count !== this.drawnAt && !(before && before.length)) this.startValue();
         } },
         methods: {
             t(text) { return moqui.t(text); },
             hasValue(value) { return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ""; },
+            // As when it is made: the options it is given, and those it loads as it is drawn. The page was drawn in place with other
+            // options, or another value of a field they depend on, or both, which are one change here.
+            startAgain() {
+                if (!this.starting) {
+                    this.starting = true;
+                    this.starts = (this.starts || 0) + 1;
+                    this.leftOptions = this.allOptions;
+                    this.lastSearch = null;
+                    this.loading = false;
+                    this.$nextTick(() => {
+                        this.starting = false;
+                        if (this.optionsLoadInit) this.loadFirst();
+                    });
+                }
+                this.curOptions = this.options;
+                this.allOptions = this.options;
+                this.keepOption(this.leftOptions);
+            },
+            // The label of a value the user chose from options that are gone. Those that are fetched as it is opened stay to be fetched.
+            keepOption(from) {
+                if (!from || !this.hasValue(this.modelValue)) return;
+                const kept = from.filter((option) => [].concat(this.modelValue).includes(option.value) && !(this.curOptions || []).some((one) => one.value === option.value));
+                if (!kept.length) return;
+                this.curOptions = (this.curOptions || []).concat(kept);
+                if (this.serverSearch || (this.allOptions && this.allOptions.length)) this.allOptions = this.allOptions.concat(kept);
+            },
+            loadFirst() {
+                if (!this.serverSearch) this.populateFromUrl();
+                // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
+                else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
+            },
             // with an empty value not allowed the first option is the value, but only for one option when the user has to choose
             startValue() {
+                // of those it fetched as it was made, the one it chose when they came
+                if (this.optionsLoadInit && !this.serverSearch && this.allOptions !== this.options && this.allOptions && this.allOptions.length) {
+                    if (!this.hasValue(this.modelValue)) this.checkCurrentValue(this.allOptions);
+                    return;
+                }
                 if (!this.multiple && !this.allowEmpty && (!this.modelValue || !this.modelValue.length) && this.options && this.options.length &&
                     (!this.requiredManualSelect || (!this.submitOnSelect && this.options.length === 1))) {
                     this.$emit("update:modelValue", this.options[0].value);
@@ -5420,8 +5706,11 @@
                     return;
                 }
                 this.loading = true;
+                const { starts } = this;
                 const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
                 moqui.request(this.optionsUrl, { method, params: reqData, load: moqui.loadFor(this) }).then((result) => {
+                    // of the page as it was before
+                    if (starts !== this.starts) { if (abortFn) abortFn(); return; }
                     this.loading = false;
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;
@@ -5434,7 +5723,7 @@
                         show(processed.concat(more));
                     }, () => show(processed));
                 }, (err) => {
-                    this.loading = false;
+                    if (starts === this.starts) this.loading = false;
                     moqui.handleAjaxError(err);
                     if (abortFn) abortFn();
                 });
@@ -5508,6 +5797,8 @@
                 if (this.fields) {
                     Object.keys(this.dependsOn || {}).forEach((doParm) => {
                         this.$watch(() => this.fields[this.dependsOn[doParm]], () => {
+                            // the page drawn in place has it, with the options for it
+                            if (this.mInPlace && storedNow(this.fields)) { this.startAgain(); return; }
                             // when what the options depend on changes, the value goes and the options are fetched again; one that
                             // another who fills in the form changed comes with their value of this one
                             this.othersValue = othersValue(this.fields, this.dependsOn[doParm]);
@@ -5517,12 +5808,9 @@
                     });
                 }
                 this.theirs = this.isTheirs();
-                if (this.optionsLoadInit) {
-                    if (!this.serverSearch) this.populateFromUrl();
-                    // the label of the value it starts with, asked for as the server's own render does (getFieldTransitionValue)
-                    else if (this.modelValue && this.modelValue.length && moqui.isString(this.modelValue)) this.populateFromUrl({ term: this.modelValue, selected: this.modelValue });
-                } else if (this.theirs) this.labelTheirs();
+                if (this.optionsLoadInit) this.loadFirst(); else if (this.theirs) this.labelTheirs();
             }
+            if (this.mInPlace) this.drawnAt = this.mInPlace.count;
             this.startValue();
         }
     });
@@ -5581,6 +5869,12 @@
             }
         },
         methods: {
+            // q-input gives the masked text of a value it is given: what is stored stays as it is, as in a page loaded anew
+            onInput(value) {
+                if (this.mask && this.mForm && storedNow(this.mForm.fields)) return;
+                this.local = value;
+                this.$emit("update:modelValue", value);
+            },
             takeDefault(text, others) { if (text && !others) this.onInput(text); }
         }
     });
@@ -7674,11 +7968,28 @@
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
     })));
 
+    // Where a person is in a video or a book, sent to the server (docs/ui/Qvt-Client.md, A place that is kept): js/WebrootMediaProgress.js
+    // is loaded with the player, by a page with a reader, and for what was kept here for want of a connection.
+    const places = moqui.mediaProgress = moqui.mediaProgress || {};
+    places.ready = () => moqui.loadScript("/js/WebrootMediaProgress.js", null, () => !!places.components).then(() => places);
+    const restorePlaces = (userId) => {
+        try { if (!moqui.storageKeys(root.localStorage, moqui.UNSENT_PLACES + userId + "/tab.").length) return; } catch (err) { return; }
+        places.ready().then(() => places.restore()).catch((err) => console.warn("What was kept of a place was not sent", err));
+    };
+    if (root.Vue && root.Vue.defineAsyncComponent) component("m-media-ask", root.Vue.defineAsyncComponent(() => places.ready().then(() => { moqui.loadStylesheet("/css/WebrootMediaPlayer.css"); return places.components["m-media-ask"]; })));
+
+    // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
+    if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
+        loader: () => moqui.loadScript("/js/WebrootBookReader.js", null, () => !!(moqui.bookReader && moqui.bookReader.components)).then(() => moqui.bookReader.ready())
+            .then((reader) => reader.components["m-book-reader"]),
+        errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The book could not be shown here. Load the page again.")) }
+    }));
+
     // The player (docs/ui/Qvt-Client.md, The player): js/WebrootMediaPlayer.js is loaded when something is first played, or for the queue
     // that this account had here before a reload. Until then its state has only `on`. A sign-out takes what is kept of any account.
     const media = moqui.media = { account: "", listeners: new Set(), state: root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive({ on: false }) : { on: false } };
     const MEDIA_KEPT = "moqui.media.";
-    media.ready = () => moqui.loadScript("/js/WebrootMediaPlayer.js", null, () => !!media.components).then(() => media.styled());
+    media.ready = () => places.ready().then(() => moqui.loadScript("/js/WebrootMediaPlayer.js", null, () => !!media.components)).then(() => media.styled());
     ["play", "add"].forEach((name) => { media[name] = (...args) => media.ready().then(() => media[name](...args)); });
     // fn({type, item, position, ...}) for the progress of what plays, from now on; answers the function that ends it
     media.watch = (fn) => { media.listeners.add(fn); return () => media.listeners.delete(fn); };
@@ -7693,11 +8004,14 @@
         if (!userId) return;
         const key = moqui.scopedKey(MEDIA_KEPT + userId);
         dropMedia(key);
+        restorePlaces(userId);
         try { if (!root.localStorage.getItem(key)) return; } catch (err) { return; }
         media.ready().then(() => media.restore()).catch((err) => console.warn("The queue of the player did not come back", err));
     };
     moqui.beforeLogoutHooks.add(() => {
         dropMedia();
+        // forgetUnsent has the rest where a browser keeps it; in an app only the name of this device is there
+        try { moqui.storageKeys(root.localStorage, moqui.UNSENT_PLACES + media.account + "/").forEach((key) => root.localStorage.removeItem(key)); } catch (err) { /* no storage */ }
         if (!root.BroadcastChannel || !media.account) return;
         const channel = new root.BroadcastChannel(moqui.scopedKey("moqui.media"));
         channel.postMessage({ account: media.account, isOut: true });
@@ -7881,6 +8195,7 @@
         name: "mSubscreensActive",
         // useKey changes with each load, so a cached component given again for new parameters is a new instance
         data() { return { activeComponent: moqui.EmptyComponent, useKey: 0, pathIndex: -1, pathName: null, searchUsed: null }; },
+        provide() { return { mInPlace: null }; },
         template: '<component :is="activeComponent" :key="useKey" style="height:100%;width:100%;"></component>',
         methods: {
             // a method and not a watch on pathName, so that it runs when the path is the same and the screen is not static
@@ -7949,7 +8264,7 @@
             },
             // changes made elsewhere (WebrootWatch.js): the levels below register and load again
             watchTake(answer) {
-                if (inPlace.of(this)) { inPlace.put(this, answer.text); return; }
+                if (inPlace.of(this)) { inPlace.put(this, answer.text, true); return; }
                 this.$root.activeSubscreens.splice(this.pathIndex + 1);
                 this.activeComponent = moqui.mergedFragmentComponent(answer.text);
                 this.useKey++;
@@ -9091,9 +9406,10 @@
         created() { if (this.mListViews) this.mListViews.takeRows(this); },
         render() { return null; }
     });
-    // A slot of such an answer drawn where the row is, else what is in it. read: the number of the answer, for a view that is read again
-    // after its changes. The cells of another answer are made anew, since a form in them takes its first values once; but not while
-    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus.
+    // A slot of such an answer drawn where the row is, else what is in it. read: the number of the answer, which the slots a card is given
+    // tell too (from). The cells of another answer are made anew, since a form in them takes its first values once; but not while
+    // something is open, maybe a dialog of theirs, or a button or a link of them has the focus: they stay as they are, whole, until then. The
+    // row at that place may be another record's by now, or have what another person saved, and what is typed would be posted as its own.
     component("m-list-view-slot", {
         name: "mListViewSlot",
         props: { from: Object, name: String, with: Object, read: Number },
@@ -9103,19 +9419,20 @@
                 return (at !== row && row.contains(at) && !inField(at)) || Array.from(root.document.querySelectorAll(".q-dialog, .q-menu")).some((el) => !el.contains(row));
             };
             const drawn = this.drawn_;
+            const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            if (drawn && drawn.read !== this.read && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
-            else this.drawn_ = { from: this.from, name: this.name, read: this.read };
+            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            else this.drawn_ = { from: this.from, name: this.name, read: asRead };
             const { from, name, read } = this.drawn_;
             const slot = (from && from[name]) || this.$slots.default;
             if (!slot) return null;
-            return read === undefined ? slot(this.with || {}) : root.Vue.h(root.Vue.Fragment, { key: read + " " + name }, slot(this.with || {}));
+            return root.Vue.h(root.Vue.Fragment, { key: read + " " + name }, slot(this.with || {}));
         },
         beforeUnmount() { clearTimeout(this.later_); }
     });
     component("m-list-views", {
         name: "mListViews",
-        inject: { mScreen: { default: null } },
+        inject: { mScreen: { default: null }, mInPlace: { default: null } },
         provide() { return { mListViews: this }; },
         // shown, chosen, rows-url and rows-form: the server's, which writes the rows of one view (see askView); none for a server-static
         // list, whose slots draw every view, and which has reload (its rows) and reload-screen (what the screen gives its settings)
@@ -9124,10 +9441,10 @@
             shown: String, chosen: String, rowsUrl: String, rowsForm: String },
         data() {
             return { current: "list", uid: "mlv" + (++listViewsCount), moved: {}, dirty: false, info: null, infoKey: "", laneInfo: null, dragging: null, dragEnded: 0,
-                calMode: "", anchor: 0, drag: null, preview: null, selection: null, pop: { open: false, index: null, when: "" }, anchorRect: { left: 0, top: 0, width: 0, height: 0 },
-                create: { open: false, initial: {}, url: "", dateType: "date-time" }, hourPx: 44, nowAbs: 0, range: { key: "", seq: 0, rows: null },
-                groupBy: "", all: { key: "", seq: 0, rows: null }, peekOn: false, peekKey: "", peekKept: null, peekWidth: 0, treeKeys: [], treeLevel: "",
-                reads: {}, coming: null, asking: "", changes: 0, selected: 0, said: "", laneQueue: null };
+                calMode: "", anchor: 0, drag: null, preview: null, selection: null, pop: { open: false, index: null, when: "", id: "" }, anchorRect: { left: 0, top: 0, width: 0, height: 0 },
+                create: { open: false, initial: {}, url: "", dateType: "date-time" }, hourPx: 44, nowAbs: 0, range: { key: "", seq: 0, lists: null },
+                groupBy: "", all: { key: "", seq: 0, lists: null }, peekOn: false, peekKey: "", peekKept: null, peekWidth: 0, treeKeys: [], treeLevel: "",
+                reads: {}, coming: null, asking: "", changes: 0, pageChanges: 0, posts: 0, selected: 0, said: "", laneQueue: null };
         },
         template:
             '<div class="m-list-views" :id="id" :class="[\'m-list-views--\' + current, {\'m-list-views--peek\': peekShown}]" :data-view="current">' +
@@ -9340,7 +9657,7 @@
             expandOptions() { return this.current === "tree" && this.conf.tree && this.conf.tree.maxLevel !== 1 ? lvTreeLevels() : []; },
             groupLabel() { const found = this.groupOptions.find((option) => option.field === this.boardView.groupField); return found ? found.label : ""; },
             allOn() { return !!(this.conf.board && this.conf.board.allRows && this.conf.board.rowsUrl); },
-            boardItems() { return this.allOn && this.all.rows ? this.all.rows : this.items; },
+            boardItems() { return this.allOn && this.all.lists ? moqui.listViews.rangeItems(this.items, this.all.lists, this.conf.board.keyFields) : this.items; },
             // ---- peek (form-list peek-url): from 1280 px ----
             peekAvailable() { return !!(this.peek && this.peek.url) && !!(this.$q && this.$q.screen && this.$q.screen.width >= 1280); },
             peekShown() { return this.peekAvailable && this.peekOn; },
@@ -9362,13 +9679,13 @@
             columns() {
                 if (!this.conf.board) return [];
                 const known = this.boardView.columns || (this.info && this.info.columns) || [];
-                return moqui.listViews.boardColumns(this.boardItems, this.boardView, known, this.moved);
+                return moqui.listViews.boardColumns(this.boardItems, this.boardView, known, this.movedOf(this.boardItems));
             },
             flow() { return (this.boardView && this.boardView.flow) || (this.info && this.info.transitions) || null; },
             canMove() { return !!(this.conf.calendar && this.conf.calendar.transition); },
             // the calendar's rows: those of the dates shown when it asks for them (range-find), else the list's page
             rangeOn() { return !!(this.conf.calendar && this.conf.calendar.rangeFind && this.conf.calendar.rangeUrl); },
-            calItems() { return this.rangeOn && this.range.rows ? this.range.rows : this.items; },
+            calItems() { return this.rangeOn && this.range.lists ? moqui.listViews.rangeItems(this.items, this.range.lists, this.conf.calendar.keyFields) : this.items; },
             // ---- calendar ----
             calendarColors() { return Object.assign({}, this.info && this.info.colors, this.conf.calendar && this.conf.calendar.colors); },
             events() {
@@ -9376,7 +9693,7 @@
                 const cfg = Object.assign({}, this.conf.calendar, { colors: this.calendarColors });
                 const lv = moqui.listViews;
                 const resources = this.resourceLabels;
-                return lv.events(this.calItems, cfg, this.timeZone, this.moved, this.preview).map((ev) => Object.assign(ev, {
+                return lv.events(this.calItems, cfg, this.timeZone, this.movedOf(this.calItems), this.preview).map((ev) => Object.assign(ev, {
                     timeText: this.timeRange(ev), shortTime: ev.allDay ? "" : this.clock(ev.start - Math.floor(ev.start / 1440) * 1440),
                     resourceLabel: ev.resource !== null && ev.resource !== undefined ? (resources[ev.resource] || ev.resource) : ""
                 }));
@@ -9491,7 +9808,18 @@
             anchor() { this.saveCalendar(); this.loadRange(false); },
             // other rows (another page, a reload): the moves are in them now. The server-merged rows are a literal of the screen's template,
             // a new array whenever the screen draws again, so their text tells a change
-            rowsKey() { this.moved = {}; this.reads = {}; this.dropRowParts(); this.loadInfo(); this.loadRange(true); this.loadAll(true); this.$nextTick(this.markPeekRow); },
+            rowsKey(now) {
+                if (now === this.rowsDrawn) return;
+                this.reads = {};
+                this.dropRowParts();
+                this.rowsNew(true);
+            },
+            // The page was drawn in place, maybe with the same rows: what the views show else is as old as before. This runs before the
+            // rows' watch, which has nothing more to do then.
+            "mInPlace.count"() {
+                this.rowsDrawn = this.rowsKey;
+                this.pageDrawn();
+            },
             peekKey() { this.peekKept = null; this.markPeekRow(); this.peekUrlParam(); },
             peekShown() { this.$nextTick(this.markPeekRow); }
         },
@@ -9634,9 +9962,7 @@
             replaceParams(params) {
                 const rootVm = this.$root;
                 if (!root.history || !root.history.replaceState) return;
-                rootVm.currentParameters = params;
-                root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
-                if (rootVm.rememberHistory) rootVm.rememberHistory();
+                writeParameters(rootVm, params);
             },
             buttonId(name) { return (this.id || this.uid) + "_" + name; },
             // ---- the rows of a view ----
@@ -9650,7 +9976,85 @@
                 const kind = this.kindOf(name);
                 if (!this.rowsUrl || !kind) return true;
                 const read = this.reads[kind];
-                return (read ? read.changes : this.kindOf(this.shown) === kind ? 0 : -1) === this.changes;
+                return (read ? read.changes : this.kindOf(this.shown) === kind ? this.pageChanges : -1) === this.changes;
+            },
+            // The list has the rows of a page asked for just now, with those of the view the server shows (shown): that view has them at once,
+            // another that the user looks at keeps what it was read with until it is read again, and the rest are read when they are picked.
+            pageDrawn() {
+                const kind = this.kindOf(this.current);
+                const read = this.reads[kind];
+                const keeps = !!read && this.kindOf(this.shown) !== kind;
+                Object.keys(this.rowParts_ || {}).forEach((name) => { if (!keeps || name !== kind) moqui.watch.clear(this.rowParts_[name]); });
+                this.reads = keeps ? { [kind]: read } : {};
+                this.changes++;
+                this.pageChanges = this.changes;
+                this.dirty = false;
+                this.rowsNew(!keeps);
+                this.old = true;
+                // the queue of the lanes or the tree reads them, with the changes it has
+                const queued = !!this.laneQueue && this.changesShown();
+                if (!keeps || !queued) this.freshen();
+                // what is typed in the cards goes on in those made in their place
+                if (this.ask) this.ask.keeps = true;
+                if (!this.laneQueue) return;
+                const { laneQueue } = this;
+                const page = inPlace.around(this);
+                const tree = queued && this.current === "tree" && this.$refs.tree;
+                laneQueue.drawn(!keeps || !queued, !!page && page.inPlaceBehind_, this.$nextTick().then(() => (tree && laneQueue.changes.length ? tree.readAgain(true) : null))).then(() => {
+                    // a list without lanes has a queue until the page has its moves
+                    if (this.laneQueue === laneQueue && !this.gone && !this.viewList.includes("lanes") && laneQueue.idle()) { laneQueue.leftBy(this); this.laneQueue = null; }
+                });
+            },
+            // The views draw from other rows, also the one shown (all): what was moved is in them. The rows asked for apart are read again
+            // now, or when their view is picked.
+            rowsNew(all) {
+                if (all) this.dropMoved(true, this.moved);
+                this.loadInfo();
+                this.range = Object.assign({}, this.range, { key: "", seq: this.range.seq + 1 });
+                this.all = Object.assign({}, this.all, { key: "", seq: this.all.seq + 1 });
+                this.loadRange(true);
+                this.loadAll(true);
+                this.popAgain();
+                this.$nextTick(this.markPeekRow);
+            },
+            // ---- the rows moved: by what they are, as their numbers are others with other rows ----
+            rowId(row) {
+                const { board, calendar } = this.conf;
+                const keys = moqui.listViews.list((board && board.keyFields) || (calendar && calendar.keyFields));
+                return JSON.stringify(keys.length && keys.every((name) => row[name] !== undefined) ? keys.map((name) => lvText(row[name])) : row);
+            },
+            // the moves by the numbers that the rows have in items
+            movedOf(items) {
+                if (!Object.keys(this.moved).length) return {};
+                return Object.fromEntries(items.map((item) => [item.index, this.moved[this.rowId(item.row)]]).filter(([, move]) => move));
+            },
+            // The moves saved when the rows were asked for are in them: those of the list's page (page), or of the rows asked for apart
+            // (loadRange, loadAll), which have the values of the page for a row that is on it.
+            dropMoved(page, moves) {
+                const onPage = new Set(this.items.map((item) => this.rowId(item.row)));
+                this.moved = Object.fromEntries(Object.entries(this.moved).filter(([id, move]) => moves[id] !== move || move.posted || onPage.has(id) !== page));
+            },
+            // A row moved shows where it goes until the rows that have it so are here, or goes back when that is refused.
+            moveRow(row, move, action, params) {
+                const id = this.rowId(row);
+                const before = this.moved[id];
+                const mine = Object.assign({}, move, { posted: true });
+                this.moved = Object.assign({}, this.moved, { [id]: mine });
+                this.post(action, params).then((ok) => {
+                    // moved again since: that move is the one shown
+                    if (root.Vue.toRaw(this.moved[id]) !== mine) return;
+                    const moved = Object.assign({}, this.moved);
+                    if (ok) moved[id] = Object.assign({}, move, { posted: false }); else if (before) moved[id] = Object.assign({}, before, { posted: false }); else delete moved[id];
+                    this.moved = moved;
+                });
+            },
+            // whether rows are being moved, by the user or on their way to the server
+            underWay() { const drag = this.dragging || this.drag; return (!!drag && drag !== this.waited) || this.posts > 0; },
+            waitedFor() { this.waited = this.dragging || this.drag; },
+            // A drag ends with its view, also when its last event does not come.
+            endDrag() {
+                if (this.dragging) { this.dragging = null; this.dragEnded = Date.now(); }
+                if (this.drag) this.pointerCancel();
             },
             // What Entity Watch (WebrootWatch.js) knows the rows of a kind by that were asked for on their own: told of a change
             // they are asked for again, at once for the view shown, else when it is picked.
@@ -9727,16 +10131,16 @@
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
                 // the rows of the tree again, after a change of it: what is typed in their forms stays
-                if (kind === "tree" && ask.done && moqui.watch) moqui.watch.draws(this, ask.here);
+                if (((kind === "tree" && ask.done) || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
                     board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 if (ask.done) { ask.done(true); ask.done = null; }
                 this.stopAsking();
                 // what was moved is in them, and what a board or a calendar asked for is matched to them
                 if (kind === "card") {
-                    this.moved = {};
-                    this.range = { key: "", seq: this.range.seq + 1, rows: null };
-                    this.all = { key: "", seq: this.all.seq + 1, rows: null };
+                    this.dropMoved(true, this.moved);
+                    this.range = { key: "", seq: this.range.seq + 1, lists: this.range.lists };
+                    this.all = { key: "", seq: this.all.seq + 1, lists: this.all.lists };
                 }
                 this.openView(coming.name, ask.picked);
                 // something was saved after they were asked for
@@ -9758,7 +10162,7 @@
                 this.pop.open = false;
                 if (this.current === "board") this.$nextTick(this.bindSortables);
                 else this.unbindSortables();
-                if (this.current === "calendar") { this.$nextTick(this.scrollToMorning); this.loadRange(false); }
+                if (this.current === "calendar") { this.$nextTick(this.scrollToMorning); this.loadRange(false); } else if (this.drag) this.endDrag();
                 if (this.current === "board") this.loadAll(false);
                 this.$nextTick(this.markPeekRow);
             },
@@ -9784,9 +10188,13 @@
                 const key = JSON.stringify([cal.rangeUrl, finds]);
                 if (!force && key === this.range.key) return;
                 const seq = this.range.seq + 1;
+                const { moved } = this;
                 this.range = Object.assign({}, this.range, { key, seq });
                 Promise.all(finds.map((params) => this.askRows(cal.rangeUrl, params, cal.listName))).then((lists) => {
-                    if (seq === this.range.seq) this.range = Object.assign({}, this.range, { rows: lv.rangeItems(this.items, lists, cal.keyFields) });
+                    if (seq !== this.range.seq) return;
+                    this.range = Object.assign({}, this.range, { lists });
+                    this.dropMoved(false, moved);
+                    this.popAgain();
                 }, (err) => {
                     if (seq === this.range.seq) this.range = Object.assign({}, this.range, { key: "" });
                     moqui.handleAjaxError(err);
@@ -9802,10 +10210,12 @@
                 const key = JSON.stringify([board.rowsUrl, params]);
                 if (!force && key === this.all.key) return;
                 const seq = this.all.seq + 1;
+                const { moved } = this;
                 this.all = Object.assign({}, this.all, { key, seq });
                 this.askRows(board.rowsUrl, params, board.listName).then((list) => {
                     if (seq !== this.all.seq) return;
-                    this.all = Object.assign({}, this.all, { rows: moqui.listViews.rangeItems(this.items, [list.slice(0, board.maxRows || 500)], board.keyFields) });
+                    this.all = Object.assign({}, this.all, { lists: [list.slice(0, board.maxRows || 500)] });
+                    this.dropMoved(false, moved);
                     this.loadInfo();
                 }, (err) => {
                     if (seq === this.all.seq) this.all = Object.assign({}, this.all, { key: "" });
@@ -9815,7 +10225,10 @@
             // a change made in the view shown, until its answer (true once it is saved)
             saving(answered) {
                 const from = this.current;
+                const { pageChanges } = this;
                 const saved = answered.then((ok) => {
+                    // the page was drawn meanwhile, maybe as it was before
+                    if (ok && this.pageChanges !== pageChanges) this.old = true;
                     if (ok && !this.gone) this.rowsChanged(from);
                     // the changes of any list of the page may post what this changed (a hash, a version)
                     if (ok) { saves++; laneQueues.forEach((queue) => queue.outdated()); }
@@ -9847,7 +10260,7 @@
                 // the screen in place again: its forms do not take the cursor
                 formFocus.reload();
                 const screen = this.mScreen;
-                if (!anew && !(screen && screen.containerId) && inPlace.again(this.$root, null, true)) return;
+                if (!anew && !(screen && screen.containerId) && inPlace.again(this.$root, null, true, true)) return;
                 if (whole) this.$root.reloadTarget = true;
                 if (!whole && screen && screen.containerId && this.$root.reloadContainer) this.$root.reloadContainer(screen.containerId);
                 else if (this.$root && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
@@ -10005,12 +10418,16 @@
                 const token = this.$root ? this.$root.moquiSessionToken : "";
                 const body = Object.assign({}, params, { moquiSessionToken: token });
                 const base = this.$root && this.$root.appRootPath ? this.$root.appRootPath : "";
+                this.posts++;
                 const answered = moqui.request(base + action, { method: "POST", params: body, headers: token ? { "X-CSRF-Token": token } : {} }).then((result) => {
+                    this.posts--;
                     const json = result.json;
                     if (json && moqui.responseHasErrors(json)) { moqui.notifyMessages(json.messageInfos, json.errors, json.validationErrors); return false; }
+                    // a page on its way may be from before it
+                    inPlace.saves++;
                     if (json) moqui.notifyMessages(json.messageInfos);
                     return true;
-                }, (err) => { if (failed) failed(err); moqui.handleAjaxError(err); return false; });
+                }, (err) => { this.posts--; if (failed) failed(err); moqui.handleAjaxError(err); return false; });
                 return this.saving(answered);
             },
             cardTitle(row) { const field = (this.conf.board && this.conf.board.titleField) || (this.conf.calendar && this.conf.calendar.titleField); return moqui.listViews.text(row, field); },
@@ -10049,18 +10466,23 @@
                 const board = this.$refs.board;
                 if (!board || !this.conf.board || !this.conf.board.transition) return;
                 const lists = Array.from(board.querySelectorAll(".m-board-cards"));
-                this.sortables = (this.sortables || []).filter((sortable) => lists.includes(sortable.el) || (sortable.destroy(), false));
+                this.sortables = (this.sortables || []).filter((sortable) => lists.includes(sortable.el) || (sortable.destroy(), this.endDrag(), false));
                 const bind = () => {
                     lists.forEach((el) => {
                         if (this.sortables.some((sortable) => sortable.el === el)) return;
                         this.sortables.push(root.Sortable.create(el, {
                             group: this.uid, sort: false, draggable: ".m-board-card", forceFallback: true, fallbackTolerance: 4, delay: 150, delayOnTouchOnly: true,
                             animation: 120, ghostClass: "m-board-card--ghost", chosenClass: "m-board-card--chosen", dragClass: "m-board-card--drag",
-                            onStart: (evt) => { this.dragging = { from: evt.from.dataset.value, index: Number(evt.item.dataset.index) }; },
+                            onStart: (evt) => {
+                                const card = this.boardItems.find((item) => item.index === Number(evt.item.dataset.index));
+                                this.dragging = { from: evt.from.dataset.value, id: card ? this.rowId(card.row) : "" };
+                            },
                             onEnd: (evt) => {
                                 const from = evt.from.dataset.value;
                                 const to = evt.to.dataset.value;
-                                const index = Number(evt.item.dataset.index);
+                                // by what it is: the rows may be others since
+                                const { id } = this.dragging || {};
+                                const card = this.boardItems.find((item) => this.rowId(item.row) === id);
                                 // the card back where the page has it; the model moves it
                                 if (evt.from !== evt.to && evt.item.parentNode === evt.to) {
                                     evt.to.removeChild(evt.item);
@@ -10068,7 +10490,7 @@
                                 }
                                 this.dragging = null;
                                 this.dragEnded = Date.now();
-                                if (from !== to) this.moveCard(index, to);
+                                if (card && from !== to) this.moveCard(card.index, to);
                             }
                         }));
                     });
@@ -10079,23 +10501,17 @@
             unbindSortables() {
                 (this.sortables || []).forEach((sortable) => { try { sortable.destroy(); } catch (err) { /* gone with its element */ } });
                 this.sortables = [];
+                if (this.dragging) this.endDrag();
             },
             moveCard(index, to) {
                 const item = this.boardItems.find((entry) => entry.index === index);
                 if (!item || !this.conf.board.transition) return;
-                const before = this.moved[index];
-                this.moved = Object.assign({}, this.moved, { [index]: Object.assign({}, before, { group: to }) });
                 const params = Object.assign({}, this.conf.board.parameters || {}, moqui.listViews.keyParams(item.row, this.conf.board.keyFields));
                 // the new value under the field's name (parameter-name for group-field) and, with group-fields, the field as groupField
                 const view = this.boardView;
                 params[view.parameterName || view.groupField] = to;
                 if (this.groupOptions.length) params.groupField = view.groupField;
-                this.post(this.conf.board.transition, params).then((ok) => {
-                    if (ok) return;
-                    const moved = Object.assign({}, this.moved);
-                    if (before) moved[index] = before; else delete moved[index];
-                    this.moved = moved;
-                });
+                this.moveRow(item.row, Object.assign({}, this.moved[this.rowId(item.row)], { group: to }), this.conf.board.transition, params);
             },
             // ---- tree and lanes: the slots m-list-tree and m-list-lanes draw a row with, passed on ----
             slotNames(kind) {
@@ -10124,8 +10540,8 @@
                 const active = root.document && root.document.activeElement;
                 const held = active && active.closest && active.closest(".m-peek-pane") ? active.closest("[id]") : null;
                 const focusId = id || (held && held.closest(".m-peek-pane") ? held.id : "");
-                // the pane stays with a page that is drawn in place
-                const stays = !!this.reload || !!inPlace.page(this.$root);
+                // the pane stays with a page that is drawn in place, which the queue of a list in a container does not do (reloadRows)
+                const stays = !!this.reload || (!(this.laneQueue && this.shownAt().containerId) && !!inPlace.page(this.$root));
                 if (!url) {
                     if (!stays) { this.keepPane(this.paneUrl({})); focusDrawnAgain(focusId); }
                     this.reloadRows();
@@ -10148,7 +10564,10 @@
                 const present = now && now.path === at(this.peek.url).path ? moqui.searchToObj(now.search)
                     : Object.assign({}, this.peek.parameters, { [this.peek.keyField]: this.peekKey });
                 delete present._openDialog;
-                return this.peek.url + "?" + moqui.objToSearch(Object.assign(present, params, { peek: "true" }));
+                const next = Object.assign(present, params, { peek: "true" });
+                // what an answer takes away (inPlace.asked)
+                Object.keys(params).forEach((name) => { if (params[name] === "") delete next[name]; });
+                return this.peek.url + "?" + moqui.objToSearch(next);
             },
             keepPane(url) { keptPane = url ? { pref: this.peekPref, key: this.peekKey, url, at: Date.now() } : null; },
             // the selected key in the URL as peekId, so a peeked row is a link; not for a list in a container, whose URL is its own
@@ -10352,6 +10771,8 @@
             onPointerMove(event) {
                 const drag = this.drag;
                 if (!drag) return;
+                // let go where the page did not learn of it
+                if (event.pointerType === "mouse" && event.buttons === 0) { this.endDrag(); return; }
                 if (!drag.moved && Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) < 5) return;
                 if (drag.kind !== "create" && !this.canMove) return;
                 drag.moved = true;
@@ -10401,24 +10822,25 @@
                 this.moveEvent(ev, preview);
             },
             moveEvent(ev, change) {
-                const before = this.moved[ev.index];
                 const move = { start: change.start, end: change.end };
                 if (change.resource !== undefined && change.resource !== null) move.resource = change.resource;
-                this.moved = Object.assign({}, this.moved, { [ev.index]: move });
                 const params = moqui.listViews.moveParams(ev, this.conf.calendar, this.timeZone, change);
-                this.post(this.conf.calendar.transition, params).then((ok) => {
-                    if (ok) return;
-                    const moved = Object.assign({}, this.moved);
-                    if (before) moved[ev.index] = before; else delete moved[ev.index];
-                    this.moved = moved;
-                });
+                this.moveRow(ev.row, move, this.conf.calendar.transition, params);
             },
             openEvent(event, ev, target) {
                 const el = target || (event && event.currentTarget) || null;
                 const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : { left: event.clientX || 0, top: event.clientY || 0, width: 0, height: 0 };
                 this.anchorRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-                this.pop = { open: false, index: ev.index, when: ev.timeText + (ev.allDay ? "" : ", " + this.dayFormat(Math.floor(ev.start / 1440), { weekday: "short", month: "short", day: "numeric" })) };
+                this.pop = { open: false, index: ev.index, when: this.whenOf(ev), id: this.rowId(ev.row) };
                 this.$nextTick(() => { this.pop.open = true; });
+            },
+            whenOf(ev) { return ev.timeText + (ev.allDay ? "" : ", " + this.dayFormat(Math.floor(ev.start / 1440), { weekday: "short", month: "short", day: "numeric" })); },
+            // the open card of an event with other rows: that event's still, or closed when it is not there any more
+            popAgain() {
+                if (!this.pop.open) return;
+                const ev = this.events.find((one) => this.rowId(one.row) === this.pop.id);
+                if (!ev) this.pop.open = false;
+                else if (ev.index !== this.pop.index || this.whenOf(ev) !== this.pop.when) this.pop = Object.assign({}, this.pop, { index: ev.index, when: this.whenOf(ev) });
             },
             // the quick create: the create-screen in the dialog with the start and end (and resource) as parameters, else the form that posts the
             // create-transition with the title, start and end
@@ -11003,9 +11425,7 @@
             levelParam() {
                 const rootVm = this.$root;
                 if ((this.mScreen && this.mScreen.containerId) || !rootVm || !rootVm.currentParameters || !root.history || !root.history.replaceState) return;
-                rootVm.currentParameters = Object.assign({}, rootVm.currentParameters, { treeLevel: this.level });
-                root.history.replaceState(root.history.state, "", rootVm.currentLinkUrl);
-                if (rootVm.rememberHistory) rootVm.rememberHistory();
+                writeParameters(rootVm, Object.assign({}, rootVm.currentParameters, { treeLevel: this.level }));
             },
             // ---- cells ----
             cellText(row, column) { return (column.fields || []).map((field) => moqui.listViews.text(row, field)).filter((text) => text).join(" "); },
@@ -11648,8 +12068,9 @@
     // the order, so each is posted from a list that has the one before. A change shows at once and waits; in its turn it is posted with the
     // parameters and the rows of the list as last read, and once it is answered the list is read again in place, then the next one goes. The
     // lists of a page may all check one hash, so one change of the page is on its way at a time, and the others are read before their next.
-    // The page, whose other parts may show or post what changed, loads again when the user has paused: never while a field has the cursor or
-    // something is open, and what was typed in its forms stays (moqui.watch.keepWhile).
+    // The page, whose other parts may show or post what changed, is asked for again when the user has paused. One that is drawn in place
+    // (moqui.inPlace) keeps what is open or typed in it, the view and what waits, which goes on from its rows (drawn). Another loads anew:
+    // never while a field has the cursor or something is open, and what was typed in its forms stays (moqui.watch.keepWhile).
     // A form of the page that is sent gives up the page's load on its way, and the page and the next change wait for its answer. Saved: the
     // list is read before the next change, which may name what the form saved. Refused, maybe for what a change made old: the list is read
     // first, since the server gives what the form posted to the next request, and the page loads then though the cursor is in that form or
@@ -11677,8 +12098,9 @@
     // How often a queue looks after what is on its way, when it says that it saves, how long the user does nothing before the page loads
     // again, and before it does for a form that waits for it (tests set them).
     moqui.laneTimes = { LOOK: 500, SLOW: 1000, PAUSE: 1000, SOON: 200 };
-    const laneQueueOf = (id, where) => {
-        if (laneQueues.has(id)) return laneQueues.get(id);
+    const laneQueueOf = (listId, where) => {
+        if (laneQueues.has(listId)) return laneQueues.get(listId);
+        let id = listId;
         const { LOOK, SLOW, PAUSE, SOON } = moqui.laneTimes;
         const rules = moqui.laneChanges;
         // a page made anew for something else had another queue
@@ -11702,6 +12124,7 @@
         let late = false; // something was saved since that was asked for
         let twice = false; // it may be from before that, or have what a form posted, and is loaded once more
         let places = null; // the keys that only say where a row is, in the order they had with the change that was saved
+        let opened = []; // the dialogs opened before their address has what was changed here ({ready, done})
         const waiting = () => rules.waiting(queue.changes).length;
         // a change is not made: what waits was asked for with it, also in the tree (broken)
         const refuse = (change) => { queue.broken++; queue.refused = { number: change.number, key: change.key || change.from, arrow: !change.key }; };
@@ -11727,7 +12150,7 @@
                 timer = null;
                 root.removeEventListener("beforeunload", closing);
             }
-            if (!host && !timer) laneQueues.delete(id);
+            if (!host && !timer && laneQueues.get(id) === queue) laneQueues.delete(id);
         };
         // whether the page or the container that shows the list is still loading it
         const coming = () => {
@@ -11752,6 +12175,11 @@
             }
             watch();
         };
+        // Whether the page that loads again is drawn in place: what is open or typed in it stays, and so do the lanes or the tree with what
+        // waits, so it does not wait until the user is out of a field. A list in a container loads with that.
+        const placed = () => !where.containerId && !host.reload && !!host.mInPlace && !!inPlace.page(rootVm());
+        // it is on its way: nothing is read or loaded for the list meanwhile, and what it was read for goes on from it (drawn)
+        const comes = () => inPlace.coming(host);
         const read = () => {
             const by = host;
             const lanes = by.changesShown() && by.canReadLanes();
@@ -11770,7 +12198,11 @@
                 run();
             });
         };
-        const run = () => { goOn(); watch(); };
+        const run = () => {
+            goOn();
+            watch();
+            opened = opened.filter((dialog) => { const wait = !!host && !dialog.ready(); if (!wait) dialog.done(); return wait; });
+        };
         // A row whose key is its place has another once a row like it has passed it: what waits, and the tree, have it by that.
         const rename = () => {
             const [before, read] = [places, host.placeKeys()];
@@ -11801,6 +12233,7 @@
             if (places && !queue.changes.some((change) => change.state) && host.changesReady()) rename();
             const change = rules.next(queue.changes);
             if (change && ((laneSent && laneSent.here()) || formsOut())) return;
+            if ((stale || !change) && comes()) return;
             if (queue.changes.length && (stale || !change)) { read(); return; }
             if (!change) { if (reread) read(); else rest(); return; }
             if (change.dialog) {
@@ -11835,7 +12268,7 @@
                 behind = true;
                 around = pageMade();
                 // without an answer or a session there is nothing to read now: that is done before the next change
-                if (lost || !host || reading || page || !host.changesShown()) run(); else { read(); watch(); }
+                if (lost || !host || reading || page || comes() || !host.changesShown()) run(); else { read(); watch(); }
             });
         };
         // all is saved: the view picked meanwhile opens, or the page loads again once the user does nothing here
@@ -11852,7 +12285,7 @@
             clearTimeout(pause);
             pause = setTimeout(() => {
                 if (host && !reading && !page && (host.changesShown() || wanted || host.current === "list") && host.lanesId() === id) then();
-            }, wanted ? SOON : PAUSE);
+            }, wanted || opened.length ? SOON : PAUSE);
         };
         const savedNow = () => { due = behind = true; around = pageMade(); };
         // whether the page is wanted for a form that does not load with the list
@@ -11885,19 +12318,38 @@
             wanted = null;
             return true;
         };
+        // Whether a dialog of the page itself is open: drawn in place, its form would take the version of now, which may be of a save by another
+        // person that the user has not seen (an approval of what was changed since). Not the one that was refused, nor while a dialog waits for
+        // its address (opened), which this brings.
+        const heldOpen = () => {
+            const again = refused();
+            return !opened.length && moqui.screenForms.some((form) => {
+                if (form === again || !inPage(form)) return false;
+                for (let at = form; at; at = at.$parent) {
+                    if (at.$options.name === "mDynamicDialog") return false;
+                    if (at.$options.name === "mContainerDialog") return !!at.isShown;
+                }
+                return false;
+            });
+        };
         // Whether the page may be made anew: it is not on its way for another list, no form of it is being sent, nothing is open or picked
         // up, no field has the cursor, and what was typed can be put back.
         const free = () => {
             const view = host.changesView();
             if ((view && view.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
+            if (placed()) return !heldOpen() && (!moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE));
             if (moqui.watch && !moqui.watch.canKeep(host.pageVm(whole()))) return false;
             // a list that loads only with the dialog it is in has that load while it is open
             const own = dialogsOf(host).length && !host.canReadLanes() && !inField(root.document.activeElement);
             return moqui.pageRefreshDue(root.document) || pausedIn(refused()) || (own && pausedIn(host));
         };
         const load = () => {
-            page = true;
             due = late = twice = false;
+            if (placed() && inPlace.again(rootVm(), (ok) => {
+                // the page did not load: the list is there as it was last read
+                if (!ok && host && !comes()) { stale = false; queue.changes = rules.loaded(queue.changes); run(); }
+            }, false, true)) return;
+            page = true;
             quiet = 0;
             since = Date.now();
             if (host.$refs.lanes) host.$refs.lanes.again = true;
@@ -11939,9 +12391,9 @@
             // something of the page was saved: the list is read before the next change
             outdated() { stale = late = true; },
             // a dialog's form was refused, maybe for what the list gave it: the list is read
-            retake() { stale = true; if (host && !reading && !page) read(); watch(); },
+            retake() { stale = true; if (host && !reading && !page && !comes()) read(); watch(); },
             // a new step was saved
-            changed() { host.rowsChanged("lanes"); savedNow(); stale = true; if (!reading && !page) read(); watch(); },
+            changed() { host.rowsChanged("lanes"); savedNow(); stale = true; if (!reading && !page && !comes()) read(); watch(); },
             // whether it holds up the changes of other lists: not once its page was left
             here: () => !!host || coming(),
             // a form was sent, or has its answer or none
@@ -11959,10 +12411,10 @@
                     if (!json || !json.screenUrl) { behind = true; around = pageMade(); }
                     return;
                 }
-                if (page) twice = true;
+                if (page || (host && comes())) twice = true;
                 if (!host) return;
                 // a page that has all that was saved is right: it was refused for something else
-                const sent = reading || page || queue.changes.some((change) => change.state);
+                const sent = reading || page || comes() || queue.changes.some((change) => change.state);
                 if (!sent && !(host.apart(form) ? around === pageMade() : host.reload ? stale : behind)) return;
                 wanted = form;
                 due = reread = stale = true;
@@ -12007,6 +12459,50 @@
                 }
                 if (moqui.watch) moqui.watch.cursorBack();
                 run();
+            },
+            sending: () => queue.changes.some((change) => change.state === "sent"),
+            // A dialog of the page is opened: null when its address has all that was changed here, else a promise for when it does, which is
+            // with the rows for one in the list, and with the page drawn in place for another; not for longer than a level is waited for.
+            ahead(dialog) {
+                if (!host || !inPage(dialog)) return null;
+                const own = () => host.changesShown() && inside(dialog, host);
+                const ready = () => !queue.changes.some((change) => !change.dialog) && (own() ? !stale && !reading : !behind || !placed());
+                if (ready()) return null;
+                return new Promise((done) => {
+                    opened.push({ ready, done });
+                    setTimeout(done, LEVEL_WAIT);
+                    if (!own() && placed()) due = true;
+                    run();
+                });
+            },
+            // The page was drawn in place, which is for the list what shownBy is with one made anew: what was saved is in it, and what waits
+            // goes on from its rows, once the levels of a tree are here too (whole). rows: they are of the view shown, else that is read.
+            // old: it was asked for before the last of what was saved, and is asked for again.
+            drawn(rows, old, whole) {
+                if (page || reading || !host) return Promise.resolve();
+                reading = true;
+                stale = !!old || !rows;
+                return whole.catch(() => null).then(() => {
+                    reading = false;
+                    if (!stale) queue.changes = rules.loaded(queue.changes);
+                    if (!old) {
+                        // it may have what a form posted that was refused meanwhile: the list is read, and the page once more
+                        const more = twice;
+                        twice = false;
+                        due = behind = more;
+                        reread = more || !rows;
+                        if (wanted && !more && !(host && host.apart(wanted) && around === pageMade())) wanted = null;
+                    }
+                    run();
+                });
+            },
+            // the address has another parameter, and is of the same page: so is the list
+            follows() {
+                if (!host || host.lanesId() === id) return;
+                if (laneQueues.get(id) === queue) laneQueues.delete(id);
+                id = host.lanesId();
+                queue.id = id;
+                laneQueues.set(id, queue);
             },
             // whether nothing is left to do, for a list that has a queue only while something is
             idle: () => !queue.changes.length && !due && !wanted && !reread && !reading && !page,
@@ -12520,7 +13016,13 @@
             // A form of the dialog is answered. Saved: an answer that names a screen loads that, and the list with it. Refused: it may
             // be for what the list gave, which may have changed, so the list is read; the form stays with what was typed.
             dialogAnswered({ form, ok, json }) {
-                if (!this.ownsForm(form) || !this.dialog.open) return;
+                if (!this.ownsForm(form)) return;
+                // the lanes that stay, with the page drawn in place (which closed it): once it is closed, as comeBack for those made anew
+                if (ok) setTimeout(() => {
+                    const at = root.document.activeElement;
+                    if (this.$refs.canvas && this.backKey && (!at || at === root.document.body)) this.focusStep(this.backKey, true);
+                }, 400);
+                if (!this.dialog.open) return;
                 if (!ok) { this.dialog.refused = true; this.queue.retake(); return; }
                 this.again = true;
                 this.dialog.open = false;
@@ -13582,6 +14084,7 @@
     moqui.recordCardCache = new moqui.LruMap(100);
     component("m-record-card", {
         name: "mRecordCard",
+        inject: { mInPlace: { default: null } },
         props: { recordEntity: String, recordId: [String, Number], cardUrl: String, cardParameters: Object, card: Object, dense: Boolean },
         data() { return { loaded: null, failed: false }; },
         computed: {
@@ -13609,25 +14112,29 @@
                 '<q-item v-else :dense="dense" class="m-record-card-item"><q-item-section avatar><q-skeleton type="QAvatar" size="24px"></q-skeleton></q-item-section>' +
                     '<q-item-section><q-skeleton type="text" width="60%"></q-skeleton><q-skeleton type="text" width="40%"></q-skeleton></q-item-section></q-item>' +
             '</q-card>',
-        watch: { requestKey: { immediate: true, handler() { this.load(); } } },
+        watch: { requestKey: { immediate: true, handler() { this.load(); } }, "mInPlace.count"() { this.load(); } },
         methods: {
-            // one request per card URL and record for the page (a timeline repeats a record); a failure shows the entity and id
+            // one request per card URL and record for the page (a timeline repeats a record), and again after a save, which may have
+            // changed the record; a failure shows the entity and id
             load() {
                 const key = this.requestKey;
                 if (this.card || !key) return;
-                let pending = moqui.recordCardCache.get(key);
+                const kept = moqui.recordCardCache.get(key);
+                let pending = kept && kept.saves === inPlace.saves ? kept.pending : null;
                 if (!pending) {
                     const params = Object.assign({}, this.cardParameters, { recordEntity: this.recordEntity || "", recordId: String(this.recordId) });
                     pending = moqui.request(this.cardUrl, { params }).then((result) => moqui.recordCard.normalize(result.json, this.recordEntity, this.recordId));
-                    moqui.recordCardCache.put(key, pending);
+                    moqui.recordCardCache.put(key, { saves: inPlace.saves, pending });
                 }
                 this.failed = false;
+                this.asked_ = pending;
                 pending.then((info) => {
-                    if (key !== this.requestKey) return;
+                    if (key !== this.requestKey || this.asked_ !== pending) return;
                     if (info) this.loaded = info; else this.failed = true;
                 }, (err) => {
-                    moqui.recordCardCache.remove(key);
-                    if (key !== this.requestKey) return;
+                    const now = moqui.recordCardCache.get(key);
+                    if (now && now.pending === pending) moqui.recordCardCache.remove(key);
+                    if (key !== this.requestKey || this.asked_ !== pending) return;
                     console.info("m-record-card: " + this.cardUrl + " answered status " + (err && err.status) + " for " + key);
                     this.failed = true;
                 });
@@ -16010,11 +16517,9 @@
                 });
                 this.followPage();
                 if (moqui.isEmptyObject(missing)) return;
-                this.currentParameters = Object.assign({}, this.currentParameters, missing);
                 const at = root.location;
                 const search = moqui.objToSearch(Object.assign(moqui.searchToObj(at.search.slice(1)), missing));
-                root.history.replaceState(root.history.state, "", at.pathname + "?" + search + at.hash);
-                this.rememberHistory();
+                writeParameters(this, Object.assign({}, this.currentParameters, missing), at.pathname + "?" + search + at.hash);
             },
             // A path that ends in a transition that answers no screen (leavesScreen in the menu data: a download, a record
             // link's resolver, followed from a toast or a plain link) is the browser's own request, under the screens' path.
@@ -16041,7 +16546,7 @@
             },
             getRoute() {
                 return { name: this.currentPathList[this.currentPathList.length - 1], meta: {}, path: this.currentPath, hash: "", query: this.currentParameters,
-                    params: this.bodyParameters || {}, fullPath: this.currentLinkUrl, matched: [{ path: this.currentPath }] };
+                    params: this.bodyParameters || {}, fullPath: routePath(this), matched: [{ path: this.currentPath }] };
             },
             setParameters(parmObj) {
                 this.navLoad = moqui.actLoad;

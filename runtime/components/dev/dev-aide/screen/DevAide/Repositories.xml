@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.devaide.HostedRootServices.store#HostedRoot" out-map="added"
                     in-map="{repositoryId: picked[0], branch: picked[1] || '', label: hostedLabel || ''}"/>
             <message type="success">Hosted root ${picked[0]} at ${picked[1] || 'its default branch'}: open it in the Workspace</message></actions>
-        <default-response url="."/></transition>
+        <default-response url="."><parameter name="addHosted" from="null"/></default-response></transition>
     <transition name="removeHostedRoot" method="post"><service-call name="org.moqui.devaide.HostedRootServices.delete#HostedRoot" in-map="{rootId: rootId}"/>
         <default-response url="."/></transition>
     <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>

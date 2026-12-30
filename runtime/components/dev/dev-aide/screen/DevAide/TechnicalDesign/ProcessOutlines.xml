@@ -191,7 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Activities: ${shown.activitiesText || 'none yet'}" style="text-caption"/>
             <label type="p" text="Built as: ${shown.implementsText || 'not built yet'}" style="text-caption"/>
             <!-- hemp: dev-aide:outline/ProcessOutlines#ebub1 -->
-            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false" views="tree">
+            <form-list name="StepRows" list="stepRows" transition="updateStep" key-fields="stepId" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                     <parameter name="outline" from="outlineName"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
                 <!-- the rows in the look of a list, dragged to another place -->

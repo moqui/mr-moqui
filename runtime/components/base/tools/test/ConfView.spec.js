@@ -2,7 +2,8 @@
 // conf names the file and line of each value, its class, and the default conf's comments, with secrets masked; a check
 // of an edited conf file previews each change with its class; the file services need CONF_EDIT (an ADMIN without it is
 // refused where john.doe, in ADMIN_ADV, is not), and a save is refused for the default conf and for a file changed since
-// it was read. No file is written here: the write and the reload of a save, and its question for a recent sign-in, are in
+// it was read; a file keeps its line ends when it is saved. No file of the checkout is written here, only the run's own
+// runtime conf: the write and the reload of a save, and its question for a recent sign-in, are in
 // crates/moqui-devkit/src/deploy/conf_edit_tests.rs and crates/moqui-core/src/context/conf_reload/view_tests.rs.
 // The screens render once in each of their modes: View.qvue and View's tui tree, Edit.qvue and EditTui.
 // Run: ./moq test tools --spec ConfView
@@ -203,6 +204,48 @@ feature("a save is refused for the default conf and for a file changed since it 
         found.rightPassword.includes("changed since it was read") && found.recentAfterRight === true
         found.defaultConf.includes("The default conf is not saved here")
         found.stale.includes("changed since it was read")
+    }
+})
+
+// The only write here, and only to the run's own copy of the runtime conf (runtime/tmp/mt-...), which goes with the run: a
+// comment added at its end, so the reload that follows finds no change.
+feature("a conf file keeps its line ends when it is saved, whichever the browser or the editor sends", {
+    when() {
+        const file = editableFile(call("get#ConfView").out.view)
+        const fileIndex = String(file.index)
+        const scratch = file.role == "runtime" && /\/runtime\/tmp\/mt-\d+-[^/]+\/conf\//.test(file.path)
+        if (!scratch) return {scratch}
+        signedInAgo(0)
+        const read = () => call("get#ConfFile", {fileIndex}).out
+        const original = String(read().text)
+        const unix = original.replace(/\r\n?/g, "\n").trimEnd() + "\n<!-- line ends -->\n"
+        const windows = unix.replaceAll("\n", "\r\n")
+        // the file is given its line ends by the service, which writes the text as it is; then the page saves it
+        const saved = (onDisk, transition, sent) => {
+            const errors = [call("save#ConfFile", {fileIndex, text: onDisk, expectedHash: read().textHash}).errors]
+            const test = ec.screen.makeTest().rootScreen(systemRoot)
+            const answer = test.render("Conf/" + transition, {fileIndex, fileText: sent, expectedHash: read().textHash}, "post")
+            errors.push(answer.errorMessages.join(" | "), JSON.parse(transition == "Edit/save" ? answer.output : "{}").errors || "")
+            ec.message.clearErrors()
+            return {errors: errors.filter(text => text).join(" | "), text: read().text}
+        }
+        const out = {
+            scratch,
+            unix,
+            windows,
+            unixForm: saved(unix, "EditTui/saveFile", windows),
+            windowsForm: saved(windows, "EditTui/saveFile", windows),
+            windowsEditor: saved(windows, "Edit/save", unix)
+        }
+        out.putBack = call("save#ConfFile", {fileIndex, text: original, expectedHash: read().textHash}).errors
+        return out
+    },
+    then({scratch, unix, windows, unixForm, windowsForm, windowsEditor, putBack}) {
+        scratch
+        unixForm.errors == "" && unixForm.text == unix
+        windowsForm.errors == "" && windowsForm.text == windows
+        windowsEditor.errors == "" && windowsEditor.text == windows
+        putBack == ""
     }
 })
 

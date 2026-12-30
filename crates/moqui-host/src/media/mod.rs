@@ -59,7 +59,7 @@ use pool::{Availability, Pool, PoolConfig, PoolStatus};
 use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
-    JobError, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
     StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};

@@ -461,6 +461,12 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
+// foliate-js has no releases and is in no npm registry: the module taken is kept at one commit under build/libs/assets
+const FOLIATE_COMMIT = '78914aef4466eb960965702401634c2cb348e9b1';
+const FOLIATE_SOURCES = 'assets/foliate-js';
+// The global Foliate, for the frame of a book's page (js/WebrootBookPage.js) and the reader around it
+const FOLIATE_ENTRY = "export { parse, collapse, compare, joinIndir, fromRange, toRange } from './epubcfi.js';\n";
+
 const HLJS_LANGS = ['bash', 'css', 'diff', 'groovy', 'java', 'javascript', 'json', 'kotlin', 'markdown', 'plaintext',
   'python', 'rust', 'sql', 'typescript', 'xml', 'yaml'];
 const QUASAR_LANGS = ['en-US', 'de', 'es', 'fr', 'it', 'pt-BR', 'ja', 'zh-CN', 'ru', 'nl'];
@@ -476,7 +482,8 @@ const OFL_URL = 'https://openfontlicense.org/documents/OFL.txt';
 const UNICODE_URL = 'https://www.unicode.org/license.txt';
 
 // Each entry: npm package and exact version, SPDX license, files copied from the package
-// ([path in package, path under libs/]), the license files to print in NOTICES.md, and an optional build.
+// ([path in package, path under libs/]), the license files to print in NOTICES.md, and an optional build. One with git
+// ({repository, commit, sources}) in place of npm is no package: its files are kept as committed in sources, unchanged.
 const LIBS = [
   {
     id: 'drauu', name: 'drauu', npm: '@drauu/core', license: 'MIT',
@@ -943,6 +950,17 @@ licenses/Unicode-3.0.txt, from ${UNICODE_URL}.
       'wasm/LICENSE_PDFJS_JBIG2'],
   },
   {
+    // The e-book reader's positions, EPUB CFI (js/WebrootBookPage.js, js/WebrootBookReader.js).
+    id: 'foliate', name: 'foliate-js (positions)', license: 'MIT', version: FOLIATE_COMMIT.slice(0, 12),
+    git: { repository: 'https://github.com/johnfactotum/foliate-js', commit: FOLIATE_COMMIT, sources: FOLIATE_SOURCES },
+    copy: [],
+    licenseFiles: ['LICENSE'],
+    build: 'esbuild --bundle --minify --format=iife --global-name=Foliate --platform=browser --target=es2022 ' +
+      '--legal-comments=none of an entry that exports parse, collapse, compare, joinIndir, fromRange and toRange of ' +
+      'epubcfi.js, as committed in build/libs/' + FOLIATE_SOURCES + '.',
+    produce: (ctx) => [['foliate/foliate.min.js', ctx.esbuildFoliate()]],
+  },
+  {
     // Browser session replay (js/WebrootRum.js records, Monitor › Replays plays back with its Replayer): loaded only for
     // a sampled, opt-in replay and on the replay screen. Pinned Oct 30, 2026: 2.1.7 (Oct 2) is the latest stable release
     // at least two weeks old; 2.2.0 is from Oct 24.
@@ -1028,6 +1046,7 @@ function buildAssets(work) {
   const build = installProject(join(projects, 'libs'), join(work, 'libs'));
   const lock = JSON.parse(readFileSync(join(projects, 'libs/package-lock.json')));
   for (const lib of LIBS) {
+    if (lib.git) { packages[lib.id] = { root: join(source, lib.git.sources) }; continue; }
     lib.version = pins[lib.npm];
     const key = 'node_modules/' + lib.npm;
     const root = join(build, key);
@@ -1100,6 +1119,14 @@ export const atob = typeof globalThis.atob === 'function' ? globalThis.atob.bind
         if (!packageDirs.has('node_modules/' + pkg)) throw new Error('Missing locked Mermaid dependency ' + pkg);
       }
       return [['mermaid/mermaid.min.js', bytes], ['mermaid/NOTICES.txt', Buffer.from(notes.join('\n\n') + '\n')]];
+    },
+    esbuildFoliate() {
+      const root = join(build, 'foliate');
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, 'epubcfi.js'), toLf(readFileSync(join(source, FOLIATE_SOURCES, 'epubcfi.js'))));
+      writeFileSync(join(root, 'entry.js'), FOLIATE_ENTRY);
+      return esbuild(['foliate/entry.js', '--bundle', '--minify', '--format=iife', '--global-name=Foliate', '--platform=browser',
+        '--target=es2022', '--legal-comments=none', `--banner:js=/*! foliate-js ${FOLIATE_COMMIT.slice(0, 12)} | MIT | https://github.com/johnfactotum/foliate-js */`]);
     },
     esbuildHighlight() {
       const lines = ["const hljs = require('highlight.js/lib/core');"];
@@ -1331,7 +1358,7 @@ process.stdout.write(JSON.stringify(out));`;
   };
 
   for (const lib of LIBS) {
-    status(publishing ? 'Bundling' : 'Checking', `${lib.id} v${lib.version} (${lib.npm})`);
+    status(publishing ? 'Bundling' : 'Checking', `${lib.id} v${lib.version} (${lib.npm || lib.git.repository})`);
     const root = packages[lib.id].root;
     const files = [];
     for (const [from, to] of lib.copy) {
@@ -1362,8 +1389,10 @@ process.stdout.write(JSON.stringify(out));`;
     libMeta.push({
       id: lib.id, name: lib.name, version: lib.version, license: lib.license,
       ...(lib.licenseNote ? { note: lf(lib.licenseNote) } : {}),
-      source: `https://registry.npmjs.org/${lib.npm}/-/${lib.npm.split('/').pop()}-${lib.version}.tgz`,
-      npm: `${lib.npm}@${lib.version}`, tarballIntegrity: packages[lib.id].integrity,
+      ...(lib.git ? { source: `${lib.git.repository}/tree/${lib.git.commit}`, commit: lib.git.commit } : {
+        source: `https://registry.npmjs.org/${lib.npm}/-/${lib.npm.split('/').pop()}-${lib.version}.tgz`,
+        npm: `${lib.npm}@${lib.version}`, tarballIntegrity: packages[lib.id].integrity,
+      }),
       ...(lib.build ? { build: lf(lib.build) } : {}),
       ...(lib.patches ? { patches: lib.patches.map((path) => ({ path, sha256: sha256(toLf(readFileSync(join(source, path)))) })) } : {}),
       files: files.map((f) => ({ path: f.path, from: f.from, size: outputs.get(f.path).length, sha256: sha256(outputs.get(f.path)) })),
@@ -1438,7 +1467,7 @@ relicense them, and theirs does not apply to Moqui code.
 
 `);
   for (const { lib, text } of notices) {
-    md += `## ${lib.name} ${lib.version}\n\nLicense: ${lib.license}. Source: npm \`${lib.npm}@${lib.version}\`.\n`;
+    md += `## ${lib.name} ${lib.version}\n\nLicense: ${lib.license}. Source: ${lib.git ? `${lib.git.repository} at commit \`${lib.git.commit}\`` : `npm \`${lib.npm}@${lib.version}\``}.\n`;
     if (lib.licenseNote) md += `${lf(lib.licenseNote)}\n`;
     md += `\n\`\`\`text\n${text.trimEnd()}\n\`\`\`\n\n`;
   }

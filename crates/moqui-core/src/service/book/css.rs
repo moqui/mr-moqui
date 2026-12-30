@@ -16,10 +16,11 @@
 //! nothing is not written.
 //!
 //! - **What a style may load** is a member of the package: a picture by `url()`, a font by `url()` in `@font-face`, another style
-//!   sheet by `@import`, each written in the form of [`super::refs`]. Any other `url()` becomes `none`, or is taken out of
+//!   sheet by `@import` (once, [`Refs::sheet`]), each written in the form of [`super::refs`]. Any other `url()` becomes `none`, or is taken out of
 //!   the list of a font's sources. A small picture or font in the address itself stays.
-//! - **Functions** are those of [`FUNCTIONS`], since a later one may load something by a plain string, as `image-set()` does. A
-//!   declaration with any other goes, `expression()` too, and so do `behavior` and `-moz-binding`.
+//! - **Properties and functions** are those of [`super::bounds`], since a later one may load something by a plain string, as `image-set()`
+//!   does, or be more work than a page may be. A declaration with any other goes. The numbers, lists and words of a value are held to its
+//!   limits.
 //! - **At-rules** are those named in [`Sheet::at_rule`]. Any other goes with its block.
 //! - **Broken CSS** loses the declaration or the rule that a browser would drop. Each block and string is closed in what is
 //!   written, so nothing goes on past where it was.
@@ -30,115 +31,12 @@ use cssparser::{
     serialize_identifier, serialize_string, Delimiter, ParseError, Parser, ToCss, Token, TokenSerializationType,
 };
 
+use super::bounds::{self, Scope, Styles};
 use super::refs::{Found, Kind, Refs};
+use super::selectors;
 
 /// How deep the blocks of a rule or a value go.
 const DEEPEST: usize = 24;
-
-/// The functions that a value may have.
-const FUNCTIONS: &[&str] = &[
-    "abs",
-    "acos",
-    "annotation",
-    "asin",
-    "atan",
-    "atan2",
-    "attr",
-    "blur",
-    "brightness",
-    "calc",
-    "character-variant",
-    "circle",
-    "clamp",
-    "color",
-    "color-mix",
-    "conic-gradient",
-    "contrast",
-    "cos",
-    "counter",
-    "counters",
-    "cubic-bezier",
-    "drop-shadow",
-    "ellipse",
-    "env",
-    "exp",
-    "fit-content",
-    "format",
-    "grayscale",
-    "hsl",
-    "hsla",
-    "hue-rotate",
-    "hwb",
-    "hypot",
-    "inset",
-    "invert",
-    "lab",
-    "lch",
-    "light-dark",
-    "linear",
-    "linear-gradient",
-    "local",
-    "log",
-    "matrix",
-    "matrix3d",
-    "max",
-    "min",
-    "minmax",
-    "mod",
-    "oklab",
-    "oklch",
-    "opacity",
-    "ornaments",
-    "path",
-    "perspective",
-    "polygon",
-    "pow",
-    "radial-gradient",
-    "rect",
-    "rem",
-    "repeat",
-    "repeating-conic-gradient",
-    "repeating-linear-gradient",
-    "repeating-radial-gradient",
-    "rgb",
-    "rgba",
-    "rotate",
-    "rotate3d",
-    "rotatex",
-    "rotatey",
-    "rotatez",
-    "round",
-    "saturate",
-    "scale",
-    "scale3d",
-    "scalex",
-    "scaley",
-    "scalez",
-    "sepia",
-    "sign",
-    "sin",
-    "skew",
-    "skewx",
-    "skewy",
-    "sqrt",
-    "steps",
-    "styleset",
-    "stylistic",
-    "swash",
-    "symbols",
-    "tan",
-    "tech",
-    "translate",
-    "translate3d",
-    "translatex",
-    "translatey",
-    "translatez",
-    "var",
-    "xywh",
-];
-
-/// The properties that run a script in some old browser.
-const REFUSED: &[&str] = &["behavior", "behaviour", "-ms-behavior", "-moz-binding"];
 
 /// The namespaces that a sheet may name for its selectors. They are names, and load nothing.
 const NAMESPACES: &[&str] = &[
@@ -173,26 +71,59 @@ enum Block {
     FontFace,
 }
 
-struct Sheet<'a> {
-    refs: &'a Refs,
+/// Where a style stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// A sheet of its own, whose pages are not known: it names no part of one.
+    Sheet,
+    Page,
+    Drawing,
 }
 
-/// A style sheet.
-pub(super) fn sheet(css: &str, refs: &Refs) -> String {
+struct Sheet<'a> {
+    refs: &'a Refs,
+    place: Place,
+    /// Whether the rule or the element at hand is of pictures alone.
+    is_picture: bool,
+    styles: Styles,
+}
+
+/// A style sheet, and what it comes to.
+pub(super) fn sheet(css: &str, refs: &Refs, place: Place) -> (String, Styles) {
     let mut out = String::new();
-    Sheet { refs }.rules(&mut Parser::new(css), 0, &mut out);
-    out
+    let mut sheet = Sheet {
+        refs,
+        place,
+        is_picture: false,
+        styles: Styles::default(),
+    };
+    sheet.rules(&mut Parser::new(css), 0, &mut out);
+    (out, sheet.styles)
 }
 
 /// The declarations of a `style` attribute.
-pub(super) fn declarations(css: &str, refs: &Refs) -> String {
-    Sheet { refs }.declarations(&mut Parser::new(css), Block::Style)
+pub(super) fn declarations(css: &str, refs: &Refs, place: Place, is_picture: bool) -> String {
+    let styles = Styles::default();
+    Sheet {
+        refs,
+        place,
+        is_picture,
+        styles,
+    }
+    .declarations(&mut Parser::new(css), Block::Style)
 }
 
-/// One value, as a presentation attribute of SVG has; none when it is refused.
-pub(super) fn value(css: &str, refs: &Refs) -> Option<String> {
+/// The value of the property `name`, as a presentation attribute of SVG has it; none when it is refused.
+pub(super) fn value(name: &str, css: &str, refs: &Refs) -> Option<String> {
     let mut parser = Parser::new(css);
-    Sheet { refs }.tokens(&mut parser, Part::Value, 0).ok()
+    let (place, styles) = (Place::Drawing, Styles::default());
+    let sheet = Sheet {
+        refs,
+        place,
+        is_picture: false,
+        styles,
+    };
+    sheet.value_of(name, Block::Style, &mut parser).ok()
 }
 
 /// Go past all that is left.
@@ -202,7 +133,7 @@ fn skip(parser: &mut Parser<'_>) -> Result<(), Refused> {
 }
 
 impl Sheet<'_> {
-    fn rules(&self, parser: &mut Parser<'_>, depth: usize, out: &mut String) {
+    fn rules(&mut self, parser: &mut Parser<'_>, depth: usize, out: &mut String) {
         loop {
             let start = parser.state();
             let Ok(token) = parser.next().cloned() else { return };
@@ -220,10 +151,15 @@ impl Sheet<'_> {
                     if parser.next().is_err() {
                         return;
                     }
+                    let head = head.ok().and_then(|head| selectors::selectors(&head));
+                    self.is_picture = head
+                        .as_ref()
+                        .is_some_and(|(head, _)| selectors::are_of(head, bounds::is_picture));
                     let block = parser
                         .parse_nested_block(|block| Ok::<_, Refused>(self.declarations(block, Block::Style)))
                         .unwrap_or_default();
-                    if let Ok(head) = head {
+                    if let Some((head, rules)) = head {
+                        self.styles.rule(&head, rules, &block);
                         out.push_str(&format!("{head}{{{block}}}\n"));
                     }
                 }
@@ -232,7 +168,7 @@ impl Sheet<'_> {
     }
 
     /// The rule after `@name`, written; the parser is past it whether or not it is.
-    fn at_rule(&self, name: &str, parser: &mut Parser<'_>, depth: usize) -> Written {
+    fn at_rule(&mut self, name: &str, parser: &mut Parser<'_>, depth: usize) -> Written {
         let head = parser.parse_until_before(Delimiter::CurlyBracketBlock | Delimiter::Semicolon, |head| match name {
             "import" => self.import(head),
             "namespace" => namespace(head),
@@ -251,7 +187,7 @@ impl Sheet<'_> {
         let mut inner = String::new();
         let known = parser.parse_nested_block(|block| {
             match name {
-                "media" | "supports" | "container" | "layer" | "keyframes" | "-webkit-keyframes" if depth < DEEPEST => {
+                "media" | "supports" | "layer" if depth < DEEPEST => {
                     self.rules(block, depth + 1, &mut inner);
                 }
                 "font-face" => inner = self.declarations(block, Block::FontFace),
@@ -264,7 +200,8 @@ impl Sheet<'_> {
             Ok::<_, Refused>(true)
         });
         let head = head?;
-        if known? && !is_statement {
+        self.styles.rules += 1;
+        if known? && head.len() <= 1000 && !is_statement {
             Ok(format!("@{name} {head}{{{inner}}}\n"))
         } else {
             Err(refused())
@@ -274,9 +211,7 @@ impl Sheet<'_> {
     /// The sheet that `@import` names, a member of the package, and when it counts.
     fn import(&self, head: &mut Parser<'_>) -> Written {
         let address = head.expect_url_or_string()?;
-        let Found::Member(Kind::Style, address) = self.refs.find(&address) else {
-            return Err(refused());
-        };
+        let address = self.refs.sheet(&address).ok_or_else(refused)?;
         let when = self.tokens(head, Part::Head, 0)?;
         let between = if when.is_empty() { "" } else { " " };
         Ok(format!("url(\"{address}\"){between}{when}"))
@@ -314,9 +249,6 @@ impl Sheet<'_> {
 
     fn value_of(&self, name: &str, block: Block, value: &mut Parser<'_>) -> Written {
         let name = name.to_ascii_lowercase();
-        if REFUSED.contains(&name.as_str()) {
-            return Err(refused());
-        }
         if block == Block::FontFace && name == "src" {
             // the sources that are left, as one that names a font of some device's own is common
             let sources = value.parse_comma_separated_ignoring_errors(|source| self.tokens(source, Part::Source, 0));
@@ -329,7 +261,13 @@ impl Sheet<'_> {
         if name == "unicode-range" {
             return characters(value);
         }
-        self.tokens(value, Part::Value, 0)
+        let value = self.tokens(value, Part::Value, 0)?;
+        let scope = Scope {
+            in_drawing: self.place == Place::Drawing,
+            is_fixed: self.refs.is_fixed,
+            is_picture: self.is_picture,
+        };
+        bounds::value(&name, &value, scope).ok_or_else(refused)
     }
 
     /// All the tokens of `parser`, written, with no blank at either end.
@@ -366,12 +304,7 @@ impl Sheet<'_> {
                     let address = parser.parse_nested_block(|inner| Ok::<_, Refused>(inner.expect_string_cloned()?))?;
                     (self.url(&address, part)?, "")
                 }
-                Token::Function(name) => {
-                    if part != Part::Head && !FUNCTIONS.contains(&name.to_ascii_lowercase().as_str()) {
-                        return Err(refused());
-                    }
-                    (token.to_css_string(), ")")
-                }
+                Token::Function(_) => (token.to_css_string(), ")"),
                 Token::ParenthesisBlock => ("(".to_string(), ")"),
                 Token::SquareBracketBlock => ("[".to_string(), "]"),
                 _ => (token.to_css_string(), ""),
@@ -400,6 +333,7 @@ impl Sheet<'_> {
             Part::Head => return Err(refused()),
             Part::Source => self.refs.load(address, Kind::Font).ok_or_else(refused)?,
             Part::Value => match self.refs.find(address) {
+                Found::Own(_) if self.place == Place::Sheet => return Err(refused()),
                 Found::Own(id) => format!("#{id}"),
                 _ => match self.refs.load(address, Kind::Picture) {
                     Some(address) => address,

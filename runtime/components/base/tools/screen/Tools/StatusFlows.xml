@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="deleteFlow" method="post">
         <service-call name="moqui.tools.StatusFlowServices.delete#StatusFlow" in-map="{statusFlowId:statusFlowId}" out-map="flowOut"/>
         <actions><if condition="!ec.message.hasError()"><script>ec.message.addMessage(flowOut.message, 'success')</script></if></actions>
-        <default-response url="."><parameter name="statusFlowId" value=""/></default-response>
+        <default-response url="."><parameter name="statusFlowId" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <!-- a transition added, changed or removed, from the drawing (view-lanes link-transition) and from the list and its form: linkAction

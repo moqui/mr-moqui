@@ -68,6 +68,8 @@ use moqui_embedded_data as _;
 // Certificates by ACME from System › Certificates (plans/archive/Edge-Node2.md §4.8), with the HTTPS listener.
 #[cfg(feature = "axum")]
 mod acme;
+#[cfg(feature = "axum")]
+mod book_frame;
 #[cfg(feature = "presenter")]
 pub mod browser_worker;
 pub mod chromium;

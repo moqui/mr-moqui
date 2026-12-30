@@ -280,11 +280,13 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
         }
     }
     note_export(state);
+    let key_fields = form::key_field_names(&form.shared_node()?);
     if streamed && form.aggregation.is_none() {
         let stream = RowStream::open(form)?;
         let mut lists = state.form_lists.borrow_mut();
         lists.push(Some(FormRows {
             stream: Some(stream),
+            key_fields,
             ..FormRows::default()
         }));
         return Ok((lists.len() - 1, None));
@@ -296,6 +298,7 @@ pub fn open_form_list(state: &RenderState, name: &str, streamed: bool) -> Result
     lists.push(Some(FormRows {
         rows,
         entity,
+        key_fields,
         stream: None,
     }));
     Ok((lists.len() - 1, Some(count)))
@@ -547,14 +550,19 @@ fn form_rows(form: &FormInstance) -> Result<(Vec<moqui_lib::object::ValueMap>, O
     Ok((rows, entity))
 }
 
-/// `sri.formListKeyFields(info)`: the key fields of the entity whose values the rows of the list are, by which a client
-/// knows a row's record again; none for rows of a script's own.
+/// `sri.formListKeyFields(info)`: the fields by which a client knows a row's record again: the form's `key-fields`, else the
+/// key fields of the entity whose values the rows of the list are; none for other rows of a script's own.
 pub fn form_list_key_fields(state: &RenderState, handle: usize) -> Vec<String> {
-    let entity = {
+    let (given, entity) = {
         let lists = state.form_lists.borrow();
-        let list = lists.get(handle).and_then(Option::as_ref);
-        list.and_then(|list| list.entity.clone())
+        match lists.get(handle).and_then(Option::as_ref) {
+            Some(list) => (list.key_fields.clone(), list.entity.clone()),
+            None => return Vec::new(),
+        }
     };
+    if !given.is_empty() {
+        return given;
+    }
     let shape = entity.and_then(|entity| form::entity_shape(&entity).ok());
     shape.map(|shape| shape.pk_fields.clone()).unwrap_or_default()
 }

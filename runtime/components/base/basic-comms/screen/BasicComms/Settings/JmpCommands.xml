@@ -20,7 +20,9 @@ along with this software (see the LICENSE.md file). If not, see
     Chat, JMP. -->
 <!-- hemp: basic-comms:outline/ChatApps -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="JMP account" default-menu-include="false">
+        default-menu-title="JMP account" default-menu-include="false" update-in-place="false">
+    <!-- update-in-place="false": a step of a command may ask for a password or show an account's, and needs a JMP number to be tried,
+        so the page drawn in place after it has not been; it is loaded after a save as before -->
 
     <parameter name="chatBridgeId" required="true"/>
 

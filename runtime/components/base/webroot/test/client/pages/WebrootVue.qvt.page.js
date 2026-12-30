@@ -628,7 +628,7 @@ test("a tree node draws the children it loads, is a leaf on false, and keeps the
     const options = qvt.components["m-tree-item"];
     assert.match(options.template, /v-for="child in children"/, "the list drawn is the children computed, not model.children (the server's boolean)");
     const node = (model, loadedChildren, top) => {
-        const self = { model, loadedChildren: loadedChildren === undefined ? null : loadedChildren, top: top || { items: "/apps/Gallery/Widgets/actions/EnumTree", currentPath: null, parameters: {} } };
+        const self = { ...options.methods, model, loadedChildren: loadedChildren === undefined ? null : loadedChildren, top: top || { items: "/apps/Gallery/Widgets/actions/EnumTree", currentPath: null, parameters: {} } };
         Object.keys(options.computed).forEach((name) => Object.defineProperty(self, name, { get: () => options.computed[name].call(self) }));
         return self;
     };

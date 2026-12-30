@@ -220,8 +220,11 @@ and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
   (`.moqui-write-...`), is flushed, and is renamed into place, so one that fails leaves the old file. A crash in the middle can
   leave the hidden file; the next write in that folder a day later takes it away. The new file keeps the permissions of the
   one it replaces, and belongs to the server's user. A change set is applied one change after another and is not undone with the transaction.
-- **Its content address** is the size and the modification time, as fine as the file system keeps it: `kind` `file-time`, `tag`
-  `disk-<bytes>-<nanoseconds>`. An open file is checked against it at each window read, so a file that changes while it is sent
+- **Its content address** is the size, the modification time and a mark, as fine as the file system keeps them: `kind` `file-time`,
+  `tag` `disk-<bytes>-<nanoseconds>-<mark>`. The mark is the time the file's status changed, on Windows its number on the volume, so
+  files of one size and time that swap names have other tags. A rename, new rights, another owner or a hard link (some backups make
+  them) change the tag of the same content too: who keeps a tag compares the content then. FAT, and FUSE and SMB on Linux, have
+  no mark to rely on, and a tag without one (`disk-<bytes>-<nanoseconds>`) says so. An open file is checked against its size and time at each window read, so a file that changes while it is sent
   ends the response, and `ec.web.sendPinnedResourceResponse` answers 409 for a changed one, of the same size too. A
   program that writes other content of the same size and puts the old time back is not noticed.
 - **Not available here.** A root this server's conf does not have, or whose folder is not there (a disk that is not mounted),
@@ -298,7 +301,7 @@ still apply. A lone delete of a directory that still has files is still refused;
 | `ec.resource.getChildChanges(location)` | The same for each entry of a directory, with `name`, in name order (on `dbresource://` four queries for the whole folder) |
 | `ec.resource.getChangeLog(location, limit)` | The versions under a location, newest first: on `git://` each commit under the path with the `paths` it changed; on `dbresource://` a file's versions, or a directory's files' versions merged by date |
 | `ec.resource.getTreeSize(location, maxMillis)` | The bytes of every file under a location, for a quota: an error past a million files and directories (on `git://` a directory that is there under many paths is read once and counts at each). With `maxMillis` null when they were not counted in that time, for a page that shows the size |
-| `ec.resource.getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's): `{kind, id, size, tag}`, an LFS object's oid, a git object's id, a content blob's or a small `dbresource://` file's SHA-256, a `disk://` file's size and time, and the strong `tag` the content is sent with; what a reader records to pin a revision (`ec.web.sendPinnedResourceResponse`) |
+| `ec.resource.getContentAddress(location)` | What the storage names a file's content by (`location#versionName`: that version's): `{kind, id, size, tag}`, an LFS object's oid, a git object's id, a content blob's or a small `dbresource://` file's SHA-256, a `disk://` file's size and times, and the strong `tag` the content is sent with; what a reader records to pin a revision (`ec.web.sendPinnedResourceResponse`) |
 | `ec.resource.contentTypeOf(filename)` | The content type of a file name |
 
 `ResourceRef::size()` of a `dbresource://` file is its `DbResourceFile.fileSize`, written with each write; a row written

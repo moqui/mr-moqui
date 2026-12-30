@@ -151,6 +151,7 @@ fn through_helper(factory: &ExecutionContextFactory, source: &str, target: &str)
         location: source.to_string(),
         version_name: None,
         queue_wait_seconds: Some(HELPER_WAIT_SECONDS),
+        content: None,
     };
     let params = crate::media::MediaParams {
         end_ms: Some(MAX_GREETING_SECONDS as u64 * 1000),

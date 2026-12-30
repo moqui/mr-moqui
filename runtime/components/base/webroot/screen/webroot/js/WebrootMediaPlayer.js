@@ -40,7 +40,7 @@
         // previous goes to the one before within so much of the start
         previous: 3,
         tell: 15,
-        // the progress of a playing one is sent to its path this often, and one that was not taken again after so long
+        // the progress of a playing one is sent to its path this often
         sendMs: 30000,
         // the sleep timer's fade, and how far speech goes back after it
         fade: 10, sleepBack: 30,
@@ -335,7 +335,7 @@
         // a seek while it was asked is in wanted
         const isSourced = wanted == null, whole = wholeOf(entry);
         // the revision of the place that the source said. Where the place is this browser's own, so is its revision
-        if (!revisions.has(whole) || (isSourced && details.revision != null)) revisions.set(whole, details.revision);
+        if (!places.knows(whole) || (isSourced && details.revision != null)) places.known(whole, details.revision);
         const other = isSourced && arrival && arrival.isWhole ? otherPart(state.index, details) : -1;
         if (other >= 0) { open(other, { at: toldPlace(entry, details).position, by: { moved: !!arrival.moved } }); return; }
         entry = describe(entry, details);
@@ -523,7 +523,7 @@
 
     // ---- what goes wrong ----
 
-    const isLater = (err) => !(err && err.status >= 400 && err.status < 500) || [401, 408, 425, 429].includes(err.status);
+    const { isLater } = moqui.mediaProgress;
     // the source did not say where the file is
     const onRefused = (err) => {
         if (!isLater(err)) { giveUp((err && (typeof err.message === "string" && !(err instanceof Error) && err.message)) || ""); return; }
@@ -669,7 +669,7 @@
         if (!entry) return;
         hear({ type, position, moved });
         // not before its source said which revision the place there has: the start tells it all
-        if (entry.progress && revisions.has(wholeOf(entry))) send(entry, type, position, moved);
+        if (entry.progress && moqui.mediaProgress.knows(wholeOf(entry))) send(entry, type, position, moved);
     };
     const hear = (given) => {
         const { id, kind, title, line, group } = state.current;
@@ -679,65 +679,30 @@
 
     // ---- progress to the path that an entry has for it ----
 
-    // the revision of the place that this page last read or wrote, by what it is kept for; there once a source answered, also without one
-    const revisions = new Map();
-    // what waits to be sent, for each the newest, but for an end, which stays. One is under way at a time
-    let waiting = [], sending = null, sentAt = 0, lastAt = 0, left = "";
+    // js/WebrootMediaProgress.js sends it, and knows the revision of each place
+    const places = moqui.mediaProgress;
+    let sentAt = 0, left = "";
     const send = (entry, event, position, moved) => {
-        if (isSignedOut) return;
-        const whole = wholeOf(entry), last = waiting[waiting.length - 1], isLeaving = event === "leave";
-        if (event === "progress" && Date.now() - sentAt < TIMES.sendMs - 1000) return;
+        const isLeaving = event === "leave";
+        if (isSignedOut || (event === "progress" && Date.now() - sentAt < TIMES.sendMs - 1000)) return;
         // a page that is closed is hidden first
         if (isLeaving && left === entry.key + "@" + Math.floor(position)) return;
         left = isLeaving ? entry.key + "@" + Math.floor(position) : "";
         sentAt = Date.now();
-        // later than any before, whatever the clock does
-        lastAt = Math.max(sentAt, lastAt + 1);
-        const params = { id: entry.id, kind: entry.kind, event, position, length: state.length, speed: state.speed, groupId: entry.group ? entry.group.id : "", tab: moqui.tab ? moqui.tab.id : "", at: lastAt, moved };
-        const one = { whole, path: entry.progress, parameters: entry.parameters, params };
-        if (last && last.whole === whole && last.params.event !== "end") { params.moved = moved || last.params.moved; waiting.pop(); }
-        waiting = waiting.concat(one).slice(-50);
-        if (isLeaving) flush(); else sendNext();
+        const fraction = state.wholeLength > 0 ? clamp((state.wholePosition - state.position + position) / state.wholeLength, 0, 1) : "";
+        places.send({ key: wholeOf(entry), path: entry.progress, parameters: entry.parameters, isEnd: event === "end", isLeaving, onAnswer: (json, params) => answered(wholeOf(entry), json, params),
+            params: { id: entry.id, kind: entry.kind, event, position, length: state.length, fraction, speed: state.speed, groupId: entry.group ? entry.group.id : "", moved } });
     };
-    const post = async (one, keepalive) => {
-        const revision = revisions.get(one.whole), stop = one.stop = new root.AbortController();
-        let timer = 0;
-        const late = new Promise((resolve, reject) => {
-            stop.signal.addEventListener("abort", () => reject({ status: 0, aborted: true }));
-            timer = root.setTimeout(() => stop.abort(), TIMES.askMs);
-        });
-        let json = null;
-        try {
-            json = (await Promise.race([moqui.request(one.path, { method: "POST", params: Object.assign({}, one.params, revision != null ? { revision } : {}), pageParameters: one.parameters, keepalive, signal: stop.signal }), late])).json;
-        } finally { root.clearTimeout(timer); }
-        if (isSignedOut) return;
-        const isCurrent = !!state.current && wholeOf(state.current) === one.whole, conflict = json && json.conflict;
-        if (!conflict) { if (json && json.revision != null) revisions.set(one.whole, json.revision); return; }
-        if (!isCurrent) return;
-        // Not taken, as the person was elsewhere since: until they say which, this page's revision stays the old one
-        state.conflict = { id: String(conflict.id != null ? conflict.id : one.params.id), position: number(conflict.position), text: String(conflict.text || L("You were at another place on another device")), revision: json.revision };
+    // Not taken, as the person was elsewhere since: until they say which, this page's revision stays the old one
+    const answered = (whole, { conflict, revision }, params) => {
+        if (!conflict || isSignedOut || !state.current || wholeOf(state.current) !== whole) return;
+        state.conflict = { id: String(conflict.id != null ? conflict.id : params.id), position: number(conflict.position), text: String(conflict.text || L("You were at another place on another device")), revision };
         hear({ type: "conflict", conflict: state.conflict });
     };
-    // again later, unless a newer one of it waits
-    const putBack = (one) => { if (!isSignedOut && (one.params.event === "end" || !waiting.some((other) => other.whole === one.whole))) waiting.unshift(one); };
-    const sendNext = async () => {
-        if (sending || !waiting.length || isSignedOut) return;
-        const one = sending = waiting.shift();
-        let isKept = false;
-        try { await post(one); } catch (err) { isKept = isLater(err); }
-        if (sending !== one) return;
-        sending = null;
-        if (isKept) putBack(one);
-        if (isKept && waiting.length) later("send", TIMES.sendMs, sendNext); else sendNext();
-    };
-    // one that is under way is not waited for any more, but sent again
-    const freeSending = () => { const one = sending; if (!one) return; sending = null; one.stop.abort(); putBack(one); };
-    // the page may go: what waits is sent at once, by requests that outlive it
-    const flush = () => { waiting.splice(0).forEach((one) => post(one, true).catch((err) => { if (!isLater(err)) return; putBack(one); if (waiting.length) later("send", TIMES.sendMs, sendNext); })); };
 
     // it sounded, and does not any more
     const leave = () => { if (now.isTold) { now.isTold = false; tell("pause"); } };
-    const onHidden = () => { if (state.current && now.isTold) tell("leave"); flush(); keepPlace(); };
+    const onHidden = () => { if (state.current && now.isTold) tell("leave"); places.flush(); keepPlace(); };
 
     // ---- the sleep timer ----
 
@@ -854,7 +819,7 @@
     };
     // A seek is told once it is known what it is a change of
     const tellSeek = (moved) => {
-        if (revisions.has(wholeOf(state.current))) tell("seek", { moved });
+        if (places.knows(wholeOf(state.current))) tell("seek", { moved });
         else arrival = Object.assign({}, arrival, { isSeek: true, moved: moved || !!(arrival && arrival.moved) });
     };
     // To a place of an entry, another one or that which plays, by the person or not
@@ -898,7 +863,7 @@
         if (els) els.audio.concat(els.video).forEach(release);
         order = null;
         failures = 0;
-        revisions.clear();
+        state.items.forEach((entry) => places.unknown(wholeOf(entry)));
         lastParts.clear();
         dropTracks();
         Object.assign(state, { items: [], index: -1, current: null, status: "", message: "", pausedBy: "", position: 0, length: 0, wholePosition: 0, wholeLength: 0, conflict: null, speed: 1, chapters: [], chapter: -1, isShuffled: false, sleep: null, on: false, isQueueShown: false });
@@ -1030,7 +995,7 @@
             const conflict = state.conflict;
             if (!conflict) return;
             state.conflict = null;
-            if (conflict.revision != null) revisions.set(wholeOf(state.current), conflict.revision);
+            places.settle(wholeOf(state.current), conflict.revision);
             if (!isGoing) tellSeek(true);
             else media.seekEntry(conflict.id, conflict.position, false);
         },
@@ -1089,7 +1054,7 @@
         /** Take the entry at a place out, with all of its group */
         remove(index) { if (state.items[index]) drop(state.items.slice(...unitAt(index)).map((entry) => entry.key)); },
         /** The player ends, and nothing of it is kept */
-        clear() { freeSending(); leave(); sendNext(); clearAll(); forget(); },
+        clear() { places.free(); leave(); clearAll(); forget(); },
         /** {minutes}, {at: "chapter"} or {at: "track"}, or null for none */
         setSleep(given) {
             state.sleep = !given ? null : given.minutes ? { at: "time", until: Date.now() + given.minutes * 60000 } : { at: given.at === "chapter" ? "chapter" : "track" };
@@ -1158,7 +1123,7 @@
         if (!mayKeep() || !state.current || !isPath(state.current.source)) return;
         // near the end of the part of a long queue that is kept
         if (state.index < keptFrom || state.index - keptFrom > KEPT_MOST - 100) keepList();
-        const at = here(), revision = revisions.get(wholeOf(state.current));
+        const at = here(), revision = places.revisionOf(wholeOf(state.current));
         keep(".place", JSON.stringify({ id: state.current.id, index: state.index, position: at == null ? null : Math.floor(at), revision }));
     };
     const forget = () => { never("keep"); keptTurn++; if (mayKeep()) { keep("", null); keep(".place", null); } };
@@ -1187,7 +1152,7 @@
         layAll();
         arrival = { isWhole: !isIt };
         show(index, isIt ? placeOf(place.position) : null);
-        if (isIt && place.revision != null) revisions.set(wholeOf(state.current), place.revision);
+        if (isIt && place.revision != null) places.known(wholeOf(state.current), place.revision);
         keepList();
         // its picture and line, and whether it is still theirs
         const entry = state.current;
@@ -1198,7 +1163,7 @@
             if (entry.group) { lay(state.items.indexOf(known)); setLength(state.current.length); setPosition(state.position); }
             if (state.current.key !== entry.key || state.isPlaying) return;
             if (here() == null) setPosition(startOf(known, details));
-            if (!revisions.has(whole)) revisions.set(whole, details.revision);
+            if (!places.knows(whole)) places.known(whole, details.revision);
         } catch (err) { if (err && err.status === 404 && state.items.includes(entry) && !state.isPlaying) drop([entry.key]); }
     };
 
@@ -1219,7 +1184,7 @@
     if (channel) channel.onmessage = ({ data }) => {
         if (!data || !media.account || data.account !== media.account) return;
         if (data.asks) { if (state.items.length) tellTabs({ has: true }); }
-        else if (data.isOut) { isSignedOut = true; waiting = []; signOut(); }
+        else if (data.isOut) { isSignedOut = true; places.stop(); signOut(); }
         else if (data.has) { if (heard) heard(); }
         else if (data.paused) {
             // a word for a moment, once this one is heard
@@ -1238,7 +1203,7 @@
     if (root.addEventListener) {
         root.document.addEventListener("visibilitychange", () => { if (root.document.hidden) onHidden(); else if (timers.retry) again(); });
         root.addEventListener("pagehide", () => { onHidden(); if (timers.keep) writeList(); });
-        root.addEventListener("online", () => { if (timers.retry) again(); if (timers.send) { never("send"); sendNext(); } });
+        root.addEventListener("online", () => { if (timers.retry) again(); });
         // the media keys of a keyboard where the browser gives them to nobody else
         const KEYS = { MediaPlayPause: "toggle", MediaTrackNext: "next", MediaTrackPrevious: "previous", MediaStop: "pause" };
         if (!root.navigator.mediaSession && !host()) root.addEventListener("keydown", (event) => { if (state.on && KEYS[event.key]) { event.preventDefault(); media[KEYS[event.key]](); } });
@@ -1246,7 +1211,7 @@
     if (host() && host().on) host().on((event) => { if (!state.on) return; if (ACTIONS[event.action]) ACTIONS[event.action](event); else if (event.action === "audio-output-lost") media.pause(); });
     try { const volume = root.localStorage.getItem(VOLUME_KEY); if (volume !== null) state.volume = clamp(Number(volume) || 0, 0, 1); } catch (err) { /* no storage */ }
     // a sign-out, in this tab or another: moqui.media of every page removes what is kept
-    const signOut = () => { leave(); flush(); isSignedOut = true; waiting = []; sending = null; never("keep", "send"); clearAll(); };
+    const signOut = () => { leave(); places.flush(); isSignedOut = true; never("keep"); clearAll(); };
     moqui.beforeLogoutHooks = moqui.beforeLogoutHooks || new Set();
     moqui.beforeLogoutHooks.add(signOut);
 
@@ -1478,18 +1443,14 @@
                     line ? h("span", { class: ["m-media-line", s.message ? "is-word" : "ellipsis", s.status === "failed" ? "text-negative" : ""], "data-media-message": s.message ? "" : undefined }, line) : null]);
             },
             // The server has a later place of this one, from another device: the question. The focus goes back to where it was before it
-            settle(event, isGoing) {
-                const box = event.currentTarget.closest("[data-media-panel], [data-media-bar]"), before = this.askedFrom;
-                this.askedFrom = null;
+            settle({ event, from }, isGoing) {
+                const box = event.currentTarget.closest("[data-media-panel], [data-media-bar]");
                 media.settleConflict(isGoing);
-                this.$nextTick(() => { const to = before && before.isConnected ? before : box && box.querySelector("[data-media-play]"); if (to) to.focus(); });
+                this.$nextTick(() => { const to = from || (box && box.querySelector("[data-media-play]")); if (to) to.focus(); });
             },
             drawAsk() {
-                const { conflict, items } = this.s, act = (text, isGoing, more) => h(part("q-btn"), Object.assign({ flat: true, noCaps: true, label: text, onClick: (event) => this.settle(event, isGoing) }, more));
-                return conflict ? h("div", { class: "m-media-ask", role: "group", "aria-label": L("Another place"), "data-media-conflict": "",
-                    onFocusin: (event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) this.askedFrom = event.relatedTarget; } }, [
-                    h("span", { class: "m-media-ask-text" }, conflict.text),
-                    h("span", { class: "row no-wrap" }, [items.some((one) => one.id === conflict.id) ? act(L("Go there"), true, { color: "primary", "data-media-go-there": "" }) : null, act(L("Stay here"), false, { "data-media-stay-here": "" })])]) : null;
+                const { conflict, items } = this.s;
+                return conflict ? h(moqui.mediaProgress.components["m-media-ask"], { text: conflict.text, canGo: items.some((one) => one.id === conflict.id), onGo: (done) => this.settle(done, true), onStay: (done) => this.settle(done, false) }) : null;
             },
             drawPanel(entry) {
                 const s = this.s;

@@ -276,6 +276,11 @@ feature("compact fields keep their value inside the box; a list's text wraps and
               <template v-slot:header><div class="th">A</div><div class="th">B</div></template>
               <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div class="td">{{fields.b}}</div></template>
             </m-form-list></div>
+            <div class="q-table__container q-table--dense q-table--flat" style="width:560px"><div role="grid" class="table q-table" id="dates" v-m-columns="{fields:[['a'],['b'],['c'],['d']]}">
+              <div role="rowgroup" class="thead"><div role="row" class="tr"><div v-for="n in ['Sequence number','From','Through','Remove it']" role="columnheader" class="th">{{n}}</div></div></div>
+              <div role="rowgroup" class="tbody"><div role="row" class="tr"><div role="gridcell" class="td">BOSS_PRD_CATALOG_1</div>
+                <div v-for="n in 2" role="gridcell" class="td"><m-date-time :name="'d'+n" :id="'d'+n" label="From Date" model-value="2025-12-31 23:00"></m-date-time></div>
+                <div role="gridcell" class="td"><button class="q-btn">Remove it now</button></div></div></div></div></div>
             <div id="holder" class="row" style="width:500px"><div class="col-auto"><div class="q-table__container q-table--dense q-table--flat">
               <div role="grid" class="table q-table" id="auto" v-m-columns="{fields:[['a'],['b'],['c']]}">
                 <div role="rowgroup" class="thead"><div role="row" class="tr"><div role="columnheader" class="th"><div class="form-title">A</div></div>
@@ -440,6 +445,42 @@ feature("compact fields keep their value inside the box; a list's text wraps and
         })
         assert.deepEqual([auto.narrow, auto.wide], [['C'], []], JSON.stringify(auto))
         assert.deepEqual(auto.scaled, auto.needs, JSON.stringify(auto))
+        // a column left out for the rows before (the page drawn in place with another record) shows as soon as it fits with those of now,
+        // with no more room than a list just drawn needs
+        const again = page.evaluate(async () => {
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const table = document.getElementById('auto'), holder = document.getElementById('holder')
+            const off = () => Array.from(table.querySelectorAll('.th.m-col-off')).map((th) => th.textContent.trim())
+            const cell = table.querySelectorAll('.tbody .td')[2]
+            const text = async (words) => { cell.textContent = words; moqui.listColumns.changed(table, table._mColsDeclared); await frames(); return off() }
+            await text('short')
+            holder.style.width = Math.ceil(holder.offsetWidth - table._mColsRoom + table._mCols.reduce((sum, column) => sum + column.need, 0) + 10) + 'px'
+            await frames()
+            return [off(), await text('a longer text of several words '.repeat(6)), await text('short')]
+        })
+        assert.deepEqual(again, [[], ['C'], []])
+        // the columns are those of the rows, whatever was left out before: another text of the same length is measured again, and the
+        // +n control takes nothing of the width of the fields in a row
+        const same = page.evaluate(async () => {
+            const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const table = document.getElementById('auto'), holder = document.getElementById('holder'), cell = table.querySelectorAll('.tbody .td')[2]
+            const seen = []
+            for (const letter of ['i', 'W', 'i']) {
+                cell.textContent = (letter.repeat(9) + ' ').repeat(3)
+                moqui.listColumns.changed(table, table._mColsDeclared)
+                await frames()
+                seen.push(table._mCols[2].need)
+            }
+            const fields = document.getElementById('dates'), needs = () => fields._mCols.map((column) => Math.round(column.need)).join()
+            await frames()
+            const without = needs()
+            fields.querySelector('.thead .tr').insertAdjacentHTML('beforeend', '<div class="th m-cols-more"><button type="button">+1</button></div>')
+            moqui.listColumns.schedule(fields, true)
+            await frames()
+            return { seen, without, beside: needs() }
+        })
+        assert.ok(same.seen[1] > same.seen[0] && same.seen[2] === same.seen[0], JSON.stringify(same))
+        assert.equal(same.beside, same.without, JSON.stringify(same))
         // a .qvue's list (m-form-list) fits its columns by the defaults: narrow, its text column goes (its selection column kept out
         // of the room), and it comes back as its box widens
         const qvue = page.evaluate(async () => {

@@ -19,7 +19,7 @@ const pages = {
     "/apps/Order.qvt": () => `<h1 id="title">${order.name}</h1><span>Updated ${order.key} min ago</span><i data-volatile>${Math.random()}</i>` +
         `<m-form name="EditOrder" id="EditOrder" action="/save" :fields-initial="{'orderId':'O1','name':${q(order.name)},'note':${q(order.note)},'stamp':'${order.stamp}','operationKey':'k${++order.key}'}" v-slot="formProps">` +
         line("name", "Name") + line("note", "Note") + "</m-form>" +
-        `<div class="q-table__container"><m-form name="Lines" id="Lines" action="/lines" :fields-initial="{'_isMulti':'true',${order.lines.map(([id, count], at) => `'lineId_${at}':'${id}','count_${at}':'${count}'`).join(",")}}" v-slot="formProps">` +
+        `<div class="q-table__container" data-key-fields="lineId"><m-form name="Lines" id="Lines" action="/lines" :fields-initial="{'_isMulti':'true',${order.lines.map(([id, count], at) => `'lineId_${at}':'${id}','expectedRevision_${at}':'${order.key}','count_${at}':'${count}'`).join(",")}}" v-slot="formProps">` +
         order.lines.map((one, at) => line("count_" + at, "Count")).join("") + "</m-form></div><textarea id=\"loose\"></textarea>" +
         `<m-container-dialog id="EditDialog" button-text="Edit" title="Edit"><m-form name="InDialog" id="InDialog" action="/edit" :fields-initial="{'name':${q(order.name)},'next':''}" v-slot="formProps">` +
         line("name", "Name") + line("next", "Next step") + "</m-form></m-container-dialog>",

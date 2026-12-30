@@ -17,7 +17,9 @@ along with this software (see the LICENSE.md file). If not, see
     events and the approvals only for its own user or with AgentAudit, each such read logged (get#AgentAuditView). -->
 <!-- hemp: tools:outline/AgentRuns -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Run" default-menu-index="2" default-menu-include="false">
+        default-menu-title="Run" default-menu-index="2" default-menu-include="false" update-in-place="false">
+    <!-- not updated in place: another user's private run is opened for the reason given, for one view, so Cancel Run loads the page
+        whole, without it -->
 
     <parameter name="runId" required="true"/>
     <transition name="runList" method="get"><default-response url="../RunList"/></transition>

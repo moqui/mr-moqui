@@ -24,9 +24,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use super::bounds::Size;
 use super::contents::{self, Lists};
+use super::looks::Looks;
 use super::refs::{Kind, Refs};
 use super::search::{self, Hit, Room};
+use super::sheets::Sheet;
 use super::{opf, pages, Fault};
 use crate::apart::{self, Failed};
 
@@ -48,6 +51,15 @@ pub(super) enum Ask {
         path: String,
         kind: Kind,
         members: HashMap<String, Kind>,
+        /// Those of the book's style sheets.
+        looks: Looks,
+        fixed: bool,
+    },
+    /// Style sheets, by their paths, for what each takes in of the others: a [`Sheet`] for each.
+    Sheets {
+        paths: Vec<String>,
+        members: HashMap<String, Kind>,
+        fixed: bool,
     },
     /// Pages to look for words in, and how much may be found: [`Finds`].
     Find {
@@ -70,6 +82,10 @@ pub(super) struct Contents {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Cleaned {
     pub(super) size: Option<(u32, u32)>,
+    /// The paths of the style sheets that it takes in.
+    pub(super) sheets: Vec<String>,
+    /// What a page comes to without them.
+    pub(super) load: Size,
 }
 
 /// What was found in the pages of an [`Ask::Find`].
@@ -133,16 +149,38 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
                 size,
             }))?
         }
-        Ask::Clean { path, kind, members } => {
+        Ask::Clean {
+            path,
+            kind,
+            members,
+            looks,
+            fixed,
+        } => {
             let bytes = next(true)?.unwrap_or_default();
-            let refs = Refs::new(&path, members);
-            let (size, text) = if kind == Kind::Style {
-                (None, pages::style(bytes, &refs))
+            let refs = Refs::new(&path, members).fixed(fixed);
+            let (size, text, load) = if kind == Kind::Style {
+                (None, pages::style(bytes, &refs).0, Size::default())
             } else {
-                let tree = pages::cleaned(bytes, kind, &refs)?;
-                (pages::size(&tree), tree.write())
+                let (tree, load) = pages::settled(bytes, kind, &refs, looks)?;
+                (pages::size(&tree), tree.write(), load)
             };
-            return Ok((said(serde_json::to_value(Cleaned { size }))?, Some(text)));
+            let sheets = refs.sheets();
+            return Ok((said(serde_json::to_value(Cleaned { size, sheets, load }))?, Some(text)));
+        }
+        Ask::Sheets { paths, members, fixed } => {
+            let mut sheets = Vec::new();
+            for path in paths {
+                let refs = Refs::new(&path, members.clone()).fixed(fixed);
+                let (css, styles) = pages::style(next(true)?.unwrap_or_default(), &refs);
+                sheets.push(Sheet {
+                    bytes: css.len() as u64,
+                    rules: styles.rules,
+                    tables: styles.tables,
+                    looks: styles.looks,
+                    imports: refs.sheets(),
+                });
+            }
+            said(serde_json::to_value(sheets))?
         }
         Ask::Find { query, pages, mut room } => {
             let none = Refs::new("", HashMap::new());

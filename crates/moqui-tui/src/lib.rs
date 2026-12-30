@@ -66,8 +66,8 @@ pub use link::{
 pub use markdown::blocks as markdown_blocks;
 pub use model::{
     clean_text, find_mut, node_of, prefix_ids, walk, walk_mut, Cell, Choice, Column, ColumnChoice, Export, FormList,
-    HiddenValue, HtmlBlock, HtmlLink, ListRow, ListViews, Messages, ModelError, Node, Paging, RowSelection, Rule,
-    SavedFind, SavedFinds, ScreenMeta, ScreenModel, SelectColumns, StatusStage, SubscreenItem, ValidationError,
+    HiddenValue, HtmlBlock, HtmlLink, ListRow, ListViews, Messages, ModelError, Node, OpenedFrom, Paging, RowSelection,
+    Rule, SavedFind, SavedFinds, ScreenMeta, ScreenModel, SelectColumns, StatusStage, SubscreenItem, ValidationError,
     VisibleWhen, Widget, MODEL_VERSION,
 };
 pub use nav::{decode as decode_query, level_path, query_parameters, Location, Nav, LEVEL_FLOOR};
