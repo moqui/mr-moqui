@@ -19860,7 +19860,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "16aaf9a4", make: function (Vue) {
+        "m-watch-layer": { hash: "788183d2", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementVNode: _createElementVNode, createVNode: _createVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -19949,7 +19949,7 @@
                   modelValue: _ctx.s.conflictShow,
                   "onUpdate:modelValue": $event => ((_ctx.s.conflictShow) = $event),
                   id: "m-watch-conflicts",
-                  title: _ctx.s.conflicts.length ? _ctx.t('Changed while you typed') : _ctx.t('No longer on the page'),
+                  title: _ctx.s.conflicts.length ? _ctx.t('Changed while you typed') : _ctx.t('What you typed'),
                   width: "720",
                   onOnHide: _ctx.closed
                 }, {
@@ -20038,7 +20038,7 @@
                       (_ctx.s.lost.length)
                         ? (_openBlock(), _createElementBlock("div", { key: 1 }, [
                             _createElementVNode("div", {
-                              textContent: _toDisplayString(_ctx.t('What you typed here is no longer on the page. Copy what you need:'))
+                              textContent: _toDisplayString(_ctx.t('The page has changed, and what you typed here is not in it any more. Copy what you need:'))
                             }, null, 8, ["textContent"]),
                             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.lost, (item, index) => {
                               return (_openBlock(), _createElementBlock("div", {
