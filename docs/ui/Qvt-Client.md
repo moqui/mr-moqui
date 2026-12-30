@@ -1020,8 +1020,12 @@ What follows the page that is read is laid out ahead only when it is small. A ch
 this chapter last time", with "Show it anyway" and a button to the next one ([A net](../interfaces/Books.md#limits)).
 
 **Marks.** `highlights` are `[{id, cfi, text, color, note}]` (`yellow`, `green`, `blue`, `pink`) and `bookmarks` `[{id, cfi, text, chapter, label}]`. Nothing is kept in the reader: `highlight`
-(`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is
-drawn when the lists change. With `is-read-only` there are none. A selection can be copied and searched for too. A note that is being written stays open while the window or the page changes, until it is saved or left.
+(`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`, `was`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is
+drawn when the lists change. The events `highlight` and `highlight-change` have a second argument, a function `until`: a page that calls it with a promise of when its server has the mark keeps a note that was
+typed open with its text until then, and where the promise is rejected it stays open and says that it is not saved (or the `message` of an error with `isRefused`). A note that is saved again has the same `key` in `highlight`, so a page that sends it as its own key of the mark makes
+one of two sends. `was` is `{color, note}` as the person had the mark before them: a server that finds neither these nor the new ones has a change from another device, and is not to replace it. A page that
+then keeps the new note as a mark of its own answers the promise with `{id}` of that one. `note-draft` has what is typed, with the `id` of its mark or with the `key` and the place of a new one, for a page that keeps it over a reload; `note` is null when it was left. A mark with `isUnsent` is
+listed as not saved yet. With `is-read-only` there are none. A selection can be copied and searched for too. A note that is being written stays open while the window or the page changes, until it is saved or left.
 
 **Settings** (`v-model:settings`, for a preference of the person): `flow` (`paged`, `scrolled`), `columns` (0 by the width, 1, 2), `size` (percent, 50 to 300), `family` (`book`, `serif`, `sans`), `line` (0 the book's, 1.3, 1.6,
 2), `margin` (`narrow`, `normal`, `wide`), `theme` (`auto` follows the application, `light`, `sepia`, `dark`), `isHyphenated`.
@@ -1079,7 +1083,7 @@ whose id is `2026-07` and needs no label or year, or one group without a label. 
 one, at most 500 at a time, when they come near the view. Functions given anew by the page are not a change; another `source-key`
 (the filters as text) starts over, with nothing selected (`update:selected` with an empty list). Days of a few photos share a row, each with its day above it.
 
-- `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `fit` `cover` or `contain`, `lines` the
+- `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `cover-icon` what stands where there is no picture (`album`), `fit` `cover` or `contain`, `lines` the
   height of the text below (2), and the slot `card` (`item`, `selected`, `active`) what is in it. A button of a card's own does not open the item;
   give it `tabindex="-1"`, as the keys are the grid's.
 - It is as high as the rest of the page (`height` for a height of its own), and scrolls in itself, with the slot `header` above the pictures;

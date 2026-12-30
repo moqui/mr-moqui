@@ -723,7 +723,7 @@
         // browser's (forgetUnsent, claimUnsent), and a page of the user before keeps none from then on (keepsUnsent). Each
         // draft names its user, in the seal or beside a text kept in the clear, and opens for no other.
         drafts: {
-            IMPORTED: ["boss.chat.draft.", "ironstone.compose."],
+            IMPORTED: ["boss.chat.draft.", "ironstone.compose.", "home.book.note."],
             // what pages keep in the same way that nobody typed: a sign-out removes it with the rest, and is not held up by it
             NOTES: ["home.photos."],
             prefixes() { return moqui.drafts.IMPORTED.concat(moqui.drafts.NOTES); },

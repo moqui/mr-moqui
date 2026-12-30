@@ -319,7 +319,7 @@ impl moqui_core::screen::PdfEngine for ChromiumPdf {
 }
 
 /// The expression a preview page evaluates: [`PREVIEW_SCRIPT`] called with the vendored pdf.js, the PDF and the
-/// request's limits. It resolves to `{png, width, height, pages, text, list}`, each `png` base64.
+/// request's limits. It resolves to `{png, width, height, pages, text, list, title, author, language}`, each `png` base64.
 #[must_use]
 pub fn preview_expression(request: &moqui_core::screen::PdfPreviewRequest<'_>) -> String {
     let engine = base64::engine::general_purpose::STANDARD;
@@ -368,7 +368,10 @@ const PREVIEW_SCRIPT: &str = r##"async (mainUrl, workerUrl, pdfBase64, image, ma
         useSystemFonts: true, stopAtErrors: false });
     const doc = await task.promise;
     try {
-        const out = { png: "", width: 0, height: 0, pages: doc.numPages, text: "", list: [] };
+        const said = await doc.getMetadata().then(({ info }) => info || {}, () => ({}));
+        const about = (name) => typeof said[name] === "string" ? said[name].slice(0, 1000) : "";
+        const out = { png: "", width: 0, height: 0, pages: doc.numPages, text: "", list: [],
+            title: about("Title"), author: about("Author"), language: about("Language") };
         const draw = async (page) => {
             const base = page.getViewport({ scale: 1 });
             const viewport = page.getViewport({ scale: Math.min(maxSize / base.width, maxSize / base.height) });
@@ -743,7 +746,8 @@ pub async fn preview_page(page: &dyn DevtoolsPage, expression: &str) -> Result<m
             .map_err(|err| Error::new(format!("the PDF preview image is not base64: {err}"))),
         _ => Ok(Vec::new()),
     };
-    let text = |value: &Value| value.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    let named = |value: &Value, name: &str| value.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+    let text = |value: &Value| named(value, "text");
     let list = value.get("list").and_then(Value::as_array).into_iter().flatten();
     Ok(moqui_core::screen::PdfPreview {
         png: png(value)?,
@@ -751,6 +755,9 @@ pub async fn preview_page(page: &dyn DevtoolsPage, expression: &str) -> Result<m
         height: number(value, "height"),
         pages: number(value, "pages"),
         text: text(value),
+        title: named(value, "title"),
+        author: named(value, "author"),
+        language: named(value, "language"),
         list: list
             .map(|page| {
                 Ok(moqui_core::screen::PdfPage {

@@ -279,6 +279,11 @@ impl Book {
             .or_else(of_name)
     }
 
+    #[cfg(any(test, feature = "image"))]
+    pub(super) fn cover_member(&self) -> Option<&Member> {
+        Some(&self.members[self.cover?])
+    }
+
     fn at(&self, path: &str) -> Option<usize> {
         self.members.iter().position(|member| member.path == path)
     }
