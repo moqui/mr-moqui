@@ -487,6 +487,14 @@ own names and its `config.json`:
   that throws leaves the stream as it was. `finish()` and `reset()` start it again. A push costs a fixed part (every
   layer's weights are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
 
+- `lib/nemotron_encoder.js`: the streaming encoder of NVIDIA's Nemotron 3.5 ASR 0.6B (a cache-aware FastConformer), for a
+  model that hears live. `load(state_dict, config, {prime_frames, lag_frames})`, then `open()` gives a stream whose
+  `push(pcm16k)` takes sound of any length and gives a row of 1024 for each 80 ms, two at a time, equal however the sound
+  is cut. A row hears at most 80 ms past its own. It has no text of its own: the transducer is not here.
+
+`lib/duplex_heads.js` is what AmphionLive adds to a language model so that it hears while it writes: `project`, `fuse` and
+`stop` over a stream's `state()`. `ml/amphionlive.js` is written on both and `lib/transformer.js`.
+
 The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
 by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
 Llama 3 rotary scaling; a GGUF's `rope_freqs.weight`), `load(sd, settings)` by the

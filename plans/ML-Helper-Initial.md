@@ -35,6 +35,7 @@ replaces the ten plans listed [at the end](#the-archived-plans), archived 2026-1
 | The local helper in a container, from the Built-in page | done: on Docker, an administrator switched the chat models to a container and back twice on the page, and the server's own helper kept the embeddings (2026-12-25). `auto` takes the CPU over this machine's integrated GPU; with the GPU named, the image answered on it. NVIDIA and Podman are in [Testing-Needed](Testing-Needed.md) |
 | Assist's checks corrected, screens described in search, new baselines, a chat model guide | done (2026-12-25), 84 runs each: Glimmer IQ3_XXS and INT4 at `low` 0.99, NemoChonk Q3_K at `low` 0.89, Qwen4 IQ3_S with no reasoning 0.75 ([Which chat model](../docs/ai/Built-In-Models.md#which-chat-model)). The Claude models and Qwen4 UD-Q4_K_XL have not been run on the corrected checks |
 | Small speech models for a weak CPU: TinyASR, Phonon 31M and Pocket TTS | done (2026-12-30), measured on a fast CPU only: [below](#small-speech-models-for-a-weak-cpu) |
+| Live conversation (AmphionLive, then MiniCPM-o 5.5) and video for the models | started 2026-12-30: [below](#live-conversation-and-video) |
 | The helper's images published to GitHub's registry, which the seed data names (a release step, the user's) | open |
 | A last look at upstream Candle | open |
 
@@ -95,6 +96,96 @@ crates.io is still the GPL one, and the git repository is 1.3 GB with every mode
 the source at `c2e03f264`, from after the change. Back to crates.io at its next release. To know: four commits from the GPL
 time are by three outside contributors, and the repository records no consent of theirs to the change. Its owner made the
 change and says the code is Apache-2.0; asking upstream would settle it.
+
+### Live conversation and video
+
+Decided by the user, 2026-12-30: first AmphionLive, for sound alone. Then MiniCPM-o 5.5, with sound both ways and
+vision. And video for the models: files in Drive and in HOME's Media, and conference calls. The parts are built for
+those who have the hardware, and for better models and machines later, so what this machine manages does not decide what
+is built.
+
+**How it fits together**
+
+- A **live model** hears while it speaks and decides itself when to talk, stop or stay silent. It replaces the chain of
+  voice activity, speech to text, a run and text to speech for the talking only. Assist does the work: the live model
+  has one tool, `ask_assist`, which starts an ordinary run of the person's own. Progress and the answer go back to it as
+  text, and it says them. Any chat model, local or not, can be behind it.
+- Approvals stay cards on the screen, never by voice, as now.
+- One contract for every live model, so that they can be exchanged. In: 16 kHz sound, pictures, text, and what Assist
+  answered. Out: 24 or 48 kHz sound, the words said, the words heard, stop playing, a tool call. The model's own step
+  (80 ms for AmphionLive, 1 s for MiniCPM-o) stays inside its script.
+- Voices are those shipped with a model. Cloning one waits for its own design ([Future-Plans](Future-Plans.md)).
+
+**The models**
+
+| | AmphionLive 1.0 | MiniCPM-o 5.5 |
+|---|---|---|
+| Takes, gives | sound and text; text, which a voice model reads | sound, pictures and text; text and its own speech |
+| Language model | 4B: Qwen3, which `lib/transformer.js` runs. 9B: Qwen3.5, 24 Gated DeltaNet layers and 8 of full attention | Qwen3.5 MoE, 40 layers, 256 experts, 21.2 GB at Q4_K_M |
+| New besides | Nemotron's streaming encoder (a FastConformer of 0.6B), a projector, a fusion window of 38 frames, the stop head | a streaming Whisper encoder, SigLIP, a 20-layer speech decoder, a flow-matching vocoder |
+| Memory | about 9 GB for either size with a voice, estimated: 9B at 4 bits (the makers' Mac build peaks at 7.1 GB), 4B at 4 bits with 2.4 GB of cache for 20 minutes | the two 16 GB cards, some experts in RAM |
+| Tool use, FDB v3 | 38% (4B), 52% (9B), the makers' figures | 60%, the makers' figure |
+| Licence | Apache-2.0; its 9B base MIT; the encoder OpenMDW-1.1 | Apache-2.0 |
+
+What was learned from AmphionLive's source (`d6449ca0e`):
+
+- It writes one token for each 80 ms frame, and text only. Any voice can read it (their Mac build uses Kokoro), so the
+  first version speaks with Qwen3-TTS, which is here. Their Talker (dots.tts, 2.2B parameters, 48 kHz) reads the words
+  as they come and so starts sooner; it is a step of its own.
+- A session's cache is full after about 20 minutes at 16,384 slots. Old slots cannot be dropped on the 9B, whose
+  DeltaNet state keeps no positions. They start it again with a summary of the talk, off by default, as it is not yet
+  good.
+- It answered 80 to 88% of speech that was not meant for it. In a call it must hear only those who may direct Assist.
+
+**LC1, measured**
+
+- On the 5070 Ti at bf16, a step takes 21.7 ms of its 80, and one that writes a whole tool call about 500, which the
+  sound behind it catches up. On the CPU (Ryzen 9 9900X, f32) it takes more than the sound lasts: a GPU is needed for
+  the 4B.
+- The same words as the makers' code for the first 224 steps of a 40 s conversation, a reply, an interruption and two
+  tool calls in them, up to a choice between two words 0.16 apart. In a second recording 53 steps, up to one 0.19 apart.
+  The encoder's rows are within 0.003 of transformers'.
+- It heard four spoken questions word for word, and handed them to its tool with a few words of its own.
+- Seen in the makers' own run: with a tool that never answers, the 4B asks it again and again, once with a question
+  nobody asked. Here a call takes up what was asked, which stops one cause of it. `ask_assist` must also refuse a
+  request with no voice since the last one (LC3).
+- The tool keeps the name and the description it was trained with, `delegate`; the server maps it to `ask_assist`.
+
+**Steps**
+
+| | Work | State |
+|---|---|---|
+| LC1 | The 4B offline, on `ec.ml`: the encoder, projector, fusion, stop head and frame loop, checked against the makers' code on a recording | done (2026-12-30): `ml/amphionlive.js`, with a voice detector and quantizing left to LC2 |
+| LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | next |
+| LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | open |
+| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the directors' legs only, and its words become captions | open |
+| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | open |
+| LC6 | Their Talker, if Qwen3-TTS starts too late | open |
+| VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | open |
+| VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | open |
+| VI3 | Transcribing a video in HOME's Media, which only Files has now | open |
+| MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | after LC5 |
+| MO2 | Its vision and hearing: pictures, sound and video files | open |
+| MO3 | Its voice, and live sessions with pictures, in the drawer first | open |
+| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | after MO3 |
+
+VI1 to VI3 do not need MiniCPM-o and can go beside the LC steps. A model that sees pictures gets a video's frames as
+pictures; only MiniCPM-o takes sound with them.
+
+**To settle before the step they are in**
+
+- **VI4 changes a rule.** Assist's look at a shared screen is one picture for one request, "never a watch"
+  ([Assist](../docs/ai/Assist.md#a-shared-screen)). Watching needs a switch of its own, off by default; a notice that
+  everyone in the call sees for as long as it lasts; and a no of each person for their own camera and share, that no
+  host can undo.
+- **VI4, where the pictures come from.** The sender's page, as the look does now, which leaves out guests and phones, or
+  the server, which forwards VP8 and decodes none. No C library may be linked, so a decoder there is a new job of the
+  media helper.
+- **LC4, talking over a running request.** Today a barge stops the speech and not the run, so its later answers are
+  still said. The live model needs to know which.
+- **VI2 with an outside model.** The frames leave the server and cost tokens. The number is shown before they are sent,
+  and the rules for pictures hold. HOME's stays: nothing goes to a model through a share.
+- **What is kept.** The words of a live conversation are kept as an Assist conversation is. The sound is not.
 
 ### Larger Qwen4 files
 
