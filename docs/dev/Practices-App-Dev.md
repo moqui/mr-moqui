@@ -565,6 +565,8 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   form is to open the row's record, or a preview of what was typed; what the transition sets, or sets to null, is what the page then
   has. The answer of another screen's transition opens that screen for what is posted, as ever, and so does the answer to a form of the
   page itself, in no row: the page is then opened for what was typed.
+  A page opened by a saved find (`?formListFindId=`) stays opened by it: the address keeps the find, not the find's values, so a find that
+  is changed later goes on to apply.
 - **What an app's page is opened for is a parameter of its root**, not a preference or a session attribute: one organization or
   household of several, which two tabs may have open at once. Declare it on the app root, settle and check it in the root's
   always-actions, and say `required-on-write` when a write must name it; forms, links, requests and Clear carry it

@@ -224,6 +224,10 @@ pub(crate) fn find_parameters(form_list_find_id: &str) -> Result<IndexMap<String
 pub(crate) struct RenderFind {
     /// The one that the server's own code renders with ([`super::ScreenRender::saved_find`]).
     pub(crate) given: Option<String>,
+    /// The find that the page's address names, when the page is opened by it, or `_clear`: what a post of a row leaves in the
+    /// address ([`super::page_values`]). None for the user's default, one that is not used, and one that gives way to
+    /// values of the address.
+    pub(crate) in_address: Option<String>,
     /// What the find applied by [`apply_on_render`] finds by: its parameters (`note`, `note_op`), and its order.
     pub(crate) parameters: Vec<String>,
     pub(crate) order: String,
@@ -282,6 +286,9 @@ pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), 
     let user = user_id();
     let given = state.saved_find.borrow().given.clone();
     let mut find_id = context_text("formListFindId");
+    let in_address = crate::web::address_parameter("formListFindId")
+        .map(|value| moqui_lib::object::to_plain_string(&value))
+        .filter(|id| given.is_none() && !id.is_empty());
     if let Some(given) = given {
         script::set_context_name("formListFindId", Value::string(&given))?;
         find_id = given;
@@ -312,6 +319,7 @@ pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), 
         }
     }
     if find_id == "_clear" {
+        state.saved_find.borrow_mut().in_address = in_address.clone();
         find_id.clear();
         script::set_context_name("formListFindId", Value::Null)?;
     }
@@ -323,6 +331,7 @@ pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), 
                 && script::context_value(name).is_some_and(|value| !moqui_lib::object::is_empty(&value))
         });
         if !has_own {
+            state.saved_find.borrow_mut().in_address = in_address.filter(|id| *id == find_id);
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
             let find = rows(
                 &facade,

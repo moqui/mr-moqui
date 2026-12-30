@@ -3009,6 +3009,9 @@ fn respond(
         // Keep the page and sort a list was on, so a form submit returns to the same view.
         let request_parameters = web::parameters();
         for name in ["pageIndex", "orderByField"] {
+            if again && super::page_values::is_order_of_find(name) {
+                continue;
+            }
             if let Some(value) = request_parameters.get(name) {
                 parameters
                     .entry(name.to_string())
@@ -3039,6 +3042,9 @@ fn respond(
         // a screen with a required parameter redirects back with it.
         for (name, value) in path_parameters(info, &prepared.names, again.then_some(&parameters))? {
             parameters.entry(name).or_insert(value);
+        }
+        if let Some(find) = again.then(super::page_values::find).flatten() {
+            parameters.entry("formListFindId".to_string()).or_insert(find);
         }
         let base = web::base_url();
         let location = format!(
