@@ -446,12 +446,17 @@ fn a_screen_the_user_does_not_have_any_more_goes() {
     // the body of the dialog, and then the screen
     tell(&mut session, &server, lapsed());
     assert!(shown(&session).contains("This part did not load: You do not have this page"));
+    let is_menu = |(call, _): &&(LinkCall, Option<TabAsk>)| matches!(call, LinkCall::Shell { .. });
+    let menus = || server.asked.lock().unwrap().iter().filter(is_menu).count();
+    let before = menus();
     let news = json!({ "scope": scope, "load": load, "changed": false, "lapsed": true, "records": [] });
     push(
         &mut session,
         json!({ "watch": "news", "tab": tab, "number": 2, "scopes": [news] }),
     );
     pass_time(&mut session, &server);
+    // the menu beside it is asked for again
+    assert_eq!(menus(), before + 1);
     let page = shown(&session);
     assert!(
         page.contains("You do not have this page") && !page.contains("Fence"),

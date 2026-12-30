@@ -1119,6 +1119,9 @@ impl Session {
                 let parameters = self.nav.leaf_parameters().clone();
                 self.nav.set_leaf(model, parameters);
                 self.reindex(true);
+                // the menu beside it is of what they have now too
+                let path = self.path().to_string();
+                self.request_shell(&path);
             }
             Key::Parent(path) => {
                 self.nav.drop_parent(path);
