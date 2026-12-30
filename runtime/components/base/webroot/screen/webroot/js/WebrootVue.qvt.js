@@ -1417,6 +1417,32 @@
         saves: 0,
         // how long an answer waits for a card or an event that is dragged, or whose move is not answered
         WAIT: 15000,
+        // How long it waits for a press to end, and then for its click, which comes after the pointer is up. The browser gives the click to the
+        // element that was pressed, or to the one that is there by then, and either may be another record's once the page is drawn.
+        PRESS: 2000,
+        CLICK: 350,
+        // the press that is on: at, ended (0 while it is down), target, and drawn when what it is on was drawn meanwhile
+        press: null,
+        pressing() {
+            const { press } = inPlace;
+            return !!press && (press.ended ? Date.now() - press.ended < inPlace.CLICK : Date.now() - press.at < inPlace.PRESS);
+        },
+        // follows the presses in a document: a click whose page was drawn in place since the press began does nothing, as with a page loaded again
+        followPresses(win) {
+            const on = (name, handler) => win.addEventListener(name, handler, { capture: true, passive: name !== "click" });
+            on("pointerdown", (event) => { inPlace.press = { at: Date.now(), ended: 0, target: event.target, drawn: false }; });
+            on("pointerup", () => { if (inPlace.press) inPlace.press.ended = Date.now(); });
+            // it is a scroll or a drag now
+            on("pointercancel", () => { inPlace.press = null; });
+            on("blur", (event) => { if (event.target === win) inPlace.press = null; });
+            on("click", (event) => {
+                const { press } = inPlace;
+                // one of the keyboard or a script has no detail
+                if (!press || !event.detail) return;
+                if (press.drawn && (!press.ended || inPlace.pressing())) { event.preventDefault(); event.stopImmediatePropagation(); }
+                setTimeout(() => { if (inPlace.press === press) inPlace.press = null; }, 0);
+            });
+        },
         // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
         // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now, and
         // so is a part of the record layout (m-record-body), as an alert may come before it.
@@ -1584,6 +1610,9 @@
         // offered to be copied, in a page too (moves). kept: what was typed is kept already (WebrootWatch.js, apply). True when it is drawn in place.
         put(vm, text, unasked, kept) {
             const { take, text: shown } = inPlace.of(vm);
+            const { press } = inPlace;
+            // a dialog or a menu of the page is not in its element
+            if (press && !(vm.$el && vm.$el.nodeType === 1 && !vm.$el.contains(press.target) && !press.target.closest('[id^="q-portal"]'))) press.drawn = true;
             const once = unasked && moqui.watch ? inPlace.shownOnce() : [];
             const moved = vm.moved_ && vm.moved_.of === inPlace.first(vm.activeComponent || vm.curComponent) ? vm.moved_.values : null;
             const others = moved && moqui.watch ? moqui.watch.formsOfOthers(shown(), text, moved) : [];
@@ -1652,6 +1681,7 @@
                 // asked for again since
                 const late = vm.inPlaceAsked_ !== mine;
                 if (!there() || (late && !once)) { over(false); return; }
+                if (next && inPlace.pressing()) { setTimeout(() => take(now), 20); return; }
                 // a card or an event is being dragged, or its save is not answered yet: the page asked for may be from before that
                 if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.sending()))) {
                     since = since || Date.now();
@@ -1775,6 +1805,7 @@
         }
     };
     moqui.inPlace = inPlace;
+    if (root.document && root.addEventListener) inPlace.followPresses(root);
 
     // How a qvt response is turned into a component, by the X-Moqui-Qvt response header. A merged fragment is a server-merged template
     // (the compiler build of Vue compiles it). A static template is a script that registers a render function, and its handler is
