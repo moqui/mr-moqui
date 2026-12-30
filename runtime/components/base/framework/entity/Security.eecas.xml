@@ -570,6 +570,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['baseUrl', 'path', 'authHeader', 'authScheme', 'headersJson'], secrets: ['apiKey'], admin: true})</script></actions>
     </eeca>
+    <!-- a new row over an endpoint of the conf moves the conf's key as a changed one moves its own -->
+    <eeca id="LlmEndpointSecretMovesNew" entity="moqui.llm.LlmEndpoint" on-create="true" run-before="true">
+        <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js').overConf(entityValue)</script></actions>
+    </eeca>
     <eeca id="EntitySyncSecretMoves" entity="moqui.entity.sync.EntitySync" on-update="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://framework/service/org/moqui/admin/EndpointSecrets.js')
             .moved(entityValue, originalValue, {endpoints: ['targetServerUrl', 'targetUsername'], secrets: ['targetPassword'], admin: true})</script></actions>
