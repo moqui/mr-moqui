@@ -43,6 +43,7 @@ pub mod info;
 pub(crate) mod list_rows;
 pub(crate) mod menu;
 pub mod overlay;
+pub(crate) mod page_values;
 pub(crate) mod pdf;
 mod public_site;
 mod qvue_bundle;
@@ -298,6 +299,7 @@ pub fn serve_at_to(
     let mut parameters = parsed.parameters;
     // Files fill names the query and the form body left empty. `multiPartParameters` stays the file map.
     web::overlay_multipart(&mut parameters, &parsed.multipart);
+    let page_values = page_values::take(&mut parameters, &request.query);
     // The raw body, for a web script's request (a proxy sends it on), without a copy.
     let body = bytes::Bytes::from(std::mem::take(&mut request.body));
     let request = Arc::new(request);
@@ -309,6 +311,7 @@ pub fn serve_at_to(
         &parameters,
         &parsed.multipart,
         parsed.json_list.as_deref(),
+        page_values,
         sink,
     ) {
         Ok(response) => response,
@@ -349,6 +352,7 @@ fn handle(
     parameters: &BTreeMap<String, Value>,
     multipart: &BTreeMap<String, Value>,
     json_list: Option<&[Value]>,
+    page_values: Vec<(String, String)>,
     sink: Option<Box<dyn web::stream::OutputSink>>,
 ) -> Result<WebResponse, Error> {
     // a page looking for changes leaves nothing behind (watch/check.rs), in its session either
@@ -473,6 +477,7 @@ fn handle(
         web::stream::offer(sink);
     }
     web::set_multipart(multipart.clone());
+    web::set_page_values(page_values);
     web::set_once(once);
     web::set_saved_names(saved_names);
     web::set_error_parameters(error_parameters);

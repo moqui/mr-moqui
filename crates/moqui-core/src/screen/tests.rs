@@ -1691,6 +1691,7 @@ mod menu;
 mod modules;
 mod notice_links;
 mod number_inputs;
+mod page_values;
 mod print;
 mod qvt;
 mod refusals;

@@ -1294,7 +1294,8 @@
             if (parts.disabled || parts.anchor) return "";
             const isForm = parts.url.isTransition();
             const tag = isForm ? "m-form" : "m-form-link";
-            const params = parts.url.getParameterMap();
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            const params = parts.url.getPostParameterMap();
             let out = "<" + tag + A(Object.assign({
                 // m-link-form: a link's own hidden form, never the step a wizard submits
                 action: parts.url.path, name: formId || null, id: formId || null, class: isForm ? "m-link-form" : null,

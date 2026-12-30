@@ -183,6 +183,18 @@ impl ContextFrame {
         Self
     }
 
+    /// [`Self::push_entries`] of a row: its names are not the page's own ([`context_from_row`]).
+    pub fn push_row(mut entries: moqui_lib::object::ValueMap) -> Self {
+        entries.shift_remove("context");
+        STACK.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            if stack.push_row(entries).is_err() {
+                stack.push();
+            }
+        });
+        Self
+    }
+
     /// Pop the frame and return what it holds.
     pub fn take(self) -> moqui_lib::object::ValueMap {
         std::mem::forget(self);
@@ -788,6 +800,16 @@ pub fn context_value(name: &str) -> Option<Value> {
         Lookup::Value(value) => Some(value),
         Lookup::Missing | Lookup::Context => None,
     }
+}
+
+/// Whether what runs now is in a row of the page ([`ContextFrame::push_row`]).
+pub(crate) fn context_in_row() -> bool {
+    STACK.with(|stack| stack.borrow().in_row())
+}
+
+/// Whether `name` in the context is a row's, not the page's own.
+pub(crate) fn context_from_row(name: &str) -> bool {
+    STACK.with(|stack| stack.borrow().from_row(name))
 }
 
 /// The timestamp, date, or time at a plain dotted path in the context (`a.b`, `a?.b`), read without converting it

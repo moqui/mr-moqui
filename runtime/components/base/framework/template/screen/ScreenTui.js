@@ -449,6 +449,8 @@ $w("]");
             ${kind === "hidden-form-link" ? `$link.method = "post";` : ""}
             ${kind === "anchor" || kind === "anchor-button" ? "" : `if ($isTransition && !$link.method && !sri.isAnchorLink(${S.nodeLit(node, true)}, $made)
                 && $made.getTransitionMethod() !== "get") $link.method = "post";`}
+            ${/^anchor(-button)?$/.test(kind) ? "" : `// in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            if ($isTransition${/^hidden-form/.test(kind) ? "" : ` && $link.method === "post"`}) $link.url = $made.getPostUrlWithParams() || "";`}
             ${confirm ? `$link.confirm = String(${titleOf(confirm)} || "");` : ""}
             return $link;
         })()`;
