@@ -184,7 +184,7 @@ The helper to mr-moqui:
 - **A stream** has its `index`, `kind` (`video`, `audio`, `subtitle`, `data`, `attachment`, or another kept as it
   came), `codec` (FFmpeg's name), and where they apply `width`, `height`, `rotation` (a multiple of 90), `frame_rate`,
   `sample_rate`, `channels`, `bit_rate`, `duration_ms`, `language`.
-- **Tags** are the container's, and for a file with no video (cover art is none) also those its audio stream alone has, where
+- **Tags** go by FFmpeg's names in lower case (`album_artist`), in the answer of `probe#Media` too. They are the container's, and for a file with no video (cover art is none) also those its audio stream alone has, where
   Ogg and Opus keep them; the container's win, and the stream's `language`, `handler_name` and `vendor_id` are left out.
 - **An output path is the helper's word**: the server checks the `output` of `thumbnailed` and `encoded` is the path
   it asked for, inside the job's work directory (`JobDirs::holds_output`), before it reads or stores the file.
@@ -276,7 +276,7 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   the count, `.json` holding `durationMs` and `peaks`) and expired by the same sweep; `made` is false when kept.
 - **The probe cache** (`probe_cache.rs`): what `probe` found of a source's version, kept like a variant (its keyed name
   with `probe`, `.json` holding the answer and its figures) and expired by the same sweep. A version probed before is
-  answered from it with no job (its name changes when a probe says more than it did: 2, with an audio stream's tags), and requests for one being made share its job; `get#CachedProbes` reads it alone for a list of sources (location, version name, size
+  answered from it with no job (its name changes when a probe says more than it did, or by other names), and requests for one being made share its job; `get#CachedProbes` reads it alone for a list of sources (location, version name, size
   and time, as the resource facade's change says them) and never runs a job, so `list#Folder` shows a duration only
   once something probed the file. Without the feature it answers nothing kept.
 - **Failure marks** (`probe_cache.rs`): a probe or a variant whose job failed in a way a retry would not mend
@@ -332,7 +332,7 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   presets through `media::forget` (a recording's playback variants, when it is deleted). The font's licence travels with the binary
   (`media::FONT_LICENSE`).
 - **Photos** need no helper: `read#ImageInfo` and `copy#ImageWithoutMetadata` of the same `MediaServices` are in moqui-core
-  and in every package ([Photos](#photos)).
+  and in every package ([Photos](#photos)), as `read#SoundInfo` is ([Sound files](#sound-files)).
 - **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks,
   compose, forget, status, available}`, which check no access.
 
@@ -356,6 +356,23 @@ or copy. MediaServices.xml has each parameter.
   or tiff is drawn again as a jpeg of quality 93, at most 64 megapixels: taking the metadata off a HEIC's own picture would
   leave its previews, depth and gain maps and a film beside it. The copy is read again before it is written. A caller
   gives out `outputLocation` only, and never the photo when there is none.
+
+## Sound files
+
+`read#SoundInfo` (`crates/moqui-core/src/service/sound/`) says what a sound file says of itself, with no helper and no `media` feature: its
+length, title, artist, album, album artist, composer, genre, date, track, disc and compilation, its chapters, and whether there is a cover in it.
+It reads MP3, MP4 (M4A, M4B), FLAC, Ogg with Vorbis or Opus, WAV and AIFF. The answer is shaped as the `info` of `probe#Media`, with the
+same names of tags, so a caller asks this first and the helper for every other kind.
+
+- **What is read**: the server finds the blocks of metadata by the file's own table of parts and a window of 16 KB, and a process of
+  its own reads them. A song costs some kilobytes of its storage. A cover is passed over and not fetched, but of an Ogg, whose comments have it among them,
+  and of an ID3 tag that was made safe as a whole.
+- **The file is anyone's.** However its parts are in one another, a file is looked into 20,000 times at most, and 4,096 blocks of 4 MB together are taken
+  (beside them 24 MB of tags that have to be read whole). A tag in a WAV or AIFF ends with its chunk. All of it, the other process too, has 30 seconds, after which the
+  answer is `failed`.
+- **Texts** are in the encoding that the file names. One that says Latin-1 and is UTF-8 is read as UTF-8, and other bytes with no encoding as Windows has them in the west.
+- **The first that says a thing counts**: the newer ID3 tag before an APE tag at the end of an MP3, and that before the 128 bytes of old, a tag in a WAV before its own list.
+- **The cover** is what `get#DerivedPicture` makes its pictures of: the front cover where a picture says that it is, else the first, at most 16 MB.
 
 ## A copy without metadata
 
@@ -412,7 +429,7 @@ fits 320, 960 or 2048 pixels, with its width and height, a `placeholder` to pain
 MediaServices.xml has each parameter and reason code. The other two are `make#DerivedPictures` (one file ahead, for a job) and
 `remove#DerivedPictures` (a file that is deleted for good).
 
-- **What it is made of**: a picture of a kind the image module reads, a cover's image file, or a video's poster by
+- **What it is made of**: a picture of a kind the image module reads, a cover's image file, the cover in a [sound file](#sound-files), or a video's poster by
   `make#Thumbnail`. It is upright, in sRGB, with none of the file's metadata, and never larger than the file's own. The
   process that decodes the photo scales it too, so the server holds the file and the small pictures, and never the whole canvas.
 - **Its name** is the content's SHA-256, under a keyed hash. So a file that moves keeps its pictures, and equal files have them

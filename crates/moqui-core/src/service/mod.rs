@@ -92,6 +92,8 @@ pub mod optional;
 mod outbox;
 mod photo;
 pub(crate) use photo::{work_apart as photo_apart, APART as APART_PHOTO};
+mod sound;
+pub(crate) use sound::{work_apart as sound_apart, APART as APART_SOUND};
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;
@@ -130,6 +132,7 @@ pub mod util;
 mod validate;
 mod web_protection;
 pub(crate) mod web_push;
+mod window;
 
 pub use call::is_service_defined;
 pub use call::{

@@ -1049,15 +1049,18 @@
         },
         watch: {
             // a parent's render makes its bound object again: only a configuration that changed draws the map again, and one
-            // whose live shares alone changed (a parent's read of them again) changes the live layer without drawing it again
+            // whose live shares alone changed (a parent's read of them again) changes the live layer without drawing it again. So
+            // do features alone, as those that a page reads for what the map shows: the view stays where it is
             config(value, before) {
                 if (JSON.stringify(value) === JSON.stringify(before)) return;
-                const others = (config) => {
+                const others = (config, more) => {
                     let given = config;
                     if (typeof given === "string") { try { given = JSON.parse(given); } catch (err) { given = {}; } }
-                    return JSON.stringify(Object.assign({}, given || {}, { locationShares: null }));
+                    return JSON.stringify(Object.assign({}, given || {}, { locationShares: null }, more));
                 };
+                const none = { features: null, featuresTruncated: null };
                 if (others(value) === others(before)) this.setLiveShares(this.local.locationShares);
+                else if (this.drawn && others(value, none) === others(before, none)) this.setFeatures();
                 else this.load();
             }
         },
@@ -1078,11 +1081,14 @@
                 const local = this.local;
                 // an answer for an earlier configuration, come after a later one, is not drawn
                 const seq = this.loadSeq = (this.loadSeq || 0) + 1;
+                this.answered = null;
                 if (!this.configUrl) { this.start(local); return; }
                 moqui.request(this.configUrl, { params: map.configParameters(local) }).then((result) => {
                     if (seq !== this.loadSeq) return;
                     this.loadError = "";
-                    this.start(map.mergeConfig(map.normalizeConfig(result.json), local));
+                    this.answered = map.normalizeConfig(result.json);
+                    // with what the page gave meanwhile
+                    this.start(map.mergeConfig(this.answered, this.local));
                 }, (error) => {
                     if (seq !== this.loadSeq) return;
                     // the places given are still drawn, on the outline
@@ -1639,15 +1645,31 @@
                     feature.set("place", place);
                     source.addFeature(feature);
                 });
-                if (config.features) {
-                    try {
-                        const features = new O.GeoJSON().readFeatures(config.features, { dataProjection: "EPSG:4326", featureProjection: config.projection });
-                        features.forEach((feature) => feature.set("recordFeature", true));
-                        const layer = new O.VectorLayer({ source: new O.VectorSource({ features }), style: (feature) => this.featureStyle(O, feature) });
-                        layer.set("recordFeatures", true);
-                        this.overlayGroup.getLayers().push(layer);
-                    } catch (err) { this.status("features", L("Features"), "failed", err && err.message || String(err)); }
-                }
+                this.drawFeatures(O, config);
+            },
+            drawFeatures(O, config) {
+                const layers = this.overlayGroup.getLayers();
+                const drawn = layers.getArray().find((layer) => layer.get("recordFeatures"));
+                if (!config.features && !drawn) return;
+                try {
+                    const features = config.features ? new O.GeoJSON().readFeatures(config.features, { dataProjection: "EPSG:4326", featureProjection: config.projection }) : [];
+                    features.forEach((feature) => feature.set("recordFeature", true));
+                    if (drawn) {
+                        this.highlighted = null;
+                        drawn.getSource().clear();
+                        drawn.getSource().addFeatures(features);
+                        return;
+                    }
+                    const layer = new O.VectorLayer({ source: new O.VectorSource({ features }), style: (feature) => this.featureStyle(O, feature) });
+                    layer.set("recordFeatures", true);
+                    layers.push(layer);
+                } catch (err) { this.status("features", L("Features"), "failed", err && err.message || String(err)); }
+            },
+            // other features on the map that is there
+            setFeatures() {
+                const { features, featuresTruncated } = this.answered ? map.mergeConfig(this.answered, this.local) : this.local;
+                this.effective = Object.assign({}, this.effective, { features, featuresTruncated });
+                this.drawFeatures(root.MoquiOl, this.effective);
             },
             fitView(O, config) {
                 const view = this.olMap.getView();

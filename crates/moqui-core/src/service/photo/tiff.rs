@@ -21,8 +21,8 @@
 //! most [`MOST_ENTRIES`] entries, and each tag that is asked for is taken once; and a value is within its limit and its
 //! piece, or is not there.
 
-use super::parts::Window;
 use super::Fault;
+use crate::service::window::Window;
 
 /// The most entries of a directory that are read.
 const MOST_ENTRIES: u16 = 1024;

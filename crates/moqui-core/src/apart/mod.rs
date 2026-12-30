@@ -14,7 +14,7 @@
 
 //! A file that someone else wrote is read in a process of its own (ASVS 15.2.5): the parsers of Office files, zips, mail
 //! and SQLite files ([`crate::document`]), of workbooks (`service::spreadsheet`), of pictures (`service::images`), of what a
-//! photo says of itself (`service::photo`) and of the members of an e-book (`service::book`) are what a stranger's bytes reach first. Each file goes to another run of this executable (`moqui parse`, [`serve`]),
+//! photo (`service::photo`) and a sound file (`service::sound`) say of themselves and of the members of an e-book (`service::book`) are what a stranger's bytes reach first. Each file goes to another run of this executable (`moqui parse`, [`serve`]),
 //! which gives what is in it and ends, so a file that crashes its parser, or that takes all the time or memory it can,
 //! costs its own reading only, and nothing of the server or of another person's file is in the process with it.
 //!
@@ -80,6 +80,7 @@ fn work_of(name: &str) -> Option<Work> {
         crate::document::APART => Some(crate::document::work_apart),
         crate::document::CONVERT_APART => Some(crate::document::convert_apart),
         crate::service::APART_PHOTO => Some(crate::service::photo_apart),
+        crate::service::APART_SOUND => Some(crate::service::sound_apart),
         crate::service::APART_BOOK => Some(crate::service::book_apart),
         #[cfg(feature = "image")]
         crate::service::APART_PICTURE => Some(crate::service::picture_apart),
