@@ -25,6 +25,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::Value;
 
 use super::ExecutionContextFactory;
+use crate::entity::watch::{LeftOut, ListCounters};
 
 fn map(entries: Vec<(&str, Value)>) -> Value {
     Value::Map(
@@ -120,6 +121,7 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
                 ("Evicted", count(watch.counters.evicted)),
                 ("Lists", size(watch.lists)),
                 ("ListsLeftOut", count(watch.of_lists.left_out)),
+                ("ListsLeftOutBy", map(left_out_by(&watch.of_lists))),
                 ("ListsNarrowed", count(watch.of_lists.narrowed)),
                 ("Asked", count(watch.of_lists.asked)),
                 ("AskedFound", count(watch.of_lists.found)),
@@ -133,6 +135,12 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
         out.insert("DataSources".to_string(), Value::List(data_sources(factory)));
     }
     out
+}
+
+/// The lists that Entity Watch does not judge by their conditions, by the name of the limit.
+fn left_out_by(lists: &ListCounters) -> Vec<(&'static str, Value)> {
+    let counts = LeftOut::ALL.iter().zip(lists.left_out_by);
+    counts.map(|(why, of)| (why.name(), count(of))).collect()
 }
 
 fn count(value: u64) -> Value {

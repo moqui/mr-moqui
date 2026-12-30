@@ -20,6 +20,11 @@
 //! be of it puts it in doubt, and the database is asked again, not on the writer's thread, whether it answers as it did: the
 //! answers are told apart by a hash. While one is in doubt what is to be told to the pages that rest on it waits.
 //!
+//! A map may go by the time, and so may what it reads. The times it was given as now are noted ([`gave_now`]): wherever one of
+//! them is in the filter, or in a find of the map, it stands for now, and goes on with the clock. Any other time may have been
+//! now and nobody knows, such as one of the last minute: where a right goes by it, it is taken so that it only takes away
+//! ([`Unsure`]).
+//!
 //! A map that reads in a way that is not followed (SQL of its own, an iterator, very many rows) makes a filter whose lists are
 //! not watched by their conditions.
 
@@ -29,18 +34,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use moqui_db::sql::OrderBy;
+use moqui_db::sql::{Condition, OrderBy};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 use siphasher::sip::SipHasher13;
 
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
-use super::answer::at;
 use super::facet::List;
 use super::key::HashKey;
-use super::lists::Hold;
+use super::lists::{Hold, LeftOut};
 use super::read;
+use super::times::{at, Times};
 
 /// The most rows of one find of a map that is followed.
 const ROWS: usize = 5_000;
@@ -51,8 +56,10 @@ const TIMED: u64 = 60_000;
 /// How long a find that was asked for is not asked for again, in milliseconds, however often it comes into doubt; sooner when
 /// something waits for it.
 const AGAIN: u64 = 5_000;
-/// Stands for the answer of a find that failed: no page rests on it.
+/// Stands for the answer of a find that failed, or has no one answer: no page rests on it.
 const FAILED: u64 = u64::MAX;
+/// The most times that maps are given as now which are noted: a map asks once, or for each of a few things.
+const NOWS: usize = 100;
 
 /// A find of a map beside its conditions: what it takes to make it again.
 #[derive(Clone, Debug, Default)]
@@ -67,10 +74,15 @@ pub(crate) struct Again {
     pub(crate) counts: bool,
 }
 
+/// The own condition and the filter of a find of a map with each time in them that may have been now as it was given, and with
+/// all of those as now.
+pub(super) type Readings = [(Option<Condition>, Option<Condition>); 2];
+
 /// The state of a find that filters rest on.
-#[derive(Debug)]
 pub(super) struct Ground {
     pub(super) again: Again,
+    /// What it is asked with, when that is not the condition of its list alone.
+    readings: Option<Box<Readings>>,
     /// Its condition goes by the time.
     timed: bool,
     /// How often it came into doubt, and the number of that when it was last asked for.
@@ -85,10 +97,11 @@ pub(super) struct Ground {
 }
 
 impl Ground {
-    pub(super) fn new(again: Again, timed: bool, now: u64) -> Self {
+    pub(super) fn new(again: Again, readings: Option<Box<Readings>>, timed: bool, now: u64) -> Self {
         Self {
             again,
-            timed,
+            timed: timed || readings.is_some(),
+            readings,
             doubts: AtomicU64::new(0),
             settled: AtomicU64::new(0),
             answer: AtomicU64::new(0),
@@ -158,12 +171,30 @@ impl Ground {
     }
 
     fn ask(&self, facade: &EntityFacade, key: HashKey, list: &List) -> Result<u64, Error> {
+        let now = Timestamp::now();
+        let Some(readings) = &self.readings else {
+            let filter = list.filter.as_ref().map(|filter| &filter.condition);
+            return self.ask_with(facade, key, list, [list.own.as_ref(), filter], now);
+        };
+        // whichever its times were: a page rests on it only while it answers the same with both
+        let [given, as_now] = &**readings;
+        let first = self.ask_with(facade, key, list, [given.0.as_ref(), given.1.as_ref()], now)?;
+        let second = self.ask_with(facade, key, list, [as_now.0.as_ref(), as_now.1.as_ref()], now)?;
+        Ok(if first == second { first } else { FAILED })
+    }
+
+    fn ask_with(
+        &self,
+        facade: &EntityFacade,
+        key: HashKey,
+        list: &List,
+        conditions: [Option<&Condition>; 2],
+        now: Timestamp,
+    ) -> Result<u64, Error> {
         let again = &self.again;
         let mut find = facade.find(&list.name)?.use_cache(false).disable_authz();
-        let now = Timestamp::now();
-        let filter = list.filter.as_ref().map(|filter| &filter.condition);
-        for condition in list.own.iter().chain(filter) {
-            find = find.condition(at(condition, now));
+        for condition in conditions.into_iter().flatten() {
+            find = find.condition(at(condition, list.since, now));
         }
         for name in &again.selected {
             find = find.select_field(name);
@@ -235,17 +266,47 @@ pub(super) struct Resting {
     pub(super) answer: u64,
 }
 
+/// When the maps of a filter were made, and by what time.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Made {
+    /// When the first of them was begun.
+    began: Option<Timestamp>,
+    /// The times that were given out as now meanwhile, each once.
+    nows: Vec<Timestamp>,
+}
+
+impl Made {
+    fn gave(&mut self, now: Timestamp) {
+        // one that is not noted is taken for a time that may have been now
+        if self.nows.len() < NOWS && !self.nows.contains(&now) {
+            self.nows.push(now);
+        }
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.began = self.began.into_iter().chain(other.began).min();
+        other.nows.iter().for_each(|now| self.gave(*now));
+    }
+
+    /// What the times of a condition may be that has what they made in it, and is there at `now`.
+    pub(super) fn times(self, now: Timestamp) -> Times {
+        Times::of(self.nows, self.began.unwrap_or(now), now)
+    }
+}
+
 /// What a filter's map rests on.
 #[derive(Debug, Default)]
 pub struct Rest {
     pub(super) grounds: Vec<Resting>,
-    /// Something it read is not followed.
-    pub(super) lost: bool,
+    made: Made,
+    /// Something it read is not followed, and why.
+    pub(super) lost: Option<LeftOut>,
 }
 
 impl Rest {
     fn add(&mut self, other: &Self) {
-        self.lost |= other.lost;
+        self.lost = self.lost.or(other.lost);
+        self.made.add(&other.made);
         for resting in &other.grounds {
             let same = |held: &Resting| held.hold.list.key == resting.hold.list.key && held.answer == resting.answer;
             if !self.grounds.iter().any(same) {
@@ -253,10 +314,15 @@ impl Rest {
             }
         }
         if self.grounds.len() > GROUNDS {
-            if !self.lost {
-                tracing::debug!("The map of an entity filter is not followed: more than {GROUNDS} finds");
-            }
-            self.lost = true;
+            self.lose(LeftOut::PageFinds, "more finds than a page may rest on");
+        }
+    }
+
+    /// It rests on what is not followed: `why`, as its lists are counted, and `what` for the log.
+    fn lose(&mut self, why: LeftOut, what: &str) {
+        if self.lost.is_none() {
+            tracing::debug!("The map of an entity filter is not followed: {what}");
+            self.lost = Some(why);
         }
     }
 }
@@ -265,7 +331,21 @@ thread_local! {
     /// What the maps being made on this thread read, each within the one before.
     static MAKING: RefCell<Vec<Rest>> = const { RefCell::new(Vec::new()) };
     /// A filter was made since [`begin_filter`] of what is not followed.
-    static LOST: Cell<bool> = const { Cell::new(false) };
+    static LOST: Cell<Option<LeftOut>> = const { Cell::new(None) };
+    /// The maps of the filter made since then.
+    static MADE: RefCell<Made> = const { RefCell::new(Made { began: None, nows: Vec::new() }) };
+}
+
+/// `millis`, of the clock, is given out as now: to a map being made on this thread, it may be. For each place that says what
+/// time it is now, but not with a time that was set for it (`ec.user.setEffectiveTime`), which does not go on.
+pub(crate) fn gave_now(millis: i64) {
+    MAKING.with(|slot| {
+        if let Some(rest) = slot.borrow_mut().last_mut() {
+            if let Ok(now) = Timestamp::from_millisecond(millis) {
+                rest.made.gave(now);
+            }
+        }
+    });
 }
 
 /// Whether what a map on this thread reads is to be followed: for the page of a tab whose lists are watched.
@@ -285,7 +365,16 @@ pub fn begin() -> Option<Making> {
     if !wanted() {
         return None;
     }
-    MAKING.with(|slot| slot.borrow_mut().push(Rest::default()));
+    let made = Made {
+        began: Some(Timestamp::now()),
+        nows: Vec::new(),
+    };
+    MAKING.with(|slot| {
+        slot.borrow_mut().push(Rest {
+            made,
+            ..Rest::default()
+        });
+    });
     Some(Making {
         _thread: std::marker::PhantomData,
     })
@@ -316,19 +405,25 @@ pub fn rests_on(rest: &Arc<Rest>) {
         let mut maps = slot.borrow_mut();
         maps.last_mut().map(|outer| outer.add(rest)).is_some()
     });
-    if !within && (rest.lost || !read::rest_on(&rest.grounds)) {
-        LOST.with(|lost| lost.set(true));
+    if within {
+        return;
     }
+    MADE.with(|made| made.borrow_mut().add(&rest.made));
+    let lost = rest
+        .lost
+        .or_else(|| (!read::rest_on(&rest.grounds)).then_some(LeftOut::PageFinds));
+    LOST.with(|slot| slot.set(slot.get().or(lost)));
 }
 
-/// Something is read on this thread that is not followed; `why` is for the log.
-pub(crate) fn lose(why: &'static str) {
+/// Something is read on this thread in a way that is not followed; `what` is for the log.
+pub(crate) fn lose(what: &'static str) {
+    lose_for(LeftOut::NotFollowed, what);
+}
+
+pub(super) fn lose_for(why: LeftOut, what: &str) {
     MAKING.with(|slot| {
         if let Some(rest) = slot.borrow_mut().last_mut() {
-            if !rest.lost {
-                tracing::debug!("The map of an entity filter is not followed: {why}");
-            }
-            rest.lost = true;
+            rest.lose(why, what);
         }
     });
 }
@@ -341,11 +436,22 @@ pub(crate) fn making() -> bool {
 
 /// The filter of a list is about to be made on this thread.
 pub(crate) fn begin_filter() {
-    LOST.with(|lost| lost.set(false));
+    LOST.with(|lost| lost.set(None));
+    MADE.with(|made| made.take());
 }
 
-/// Whether the filter made since then rests on what is not followed.
-pub(crate) fn is_filter_lost() -> bool {
+/// The maps of the filter made since then.
+pub(super) fn made_filter() -> Made {
+    MADE.with(|made| made.borrow().clone())
+}
+
+/// The map being made on this thread, as far as it is, with those within it.
+pub(super) fn made_so_far() -> Made {
+    MAKING.with(|slot| slot.borrow().last().map(|rest| rest.made.clone()).unwrap_or_default())
+}
+
+/// Why the filter made since then rests on what is not followed; none when all of it is.
+pub(super) fn filter_lost() -> Option<LeftOut> {
     LOST.with(Cell::get)
 }
 
@@ -373,6 +479,9 @@ impl Asked {
         if rows.len() <= ROWS {
             let answer = answer_of(self.key, rows, &self.selected);
             self.found(answer);
+        } else {
+            self.done = true;
+            lose_for(LeftOut::FindRows, "a find of too many rows");
         }
     }
 
@@ -396,7 +505,7 @@ impl Asked {
             if let Some(rest) = slot.borrow_mut().last_mut() {
                 rest.add(&Rest {
                     grounds: vec![Resting { hold, answer }],
-                    lost: false,
+                    ..Rest::default()
                 });
             }
         });
@@ -406,7 +515,7 @@ impl Asked {
 impl Drop for Asked {
     fn drop(&mut self) {
         if !self.done {
-            lose("a find that failed or of too many rows");
+            lose("a find that failed");
         }
     }
 }

@@ -21,6 +21,7 @@ use moqui_lib::sync::{lock, read as read_lock};
 
 use super::super::super::read::{self, Listed};
 use super::super::super::settings::LEAST_LIST_BYTES;
+use super::super::super::LeftOut;
 use super::super::{create, limited, live, part, session, tab, text, THING};
 use super::{filtered, find, nobody, open, open_tasks, page, read_page, show, task, through_thing, told, TASK};
 use crate::entity::EntityFacade;
@@ -129,6 +130,105 @@ fn a_long_condition_is_counted_or_not_watched() {
     assert!(long > short + 60_000, "{short} and {long} bytes");
     let (lists, left_out, _) = held(50_000);
     assert_eq!((lists, left_out), (0, 1));
+
+    // one long text is compared with each row that is written
+    let search = |length: usize| {
+        let own = Condition::Contains("label".into(), text(&"a".repeat(length)));
+        page(&facade, "ann", || filtered(&facade, TASK, Some(own), None));
+        watches.stats().lists
+    };
+    assert_eq!((search(4_000), search(5_000)), (1, 0));
+    assert_eq!(left_out_by(&facade), [("length", 2)]);
+}
+
+/// How many lists were left out, by the names of the limits.
+fn left_out_by(facade: &EntityFacade) -> Vec<(&'static str, u64)> {
+    let counts = facade.watches().stats().of_lists.left_out_by;
+    let named = LeftOut::ALL.iter().map(|why| why.name()).zip(counts);
+    named.filter(|(_, count)| *count > 0).collect()
+}
+
+/// Those who open all the lists they may leave the others room: of one entity each has a part of them too.
+#[test]
+fn a_few_users_do_not_take_the_lists_of_an_entity() {
+    let facade = open();
+    let watches = facade.watches();
+    limited(watches, r#"max-entity-lists="50" max-user-percent="10""#);
+    let search = |label: &str| {
+        let own = Condition::Contains("label".into(), text(label));
+        filtered(&facade, TASK, Some(own), None);
+    };
+    for user in ["eve", "mallory", "oscar", "trudy", "victor"] {
+        tabs(&facade, user, 2, |at| {
+            (0..10).for_each(|list| search(&format!("{user}{at}{list}")))
+        });
+    }
+    assert_eq!(
+        watches.stats().lists,
+        5 * 5 + 1,
+        "and one for all of the others together"
+    );
+    page(&facade, "ann", || (0..5).for_each(|list| search(&format!("ann{list}"))));
+    let stats = watches.stats();
+    assert_eq!((stats.lists, stats.of_lists.narrowed), (31, 1), "hers are judged whole");
+    // whoever has one that is held already takes no room, and what someone lets go is theirs again
+    watches.clear_user("eve");
+    page(&facade, "bob", || (0..5).for_each(|list| search(&format!("ann{list}"))));
+    assert_eq!(watches.stats().lists, 26);
+    tabs(&facade, "eve", 1, |_| {
+        (0..5).for_each(|list| search(&format!("new{list}")))
+    });
+    assert_eq!(watches.stats().lists, 31);
+}
+
+/// A row waits once for the database, and a commit does not look through those that wait.
+#[test]
+fn rows_that_wait_are_kept_once() {
+    let facade = open();
+    let watches = facade.watches();
+    limited(watches, r#"max-user-percent="100""#);
+    let lists = 15;
+    page(&facade, "ann", || {
+        for at in 0..lists {
+            let own = Condition::not_equals("label", text(&format!("{at}")));
+            filtered(&facade, TASK, Some(own), Some(through_thing(&facade, "O2")));
+        }
+    });
+    let tx = facade.transactions_for(TASK).unwrap();
+    let commit = |from: &str, rows: usize| {
+        let mut wrote = Duration::ZERO;
+        let took = time(|| {
+            let write = || {
+                (0..rows).for_each(|at| task(&facade, &format!("{from}-{at}"), "Open"));
+                Ok(())
+            };
+            tx.run(TransactionAttribute::ForceNew, None, || {
+                let mut done = Ok(());
+                wrote = time(|| done = write());
+                done
+            })
+            .unwrap();
+        });
+        took.saturating_sub(wrote)
+    };
+    let silent = || watches.stats().of_lists.silent;
+    // the best of some, as another program may take the processor
+    let few = |from: &str| (0..5).map(|at| commit(&format!("{from}{at}"), 20)).min().unwrap();
+    let first = few("A");
+    commit("B", 900);
+    assert_eq!(silent(), 0);
+    commit("C", 100);
+    assert_eq!(silent(), lists * 100, "there is room for 1,000");
+    let full = few("D");
+    assert_eq!(silent(), lists * 200);
+    assert!(full < first * 6, "{first:?}, and with 1,000 waiting {full:?}");
+
+    // the same rows again are no more
+    let one = |id: &str| super::change_task(&facade, id, "label", text("another"));
+    one("B-5");
+    assert_eq!(silent(), lists * 200);
+    one("C-5");
+    assert_eq!(silent(), lists * 201, "it had no room before");
 }
 
 /// The lists of all users share one memory, and each has a part of it.
@@ -279,6 +379,61 @@ fn many_questions_of_one_user_do_not_hold_up_another() {
     let counts = watches.stats().of_lists;
     assert_eq!(counts.asked + counts.silent, 501, "{turns} turns: {counts:?}");
     assert_eq!(counts.silent, 500 - most);
+}
+
+/// One who had a list first, and has all the questions they may waiting, does not keep the others who have it from being told.
+#[test]
+fn a_shared_list_takes_the_turn_of_who_has_the_fewest_waiting() {
+    let facade = open();
+    let watches = facade.watches();
+    limited(watches, r#"max-user-percent="100""#);
+    create(&facade, THING, &[("thingId", text("T1")), ("ownerId", text("O1"))]);
+    let shared = || filtered(&facade, TASK, None, Some(through_thing(&facade, "O1")));
+    tabs(&facade, "mallory", 5, |at| {
+        if at == 0 {
+            shared();
+        }
+        for list in 0..50 {
+            let own = Condition::not_equals("label", text(&format!("{at}-{list}")));
+            filtered(&facade, TASK, Some(own), Some(through_thing(&facade, "O2")));
+        }
+    });
+    for at in 0..5 {
+        page(&facade, "ann", shared);
+        task(&facade, &format!("K{at}"), "Open");
+        watches.answer_asks(&facade);
+        assert!(told(&facade).contains(&"ann".to_string()), "of the row {at}");
+    }
+}
+
+/// Where a turn has no room for all, those who had none begin the next.
+#[test]
+fn a_turn_begins_with_those_who_had_none_before() {
+    let facade = open();
+    let watches = facade.watches();
+    limited(watches, r#"max-user-percent="100" max-turn-asks="3""#);
+    create(&facade, THING, &[("thingId", text("T1")), ("ownerId", text("O1"))]);
+    let of = |owner: &str, count: usize| {
+        for at in 0..count {
+            let own = Condition::not_equals("label", text(&format!("{owner}{at}")));
+            filtered(&facade, TASK, Some(own), Some(through_thing(&facade, owner)));
+        }
+    };
+    page(&facade, "bob", || of("O2", 3));
+    page(&facade, "cid", || of("O3", 3));
+    page(&facade, "dan", || of("O4", 3));
+    page(&facade, "ann", || of("O1", 1));
+    // in this order they wait
+    for user in ["bob", "cid", "dan", "ann"] {
+        assert!(watches.lists.len() == 10, "{user}");
+    }
+    task(&facade, "K1", "Open");
+    let mut turns = 0;
+    while told(&facade).is_empty() {
+        turns += 1;
+        assert!(turns <= 2, "she waits for the second turn at most");
+        watches.answer_asks(&facade);
+    }
 }
 
 /// One question that fails is one row that is not told of, and the others go on.

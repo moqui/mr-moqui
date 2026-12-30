@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use moqui_db::sql::Condition;
+use moqui_db::sql::{quote_column, quote_physical_ident, Condition};
 
 use super::super::super::news::Origin;
 use super::super::super::read::{self, Listed};
@@ -167,6 +167,54 @@ fn a_null_that_was_read_is_known() {
     assert_eq!(told(&facade), ["ann"], "it left the list");
 }
 
+/// The application moves a row with SQL of its own, says so, and then writes another field of a value that it read before: that
+/// value has the row where it was.
+#[test]
+fn a_value_read_before_sql_of_its_own_says_nothing_of_what_that_wrote() {
+    let facade = open();
+    let watches = facade.watches();
+    task(&facade, "K1", "Open");
+    let sql = |thing: &str, fields: Option<&[String]>| {
+        let tx = facade.transactions_for(TASK).unwrap();
+        let sql = facade.with_entity(TASK, |entity, dialect, _| {
+            let column = |field: &str| quote_column(dialect, &entity.field(field).unwrap().column_name);
+            let table = quote_physical_ident(dialect, &entity.table_name);
+            let (thing, task) = (column("thingId"), column("taskId"));
+            Ok(format!("UPDATE {table} SET {thing} = ? WHERE {task} = ?"))
+        });
+        let values = [text(thing), text("K1")];
+        let count = tx.with_connection(|conn| conn.execute(&sql?, &values));
+        assert_eq!(count.unwrap(), 1);
+        let mut key = crate::entity::FieldMap::default();
+        key.insert(Arc::from("taskId"), text("K1"));
+        crate::entity::watch::note_changed(&facade, TASK, &key, fields).unwrap();
+    };
+    let written_by_sql = |fields: Option<&[String]>| {
+        page(&facade, "ann", || filtered(&facade, TASK, None, of_thing("T1")));
+        within(&facade, || {
+            sql("T1", fields);
+            let mut row = read_task(&facade, "K1");
+            sql("T9", fields);
+            row.set("label", text(if fields.is_some() { "two" } else { "three" }));
+            row.update(&facade).unwrap();
+        });
+        watches.answer_asks(&facade);
+        told(&facade)
+    };
+    assert_eq!(written_by_sql(Some(&["thingId".to_string()])), nobody());
+    assert_eq!(written_by_sql(None), nobody());
+
+    // until it is written again
+    page(&facade, "ann", || filtered(&facade, TASK, None, of_thing("T1")));
+    within(&facade, || {
+        let mut row = read_task(&facade, "K1");
+        sql("T8", None);
+        row.set("thingId", text("T1"));
+        row.update(&facade).unwrap();
+    });
+    assert_eq!(told(&facade), ["ann"]);
+}
+
 /// The tasks whose thing has no owner, or that have no thing at all: a thing that comes takes a task out of the list, and one
 /// that goes puts it in.
 #[test]
@@ -210,11 +258,28 @@ fn a_member_that_may_be_missing_counts_when_it_comes_and_goes() {
         assert_eq!(told(), expected, "its end, of a task that is {status}");
     }
 
-    // a thing she may not see comes and goes unsaid
+    // a thing that she may see now, or no more, is one that comes or goes
+    let give = |owner: &str| {
+        within(&facade, || {
+            let mut row = find(&facade, THING).eq("thingId", text("T2")).one().unwrap().unwrap();
+            row.set("ownerId", text(owner));
+            row.update(&facade).unwrap();
+        });
+    };
     let of_owner = || {
         let own = Condition::equals("ownerId", text("O2"));
         Some(Condition::OfMember("THG".into(), Box::new(own)))
     };
+    thing(&facade, "T2", "O1");
+    let of_second = [("taskId", text("K2")), ("thingId", text("T2"))];
+    create(&facade, TASK, &of_second);
+    for (owner, expected) in [("O2", vec!["ann"]), ("O1", vec!["ann"]), ("O3", vec![])] {
+        view(&facade, TASK_THING, no_owner(), of_owner());
+        give(owner);
+        assert_eq!(told(), expected, "it is of {owner} now");
+    }
+
+    // a thing she may not see comes and goes unsaid
     view(&facade, TASK_THING, no_owner(), of_owner());
     thing(&facade, "T1", "O1");
     assert_eq!(told(), nobody());

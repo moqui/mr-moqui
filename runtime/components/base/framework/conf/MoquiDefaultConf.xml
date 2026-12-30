@@ -2563,7 +2563,7 @@
             tab is told when one is changed elsewhere, and who else has it open. enabled false turns it off for everyone
             (each user can for themselves). expire-minutes: how long a record is watched from its read, whatever the tab
             does; a tab in use reads again before. max-records: the most records watched, all tabs together; empty is 1% of
-            the memory limit, 50,000 to 2,000,000, with max-user-percent the most of them one user holds, and of the memory for lists. max-tab-records,
+            the memory limit, 50,000 to 2,000,000, with max-user-percent the most of them one user holds, and of the memory for lists and of max-entity-lists. max-tab-records,
             max-user-tabs: the most of one tab, and tabs of one user. max-find-rows: the rows of one find that are watched.
             max-tab-lists: the lists of one tab watched by their conditions, for rows that come into them; 0 for none.
             max-entity-lists: the different conditions of one entity judged whole, any more by one equality alone.

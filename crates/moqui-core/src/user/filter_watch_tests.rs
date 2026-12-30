@@ -120,7 +120,11 @@ impl World<'_> {
         let watches = self.facade.watches();
         // as the server does, on a thread with no context
         std::thread::scope(|scope| scope.spawn(|| watches.answer_asks(self.facade)).join().unwrap());
-        let news = watches.take_news();
+        let mut news = watches.take_news();
+        if news.is_empty() {
+            // a page is told to be read again at some moment of a minute
+            news = watches.take_news_after(60_001);
+        }
         let Some(scope) = news.first().and_then(|news| news.scopes.first()) else {
             return Told::Nothing;
         };
@@ -299,6 +303,69 @@ fn a_right_that_a_filter_map_reads_ends_the_page_when_it_changes() {
         assert_eq!(plan("M4", "ORG9", USER), Told::Nothing);
         assert_eq!(world.make_product("P4", "ORG2"), Told::Nothing);
         assert_eq!(watches.stats().of_lists.ended, ended);
+    });
+}
+
+/// A filter that writes now by hand, as the filters of who works on what do: the time that the server gave its map goes on with
+/// the clock, so a part that begins while the page is open counts, and one that ended does not.
+#[test]
+fn the_now_that_a_filter_map_asked_for_goes_on() {
+    with_world("filter-now", |world| {
+        let watches = world.facade.watches();
+        let map = "(() => {
+            const now = ec.user.nowTimestamp
+            const open = {_join: 'or', _list: [{thruDate: null}, {thruDate: now, _comp: 'greater'}]}
+            const begun = {_join: 'or', _list: [{fromDate: null}, {fromDate: now, _comp: 'less-equals'}]}
+            const secret = Array.from(ec.entity.find('test.product.ProductPlan').condition('planName', 'secret')
+                .conditionDate('fromDate', 'thruDate', ec.user.nowTimestamp).useCache(false).selectField('ownerPartyId')
+                .disableAuthz().list(), (row) => row.ownerPartyId)
+            const mine = {_exists: 'test.product.ProductPlan', _on: {ownerPartyId: 'ownerPartyId'},
+                _where: {_list: [{planName: ec.user.userId}, begun, open]}}
+            return secret.length ? {_list: [mine, {ownerPartyId: secret, _comp: 'not-in'}]} : mine
+        })()";
+        let filter = ("entityFilterId", "TEST_USER_ORG_A");
+        world.change("moqui.security.EntityFilter", filter, "filterMap", map);
+        let plan = |id: &str, owner: &str, user: &str| {
+            world.unfiltered(|| {
+                let mut row = world.facade.make_value(PLAN).unwrap();
+                let pairs = [("planId", id), ("ownerPartyId", owner), ("planName", user)];
+                for (name, value) in pairs {
+                    row.set(name, Value::string(value));
+                }
+                row.set("fromDate", crate::user::now_value());
+                row.create(world.facade).unwrap();
+            });
+        };
+        let later = || std::thread::sleep(std::time::Duration::from_millis(3));
+        world.page(|| assert_eq!(world.list(), Some(0)));
+        assert_eq!(watches.stats().lists, 2, "a list and what its filter was made of");
+        later();
+        plan("M1", "ORG1", USER);
+        assert_eq!(world.told(), Told::Nothing);
+        assert_eq!(
+            world.make_product("P1", "ORG1"),
+            Told::Changed,
+            "of a part that began since"
+        );
+        assert_eq!(world.make_product("P2", "ORG2"), Told::Nothing);
+
+        // at another time it is the same filter, also for another part of the page
+        later();
+        world.page(|| {
+            assert_eq!(world.list(), Some(1));
+            later();
+            assert_eq!(world.list(), Some(1));
+        });
+        assert_eq!(watches.stats().lists, 2);
+        world.change(PLAN, ("planId", "M1"), "thruDate", "2020-01-01 00:00:00");
+        assert_eq!(world.make_product("P3", "ORG1"), Told::Nothing, "it ended");
+
+        // and what the map reads by it: the filter is another one from then on
+        world.page(|| assert_eq!(world.list(), Some(0)));
+        later();
+        plan("M2", "ORG3", "secret");
+        assert_eq!(world.make_product("P4", "ORG3"), Told::Nothing);
+        assert_eq!(world.told(), Told::Lapsed, "once the database was asked again");
     });
 }
 

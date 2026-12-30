@@ -15,6 +15,7 @@
 //! The browser tabs that are watching and what each shows: one watch set for each load of a part of its screen.
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 use super::forms::{Form, Forms};
@@ -232,10 +233,10 @@ pub(super) enum Why {
     Grounds,
 }
 
-/// How many parts of pages a second are told to be read again for one change that concerns many, and how long the last of them
-/// waits at the most, in milliseconds.
-const ENDS_A_SECOND: usize = 20;
-const LAST_END: u64 = 60_000;
+/// The time within which a part of a page is told to be read again, in milliseconds, at a random moment for each, however many
+/// they are: when somebody is told says nothing of when that was written which their filter was made of, and pages of many do
+/// not all come at once.
+pub(super) const LAST_END: u64 = 60_000;
 /// How long a tab is left alone after it was told so, for rights that move again and for filters.
 const RIGHTS_AGAIN: u64 = 10_000;
 const GROUNDS_AGAIN: u64 = 60_000;
@@ -496,17 +497,12 @@ impl Tabs {
     /// What the sets `gone` were read by holds no more: their tabs are to read them again, not all at once, and no tab
     /// all the time.
     pub(super) fn end_later(&mut self, gone: &[(u32, Why)], now: u64) {
-        let waits = gone.len() / ENDS_A_SECOND;
-        let spread = u64::try_from(waits)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(1_000)
-            .min(LAST_END);
+        let random = RandomState::new();
         for (set, why) in gone {
             let Some(held) = self.sets.get_mut(*set).filter(|held| held.ends.is_none()) else {
                 continue;
             };
-            // sets made one after the other are far from each other so
-            let mut at = now + (held.serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) % (spread + 1);
+            let mut at = now + random.hash_one(held.serial) % (LAST_END + 1);
             let last = self.tabs.get(held.tab).map_or(0, |tab| tab.ended);
             let again = match why {
                 Why::Rights => RIGHTS_AGAIN,

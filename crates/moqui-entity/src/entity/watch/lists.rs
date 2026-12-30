@@ -29,19 +29,74 @@ use siphasher::sip::SipHasher13;
 
 use super::super::cache;
 use super::super::facade::EntityFacade;
-use super::answer::{bytes_of, has_now, Cell};
+use super::answer::{bytes_of, Cell, Judging, Term};
 use super::column::{Column, NULL_HASH};
 use super::facet::{first_now, made, narrowest, Facet, Filter, List, ListFind, Made, Version, Wrote};
 use super::grounds::{Ground, Resting, GROUNDS};
 use super::index::ByKey;
 use super::key::HashKey;
+use super::times::{has_mark, longest_text};
 
 /// The most memory the conditions of one list may take, about: a longer one is not watched, as making it ready for each
 /// entity, holding it and asking the database with it cost by its length.
 const LIST_BYTES: usize = 128 * 1_024;
+/// The longest text in the condition of a list that is watched, in bytes: as long as a value of a row may be that is kept
+/// ([`super::written`]). The writers of the entity compare each row they write with it.
+const TEXT_BYTES: usize = 4 * 1_024;
 
-/// Why a list is left out.
-const USER_FULL: &str = "its user holds max-user-percent of the memory for lists";
+/// What finding a facet for a row costs beside the comparisons, in steps ([`Judging`]), and how many names of fields are
+/// compared in the time of one.
+const FACET_STEPS: usize = 8;
+const NAMES_STEP: usize = 8;
+
+/// Why a list is not watched by its condition: mostly the limit it is over, under whose name it is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+    /// Its page has `max-tab-lists`.
+    TabLists,
+    /// Its entity has `max-entity-lists`, and as many by one equality.
+    EntityLists,
+    /// Its user holds `max-user-percent` of the memory for lists, or of the lists of its entity.
+    UserPercent,
+    /// The memory for lists is full, which goes by `max-records`.
+    Memory,
+    /// Its condition, or a text in it, is longer than what is judged.
+    Length,
+    /// The maps of its filter make more finds than a page may rest on.
+    PageFinds,
+    /// A find of such a map has more rows than are followed.
+    FindRows,
+    /// Such a map reads in a way that is not followed, whatever the limits.
+    NotFollowed,
+}
+
+impl LeftOut {
+    pub const ALL: [Self; 8] = [
+        Self::TabLists,
+        Self::EntityLists,
+        Self::UserPercent,
+        Self::Memory,
+        Self::Length,
+        Self::PageFinds,
+        Self::FindRows,
+        Self::NotFollowed,
+    ];
+
+    /// The name it is counted under: of the setting, where there is one.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TabLists => "max-tab-lists",
+            Self::EntityLists => "max-entity-lists",
+            Self::UserPercent => "max-user-percent",
+            Self::Memory => "max-records",
+            Self::Length => "length",
+            Self::PageFinds => "page-finds",
+            Self::FindRows => "find-rows",
+            Self::NotFollowed => "not-followed",
+        }
+    }
+}
 
 /// Where the facets of an entity stand that are found by one field.
 #[derive(Default, Clone)]
@@ -102,7 +157,15 @@ struct Table {
     /// The memory all lists take, about, and what each user holds of it: a list of several users is counted for each, and once
     /// for all pages of one.
     bytes: usize,
-    users: HashMap<Arc<str>, usize>,
+    users: HashMap<Arc<str>, OfUser>,
+}
+
+/// What a user holds.
+#[derive(Default)]
+struct OfUser {
+    bytes: usize,
+    /// How many facets of their lists each entity has.
+    facets: HashMap<u32, usize>,
 }
 
 /// When rights moved: what a page was made of before tells nothing more, as its filter may be another one now.
@@ -117,9 +180,9 @@ struct Rights {
 /// What became of lists and of what was to be told of them, since the start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ListCounters {
-    /// Lists not watched because their page, their user, their entity or the server was at its limit, or for a condition that
-    /// is too long.
+    /// Lists that are not watched by their conditions, and how many for each reason ([`LeftOut::ALL`]).
     pub left_out: u64,
+    pub left_out_by: [u64; LeftOut::ALL.len()],
     /// Lists watched by one equality alone, as their entity was at its limit.
     pub narrowed: u64,
     /// Questions to the database whether a user may see a row or a filter is another one now, and those answered with yes.
@@ -137,9 +200,16 @@ pub(super) struct Doubt {
     due: u64,
 }
 
+impl ListCounters {
+    pub(super) fn add_left_out(&mut self, why: LeftOut, more: u64) {
+        self.left_out += more;
+        self.left_out_by[why as usize] += more;
+    }
+}
+
 #[derive(Default)]
 struct Counts {
-    left_out: AtomicU64,
+    left_out: [AtomicU64; LeftOut::ALL.len()],
     narrowed: AtomicU64,
     asked: AtomicU64,
     found: AtomicU64,
@@ -257,8 +327,9 @@ impl Basis {
 pub(super) struct Holder {
     pub(super) user: Arc<str>,
     pub(super) behind: bool,
-    /// The most lists of one entity.
+    /// The most lists of one entity, and those of one user.
     pub(super) most: usize,
+    pub(super) user_most: usize,
     /// The most memory of all lists, and of those of one user.
     pub(super) bytes: usize,
     pub(super) user_bytes: usize,
@@ -286,8 +357,10 @@ impl Lists {
 
     pub(super) fn counters(&self) -> ListCounters {
         let of = |count: &AtomicU64| count.load(Ordering::Relaxed);
+        let left_out_by = std::array::from_fn(|at| of(&self.counts.left_out[at]));
         ListCounters {
-            left_out: of(&self.counts.left_out),
+            left_out: left_out_by.iter().sum(),
+            left_out_by,
             narrowed: of(&self.counts.narrowed),
             asked: of(&self.counts.asked),
             found: of(&self.counts.found),
@@ -296,14 +369,10 @@ impl Lists {
         }
     }
 
-    /// The list of a page is not watched by its condition; `why` is for the log.
-    pub(super) fn leave_out(&self, name: &str, why: &str) {
-        tracing::debug!("A list of {name} is not watched by its condition: {why}");
-        self.count_left_out(1);
-    }
-
-    pub(super) fn count_left_out(&self, more: usize) {
-        self.counts.left_out.fetch_add(more as u64, Ordering::Relaxed);
+    /// The list of a page is not watched by its condition.
+    pub(super) fn leave_out(&self, name: &str, why: LeftOut) {
+        tracing::debug!("A list of {name} is not watched by its condition: {}", why.name());
+        self.counts.left_out[why as usize].fetch_add(1, Ordering::Relaxed);
     }
 
     pub(super) fn count_silent(&self, more: usize) {
@@ -489,29 +558,28 @@ impl Lists {
         self.behind_at.load(Ordering::Acquire) < before && self.prints.swap(false, Ordering::AcqRel)
     }
 
-    /// Hold the list of `find` for a page. None for one that is not watched, and for a ground whose rows cannot be followed.
+    /// Hold the list of `find` for a page, or say why it is not watched by its condition: none for one of entities that are not
+    /// watched, or of groups.
     pub(super) fn hold(
         self: &Arc<Self>,
         facade: &EntityFacade,
         key: HashKey,
         find: &ListFind<'_>,
         holder: &Holder,
-    ) -> Option<Hold> {
+    ) -> Result<Hold, Option<LeftOut>> {
         let is_ground = find.ground.is_some();
         let of_filter = find.filter.as_ref().map_or(0, bytes_of);
         let whole = find.own.as_ref().map_or(0, bytes_of);
-        if whole + of_filter > LIST_BYTES {
-            self.leave_out(find.name, "its condition is too long");
-            return None;
+        let conditions = || find.own.iter().chain(&find.filter);
+        if whole + of_filter > LIST_BYTES || conditions().any(|condition| longest_text(condition) > TEXT_BYTES) {
+            return Err(Some(LeftOut::Length));
         }
         let filter_key = find.filter.as_ref().map(|filter| filter_key(key, find.name, filter));
         let name = list_key(key, find, find.own.as_ref(), filter_key, false);
         if let Some(hold) = self.held_again(name, holder) {
-            return hold;
+            return hold.map_err(Some);
         }
-        if !self.has_room(find.name, holder, whole, None) {
-            return None;
-        }
+        self.room(holder, whole, None)?;
         let fails = |err: Error| {
             // the find itself fails with the message
             tracing::debug!("A list of {} is not watched: {err}", find.name);
@@ -524,7 +592,7 @@ impl Lists {
                     .get(&number)
                     .map(|held| Arc::clone(&held.filter));
                 let made = || Filter::made(facade, key, (number, find.name, condition), is_ground).map(Arc::new);
-                Some(held.map_or_else(made, Ok).map_err(fails).ok()?)
+                Some(held.map_or_else(made, Ok).map_err(fails).map_err(|()| None)?)
             }
         };
         let made_with = |own: Option<&Condition>| {
@@ -546,32 +614,32 @@ impl Lists {
         };
         let mut facets = numbered(made_with(find.own.as_ref()));
         let (mut name, mut own, mut bytes) = (name, find.own.clone(), whole);
-        if self.is_full(&facets, holder.most, is_ground) {
-            if is_ground {
-                self.leave_out(find.name, "max-entity-lists, for what filters read");
-                return None;
+        if is_ground {
+            if self.is_crowded(&facets, holder.most) {
+                return Err(Some(LeftOut::EntityLists));
             }
+        } else if self.is_full(&facets, holder, 1).is_some() {
             // the lists of the entity past the limit are told apart by one equality, and by what their users may see
             own = narrowest(find.own.as_ref());
             name = list_key(key, find, own.as_ref(), filter_key, true);
             if let Some(hold) = self.held_again(name, holder) {
-                return hold;
+                return hold.map_err(Some);
             }
             bytes = own.as_ref().map_or(0, bytes_of);
             facets = numbered(made_with(own.as_ref()));
-            if self.is_full(&facets, holder.most.saturating_mul(2), is_ground) {
-                self.leave_out(find.name, "max-entity-lists");
-                return None;
+            if let Some(why) = self.is_full(&facets, holder, 2) {
+                return Err(Some(why));
             }
             self.counts.narrowed.fetch_add(1, Ordering::Relaxed);
         }
         if facets.is_empty() {
-            return None;
+            return Err(None);
         }
         bytes += std::mem::size_of::<List>() + facets.iter().map(|(_, made)| made.bytes()).sum::<usize>();
-        if !self.has_room(find.name, holder, bytes, filter.as_deref()) {
-            return None;
+        for (own, filter) in find.readings.iter().flat_map(|readings| readings.iter()) {
+            bytes += own.iter().chain(filter).map(bytes_of).sum::<usize>();
         }
+        self.room(holder, bytes, filter.as_deref())?;
         let mut wide = Vec::new();
         if find.filter.is_none() && !is_ground {
             wide.extend(facets.iter().map(|(entity, _)| *entity));
@@ -583,10 +651,10 @@ impl Lists {
             own,
             filter,
             since: first_now(find.now),
-            ground: find.ground.clone().map(|again| {
-                let timed = [&find.own, &find.filter].into_iter().flatten().any(has_now);
-                Ground::new(again, timed, super::now())
-            }),
+            ground: find
+                .ground
+                .clone()
+                .map(|again| Ground::new(again, find.readings.clone(), conditions().any(has_mark), super::now())),
             wide: wide.into_boxed_slice(),
             bytes,
         });
@@ -596,7 +664,7 @@ impl Lists {
             .collect();
         // the room of what they were made of is not to be held with them
         facets.shrink_to_fit();
-        Some(self.of_page(self.put(list, facets, holder), holder))
+        Ok(self.of_page(self.put(list, facets, holder), holder))
     }
 
     /// Put `list` into the table for one page, or take the one there is when another page made it meanwhile.
@@ -606,13 +674,13 @@ impl Lists {
             let (list, is_new) = (Arc::clone(&held.list), !held.is_of(&holder.user));
             held.holdings.push(Holding::of(holder));
             if is_new {
-                table.charge(&holder.user, &list);
+                table.charge(&holder.user, &list, &entities_of(&facets));
             }
             return list;
         }
         table.add_filter(&list);
-        table.charge(&holder.user, &list);
-        let entities = table.entities_of(&list);
+        table.charge(&holder.user, &list, &entities_of(&facets));
+        let entities = table.entities_with(&list);
         let mut named = Vec::new();
         for (entity, facet) in &facets {
             if Arc::make_mut(entities.entry(*entity).or_default()).add(facet) {
@@ -641,8 +709,8 @@ impl Lists {
         }
     }
 
-    /// One more page for the list `key`; none when it is not held, and none within when its user holds enough.
-    fn held_again(self: &Arc<Self>, key: u64, holder: &Holder) -> Option<Option<Hold>> {
+    /// One more page for the list `key`; none when it is not held.
+    fn held_again(self: &Arc<Self>, key: u64, holder: &Holder) -> Option<Result<Hold, LeftOut>> {
         let mut table = write_lock(&self.table);
         let held = table.lists.get(&key)?;
         let list = Arc::clone(&held.list);
@@ -650,41 +718,66 @@ impl Lists {
         if !held.is_of(&holder.user) {
             let more = table.more_of_user(&holder.user, list.bytes, list.filter.as_deref());
             if table.of_user(&holder.user) + more > holder.user_bytes {
-                self.leave_out(&list.name, USER_FULL);
-                return Some(None);
+                return Some(Err(LeftOut::UserPercent));
             }
-            table.charge(&holder.user, &list);
+            // it is judged already, so it does not count for how many may be
+            let entities = entities_of(&held.facets);
+            table.charge(&holder.user, &list, &entities);
         }
         table.lists.get_mut(&key)?.holdings.push(Holding::of(holder));
         drop(table);
-        Some(Some(self.of_page(list, holder)))
+        Some(Ok(self.of_page(list, holder)))
     }
 
-    /// Whether a list of `bytes` more with the filter `filter` fits, for all and for the user of the page.
-    fn has_room(&self, name: &str, holder: &Holder, bytes: usize, filter: Option<&Filter>) -> bool {
+    /// Whether a list of `bytes` more with the filter `filter` fits into the memory, for all and for the user of the page.
+    fn room(&self, holder: &Holder, bytes: usize, filter: Option<&Filter>) -> Result<(), LeftOut> {
         let table = read_lock(&self.table);
         let is_held = |filter: &&Filter| table.filters.contains_key(&filter.key);
         let of_filter = filter
             .filter(|filter| !is_held(filter))
             .map_or(0, |filter| filter.bytes);
         let of_user = table.of_user(&holder.user) + table.more_of_user(&holder.user, bytes, filter);
-        let why = if table.bytes + bytes + of_filter > holder.bytes {
-            "the memory for lists is full"
+        if table.bytes + bytes + of_filter > holder.bytes {
+            Err(LeftOut::Memory)
         } else if of_user > holder.user_bytes {
-            USER_FULL
+            Err(LeftOut::UserPercent)
         } else {
-            return true;
-        };
-        drop(table);
-        self.leave_out(name, why);
-        false
+            Ok(())
+        }
     }
 
-    fn is_full(&self, facets: &[(u32, Made)], most: usize, is_ground: bool) -> bool {
+    /// Whether an entity of `facets` has all the lists it may, `times` as many as are judged whole, or all that one user may
+    /// have of them: so no few users take the room of all.
+    fn is_full(&self, facets: &[(u32, Made)], holder: &Holder, times: usize) -> Option<LeftOut> {
         let table = read_lock(&self.table);
-        let of = if is_ground { &table.grounds } else { &table.entities };
-        let count = |entity: &u32| of.get(entity).map_or(0, |of| of.count);
-        facets.iter().any(|(entity, _)| count(entity) >= most)
+        let is_over = |counts: &dyn Fn(u32) -> usize, most: usize| {
+            facets
+                .iter()
+                .any(|(entity, _)| counts(*entity) >= most.saturating_mul(times))
+        };
+        let of_all = |entity| table.entities.get(&entity).map_or(0, |of| of.count);
+        let of_user = |entity| {
+            let of = table.users.get(&holder.user);
+            of.and_then(|of| of.facets.get(&entity)).copied().unwrap_or(0)
+        };
+        if is_over(&of_all, holder.most) {
+            Some(LeftOut::EntityLists)
+        } else {
+            is_over(&of_user, holder.user_most).then_some(LeftOut::UserPercent)
+        }
+    }
+
+    /// Whether a row of one of `facets`, all of a ground, may be of `most` others too, by the equality that tells it best from
+    /// them. There may be any number of them that no row has in common: each user has finds of their own.
+    fn is_crowded(&self, facets: &[(u32, Made)], most: usize) -> bool {
+        let table = read_lock(&self.table);
+        let others = |(entity, made): &(u32, Made)| {
+            let of = table.grounds.get(entity);
+            of.map_or(0, |of| {
+                of.best_term(&made.terms).map_or(of.others.len(), |(_, crowd)| crowd)
+            })
+        };
+        facets.iter().any(|facet| others(facet) >= most)
     }
 
     fn release(&self, key: u64, user: &Arc<str>, set: Option<u32>) {
@@ -698,7 +791,8 @@ impl Lists {
         }
         let (list, is_held, is_theirs) = (Arc::clone(&held.list), !held.holdings.is_empty(), held.is_of(user));
         if !is_theirs {
-            table.discharge(user, &list);
+            let entities = entities_of(&held.facets);
+            table.discharge(user, &list, &entities);
         }
         if is_held {
             return;
@@ -708,7 +802,7 @@ impl Lists {
         };
         table.bytes -= list.bytes;
         table.remove_filter(&list);
-        let entities = table.entities_of(&list);
+        let entities = table.entities_with(&list);
         let mut named = Vec::new();
         for (entity, facet) in &held.facets {
             if let Some(of) = entities.get_mut(entity) {
@@ -736,11 +830,32 @@ impl Lists {
         holdings.iter().filter(|holding| holding.set.is_none()).count()
     }
 
-    /// One who has the list `key`.
-    pub(super) fn user_of(&self, key: u64) -> Option<Arc<str>> {
+    /// Whether a page has the list `key`.
+    pub(super) fn is_held(&self, key: u64) -> bool {
+        read_lock(&self.table).lists.contains_key(&key)
+    }
+
+    /// Of those who have the list `key` the one with the least by `had`: the first with nothing, and none beyond the first
+    /// `most` of them.
+    pub(super) fn user_with_least(&self, key: u64, most: usize, had: impl Fn(&str) -> usize) -> Option<Arc<str>> {
         let table = read_lock(&self.table);
-        let first = table.lists.get(&key)?.holdings.first()?;
-        Some(Arc::clone(&first.user))
+        let mut seen: Vec<&Arc<str>> = Vec::new();
+        let mut least: Option<(usize, &Arc<str>)> = None;
+        for holding in &table.lists.get(&key)?.holdings {
+            // the pages of one user mostly stand together
+            if seen.last() == Some(&&holding.user) || seen.contains(&&holding.user) {
+                continue;
+            }
+            let had = had(&holding.user);
+            if least.is_none_or(|(least, _)| had < least) {
+                least = Some((had, &holding.user));
+            }
+            seen.push(&holding.user);
+            if had == 0 || seen.len() >= most {
+                break;
+            }
+        }
+        least.map(|(_, user)| Arc::clone(user))
     }
 
     /// The facets of the lists of `entity`.
@@ -792,6 +907,11 @@ impl Lists {
     }
 }
 
+/// The entity of each of `facets`.
+fn entities_of(facets: &[(u32, Arc<Facet>)]) -> Vec<u32> {
+    facets.iter().map(|(entity, _)| *entity).collect()
+}
+
 impl Held {
     /// Whether a page of `user` has it.
     fn is_of(&self, user: &str) -> bool {
@@ -810,7 +930,7 @@ impl Holding {
 
 impl Table {
     /// Where the facets of `list` stand.
-    fn entities_of(&mut self, list: &List) -> &mut HashMap<u32, Arc<OfEntity>> {
+    fn entities_with(&mut self, list: &List) -> &mut HashMap<u32, Arc<OfEntity>> {
         if list.ground.is_some() {
             &mut self.grounds
         } else {
@@ -836,7 +956,7 @@ impl Table {
     }
 
     fn of_user(&self, user: &str) -> usize {
-        self.users.get(user).copied().unwrap_or(0)
+        self.users.get(user).map_or(0, |of| of.bytes)
     }
 
     /// How much more `user` holds with a list of `bytes` that has the filter `filter`.
@@ -848,8 +968,8 @@ impl Table {
         bytes + filter.filter(|filter| !has(filter)).map_or(0, |filter| filter.bytes)
     }
 
-    /// `user` has the list `list`, which they had not.
-    fn charge(&mut self, user: &Arc<str>, list: &List) {
+    /// `user` has the list `list`, which they had not, with a facet of each of `entities`.
+    fn charge(&mut self, user: &Arc<str>, list: &List, entities: &[u32]) {
         let mut bytes = list.bytes;
         if let Some(held) = list
             .filter
@@ -862,11 +982,17 @@ impl Table {
                 bytes += held.filter.bytes;
             }
         }
-        *self.users.entry(Arc::clone(user)).or_insert(0) += bytes;
+        let of = self.users.entry(Arc::clone(user)).or_default();
+        of.bytes += bytes;
+        if list.ground.is_none() {
+            for entity in entities {
+                *of.facets.entry(*entity).or_insert(0) += 1;
+            }
+        }
     }
 
     /// `user` has the list `list` no more.
-    fn discharge(&mut self, user: &Arc<str>, list: &List) {
+    fn discharge(&mut self, user: &Arc<str>, list: &List, entities: &[u32]) {
         let mut bytes = list.bytes;
         if let Some(held) = list
             .filter
@@ -881,11 +1007,22 @@ impl Table {
                 }
             }
         }
-        if let Some(held) = self.users.get_mut(user) {
-            *held = held.saturating_sub(bytes);
-            if *held == 0 {
-                self.users.remove(user);
+        let Some(of) = self.users.get_mut(user) else {
+            return;
+        };
+        of.bytes = of.bytes.saturating_sub(bytes);
+        if list.ground.is_none() {
+            for entity in entities {
+                if let Some(count) = of.facets.get_mut(entity) {
+                    *count -= 1;
+                    if *count == 0 {
+                        of.facets.remove(entity);
+                    }
+                }
             }
+        }
+        if of.bytes == 0 {
+            self.users.remove(user);
         }
     }
 
@@ -977,8 +1114,15 @@ impl OfEntity {
         out
     }
 
-    /// The facets that the row `row` may have to do with, each once; with `sure` by those values alone that are.
-    pub(super) fn found<'f>(&'f self, row: &Wrote<'_>, sure: bool, mut each: impl FnMut(&'f Arc<Facet>)) {
+    /// The facets that the row `row` may have to do with, each once; with `sure` by those values alone that are. What each that
+    /// is looked at costs is counted by `judging`.
+    pub(super) fn found<'f>(
+        &'f self,
+        row: &Wrote<'_>,
+        sure: bool,
+        judging: &Judging,
+        mut each: impl FnMut(&'f Arc<Facet>),
+    ) {
         let is_update = row.was.is_some() && row.is.is_some();
         let fields = row.fields.filter(|_| is_update);
         let goes_by_none =
@@ -987,6 +1131,8 @@ impl OfEntity {
             return;
         }
         let mut each = |facet: &'f Arc<Facet>| {
+            let names = fields.map_or(0, |fields| fields.len() * facet.fields().len());
+            judging.takes(FACET_STEPS + names / NAMES_STEP);
             if !is_update || facet.goes_by(fields) {
                 each(facet);
             }
@@ -1021,23 +1167,27 @@ impl OfEntity {
         self.others.iter().for_each(&mut each);
     }
 
+    /// Which of `terms` tells a facet best from those there are, and how many of them a row that it finds has to do with: the
+    /// fewest under its hashes.
+    fn best_term(&self, terms: &[Term]) -> Option<(usize, usize)> {
+        let crowd = |at: usize| {
+            let term = &terms[at];
+            let of_field = self.by_field.get(&term.field);
+            let held = |hash: &u64| of_field.and_then(|of| of.by_hash.get(hash)).map_or(0, Vec::len);
+            (term.hashes.iter().map(held).max().unwrap_or(0), term.hashes.len())
+        };
+        let usable = (0..terms.len()).filter(|at| !terms[*at].hashes.is_empty());
+        let (at, (crowd, _)) = usable.map(|at| (at, crowd(at))).min_by_key(|(_, crowd)| *crowd)?;
+        Some((at, crowd))
+    }
+
     /// True when it is judged by fields that none was before, or is the first.
     fn add(&mut self, facet: &Arc<Facet>) -> bool {
         self.count += 1;
         count_in(&mut self.fields, facet.fields());
         let is_new = count_in(&mut self.judged, &facet.values()) || self.count == 1;
         self.any_field += usize::from(facet.goes_by_any());
-        // by the equality that tells it best from those there are: the fewest facets under its hashes
-        let crowd = |at: &usize| {
-            let term = &facet.terms[*at];
-            let of_field = self.by_field.get(&term.field);
-            let held = |hash: &u64| of_field.and_then(|of| of.by_hash.get(hash)).map_or(0, Vec::len);
-            (term.hashes.iter().map(held).max().unwrap_or(0), term.hashes.len())
-        };
-        let Some(at) = (0..facet.terms.len())
-            .filter(|at| !facet.terms[*at].hashes.is_empty())
-            .min_by_key(crowd)
-        else {
+        let Some((at, _)) = self.best_term(&facet.terms) else {
             self.others.push(Arc::clone(facet));
             return is_new;
         };

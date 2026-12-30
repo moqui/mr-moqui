@@ -29,15 +29,13 @@ use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::super::cache;
 use super::super::facade::EntityFacade;
 use super::super::find::FindValues;
-use super::answer::{
-    bytes_of, with_now, Answer, Cell, Cells, Field, Judging, Moment, Node, Outcomes, Place, Places, Term, NOW_SPAN,
-};
+use super::answer::{bytes_of, Answer, Cell, Cells, Field, Judging, Moment, Node, Outcomes, Place, Places, Term};
 use super::column::Column;
-use super::grounds::{Again, Ground};
+use super::grounds::{Again, Ground, Readings};
 use super::key::HashKey;
+use super::times::{Times, Unsure, NOW_SPAN};
 
 /// How deep the members of views that are views themselves are looked into.
 const DEPTH: usize = 3;
@@ -47,9 +45,10 @@ pub(super) struct List {
     pub(super) key: u64,
     /// The find's entity or view.
     pub(super) name: Arc<str>,
-    /// The list's own condition, with a mark for each now in it; the view's own is not in it.
+    /// The list's own condition, with a mark for each time in it that may be now ([`Unsure::Since`]); the view's own is not
+    /// in it.
     pub(super) own: Option<Condition>,
-    /// The user's entity filter.
+    /// The user's entity filter, so that no time in it is taken for now without a word that it is ([`Unsure::Narrow`]).
     pub(super) filter: Option<Arc<Filter>>,
     /// When the first that holds it was made, and a little before.
     pub(super) since: Timestamp,
@@ -77,8 +76,10 @@ struct OfRows {
     /// Where the entity is in the find's view ([`Leaf::place`]).
     place: String,
     whole: Node,
-    /// For an entity that may have no row: the part that is on its own rows, which hides them, and the rest.
+    /// For an entity that may have no row: the part that is on its own rows, which hides them, with the fields it goes by, and
+    /// the rest.
     hides: Option<Node>,
+    hidden_by: Vec<Arc<str>>,
     others: Option<Node>,
     uses: Uses,
 }
@@ -86,14 +87,16 @@ struct OfRows {
 /// The find of a list, as it is made.
 pub(super) struct ListFind<'a> {
     pub(super) name: &'a str,
-    /// The find's own condition, and its user's entity filter.
+    /// The find's own condition, and its user's entity filter, both as [`List`] holds them. For a ground a time that may have
+    /// been now is taken widely in both ([`Unsure::Wide`]).
     pub(super) own: Option<Condition>,
     pub(super) filter: Option<Condition>,
     /// The fields it is in the order of.
     pub(super) order: Vec<&'a str>,
     pub(super) now: Timestamp,
-    /// For one that a filter is made of ([`List::ground`]).
+    /// For one that a filter is made of ([`List::ground`]), and what it is asked with where that is more than one find.
     pub(super) ground: Option<Again>,
+    pub(super) readings: Option<Box<Readings>>,
 }
 
 /// The fields of an entity that a list goes by.
@@ -273,11 +276,13 @@ impl Facet {
         let Some(missing) = self.missing.as_deref().filter(|_| !verdict.told) else {
             return verdict;
         };
-        let moved = row.was.is_none()
-            || row.is.is_none()
-            || row
-                .fields
-                .is_none_or(|fields| missing.joins.iter().any(|name| fields.contains(name)));
+        // it joins or not by the fields of its join, and its user has it or not by those that their filter hides it by
+        let hidden_by = filter.map_or(&[][..], |filter| &filter.hidden_by[..]);
+        let moves = |fields: &[Arc<str>]| {
+            let mut names = missing.joins.iter().chain(hidden_by);
+            names.any(|name| fields.contains(name))
+        };
+        let moved = row.was.is_none() || row.is.is_none() || row.fields.is_none_or(moves);
         if !moved || !(missing.counts || was == Stand::Ask) {
             return verdict;
         }
@@ -377,19 +382,6 @@ impl Facet {
     pub(super) fn goes_by_any(&self) -> bool {
         self.uses.any
     }
-}
-
-/// `condition` with its values in the types of the fields, and a mark for now ([`with_now`]), so that one list is known
-/// again.
-pub(super) fn typed(
-    facade: &EntityFacade,
-    name: &str,
-    condition: Option<Condition>,
-    now: Timestamp,
-) -> Option<Condition> {
-    let condition = condition?;
-    let typed = cache::typed_condition(facade, name, Some(&condition)).unwrap_or(condition);
-    Some(with_now(&typed, now))
 }
 
 /// The part of `own` that a list past the limit of those of an entity is judged by: one equality.
@@ -692,7 +684,7 @@ pub(super) struct Made {
     filter: Option<Arc<OfRows>>,
     missing: Option<Box<Missing>>,
     uses: Uses,
-    terms: Vec<Term>,
+    pub(super) terms: Vec<Term>,
     keys: Option<Vec<(String, FieldRef)>>,
 }
 
@@ -833,12 +825,17 @@ impl OfRows {
         } else {
             (None, None)
         };
+        let mut hidden_by = Vec::new();
+        if let Some(hides) = &hides {
+            hides.fields(&mut hidden_by);
+        }
         let mut uses = fields.uses.take();
         uses.names.shrink_to_fit();
         Self {
             place: fields.leaf.place(),
             whole,
             hides,
+            hidden_by,
             others,
             uses,
         }
@@ -849,6 +846,7 @@ impl OfRows {
         std::mem::size_of::<Self>()
             + self.place.len()
             + self.uses.bytes()
+            + self.hidden_by.len() * std::mem::size_of::<Arc<str>>()
             + parts.chain([&self.whole]).map(Node::bytes).sum::<usize>()
     }
 }
@@ -880,6 +878,8 @@ fn made_of(
         // for the fields it goes by
         drop(Node::of(whole, &top));
     }
+    // the find makes these conditions itself, whenever it is made: any time of the last minute may be now
+    let times = Times::of(Vec::new(), find.now, find.now);
     for (at, (view, member)) in leaf.path.iter().enumerate() {
         let level = Level { fields, at };
         let of_view = view.entity_condition.as_ref().map(|own| (&own.conditions, None));
@@ -889,7 +889,7 @@ fn made_of(
             .map(|own| (&own.conditions, Some(*member)));
         for (conditions, joined) in of_view.into_iter().chain(of_join) {
             if let Some(condition) = conditions.build(view, model, joined, &FindValues)? {
-                let node = Node::of(&with_now(&condition, find.now), &level);
+                let node = Node::of(&times.marked(&condition, Unsure::Since), &level);
                 // the condition of a view that is a member itself is one of whether the member is there
                 if at == 0 && joined.is_none() {
                     owns.push(node);

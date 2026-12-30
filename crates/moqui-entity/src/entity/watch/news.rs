@@ -20,7 +20,7 @@ use super::tabs::TabKey;
 
 /// Who wrote, as the thread's context had it at a frame's first write. No values: a tab reads the screen again under its
 /// own user's authorization.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Origin {
     pub user: Option<Arc<str>>,
     /// The tab whose request it was.

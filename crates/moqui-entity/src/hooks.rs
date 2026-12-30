@@ -342,7 +342,15 @@ pub fn now_millis() -> i64 {
 
 /// Java's `ec.user.nowTimestamp` as epoch millis: the entered context's effective time, or the clock.
 pub fn now_effective_millis() -> i64 {
-    (get().effective_millis)().unwrap_or_else(now_millis)
+    (get().effective_millis)().unwrap_or_else(now_given)
+}
+
+/// The clock, epoch millis, for what goes by the time now: a filter that is made with it goes on with the clock while a page
+/// is open ([`crate::entity::watch::grounds::gave_now`]).
+pub fn now_given() -> i64 {
+    let now = now_millis();
+    crate::entity::watch::grounds::gave_now(now);
+    now
 }
 
 /// A `Timestamp` value of epoch `millis`.

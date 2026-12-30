@@ -64,6 +64,7 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <field name="planId" type="id" is-pk="true"/>
         <field name="ownerPartyId" type="id"/>
         <field name="planName" type="text-short"/>
+        <field name="fromDate" type="date-time"/><field name="thruDate" type="date-time"/>
     </entity>
     <view-entity entity-name="ProductBooks" package="test.product">
         <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook"/>

@@ -30,6 +30,7 @@ use moqui_lib::object::Value;
 
 use super::super::value::FieldMap;
 use super::answer::{Cell, Judging};
+use super::ask::WAITING_ROWS;
 use super::column::{Column, NULL_HASH};
 use super::facet::{By, Facet, List, Version, Wrote};
 use super::index::ByKey;
@@ -46,8 +47,8 @@ const VALUE_BYTES: usize = 4 * 1_024;
 /// The steps ([`Judging`]) of one commit for the rows of one entity, a few thousandths of a second, and of one row.
 const STEPS: usize = 1_000_000;
 const ROW_STEPS: usize = 50_000;
-/// What a list costs beside the comparisons.
-const LIST_STEPS: usize = 8;
+/// What it costs to name a row that is to be asked for.
+const NAME_STEPS: usize = 16;
 
 /// The row as it was before a write, as far as the write has it.
 #[derive(Clone, Copy, Default)]
@@ -130,14 +131,25 @@ struct Held {
     /// None for one that is not known.
     value: Option<Value>,
     sure: bool,
+    /// Written, and not known what: by SQL of the application's own, or a value too long to be kept. What a later write read of
+    /// it may be from before that.
+    lost: bool,
 }
 
 impl Held {
+    /// The field `name` after `write`, which had `values`.
+    fn after(write: &RowWrite<'_>, values: &FieldMap, name: &str) -> Self {
+        let mut held = Self::of(write.after(values, name));
+        held.lost = held.value.is_none() && write.wrote(name);
+        held
+    }
+
     fn of(known: Known<'_>) -> Self {
         match known {
             Some((value, sure)) if size_of(value) <= VALUE_BYTES => Self {
                 value: Some(value.clone()),
                 sure,
+                lost: false,
             },
             _ => Self::default(),
         }
@@ -281,7 +293,7 @@ impl Written {
                     .iter()
                     .map(|name| Held::of(write.previous(values, name)))
                     .collect(),
-                is: names.iter().map(|name| Held::of(write.after(values, name))).collect(),
+                is: names.iter().map(|name| Held::after(write, values, name)).collect(),
                 keys,
                 names,
             };
@@ -314,12 +326,11 @@ impl Written {
         let mut out: ByKey<Arc<List>> = ByKey::default();
         for row in &self.rows {
             if !row.each_state(plan, |wrote| {
-                of.found(wrote, true, |facet| {
+                of.found(wrote, true, &judging, |facet| {
                     let list = &facet.list;
                     if !out.contains_key(&list.key) && facet.judge(wrote, &judging).is_any() {
                         out.insert(list.key, Arc::clone(list));
                     }
-                    judging.takes(LIST_STEPS);
                 });
                 judging.steps() > 0
             }) {
@@ -360,8 +371,7 @@ impl Written {
             let steps = left.min(ROW_STEPS);
             judging.set_steps(steps);
             row.each_state(plan, |wrote| {
-                of.found(wrote, false, |facet| {
-                    judging.takes(LIST_STEPS);
+                of.found(wrote, false, &judging, |facet| {
                     let list = facet.list.key;
                     if told.contains_key(&list) {
                         return;
@@ -374,11 +384,15 @@ impl Written {
                     news.silent += usize::from(verdict.silent);
                     let asked = verdict.ask.into_iter().chain(verdict.ask_joined.then_some(By::Joined));
                     for by in asked {
-                        let Some(named) = row.named(plan, facet, by) else {
+                        // more of them would not be kept
+                        let place = (Arc::as_ptr(facet) as usize, by);
+                        let is_full = asks.get(&place).is_some_and(|ask| ask.rows.len() >= WAITING_ROWS);
+                        judging.takes(NAME_STEPS);
+                        let Some(named) = (!is_full).then(|| row.named(plan, facet, by)).flatten() else {
                             news.silent += 1;
                             continue;
                         };
-                        let ask = asks.entry((Arc::as_ptr(facet) as usize, by)).or_insert_with(|| Ask {
+                        let ask = asks.entry(place).or_insert_with(|| Ask {
                             facet: Arc::clone(facet),
                             by,
                             rows: Vec::new(),
@@ -417,11 +431,11 @@ impl Row {
         self.fields.add(write, change);
         self.change = Arc::clone(change);
         for (name, held) in self.names.iter().zip(&mut self.is) {
-            let known = write.after(values, name);
-            // what it has by the write before is surer than what the writer read of it, maybe before that
-            let is_kept = write.operation == "update" && write.fields.is_some() && !write.wrote(name) && held.sure;
-            if !is_kept {
-                *held = Held::of(known);
+            // what it has by the write before is surer than what the writer read of it, maybe before that; and where it is not
+            // known what that wrote, it is not until the field is written again
+            let is_read = write.operation == "update" && write.fields.is_some() && !write.wrote(name);
+            if !(is_read && (held.sure || held.lost)) {
+                *held = Held::after(write, values, name);
             }
         }
     }

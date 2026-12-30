@@ -3402,7 +3402,7 @@ pub fn now_effective_value() -> Value {
 pub fn now_effective_millis() -> i64 {
     ExecutionContext::with_current(ExecutionContext::effective_time)
         .flatten()
-        .unwrap_or_else(now_millis)
+        .unwrap_or_else(moqui_entity::hooks::now_given)
 }
 
 /// Whether a login key whose `thruDate` is `thru` has ended at `now` (both milliseconds): in date while its thruDate is

@@ -19,7 +19,8 @@ use moqui_db::sql::{Condition, Exists};
 use moqui_lib::object::Value;
 
 use super::super::read::{self, Listed};
-use super::super::{Record, ScopeNews};
+use super::super::tabs::LAST_END;
+use super::super::{Record, ScopeNews, TabNews};
 use super::{create, limited, live, open, part, session, tab, text, Seen, THING};
 use crate::entity::watch::Watches;
 use crate::entity::{EntityFacade, EntityFind};
@@ -31,8 +32,12 @@ use crate::transaction::TransactionAttribute;
 mod grounds;
 #[path = "lists_limits_tests.rs"]
 mod limits;
+#[path = "lists_random_tests.rs"]
+mod random;
 #[path = "lists_rows_tests.rs"]
 mod rows;
+#[path = "lists_times_tests.rs"]
+mod times;
 
 const TASK: &str = "moqui.test.WatchTask";
 const TASK_THING: &str = "moqui.test.WatchTaskThing";
@@ -74,9 +79,17 @@ fn told(facade: &EntityFacade) -> Vec<String> {
     users
 }
 
+/// What is told now, and what in the minute in which pages are told to be read again.
+fn news_within_a_minute(facade: &EntityFacade) -> Vec<TabNews> {
+    let watches = facade.watches();
+    let mut news = watches.take_news();
+    news.extend(watches.take_news_after(LAST_END + 1));
+    news
+}
+
 /// The users who are told to read their page again, and nothing else of it.
 fn ended(facade: &EntityFacade) -> Vec<String> {
-    let news = facade.watches().take_news();
+    let news = news_within_a_minute(facade);
     let mut users: Vec<String> = news
         .iter()
         .filter(|news| {
@@ -525,7 +538,10 @@ fn equal_lists_are_held_once_and_go_with_their_pages() {
 fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
     let facade = open();
     let watches = facade.watches();
-    limited(watches, r#"max-tab-lists="2" max-entity-lists="2""#);
+    limited(
+        watches,
+        r#"max-tab-lists="2" max-entity-lists="2" max-user-percent="100""#,
+    );
     let by_label = |label: &str| {
         let own = vec![
             Condition::equals("statusId", text("Open")),

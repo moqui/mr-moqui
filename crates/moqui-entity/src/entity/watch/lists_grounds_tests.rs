@@ -21,9 +21,13 @@ use moqui_db::sql::Condition;
 use moqui_lib::object::Value;
 
 use super::super::super::read;
-use super::super::super::{grounds, now, Live, Record, Shared, SharedChange, TabNews};
-use super::super::{create, live, part, relabel, session, tab, text, THING};
-use super::{change_task, ended, filtered, find, nobody, open, page, read_page, show, task, told, TASK};
+use super::super::super::tabs::{Tabs, LAST_END};
+use super::super::super::{grounds, now, LeftOut, Live, Record, Shared, SharedChange, TabNews};
+use super::super::{create, limited, live, part, relabel, session, tab, text, THING};
+use super::{
+    change_task, ended, filtered, find, news_within_a_minute, nobody, open, page, read_page, show, task, through_thing,
+    told, TASK,
+};
 use crate::entity::{EntityFacade, EntityFind};
 use crate::transaction::TransactionAttribute;
 
@@ -89,11 +93,11 @@ fn a_page_ends_when_its_filter_would_be_another_one() {
     task(&facade, "K2", "Open");
     assert_eq!(told(&facade), nobody(), "it is not known yet");
     watches.answer_asks(&facade);
-    let news = watches.take_news();
+    let news = news_within_a_minute(&facade);
     assert!(news.len() == 1 && is_lapsed(&news[0]), "{news:?}");
     task(&facade, "K3", "Open");
     watches.answer_asks(&facade);
-    assert!(watches.take_news().is_empty());
+    assert!(news_within_a_minute(&facade).is_empty());
     let counts = watches.stats().of_lists;
     assert_eq!((counts.asked - asked, counts.ended), (1, 1));
 }
@@ -137,6 +141,99 @@ fn the_same_answer_ends_nothing() {
     assert_eq!(watches.stats().of_lists.ended, 0);
 }
 
+/// One list that two users have by the same filter: the rights of one of them move, or what their map read is gone, and the
+/// other is told as before. Also when that is between the write and the question to the database, or in the same transaction.
+#[test]
+fn a_list_of_two_users_goes_by_the_rights_of_each() {
+    let said = |facade: &EntityFacade| {
+        let watches = facade.watches();
+        let mut news = watches.take_news();
+        for _ in 0..3 {
+            watches.answer_asks(facade);
+            news.extend(watches.take_news());
+        }
+        news.extend(watches.take_news_after(LAST_END + 1));
+        let of = |news: &TabNews| (news.user.to_string(), news.scopes[0].changed, news.scopes[0].lapsed);
+        let mut said: Vec<_> = news.iter().map(of).collect();
+        said.sort_unstable();
+        said
+    };
+    let expected = [("ann".to_string(), true, false), ("bob".to_string(), false, true)];
+    let bob = [Arc::from("bob")];
+
+    let facade = open();
+    for (user, ids) in [("ann", ["T1", "T2"]), ("bob", ["T2", "T1"])] {
+        let filter = Condition::is_in("thingId", ids.map(text).to_vec());
+        page(&facade, user, || filtered(&facade, TASK, None, Some(filter)));
+    }
+    assert_eq!(facade.watches().stats().lists, 1);
+    facade.watches().rights_moved(Some(&bob));
+    task(&facade, "K1", "Open");
+    assert_eq!(said(&facade), expected);
+
+    let facade = open();
+    thing(&facade, "T1", "O1");
+    for user in ["ann", "bob"] {
+        page(&facade, user, || {
+            filtered(&facade, TASK, None, Some(through_thing(&facade, "O1")))
+        });
+    }
+    task(&facade, "K1", "Open");
+    assert!(facade.watches().asks_wait());
+    facade.watches().rights_moved(Some(&bob));
+    assert_eq!(said(&facade), expected);
+
+    let facade = open();
+    for user in ["ann", "bob"] {
+        thing(&facade, &format!("T-{user}"), user);
+    }
+    own_page(&facade, "ann");
+    own_page(&facade, "bob");
+    let tx = facade.transactions_for(TASK).unwrap();
+    let done = tx.run(TransactionAttribute::ForceNew, None, || {
+        find(&facade, THING).eq("thingId", text("T-bob")).delete_all()?;
+        task(&facade, "K1", "Open");
+        Ok(())
+    });
+    done.unwrap();
+    assert_eq!(said(&facade), expected);
+}
+
+/// Each user's filter is made of finds of their own: however many users there are, a write is judged by those of its value, and
+/// no page is without its lists for the number of the others. Where a row may be of all of them there is a limit.
+#[test]
+fn finds_of_many_users_are_no_limit_of_an_entity() {
+    let facade = open();
+    let watches = facade.watches();
+    limited(watches, r#"max-entity-lists="20""#);
+    let page_of = |at: usize, map: &dyn Fn(&str)| {
+        let user: &'static str = format!("u{at}").leak();
+        let seen = read_page(&facade, user, || by_map(&facade, || map(user)));
+        let lists = seen.lists.len();
+        show(&facade, user, seen);
+        lists
+    };
+    let own = |user: &str| drop(things_of(&facade, user).list().unwrap());
+    assert_eq!((0..100).map(|at| page_of(at, &own)).sum::<usize>(), 100);
+    let asked = watches.stats().of_lists.asked;
+    thing(&facade, "T7", "u7");
+    watches.answer_asks(&facade);
+    assert_eq!(watches.stats().of_lists.asked, asked + 1, "of one user alone");
+    assert_eq!(ended(&facade), ["u7"]);
+
+    // of those with no equality any row may be of all
+    let any = |user: &str| {
+        let find = find(&facade, THING).condition(Condition::not_equals("ownerId", text(user)));
+        drop(find.use_cache(false).list().unwrap());
+    };
+    assert_eq!((100..130).map(|at| page_of(at, &any)).sum::<usize>(), 20);
+    let left_out = watches.stats().of_lists;
+    assert_eq!(
+        (left_out.left_out, left_out.left_out_by[LeftOut::EntityLists as usize]),
+        (10, 10)
+    );
+}
+
 /// So for what else a page is told: that a record it shows was changed.
 #[test]
 fn records_shown_are_told_of_by_the_same_rule() {
@@ -163,8 +260,9 @@ fn records_shown_are_told_of_by_the_same_rule() {
     let users = [Arc::from("ann")];
     watches.rights_moved(Some(&users));
     change_task(&facade, "K1", "amount", Value::I64(2));
+    let mut news = news_within_a_minute(&facade);
     // she was told so a moment ago
-    let news = watches.take_news_at(now() + 11_000);
+    news.extend(watches.take_news_after(2 * LAST_END));
     let of = |user: &str| news.iter().find(|news| &*news.user == user).unwrap();
     assert!(is_lapsed(of("ann")) && of("bob").scopes[0].changed, "{news:?}");
 }
@@ -282,24 +380,48 @@ fn a_page_is_ended_for_its_filter_once_a_minute() {
             .count()
     };
     change("T1");
-    assert_eq!(ends(1_000), 1);
+    // at some moment of the next minute
+    assert_eq!(ends(0) + ends(61_000), 1);
     own_page(&facade, "ann");
     change("T2");
-    assert_eq!(ends(2_000), 0);
+    assert_eq!(ends(62_000), 0);
     task(&facade, "K1", "Open");
     assert!(
-        watches.take_news_at(began + 30_000).is_empty(),
+        watches.take_news_at(began + 90_000).is_empty(),
         "nor is it told anything else"
     );
-    assert_eq!(ends(60_000), 0);
-    assert_eq!(ends(61_500), 1);
+    assert_eq!(ends(120_000), 0);
+    assert_eq!(ends(123_000), 1);
 
-    // for its rights sooner, and it hears nothing else from the moment they moved
+    // it hears nothing else from the moment its rights moved
     own_page(&facade, "ann");
     watches.rights_moved(Some(&[Arc::from("ann")]));
     task(&facade, "K2", "Open");
-    assert!(watches.take_news_at(began + 62_000).is_empty());
-    assert_eq!(ends(71_600), 1);
+    assert!(watches.take_news_at(began + 124_000).is_empty());
+    assert_eq!(ends(185_000), 1);
+}
+
+/// When a page is told to be read again says nothing of when its filter became another one, also where it is the only one: that
+/// may have been a record that its user may not know of.
+#[test]
+fn the_moment_a_page_ends_is_any_of_a_minute() {
+    let facade = open();
+    let watches = facade.watches();
+    let began = now();
+    for at in 0..40 {
+        let user: &'static str = format!("u{at}").leak();
+        own_page(&facade, user);
+        // one alone each time
+        thing(&facade, &format!("T{at}"), user);
+        watches.answer_asks(&facade);
+        drop(watches.take_news());
+    }
+    let ends = |tabs: &mut Tabs| tabs.sets.iter().filter_map(|(_, held)| held.ends).collect::<Vec<u64>>();
+    let waits: Vec<u64> = watches.with_tabs(ends).iter().map(|at| (at - began) / 20_000).collect();
+    for third in 0..3 {
+        let count = waits.iter().filter(|wait| **wait == third).count();
+        assert!((3..=27).contains(&count), "of 40 in the third {third}: {waits:?}");
+    }
 }
 
 /// One that comes into doubt with each write is asked for once in a while, unless there is something to tell.
@@ -349,10 +471,6 @@ fn many_pages_end_one_after_the_other() {
     }
     assert_eq!(counts.iter().sum::<usize>(), 600);
     assert!(counts.iter().all(|count| *count <= 60), "{counts:?}");
-    assert!(
-        counts[31..].iter().all(|count| *count == 0),
-        "30 seconds for so many: {counts:?}"
-    );
     // told to no one meanwhile
     watches.publish(&[(Record::Key(1), Arc::default())], watches.number(THING));
     assert!(watches.take_news().is_empty());
@@ -421,14 +539,15 @@ fn a_filter_by_the_time_is_asked_for_again() {
     assert!(watches.take_news_at(later).is_empty());
     assert!(watches.asks_wait());
     watches.answer_asks(&facade);
-    let news = watches.take_news_at(later);
+    let mut news = watches.take_news_at(later);
+    news.extend(watches.take_news_at(later + LAST_END + 1));
     assert!(news.len() == 1 && is_lapsed(&news[0]), "{news:?}");
 }
 
 /// A page whose session gave it an old state of what its filter reads, beside one with the state of now.
 #[test]
 fn pages_with_different_answers_are_told_apart() {
-    let ground = grounds::Ground::new(grounds::Again::default(), false, 0);
+    let ground = grounds::Ground::new(grounds::Again::default(), None, false, 0);
     assert!(ground.first(5));
     assert!(!ground.first(6));
     ground.doubt();

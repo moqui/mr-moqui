@@ -22,7 +22,8 @@ use moqui_lib::object::Value;
 
 use super::super::column::Column;
 use super::super::facet::node;
-use super::{at, with_now, Answer, Cell, Cells, Judging, Moment, Node};
+use super::super::times::{at, Times, Unsure};
+use super::{Answer, Cell, Cells, Judging, Moment, Node};
 use crate::entity::EntityFacade;
 use crate::testing;
 
@@ -338,11 +339,13 @@ fn now_is_the_time_of_the_find_or_any_after_it() {
     let now = Timestamp::now();
     let before = now - SignedDuration::from_mins(10);
     let read = Condition::less_equal("fromDate", Value::Timestamp(before - SignedDuration::from_secs(1)));
-    let marked = with_now(&read, before);
-    assert_ne!(marked, read);
+    let times = Times::of(Vec::new(), before, before);
+    let since = before - SignedDuration::from_mins(1);
+    let marked = times.marked(&read, Unsure::Since);
+    let until = |time: Timestamp| Condition::less_equal("fromDate", Value::Timestamp(time));
     assert_eq!(
-        at(&marked, now),
-        Condition::less_equal("fromDate", Value::Timestamp(now)),
+        at(&marked, since, now),
+        Condition::Or(vec![until(since), until(now)]),
         "asked again later it is another now"
     );
     let node = node(&facade, KIND, &marked);
@@ -356,7 +359,57 @@ fn now_is_the_time_of_the_find_or_any_after_it() {
     assert_eq!(of(now - SignedDuration::from_mins(5)), Perhaps);
     // a time of the user's own is kept as it is
     let fixed = Condition::less_equal("fromDate", Value::Timestamp(before - SignedDuration::from_hours(5)));
-    assert_eq!(with_now(&fixed, before), fixed);
+    assert_eq!(times.marked(&fixed, Unsure::Since), fixed);
+}
+
+/// What a test costs is counted by the bytes it walks over: nothing for texts of two lengths, and for others about as many
+/// steps as there are texts of 64 bytes in them. A pattern of nothing but `%` is one of two.
+#[test]
+fn a_comparison_costs_by_the_length_of_its_texts() {
+    let facade = open();
+    let long = "a".repeat(4_000);
+    let row = Row::of(&[("label", text(&long)), ("ownerId", text(&long))]);
+    let steps = |condition: Condition| {
+        let node = node(&facade, KIND, &condition);
+        let judging = Judging::new(1_000_000);
+        let moment = Moment {
+            since: Timestamp::UNIX_EPOCH,
+            judging: &judging,
+        };
+        node.judge(&row, moment);
+        1_000_000 - judging.steps()
+    };
+    let any_case = |inner: Condition| Condition::IgnoreCase(Box::new(inner));
+    let near = text(&format!("{}b", &long[1..]));
+    let short = || text("one");
+    // by its hash in either case, which reads the row's text once
+    assert!(steps(Condition::equals("label", short())) <= 2);
+    assert!(steps(Condition::equals("label", near.clone())) >= 62);
+    assert!(
+        steps(any_case(Condition::equals("label", short()))) >= 62,
+        "the row is looked through for its letters"
+    );
+    for of in [
+        Condition::equals,
+        Condition::not_equals,
+        Condition::less,
+        Condition::greater,
+    ] {
+        assert!(steps(any_case(of("label", near.clone()))) >= 124);
+    }
+    let others = |count: usize| Condition::is_in("label", vec![near.clone(); count]);
+    assert!(steps(any_case(others(30))) >= 31 * 62);
+    assert!(steps(others(30)) >= 62, "the text is hashed");
+    let fields = Condition::CompareFields("label".into(), CompareOp::Equals, "ownerId".into());
+    assert!(steps(fields) >= 124);
+    let like = |pattern: &str| Condition::Like("label".into(), text(pattern));
+    assert!(
+        steps(like(&"a%".repeat(1_000))) >= 1_000,
+        "each text between two is looked for"
+    );
+    assert!(steps(like(&"%".repeat(4_000))) < 400);
+    let bytes = |pattern: &str| node(&facade, KIND, &like(pattern)).bytes();
+    assert_eq!(bytes(&"%".repeat(4_000)), bytes("%"));
 }
 
 /// Every condition of a set on every row of another, as the function answers it and as the find does: a certain answer is

@@ -26,7 +26,8 @@ use jiff::Timestamp;
 use moqui_db::sql::{CompareOp, Condition, FieldRef};
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::column::{Column, Orders, Pattern, NULL_HASH};
+use super::column::{Asked, Column, Orders, Pattern, NULL_HASH};
+use super::times::Mark;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answer {
@@ -161,11 +162,6 @@ pub(super) struct Moment<'a> {
     pub(super) judging: &'a Judging,
 }
 
-/// How long before a find the time it was given as now may have been taken.
-pub(super) const NOW_SPAN: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
-/// Stands for now in a condition ([`with_now`]). No text a database keeps has its first character.
-const NOW: &str = "\u{0}now";
-
 /// Where a field of a condition is.
 pub(super) enum Place {
     /// A field of the entity whose rows are judged.
@@ -207,11 +203,11 @@ pub(super) enum Node {
 
 #[derive(Clone, Debug)]
 pub(super) enum Test {
-    Order(Orders, Value, Option<u64>),
-    /// Against now.
-    Now(Orders),
+    Order(Orders, Asked, Option<u64>),
+    /// Against a time that is known when a row is judged.
+    At(Orders, Mark),
     In {
-        values: Vec<Value>,
+        values: Vec<Asked>,
         /// The hash of each, sorted; none when one of them has none.
         hashes: Option<Vec<u64>>,
         /// A null is among them: a row with none of them is then neither in nor out.
@@ -408,6 +404,9 @@ impl Node {
                 (Cell::Value(Value::Null) | Cell::Hash(NULL_HASH), _)
                 | (_, Cell::Value(Value::Null) | Cell::Hash(NULL_HASH)) => Outcomes::NULL,
                 (Cell::Value(left), Cell::Value(right)) => {
+                    if !moment.judging.takes((text_len(left) + text_len(right)) / TEXT_STEP) {
+                        return Outcomes::ANY;
+                    }
                     let order = column.order_of_fields(left, right, *fold);
                     Outcomes::of(order.meets(*wanted), order.misses(*wanted))
                 }
@@ -439,7 +438,7 @@ impl Node {
 
     /// About how much memory it takes beside its own place.
     pub(super) fn bytes(&self) -> usize {
-        let of_value = |value: &Value| std::mem::size_of::<Value>() + text_len(value);
+        let of_value = |asked: &Asked| std::mem::size_of::<Asked>() + text_len(&asked.value);
         match self {
             Self::Is(_) | Self::Null(_) | Self::Fields { .. } => 0,
             Self::And(parts) | Self::Or(parts) => {
@@ -448,13 +447,13 @@ impl Node {
             Self::Not(inner) => std::mem::size_of::<Self>() + inner.bytes(),
             Self::Named(fields) => fields.capacity() * std::mem::size_of::<Field>(),
             Self::Test { test, .. } => match test {
-                Test::Order(_, value, _) => text_len(value),
+                Test::Order(_, asked, _) => text_len(&asked.value),
                 Test::In { values, hashes, .. } => {
                     values.iter().map(of_value).sum::<usize>()
                         + hashes.as_ref().map_or(0, |hashes| hashes.capacity() * 8)
                 }
                 Test::Like(pattern) => pattern.bytes(),
-                Test::Now(_) | Test::Unsure => 0,
+                Test::At(..) | Test::Unsure => 0,
             },
         }
     }
@@ -520,15 +519,22 @@ pub(super) struct Term {
 }
 
 fn ordered(column: Column, wanted: Orders, value: &Value, fold: bool) -> Test {
-    if column.is_stamp() && matches!(value, Value::String(text) if text == NOW) {
-        return Test::Now(wanted);
+    if let Some(mark) = Mark::of(value) {
+        return if column.is_time() {
+            Test::At(wanted, mark)
+        } else {
+            Test::Unsure
+        };
     }
     let value = column.typed(value);
     let hash = if fold { None } else { column.hash(&value) };
-    Test::Order(wanted, value, hash)
+    Test::Order(wanted, Asked::of(value), hash)
 }
 
 fn one_of(column: Column, values: &[Value]) -> Test {
+    if values.iter().any(|value| Mark::of(value).is_some()) {
+        return Test::Unsure;
+    }
     let null = values.iter().any(Value::is_null);
     let values: Vec<Value> = values
         .iter()
@@ -541,34 +547,59 @@ fn one_of(column: Column, values: &[Value]) -> Test {
         hashes.dedup();
         hashes
     });
+    let values = values.into_iter().map(Asked::of).collect();
     Test::In { values, hashes, null }
 }
 
 impl Test {
     fn of_value(&self, column: &Column, row: &Value, fold: bool, moment: Moment<'_>) -> Outcomes {
+        // before the bytes are walked over, whether that is still in the limit
+        let walks = |bytes: usize| moment.judging.takes(bytes / TEXT_STEP);
         match self {
-            Self::Order(wanted, value, _) => {
-                let order = column.order(row, value, fold);
-                Outcomes::of(order.meets(*wanted), order.misses(*wanted))
-            }
-            Self::Now(wanted) => {
-                let now = *moment.judging.now.get_or_init(Timestamp::now);
-                let at = |time: Timestamp| {
-                    let order = column.order(row, &Value::Timestamp(time), false);
-                    Outcomes::of(order.meets(*wanted), order.misses(*wanted))
-                };
-                at(moment.since).or_also(at(now))
-            }
-            Self::In { values, hashes, null } => {
-                if let (false, Some(hashes), Some(hash)) = (fold, hashes, column.hash(row)) {
-                    return found(hashes.binary_search(&hash).is_ok(), *null);
-                }
-                if !moment.judging.takes(values.len()) {
+            Self::Order(wanted, asked, _) => {
+                if !walks(column.walk(row, fold)) {
                     return Outcomes::ANY;
                 }
+                let given = column.given(row, fold);
+                if !walks(given.walk_to(asked)) {
+                    return Outcomes::ANY;
+                }
+                let order = column.order(given, asked, fold);
+                Outcomes::of(order.meets(*wanted), order.misses(*wanted))
+            }
+            Self::At(wanted, mark) => {
+                let given = column.given(row, false);
+                let at = |time: Timestamp| {
+                    let time = Value::Timestamp(time);
+                    let time = if column.is_stamp() { time } else { column.typed(&time) };
+                    let order = column.order(given, &Asked::of(time), false);
+                    Outcomes::of(order.meets(*wanted), order.misses(*wanted))
+                };
+                let since = at(moment.since);
+                match mark {
+                    Mark::Since => since,
+                    Mark::Now => since.or_also(at(*moment.judging.now.get_or_init(Timestamp::now))),
+                }
+            }
+            Self::In { values, hashes, null } => {
+                if let (false, Some(hashes)) = (fold, hashes) {
+                    if !walks(text_len(row)) {
+                        return Outcomes::ANY;
+                    }
+                    if let Some(hash) = column.hash(row) {
+                        return found(hashes.binary_search(&hash).is_ok(), *null);
+                    }
+                }
+                if !moment.judging.takes(values.len()) || !walks(column.walk(row, fold)) {
+                    return Outcomes::ANY;
+                }
+                let given = column.given(row, fold);
                 let mut may = false;
-                for value in values {
-                    let order = column.order(row, value, fold);
+                for asked in values {
+                    if !walks(given.walk_to(asked)) {
+                        return Outcomes::ANY;
+                    }
+                    let order = column.order(given, asked, fold);
                     if order == Orders::EQUAL {
                         return Outcomes::TRUE;
                     }
@@ -582,7 +613,8 @@ impl Test {
                 }
             }
             Self::Like(pattern) => {
-                let steps = (text_len(row) + pattern.len()) / TEXT_STEP;
+                let (bytes, pieces) = pattern.walk(text_len(row));
+                let steps = bytes / TEXT_STEP + pieces;
                 let matched = moment.judging.takes(steps).then(|| column.like(row, pattern, fold));
                 match matched.flatten() {
                     Some((may, may_not)) => Outcomes::of(may, may_not),
@@ -610,10 +642,10 @@ impl Test {
     }
 }
 
-/// The bytes of a text that are searched in about the time of one comparison.
+/// The bytes of a text that are walked over in about the time of one comparison.
 const TEXT_STEP: usize = 64;
 
-fn text_len(value: &Value) -> usize {
+pub(super) fn text_len(value: &Value) -> usize {
     match value {
         Value::String(text) => text.len(),
         Value::Bytes(bytes) => bytes.len(),
@@ -656,70 +688,6 @@ fn found(found: bool, null: bool) -> Outcomes {
         (true, _) => Outcomes::TRUE,
         (false, true) => Outcomes::NULL,
         (false, false) => Outcomes::FALSE,
-    }
-}
-
-/// `condition` with [`NOW`] in the place of a time at most [`NOW_SPAN`] before `now` that something is compared with: the
-/// time of the find, as a date filter has it, which is another at each find of one list.
-pub(super) fn with_now(condition: &Condition, now: Timestamp) -> Condition {
-    let first = now - NOW_SPAN;
-    mapped(condition, &|value| match value {
-        // the clock of the find was read before this, but for a little
-        Value::Timestamp(time) if *time >= first && *time <= now + jiff::SignedDuration::from_secs(1) => {
-            Value::string(NOW)
-        }
-        other => other.clone(),
-    })
-}
-
-/// Whether `condition` compares something with [`NOW`].
-pub(super) fn has_now(condition: &Condition) -> bool {
-    let found = cell::Cell::new(false);
-    mapped(condition, &|value| {
-        found.set(found.get() || matches!(value, Value::String(text) if text == NOW));
-        Value::Null
-    });
-    found.get()
-}
-
-/// `condition` with `now` for each [`NOW`].
-pub(super) fn at(condition: &Condition, now: Timestamp) -> Condition {
-    mapped(condition, &|value| match value {
-        Value::String(text) if text == NOW => Value::Timestamp(now),
-        other => other.clone(),
-    })
-}
-
-/// `condition` with `value` of each value that something is held to be before or after.
-/// The values of an `in`, each once and in one order. The ids a filter is made of come from finds that ask for no order: from
-/// one find to the next they are the same condition.
-fn in_order(values: &[Value]) -> Vec<Value> {
-    let mut values = values.to_vec();
-    values.sort_by_cached_key(to_plain_string);
-    values.dedup();
-    values
-}
-
-fn mapped(condition: &Condition, value: &dyn Fn(&Value) -> Value) -> Condition {
-    let all = |parts: &[Condition]| parts.iter().map(|part| mapped(part, value)).collect();
-    let boxed = |inner: &Condition| Box::new(mapped(inner, value));
-    match condition {
-        Condition::Less(field, held) => Condition::Less(field.clone(), value(held)),
-        Condition::LessEqual(field, held) => Condition::LessEqual(field.clone(), value(held)),
-        Condition::Greater(field, held) => Condition::Greater(field.clone(), value(held)),
-        Condition::GreaterEqual(field, held) => Condition::GreaterEqual(field.clone(), value(held)),
-        Condition::In(field, held) => Condition::In(field.clone(), in_order(held)),
-        Condition::NotIn(field, held) => Condition::NotIn(field.clone(), in_order(held)),
-        Condition::And(parts) => Condition::And(all(parts)),
-        Condition::Or(parts) => Condition::Or(all(parts)),
-        Condition::Not(inner) => Condition::Not(boxed(inner)),
-        Condition::OfMember(entity_alias, inner) => Condition::OfMember(entity_alias.clone(), boxed(inner)),
-        Condition::Exists(exists) => {
-            let mut exists = exists.clone();
-            exists.condition = mapped(&exists.condition, value);
-            Condition::Exists(exists)
-        }
-        other => other.clone(),
     }
 }
 

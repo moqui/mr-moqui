@@ -22,14 +22,15 @@ use moqui_db::sql::Condition;
 
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
-use super::facet::{typed, ListFind};
+use super::facet::ListFind;
 use super::forms::Form;
 use super::grounds::{self, Again, Asked, Resting};
 use super::index::ByKey;
 use super::key::HashKey;
-use super::lists::{Basis, Hold, Holder};
+use super::lists::{Basis, Hold, Holder, LeftOut};
 use super::news::Focus;
 use super::ring::Mark;
+use super::times::{typed, Times, Unsure};
 use super::{Interest, Watches};
 
 struct Reading {
@@ -362,26 +363,51 @@ fn hold(
     (watches, user): (&Arc<Watches>, Arc<str>),
     listed: Listed<'_>,
     again: Option<Again>,
-) -> Option<(Hold, HashKey)> {
-    let key = watches.hash_key()?;
+) -> Result<(Hold, HashKey), Option<LeftOut>> {
+    let key = watches.hash_key().ok_or(None)?;
     let now = jiff::Timestamp::now();
+    let own = typed(facade, listed.name, listed.own);
+    let filter = typed(facade, listed.name, listed.filter);
+    let marked = |condition: &Option<Condition>, times: &Times, unsure| {
+        let condition = condition.as_ref();
+        condition.map(|condition| times.marked(condition, unsure))
+    };
+    let mut readings = None;
+    let (own, filter) = if again.is_none() {
+        // the page looks for itself, and only what its user may see is to be sure
+        let own = marked(&own, &Times::of(Vec::new(), now, now), Unsure::Since);
+        (own, marked(&filter, &grounds::made_filter().times(now), Unsure::Narrow))
+    } else {
+        let times = grounds::made_so_far().times(now);
+        let read = |unsure| (marked(&own, &times, unsure), marked(&filter, &times, unsure));
+        let (given, as_now) = (read(Unsure::Given), read(Unsure::Now));
+        if given == as_now {
+            given
+        } else {
+            readings = Some(Box::new([given, as_now]));
+            read(Unsure::Wide)
+        }
+    };
     let find = ListFind {
         name: listed.name,
-        own: typed(facade, listed.name, listed.own, now),
-        filter: typed(facade, listed.name, listed.filter, now),
+        own,
+        filter,
         order: listed.order,
         now,
         ground: again,
+        readings,
     };
     let (bytes, user_bytes) = watches.list_limits();
+    let settings = watches.settings();
     let holder = Holder {
         user,
         behind: listed.behind,
-        most: watches.settings().max_entity_lists,
+        most: settings.max_entity_lists,
+        user_most: (settings.max_entity_lists * settings.max_user_percent / 100).max(1),
         bytes,
         user_bytes,
     };
-    Some((watches.lists.hold(facade, key, &find, &holder)?, key))
+    Ok((watches.lists.hold(facade, key, &find, &holder)?, key))
 }
 
 /// Hold a list for the page made on this thread. Before its query: of a row that is committed later its tab is told, and one
@@ -390,19 +416,26 @@ pub(crate) fn list(facade: &EntityFacade, listed: Listed<'_>) -> Option<HeldList
     // the collector is not held while the condition is made ready, which may evaluate an expression
     let (watches, user, room) = page()?;
     if room == 0 {
-        watches.lists.leave_out(listed.name, "its page has max-tab-lists");
+        watches.lists.leave_out(listed.name, LeftOut::TabLists);
         return None;
     }
-    if grounds::is_filter_lost() {
-        watches
-            .lists
-            .leave_out(listed.name, "what its filter reads is not followed");
+    if let Some(why) = grounds::filter_lost() {
+        watches.lists.leave_out(listed.name, why);
         return None;
     }
     if listed.behind && watches.lists.keep_prints(super::now()) {
         watches.begin_prints();
     }
-    hold(facade, (&watches, user), listed, None).map(|(hold, _)| HeldList(hold))
+    let name = listed.name;
+    match hold(facade, (&watches, user), listed, None) {
+        Ok((hold, _)) => Some(HeldList(hold)),
+        Err(why) => {
+            if let Some(why) = why {
+                watches.lists.leave_out(name, why);
+            }
+            None
+        }
+    }
 }
 
 /// Hold a find that the map of a filter makes on this thread, so before its query too. None when it is not followed, which is
@@ -411,11 +444,17 @@ pub(crate) fn ground(facade: &EntityFacade, listed: Listed<'_>, again: Again) ->
     let selected = again.selected.clone();
     let held = page()
         .filter(|_| !listed.behind)
+        .ok_or(None)
         .and_then(|(watches, user, _)| hold(facade, (&watches, user), listed, Some(again)));
-    if held.is_none() {
-        grounds::lose("a find that is not held");
+    match held {
+        Ok((hold, key)) => Some(Asked::new(hold, key, selected)),
+        Err(why) => {
+            // the lists with the filter are counted under the name of the limit
+            let why = why.unwrap_or(LeftOut::NotFollowed);
+            grounds::lose_for(why, &format!("a find that is not held ({})", why.name()));
+            None
+        }
     }
-    held.map(|(hold, key)| Asked::new(hold, key, selected))
 }
 
 /// The page made on this thread rests on `more` too. False when that is more than is followed.

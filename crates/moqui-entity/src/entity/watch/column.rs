@@ -101,6 +101,56 @@ enum Kind {
     Other,
 }
 
+/// What is found out of a text once, before it is compared.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shape {
+    /// [`plain`], where that is asked for.
+    plain: bool,
+    /// Its length without the blanks at its end.
+    trimmed: usize,
+}
+
+/// A value of a condition, made ready once for all the rows that are compared with it.
+#[derive(Clone, Debug)]
+pub(super) struct Asked {
+    pub(super) value: Value,
+    shape: Shape,
+}
+
+impl Asked {
+    pub(super) fn of(value: Value) -> Self {
+        let shape = match &value {
+            Value::String(text) => Shape {
+                plain: plain(text),
+                trimmed: trimmed(text),
+            },
+            _ => Shape::default(),
+        };
+        Self { value, shape }
+    }
+}
+
+/// A value of a row, made ready for all that it is compared with in one test.
+#[derive(Clone, Copy)]
+pub(super) struct Given<'a> {
+    value: &'a Value,
+    shape: Shape,
+}
+
+impl Given<'_> {
+    /// The bytes that comparing it with `asked` walks over: those of texts of one length alone.
+    pub(super) fn walk_to(&self, asked: &Asked) -> usize {
+        match (self.value, &asked.value) {
+            (Value::String(row), Value::String(text))
+                if row.len() == text.len() || self.shape.trimmed == asked.shape.trimmed =>
+            {
+                row.len()
+            }
+            _ => 0,
+        }
+    }
+}
+
 /// A field's column.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Column {
@@ -155,11 +205,38 @@ impl Column {
         })
     }
 
+    /// The bytes that [`Self::given`] walks over.
+    pub(super) fn walk(&self, row: &Value, fold: bool) -> usize {
+        match row {
+            Value::String(text) if self.is_loose(fold) || text.ends_with(' ') => text.len(),
+            _ => 0,
+        }
+    }
+
+    /// The value `row` as a write has it, for [`Self::order`] with the same `fold`.
+    pub(super) fn given<'a>(&self, row: &'a Value, fold: bool) -> Given<'a> {
+        let shape = match row {
+            Value::String(text) => Shape {
+                plain: self.is_loose(fold) && plain(text),
+                trimmed: trimmed(text),
+            },
+            _ => Shape::default(),
+        };
+        Given { value: row, shape }
+    }
+
+    /// Whether texts may be equal that are not the same bytes.
+    fn is_loose(&self, fold: bool) -> bool {
+        fold || !self.rules.exact
+    }
+
     /// How `row`, a value as a write has it, may stand to `asked`, one of a condition; neither is null. With `fold` both
     /// are taken in upper case, where the column is text.
-    pub(super) fn order(&self, row: &Value, asked: &Value, fold: bool) -> Orders {
-        match (self.kind, row, asked) {
-            (Kind::Text, Value::String(row), Value::String(asked)) => self.text_order(row, asked, fold),
+    pub(super) fn order(&self, given: Given<'_>, asked: &Asked, fold: bool) -> Orders {
+        match (self.kind, given.value, &asked.value) {
+            (Kind::Text, Value::String(row), Value::String(text)) => {
+                self.text_order((row, given.shape), (text, asked.shape), fold)
+            }
             (Kind::Whole | Kind::Number(_), row, asked) => match (exact(row), exact(asked)) {
                 // the column rounds it
                 (Some(row), _) if self.rounds(row) => Orders::ANY,
@@ -205,36 +282,35 @@ impl Column {
                 return Orders::ANY;
             }
         }
-        self.order(left, right, fold)
+        self.order(self.given(left, fold), &Asked::of(right.clone()), fold)
     }
 
-    /// Which of two texts comes first is the collation's to say, so unequal ones may stand either way.
-    fn text_order(&self, row: &str, asked: &str, fold: bool) -> Orders {
+    /// Which of two texts comes first is the collation's to say, so unequal ones may stand either way. Each comes with its
+    /// shape, so that texts of two lengths are told apart by those.
+    fn text_order(&self, (row, given): (&str, Shape), (asked, wanted): (&str, Shape), fold: bool) -> Orders {
+        let (is_loose, is_plain) = (self.is_loose(fold), given.plain && wanted.plain);
         // the upper case of some letters is of another length here than there (ß)
-        if fold && !(plain(row) && plain(asked)) {
+        if fold && !is_plain {
             return Orders::ANY;
         }
         // that of a column of a fixed length has no blanks at its end
-        let is_sure = !(fold && (row.ends_with(' ') || asked.ends_with(' ')));
-        if row == asked && is_sure {
+        let has_blanks = given.trimmed < row.len() || wanted.trimmed < asked.len();
+        let is_sure = !(fold && has_blanks);
+        if is_sure && row == asked {
             return Orders::EQUAL;
         }
-        let same = if self.rules.exact && !fold {
-            false
-        } else if plain(row) && plain(asked) {
-            row.eq_ignore_ascii_case(asked)
-        } else {
+        if is_loose && !is_plain {
             return Orders::ANY;
-        };
-        if same && is_sure {
+        }
+        if is_sure && is_loose && row.eq_ignore_ascii_case(asked) {
             return Orders::EQUAL;
         }
         // blanks at the end count in some column types and collations, and not in others
-        let (row, asked) = (row.trim_end_matches(' '), asked.trim_end_matches(' '));
-        let same = if self.rules.exact && !fold {
-            row == asked
-        } else {
+        let (row, asked) = (&row[..given.trimmed], &asked[..wanted.trimmed]);
+        let same = if is_loose {
             row.eq_ignore_ascii_case(asked)
+        } else {
+            row == asked
         };
         if same {
             Orders::ANY
@@ -255,7 +331,13 @@ impl Column {
                 if self.rules.exact {
                     hasher.write(text.as_bytes());
                 } else {
-                    text.bytes().for_each(|byte| hasher.write_u8(byte.to_ascii_uppercase()));
+                    let mut upper = [0; 64];
+                    for part in text.as_bytes().chunks(upper.len()) {
+                        let upper = &mut upper[..part.len()];
+                        upper.copy_from_slice(part);
+                        upper.make_ascii_uppercase();
+                        hasher.write(upper);
+                    }
                 }
             }
             (Kind::Whole | Kind::Number(_), value) => {
@@ -329,6 +411,11 @@ impl Column {
         number.scale() > kept && number.normalize().scale() > kept
     }
 
+    /// Whether its values are times that now is before or after.
+    pub(super) fn is_time(&self) -> bool {
+        matches!(self.kind, Kind::Stamp | Kind::Date)
+    }
+
     /// Whether its values are compared here: not those of an encrypted field, bytes or a document.
     pub(super) fn is_compared(&self) -> bool {
         self.kind != Kind::Other
@@ -341,7 +428,14 @@ impl Column {
 
 /// A text every collation compares alike but for its case and the blanks at its end.
 fn plain(text: &str) -> bool {
-    text.bytes().all(|byte| byte == b' ' || byte.is_ascii_graphic())
+    // by parts and each to its end, which many bytes at once can be looked at for
+    let is_plain = |part: &[u8]| part.iter().fold(true, |all, byte| all & (b' '..=b'~').contains(byte));
+    text.as_bytes().chunks(64).all(is_plain)
+}
+
+/// The length of `text` without the blanks at its end.
+fn trimmed(text: &str) -> usize {
+    text.trim_end_matches(' ').len()
 }
 
 /// The digits after the point of a column of the SQL type `sql`, such as `NUMERIC(26,6)`.
@@ -448,9 +542,13 @@ impl Piece {
 /// not with their product.
 #[derive(Clone, Debug)]
 pub(super) struct Pattern {
-    /// One for a pattern with no `%`.
+    /// One for a pattern with no `%`. Those between the first and the last are not empty.
     pieces: Vec<Piece>,
     plain: bool,
+    /// The bytes of the pieces.
+    len: usize,
+    /// One of them has a `_`.
+    has_ones: bool,
 }
 
 impl Pattern {
@@ -459,10 +557,23 @@ impl Pattern {
         if text.contains(['\\', '[']) {
             return None;
         }
-        Some(Self {
-            pieces: text.split('%').map(|piece| Piece::of(piece, true)).collect(),
-            plain: plain(text),
-        })
+        let last = text.matches('%').count();
+        let pieces = text.split('%').enumerate();
+        // two `%` with nothing between them are one
+        let told = pieces.filter(|(at, piece)| *at == 0 || *at == last || !piece.is_empty());
+        Some(Self::of(
+            told.map(|(_, piece)| Piece::of(piece, true)).collect(),
+            plain(text),
+        ))
+    }
+
+    fn of(pieces: Vec<Piece>, plain: bool) -> Self {
+        Self {
+            plain,
+            len: pieces.iter().map(|piece| piece.text.len()).sum(),
+            has_ones: pieces.iter().any(|piece| piece.ones),
+            pieces,
+        }
     }
 
     /// The text `text` at the beginning, or with `anywhere` at any place.
@@ -471,10 +582,7 @@ impl Pattern {
         pieces.extend(anywhere.then(|| Piece::of("", false)));
         pieces.push(Piece::of(text, false));
         pieces.push(Piece::of("", false));
-        Self {
-            pieces,
-            plain: plain(text),
-        }
+        Self::of(pieces, plain(text))
     }
 
     /// Whether `text` matches; none when finding out takes too long.
@@ -502,12 +610,15 @@ impl Pattern {
         Some(last.ends(left, loose))
     }
 
-    /// How long it is, for what it costs to look for it.
-    pub(super) fn len(&self) -> usize {
-        self.pieces.iter().map(|piece| piece.text.len()).sum()
+    /// The bytes that looking for it in a text of `row` bytes walks over, about, and how many texts are looked for.
+    pub(super) fn walk(&self, row: usize) -> (usize, usize) {
+        // one with a `_` is tried at each place of the text, a character at a time
+        let tried = if self.has_ones { ONES } else { 0 };
+        // the text is read for its letters and made one of small ones, and looked through in both
+        (3 * row + self.len + tried, self.pieces.len())
     }
 
     pub(super) fn bytes(&self) -> usize {
-        self.pieces.capacity() * std::mem::size_of::<Piece>() + 2 * self.len()
+        self.pieces.capacity() * std::mem::size_of::<Piece>() + 2 * self.len
     }
 }

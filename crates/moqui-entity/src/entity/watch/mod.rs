@@ -51,6 +51,7 @@ mod settings;
 mod share;
 mod standing;
 mod tabs;
+mod times;
 pub(crate) mod written;
 
 use std::collections::HashMap;
@@ -63,7 +64,7 @@ use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
 
 pub use forms::{Form, Shown};
 pub use key::HashKey;
-pub use lists::ListCounters;
+pub use lists::{LeftOut, ListCounters};
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
 pub use people::{People, PeopleNews, Person, Present};
@@ -686,6 +687,13 @@ impl Watches {
         self.take_news_at(now())
     }
 
+    /// What they are to be told in a while: for a test, which does not wait until a page is told to be read again.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn take_news_after(&self, millis: u64) -> Vec<TabNews> {
+        self.take_news_at(now() + millis)
+    }
+
     fn take_news_at(&self, now: u64) -> Vec<TabNews> {
         let wide = std::mem::take(&mut *lock(&self.wide));
         let mut sets = Vec::new();
@@ -990,7 +998,7 @@ impl Watches {
         let ring = lock(&self.ring).bytes();
         let mut of_lists = self.lists.counters();
         let tabs = lock(&self.tabs);
-        of_lists.left_out += tabs.counters.lists_left_out;
+        of_lists.add_left_out(LeftOut::TabLists, tabs.counters.lists_left_out);
         Stats {
             tabs: tabs.tabs.len(),
             sets: tabs.sets.len(),
