@@ -1421,25 +1421,33 @@
         // element that was pressed, or to the one that is there by then, and either may be another record's once the page is drawn.
         PRESS: 2000,
         CLICK: 350,
-        // the press that is on: at, ended (0 while it is down), target, and drawn when what it is on was drawn meanwhile
+        // The press that is on, by pointer or by Space and Enter on a button (byKey): at, ended (0 while it is down), target, left when the window
+        // lost the focus since, and drawn when what it is on was drawn meanwhile.
         press: null,
         pressing() {
             const { press } = inPlace;
-            return !!press && (press.ended ? Date.now() - press.ended < inPlace.CLICK : Date.now() - press.at < inPlace.PRESS);
+            return !!press && !press.left && (press.ended ? Date.now() - press.ended < inPlace.CLICK : Date.now() - press.at < inPlace.PRESS);
         },
         // follows the presses in a document: a click whose page was drawn in place since the press began does nothing, as with a page loaded again
         followPresses(win) {
             const on = (name, handler) => win.addEventListener(name, handler, { capture: true, passive: name !== "click" });
-            on("pointerdown", (event) => { inPlace.press = { at: Date.now(), ended: 0, target: event.target, drawn: false }; });
-            on("pointerup", () => { if (inPlace.press) inPlace.press.ended = Date.now(); });
+            const begins = (event, byKey) => { inPlace.press = { at: Date.now(), ended: 0, target: event.target, byKey, left: false, drawn: false }; };
+            const ends = (byKey) => { const { press } = inPlace; if (press && press.byKey === byKey) press.ended = Date.now(); };
+            const isKey = (event) => event.key === " " || event.key === "Enter";
+            on("pointerdown", (event) => begins(event, false));
+            on("pointerup", () => ends(false));
+            // the focus stays on the button when its row is gone, and the key's click comes as it goes up
+            on("keydown", (event) => { if (isKey(event) && !event.repeat && event.target.closest && event.target.closest('button, a, [role="button"]')) begins(event, true); });
+            on("keyup", (event) => { if (isKey(event)) ends(true); });
             // it is a scroll or a drag now
             on("pointercancel", () => { inPlace.press = null; });
-            on("blur", (event) => { if (event.target === win) inPlace.press = null; });
+            // its end may not be told of, but it can still give a click
+            on("blur", (event) => { if (event.target === win && inPlace.press) inPlace.press.left = true; });
             on("click", (event) => {
                 const { press } = inPlace;
-                // one of the keyboard or a script has no detail
-                if (!press || !event.detail) return;
-                if (press.drawn && (!press.ended || inPlace.pressing())) { event.preventDefault(); event.stopImmediatePropagation(); }
+                // not one of a script: that has no detail, as a key's, which the browser or Quasar's button (qKeyEvent) makes
+                if (!press || !(press.byKey ? event.isTrusted || event.qKeyEvent : event.detail)) return;
+                if (press.drawn && (!press.ended || Date.now() - press.ended < inPlace.CLICK)) { event.preventDefault(); event.stopImmediatePropagation(); }
                 setTimeout(() => { if (inPlace.press === press) inPlace.press = null; }, 0);
             });
         },

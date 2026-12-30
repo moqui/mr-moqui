@@ -361,8 +361,8 @@ save adds or removes something before it.
   the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
   `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
-  asked for again when that was saved meanwhile (`inPlace.saves`). It also waits while something is pressed, until the
-  click was handled (2 s at most, `inPlace.PRESS`), as the browser gives the click to the element that was pressed, which may be another
+  asked for again when that was saved meanwhile (`inPlace.saves`). It also waits while something is pressed, by pointer or
+  by a key on a button, until the click was handled (2 s at most, `inPlace.PRESS`), as the browser gives the click to the element that was pressed, which may be another
   record's once the page is drawn; a click whose page was drawn meanwhile does nothing. A change in lanes or a tree that waits to be saved
   stays where it was put and goes on from the page's rows ([List views](#the-changes-of-the-lanes-and-of-a-tree)). The open card of an event follows its event.
 - **What is given once** (a link just made, a code, a draft in a form's fields) has the class `m-shown-once` on the element with it. The page is
