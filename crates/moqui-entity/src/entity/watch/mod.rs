@@ -24,6 +24,9 @@
 //!
 //! With no tab open and no collector running, a write costs one atomic load ([`Watches::noting`]).
 
+mod answer;
+mod column;
+mod facet;
 mod forms;
 mod index;
 mod key;
