@@ -22,12 +22,23 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use crate::context::ExecutionContext;
 use crate::entity::EntityFacade;
-use crate::resource::blob::{BlobGc, BlobStore};
+use crate::resource::blob::{BlobGc, BlobStore, IsElsewhere};
 
 /// The transaction manager of the `content` group, which streamed database downloads read from: the group of the
 /// content blob entities, or `None` when it cannot be found.
 pub(crate) fn content_transactions(facade: &EntityFacade) -> Option<crate::transaction::TransactionManager> {
     facade.transactions_for("moqui.resource.ContentBlobChunk").ok()
+}
+
+/// Who answers for the content of blobs that rows say is on the disk (`moqui.resource.GitLfsObject`): set on the factory
+/// by the crate that keeps it there. With nobody to answer such blobs stay.
+#[derive(Default)]
+struct OnDisk(std::sync::OnceLock<Box<IsElsewhere>>);
+
+/// Have `is_there` asked before `gc#ContentBlobs` deletes a blob whose content is on the disk by its rows: it reads the
+/// files, and says whether each is whole. The first one set stays.
+pub fn set_blobs_on_disk(factory: &crate::context::ExecutionContextFactory, is_there: Box<IsElsewhere>) {
+    let _ = factory.extension(|_| OnDisk::default()).0.set(is_there);
 }
 
 pub(in crate::service) fn register(
@@ -89,7 +100,9 @@ fn gc_content_blobs(
         .ok()
         .and_then(|duration| i64::try_from(duration.as_millis()).ok())
         .unwrap_or(0);
-    match BlobStore::new(facade.clone()).collect(now - days * 24 * 60 * 60 * 1000, dry_run) {
+    let on_disk = ExecutionContext::with_current(|ec| ec.factory().extension_if_present::<OnDisk>()).flatten();
+    let is_there = on_disk.as_ref().and_then(|on_disk| on_disk.0.get()).map(AsRef::as_ref);
+    match BlobStore::new(facade.clone()).collect_with(now - days * 24 * 60 * 60 * 1000, dry_run, is_there) {
         Ok(BlobGc { blobs, bytes, uploads }) => {
             tracing::info!("gc#ContentBlobs: deleted {blobs} blobs ({bytes} bytes), {uploads} abandoned uploads");
             Ok([

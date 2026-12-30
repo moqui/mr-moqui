@@ -71,6 +71,8 @@ pub(super) fn repo_env_stamp(root: &Path) -> Option<(u64, SystemTime)> {
 
 #[test]
 fn component_conf_mounts_and_runtime_conf_wins() {
+    // with the test that sets the property MOQUI_CONF, which names the runtime conf here too
+    let _lock = crate::user::session::cookie_property_lock();
     let root = workspace_root();
     let runtime = TempRuntime::new("component-conf");
     let component = runtime.path().join("components/addon/app");

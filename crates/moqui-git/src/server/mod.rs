@@ -374,15 +374,20 @@ pub(crate) fn copy_objects(
     result.map(|_| planned.objects.len())
 }
 
+/// The base URL git clients reach the web server at as the conf names it (`git-server@public-url`), when it does.
+pub(crate) fn configured_base_url() -> Option<String> {
+    let mut configured = crate::setting("public-url");
+    if configured.trim().is_empty() {
+        configured = property("git-server@public-url");
+    }
+    Some(configured.trim().trim_end_matches('/').to_string()).filter(|url| !url.is_empty())
+}
+
 /// The base URL git clients reach the web server at: the conf's `git-server` `public-url` (`git-server@public-url`), else
 /// from the webapp host and port properties.
 pub(crate) fn public_base_url() -> String {
-    let mut configured = crate::setting("public-url");
-    if configured.is_empty() {
-        configured = property("git-server@public-url");
-    }
-    if !configured.is_empty() {
-        return configured.trim_end_matches('/').to_string();
+    if let Some(configured) = configured_base_url() {
+        return configured;
     }
     if let Some(url) = moqui_core::web::request_url() {
         if let Some((scheme, rest)) = url.split_once("://") {

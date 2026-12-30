@@ -53,7 +53,7 @@ pub(crate) struct Usage {
     /// `remote`, `local` or `db`.
     pub kind: &'static str,
     /// The bytes of its git objects: a `db` repository's rows as stored (compressed, deltas as deltas) with the
-    /// content blobs of its large objects; the files of a repository on disk.
+    /// content blobs of its large objects; the files of a repository on disk, without its LFS objects.
     pub stored_bytes: u64,
     /// The git objects of a `db` repository; `None` on disk, where counting them means reading every pack.
     pub object_count: Option<u64>,
@@ -77,11 +77,13 @@ fn as_u64(value: Option<&Value>) -> u64 {
     long(value).and_then(|value| u64::try_from(value).ok()).unwrap_or(0)
 }
 
-/// The bytes of the files under `dir`; a file or directory that cannot be read counts as nothing. No recursion: a
-/// directory on disk is as deep as whoever wrote there made it.
-fn directory_bytes(dir: &Path) -> u64 {
+/// The bytes of the files of the repository at `root`, but for its large files, which are counted by their records; a
+/// file or directory that cannot be read counts as nothing. No recursion: a directory on disk is as deep as whoever
+/// wrote there made it.
+fn directory_bytes(root: &Path) -> u64 {
     let mut bytes = 0u64;
-    let mut pending = vec![dir.to_path_buf()];
+    let mut pending = vec![root.to_path_buf()];
+    let large = root.join("lfs");
     while let Some(dir) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -89,6 +91,7 @@ fn directory_bytes(dir: &Path) -> u64 {
         for entry in entries.flatten() {
             // a link is not followed: a repository that borrows another's objects does not count them
             match entry.file_type() {
+                Ok(kind) if kind.is_dir() && entry.path() == large => {}
                 Ok(kind) if kind.is_dir() => pending.push(entry.path()),
                 Ok(kind) if kind.is_file() => {
                     bytes = bytes.saturating_add(entry.metadata().map_or(0, |meta| meta.len()));
@@ -469,8 +472,8 @@ impl GitProvider {
 
     /// Delete a repository: its refs and objects (the rows of a `db` one, the directory of one on disk), its LFS
     /// objects and locks, its push log, commit statuses, webhooks, branch rules, merge requests with their
-    /// reviewers, the redirects of paths it had, and its row. The content blobs of its large and LFS objects are
-    /// left to `gc#ContentBlobs`, as other repositories may hold the same content.
+    /// reviewers, the redirects of paths it had, and its row. The LFS objects of one on disk go with its directory; the
+    /// content blobs of large and LFS objects in the database are left to `gc#ContentBlobs`, as other repositories may hold the same content.
     ///
     /// First the repository is marked as going, committed at once, so no push or write stores into it from then
     /// ([`GitProvider::mark_going`]). The rows then go in the caller's transaction when there is one. Once that
