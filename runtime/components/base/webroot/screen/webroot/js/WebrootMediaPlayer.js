@@ -1512,7 +1512,7 @@
             // sound runs from the left to the right in every language
             return h("div", { class: "m-media-place", dir: "ltr" }, [
                 h("span", { "aria-hidden": "true" }, media.timeText(at)),
-                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !length, "aria-label": L("Position"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
+                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !length, "aria-label": L("Position##Time"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
                     style: { "--m-media-share": (all ? at / all * 100 : 0) + "%" }, "data-media-seek": "", onKeydown: this.onKeydown,
                     onInput: (event) => { this.dragged = Number(event.target.value); }, onChange: (event) => { this.dragged = null; media.seek(Number(event.target.value)); } }),
                 h("span", { "aria-hidden": "true" }, length ? media.timeText(length) : "–:––")
@@ -1533,7 +1533,7 @@
         name: "mMediaSleep",
         render() {
             const sleep = state.sleep, left = sleep ? media.sleepLeft() : null, isLast = !!sleep && sleep.at === "time" && left <= 60;
-            const isAt = (at) => !!sleep && sleep.at === at, text = !sleep ? "" : sleep.at === "time" ? (left > 60 ? L("{count} min", { count: Math.ceil(left / 60) }) : media.timeText(Math.ceil(left))) : sleep.at === "chapter" ? L("Chapter") : L("Track");
+            const isAt = (at) => !!sleep && sleep.at === at, text = !sleep ? "" : sleep.at === "time" ? (left > 60 ? L("{count} min", { count: Math.ceil(left / 60) }) : media.timeText(Math.ceil(left))) : sleep.at === "chapter" ? L("Chapter") : L("Track##Music");
             return h("div", { class: "row no-wrap items-center" }, [
                 state.slept ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, color: "primary", noWrap: true, "data-media-sleep-again": "", onClick: () => media.sleepAgain(),
                     label: state.slept.minutes ? L("Once more: {time}", { time: minutesText(state.slept.minutes) }) : state.slept.at === "chapter" ? L("One more chapter") : L("One more") }) : null,
@@ -1553,11 +1553,11 @@
     const drawTransport = () => {
         const isByChapters = isSpeech(state.current) && state.chapters.length, by = media.skipSeconds();
         return h("div", { class: "m-media-transport", dir: "ltr" }, [
-            button("skip_previous", isByChapters ? L("Previous chapter") : L("Previous"), () => media.previous(), { "data-media-previous": "" }),
+            button("skip_previous", isByChapters ? L("Previous chapter") : L("Previous##Item"), () => media.previous(), { "data-media-previous": "" }),
             isSpeech(state.current) ? button(by === 30 ? "replay_30" : "replay_10", L("Back {count} seconds", { count: by }), () => media.skip(-by), { "data-media-back": "" }) : null,
             drawPlay(),
             isSpeech(state.current) ? button(by === 30 ? "forward_30" : "forward_10", L("Forward {count} seconds", { count: by }), () => media.skip(by), { "data-media-forward": "" }) : null,
-            button("skip_next", isByChapters ? L("Next chapter") : L("Next"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" })
+            button("skip_next", isByChapters ? L("Next chapter") : L("Next##Item"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" })
         ]);
     };
     const drawOrder = () => {
@@ -1575,7 +1575,7 @@
     const drawBookmark = () => (state.current.bookmark ? button("bookmark_add", L("Bookmark"), () => media.bookmark(), { "data-media-bookmark": "" }) : null);
     const drawVolume = () => h("div", { class: "m-media-volume", dir: "ltr" }, [
         button(state.isMuted || !state.volume ? "volume_off" : "volume_up", state.isMuted ? L("Sound on") : L("Sound off"), () => media.setVolume(state.volume || 1, !state.isMuted && state.volume > 0), { "data-media-mute": "" }),
-        h("input", { type: "range", min: 0, max: 100, step: 5, value: Math.round((state.isMuted ? 0 : state.volume) * 100), "aria-label": L("Volume"), style: { "--m-media-share": (state.isMuted ? 0 : state.volume) * 100 + "%" }, onInput: (event) => media.setVolume(event.target.value / 100) })
+        h("input", { type: "range", min: 0, max: 100, step: 5, value: Math.round((state.isMuted ? 0 : state.volume) * 100), "aria-label": L("Volume##Sound"), style: { "--m-media-share": (state.isMuted ? 0 : state.volume) * 100 + "%" }, onInput: (event) => media.setVolume(event.target.value / 100) })
     ]);
     const artOf = (entry, size) => h("span", { class: "m-media-art", style: { width: size + "px", height: size + "px" }, "aria-hidden": "true" },
         [entry.artwork ? h("img", { src: entry.artwork, alt: "", loading: "lazy", onError: (event) => { event.target.hidden = true; }, onLoad: (event) => { event.target.hidden = false; } }) : null, icon({ book: "menu_book", video: "movie" }[entry.kind] || "music_note")]);
@@ -1714,7 +1714,7 @@
                 this.offs.push(() => { sized.disconnect(); moqui.setFootHeight(0); });
             }
             if (moqui.back && moqui.back.track) this.offs.push(moqui.back.track(this, () => state.isQueueShown, () => { state.isQueueShown = false; }));
-            const words = { mediaPlay: [L("Play or pause"), media.toggle], mediaNext: [L("Next"), media.next], mediaPrevious: [L("Previous"), media.previous], mediaQueue: [L("Show the queue"), () => { state.isQueueShown = true; }] };
+            const words = { mediaPlay: [L("Play or pause"), media.toggle], mediaNext: [L("Next##Item"), media.next], mediaPrevious: [L("Previous##Item"), media.previous], mediaQueue: [L("Show the queue"), () => { state.isQueueShown = true; }] };
             // no keys of their own: a KEYMAP preference gives them some, as those of the floating windows
             const own = (moqui.keymap && moqui.keymap.overrides && moqui.keymap.overrides.global) || {};
             if (moqui.keymap) this.offs.push(moqui.keymap.registerScope("global", Object.keys(words).map((action) => ({ keys: own[action] || "", action, label: words[action][0], run: () => { words[action][1](); return true; } }))));
@@ -1769,7 +1769,7 @@
                 this.drawName(entry)
             ];
             if (this.isNarrow) parts.push(isSpeech(entry) ? button("replay_" + media.skipSeconds(), L("Back {count} seconds", { count: media.skipSeconds() }), () => media.skip(-media.skipSeconds())) : null, drawPlay(),
-                isSpeech(entry) ? null : button("skip_next", L("Next"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" }), this.queueButton());
+                isSpeech(entry) ? null : button("skip_next", L("Next##Item"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" }), this.queueButton());
             else parts.push(h("div", { class: "m-media-middle" }, [drawTransport(), h(Place)]),
                 h("div", { class: "m-media-more" }, [this.isWide ? drawOrder() : null, drawChapters(), this.isWide ? drawBookmark() : null, drawSpeed(), h(Sleep), this.isWide ? drawVolume() : null, this.queueButton(), button("close", endText(), () => media.clear(), { "data-media-close": "" })]));
             return h(part("q-footer"), { class: ["m-media-foot", this.isNarrow ? "m-media-foot--narrow" : ""], role: "region", "aria-label": L("Player"), "data-page-foot": "", "data-media-bar": "", "data-assist-self": "" }, { default: () => [

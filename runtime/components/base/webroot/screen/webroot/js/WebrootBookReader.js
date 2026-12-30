@@ -443,7 +443,7 @@
         }
         let isHeld = false;
         const hold = () => { if (holder && root.document.activeElement === holder && !(frames.get(units[now][0].index) || {}).port) { isHeld = true; vm.$el.focus({ preventScroll: true }); } };
-        const titleOf = (index) => { const line = lineAt(vm.contents, index, []); return [vm.bookTitle, line && line.label].filter(Boolean).join(", ").slice(0, 300) || L("Book"); };
+        const titleOf = (index) => { const line = lineAt(vm.contents, index, []); return [vm.bookTitle, line && line.label].filter(Boolean).join(", ").slice(0, 300) || L("Book##Media"); };
         function drop(index) {
             const frame = frames.get(index);
             if (!frame) return;
@@ -1189,9 +1189,9 @@
             button(name, text, run, more) { return h(part("q-btn"), Object.assign({ flat: true, round: true, icon: "sym_o_" + name, "aria-label": text, title: text, onClick: run }, more)); },
             drawBar() {
                 const has = this.bookmarked.length > 0, panel = (name, sign, text) => this.button(sign, text, () => this.togglePanel(name), { "aria-pressed": String(this.panel === name), ["data-book-" + name]: "" });
-                return h("div", { ref: "bar", class: "m-book-bar", role: "toolbar", "aria-label": L("Book") }, [
+                return h("div", { ref: "bar", class: "m-book-bar", role: "toolbar", "aria-label": L("Book##Media") }, [
                     this.isClosable ? this.button("close", L("Close the book"), () => this.$emit("close"), { "data-book-close": "" }) : null,
-                    panel("contents", "toc", L("Contents")),
+                    panel("contents", "toc", L("Contents##Book")),
                     this.canGoBack ? this.button("undo", L("Back to where you were"), () => this.engine.back(), { "data-book-back": "" }) : null,
                     h("div", { class: "m-book-title ellipsis" }, this.bookTitle),
                     this.$slots.actions ? this.$slots.actions({ place: this.place, isDark: this.theme === "dark" }) : null,
@@ -1207,27 +1207,27 @@
                     h("button", { type: "button", class: "m-book-option", "aria-pressed": String(setup[name] === value), ["data-book-set"]: name + ":" + value, onClick: () => this.set({ [name]: value }) }, text)))]);
                 if (this.isPdf) return h("div", { class: "m-book-settings", role: "dialog", "aria-label": L("How the pages look") }, [
                     h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, L("Size")), h("div", { class: "m-book-size" }, [this.button("zoom_out", L("Smaller"), () => this.grow(-10), { "data-book-smaller": "" }), h("span", { "aria-live": "polite" }, (this.place ? this.place.percent : setup.zoom) + "%"), this.button("zoom_in", L("Larger"), () => this.grow(10), { "data-book-larger": "" })])]),
-                    choice(L("Fit"), "fit", [["width", L("Width")], ["page", L("Whole page")]]),
-                    choice(L("Reading"), "flow", [["scrolled", L("Scrolling")], ["paged", L("Pages")]]),
+                    choice(L("Fit##Page"), "fit", [["width", L("Width##Fit")], ["page", L("Whole page")]]),
+                    choice(L("Reading##Flow"), "flow", [["scrolled", L("Scrolling")], ["paged", L("Pages")]]),
                     this.isNarrow ? null : choice(L("Side by side"), "columns", [[0, L("Automatic")], [1, L("One page")], [2, L("Two pages")]]),
-                    choice(L("Color"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["dark", L("Dark")]]),
+                    choice(L("Color##Look"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["dark", L("Dark")]]),
                     this.theme === "dark" ? choice(L("Pages in the dark"), "paper", [["plain", L("As they are")], ["dim", L("Dimmed")], ["invert", L("Inverted")]]) : null
                 ]);
                 return h("div", { class: "m-book-settings", role: "dialog", "aria-label": L("How the text looks") }, [
                     h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, L("Text size")), h("div", { class: "m-book-size" }, [this.button("text_decrease", L("Smaller text"), () => this.grow(-10), { "data-book-smaller": "" }), h("span", { "aria-live": "polite" }, setup.size + "%"), this.button("text_increase", L("Larger text"), () => this.grow(10), { "data-book-larger": "" })])]),
-                    choice(L("Color"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["sepia", L("Sepia")], ["dark", L("Dark")]]),
+                    choice(L("Color##Look"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["sepia", L("Sepia")], ["dark", L("Dark")]]),
                     choice(L("Font"), "family", [["book", L("The book's")], ["serif", L("Serif")], ["sans", L("Easy to read")]]),
-                    choice(L("Line height"), "line", [[0, L("The book's")], [1.3, L("Narrow")], [1.6, L("Medium")], [2, L("Wide")]]),
-                    choice(L("Margins"), "margin", [["narrow", L("Narrow")], ["normal", L("Medium")], ["wide", L("Wide")]]),
-                    choice(L("Reading"), "flow", [["paged", L("Pages")], ["scrolled", L("Scrolling")]]),
+                    choice(L("Line height"), "line", [[0, L("The book's")], [1.3, L("Narrow")], [1.6, L("Medium##Spacing")], [2, L("Wide")]]),
+                    choice(L("Margins"), "margin", [["narrow", L("Narrow")], ["normal", L("Medium##Spacing")], ["wide", L("Wide")]]),
+                    choice(L("Reading##Flow"), "flow", [["paged", L("Pages")], ["scrolled", L("Scrolling")]]),
                     this.isNarrow ? null : choice(L("Side by side"), "columns", [[0, L("Automatic")], [1, L("One page")], [2, L("Two pages")]]),
-                    choice(L("Hyphens"), "isHyphenated", [[true, L("On")], [false, L("Off")]])
+                    choice(L("Hyphens"), "isHyphenated", [[true, L("On##Switch")], [false, L("Off")]])
                 ]);
             },
             drawLine(line, isNow) { return h("li", { key: line.n }, h("button", { type: "button", class: ["m-book-line", isNow ? "is-now" : ""], style: { paddingInlineStart: 12 + line.depth * 16 + "px" }, disabled: line.spineIndex === null && !line.href && !Number.isInteger(line.dest), "aria-current": isNow ? "true" : undefined, onClick: () => this.visit(line) }, line.label || L("Untitled"))); },
             drawContents() {
                 const beginning = this.landmarks.find((one) => one.type === "bodymatter" || one.type === "text");
-                return [this.pages.length || this.isPdf ? h("form", { class: "m-book-ask", onSubmit: (event) => { event.preventDefault(); this.goPrinted(); } }, [h(part("q-input"), { modelValue: this.pageLabel, "onUpdate:modelValue": (value) => { this.pageLabel = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", label: L("Go to page"), class: "col" }), this.button("arrow_forward", L("Go"), () => this.goPrinted())]) : null,
+                return [this.pages.length || this.isPdf ? h("form", { class: "m-book-ask", onSubmit: (event) => { event.preventDefault(); this.goPrinted(); } }, [h(part("q-input"), { modelValue: this.pageLabel, "onUpdate:modelValue": (value) => { this.pageLabel = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", label: L("Go to page"), class: "col" }), this.button("arrow_forward", L("Go##Page"), () => this.goPrinted())]) : null,
                     beginning ? h("button", { type: "button", class: "m-book-line m-book-start", onClick: () => this.visit(beginning) }, L("Beginning of the text")) : null,
                     this.contents.length ? h("ul", { class: "m-book-lines" }, this.contents.map((line) => this.drawLine(line, line === this.line))) : h("p", { class: "m-book-none" }, L("This book has no list of contents."))];
             },
@@ -1253,7 +1253,7 @@
                 const tabs = TABS.filter(([name]) => (name !== "search" || this.canSearch) && (!this.isReadOnly || !["bookmarks", "notes"].includes(name)));
                 const draw = { contents: this.drawContents, bookmarks: this.drawBookmarks, notes: this.drawNotes, search: this.drawSearch }[this.panel];
                 const move = (event) => { const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key]; if (!by) return; event.preventDefault(); const at = tabs.findIndex(([name]) => name === this.panel); this.panel = tabs[(at + by + tabs.length) % tabs.length][0]; this.$nextTick(() => { const el = this.$refs.panel.querySelector("[role=tab][aria-selected=true]"); if (el) el.focus(); }); };
-                return h("aside", { ref: "panel", class: "m-book-panel", "aria-label": L("Contents") }, [
+                return h("aside", { ref: "panel", class: "m-book-panel", "aria-label": L("Contents##Book") }, [
                     h("div", { class: "m-book-tabs" }, [h("div", { role: "tablist", class: "m-book-tablist", onKeydown: move }, tabs.map(([name, text]) => h("button", { type: "button", role: "tab", class: "m-book-tab", tabindex: this.panel === name ? 0 : -1, "aria-selected": String(this.panel === name), "data-book-tab": name, onClick: () => { this.panel = name; } }, L(text)))), this.button("close", L("Close"), () => this.togglePanel(this.panel), { dense: true })]),
                     h("div", { class: "m-book-panel-body", role: "tabpanel" }, draw())
                 ]);
@@ -1285,7 +1285,7 @@
                 return h("form", { ref: "lock", class: "m-book-state", autocomplete: "off", onSubmit: (event) => { event.preventDefault(); this.givePassword(); } }, [
                     h("p", {}, L("This file is locked with a password.")),
                     h(part("q-input"), { modelValue: this.password, "onUpdate:modelValue": (value) => { this.password = String(value || ""); }, type: isMasked ? "text" : "password", inputClass: "m-book-secret", outlined: true, dense: true, dark: this.theme === "dark", label: L("Password of the file"), autocomplete: isMasked ? "off" : "new-password", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: 200, error: this.isWrong, errorMessage: L("That password does not open the file."), style: "width:min(300px, 90%)", "data-book-password": "" }),
-                    h(part("q-btn"), { type: "submit", unelevated: true, noCaps: true, color: "primary", label: L("Open") })
+                    h(part("q-btn"), { type: "submit", unelevated: true, noCaps: true, color: "primary", label: L("Open##Verb") })
                 ]);
             },
             drawFootnote() {
@@ -1297,7 +1297,7 @@
             drawOutside() {
                 return h(part("q-dialog"), { modelValue: !!this.outside, "onUpdate:modelValue": (isOpen) => { if (!isOpen) this.outside = ""; } }, { default: () => h(part("q-card"), { class: "m-book-outside" }, { default: () => [
                     h(part("q-card-section"), {}, { default: () => [h("h2", { class: "text-h6 q-my-none" }, L("Open this address?")), h("p", { class: "q-mt-sm" }, L("This link leads out of the book.")), h("div", { class: "m-book-address" }, this.outside)] }),
-                    h(part("q-card-actions"), { align: "right" }, { default: () => [h(part("q-btn"), { flat: true, noCaps: true, label: L("Copy"), onClick: () => this.copy(this.outside) }), h(part("q-btn"), { flat: true, noCaps: true, label: L("Stay"), onClick: () => { this.outside = ""; } }), h(part("q-btn"), { unelevated: true, noCaps: true, color: "primary", label: L("Open"), "data-book-open": "", onClick: () => this.openOut(this.outside) })] })
+                    h(part("q-card-actions"), { align: "right" }, { default: () => [h(part("q-btn"), { flat: true, noCaps: true, label: L("Copy"), onClick: () => this.copy(this.outside) }), h(part("q-btn"), { flat: true, noCaps: true, label: L("Stay"), onClick: () => { this.outside = ""; } }), h(part("q-btn"), { unelevated: true, noCaps: true, color: "primary", label: L("Open##Verb"), "data-book-open": "", onClick: () => this.openOut(this.outside) })] })
                 ] }) });
             },
             drawFoot() {
@@ -1318,7 +1318,7 @@
             const edge = (by, name, text) => h("button", { type: "button", class: ["m-book-edge", by < 0 ? "m-book-edge--left" : "m-book-edge--right"], tabindex: -1, "aria-hidden": "true", title: text, onClick: () => this.step(by * aside) }, h("i", { class: "q-icon material-symbols-outlined" }, name));
             if (!this.framed || this.framedKey !== this.frameKey) { this.framedKey = this.frameKey; this.framed = new Promise((resolve) => { this.frameLoaded = resolve; }); }
             const isOpen = this.phase === "open";
-            return h("div", { tabindex: -1, class: ["m-book", "m-book--" + this.theme, this.isNarrow ? "is-narrow" : "", this.isFull ? "is-full" : "", this.panel ? "has-panel" : "", this.isBare && (this.isNarrow || this.isFull) ? "is-bare" : ""], style: { "--m-book-height": this.height || undefined }, onKeydown: this.onKeydown, role: "region", "aria-label": this.bookTitle || L("Book") }, [
+            return h("div", { tabindex: -1, class: ["m-book", "m-book--" + this.theme, this.isNarrow ? "is-narrow" : "", this.isFull ? "is-full" : "", this.panel ? "has-panel" : "", this.isBare && (this.isNarrow || this.isFull) ? "is-bare" : ""], style: { "--m-book-height": this.height || undefined }, onKeydown: this.onKeydown, role: "region", "aria-label": this.bookTitle || L("Book##Media") }, [
                 // the tools that are away are found by a keyboard and a screen reader too
                 this.isBare && (this.isNarrow || this.isFull) ? h("button", { type: "button", class: "m-visually-hidden", "data-book-tools": "", onClick: () => { this.bare(false); this.$nextTick(() => { const first = this.$refs.bar.querySelector("button"); if (first) first.focus(); }); } }, L("Show the tools")) : null,
                 this.drawBar(),
@@ -1328,7 +1328,7 @@
                         this.isNarrow ? null : edge(-1, "chevron_left", aside > 0 ? L("Page back") : L("Page on")),
                         h("div", { ref: "stage", class: "m-book-stage" }, [
                             this.phase === "failed" ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.problem), h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start() })])
-                                : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: versioned("/bookFrame") + (this.isPdf ? (moqui.assetVersion ? "&" : "?") + "kind=pdf" : ""), title: this.bookTitle || L("Book"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
+                                : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: versioned("/bookFrame") + (this.isPdf ? (moqui.assetVersion ? "&" : "?") + "kind=pdf" : ""), title: this.bookTitle || L("Book##Media"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
                             this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : this.isBad === "ended" ? L("The browser stopped at this chapter last time.") : this.isBad === "complicated" ? L("This page of the book is too complicated to be shown.") : L("This page of the book could not be shown.")),
                                 this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Show it anyway"), "data-book-anyway": "", onClick: () => this.engine.showEnded() }) : null,
                                 this.isBad === "complicated" || this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
