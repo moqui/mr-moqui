@@ -15868,7 +15868,8 @@
             if (key === "ArrowUp" || key === "k") return go(at - 1);
             if (key === "Home") return go(0);
             if (key === "End") return go(rows.length - 1);
-            if (key === "Enter") return listKeys.open(row, here);
+            // held down it opens nothing: the focus comes to a row also from a button that Enter was held on (Remove, its own row gone)
+            if (key === "Enter") return event.repeat ? true : listKeys.open(row, here);
             if (key === "e") return listKeys.edit(row);
             if (key === " " || key === "Spacebar") return listKeys.select(row);
             if (key === "f") return listKeys.find(row);

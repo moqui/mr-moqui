@@ -467,7 +467,7 @@ the record and not by the ID or the number, which another entry may have by then
 same IDs): the focus goes with the entry, in a field and on a button, after the user's own save and after a change made elsewhere. A row is
 known by the key fields of its list, else by what its forms and links send. Where the entry is gone no field and no button has the focus, as
 what is typed next, or a second Enter, would be for another record: after a button of a row it is on the row that is there now, from
-which the arrow keys, Enter (open) and Tab go on, and else on nothing.
+which the arrow keys, Enter (open) and Tab go on, and else on nothing. Enter that is still held from the button opens nothing there (`moqui.listKeys.handle`).
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
 while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on the
 field with the error, else on the form's `focus-field`, its text selected, so the correction is typed at once (`m-form`

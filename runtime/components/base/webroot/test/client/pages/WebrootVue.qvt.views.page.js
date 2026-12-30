@@ -665,6 +665,10 @@ test("a list's row keys move, open, edit, select and find on a focused row, afte
         assert.equal(lk.openLink(posting.querySelector(".tr"), "/qapps/app/Orders"), button);
         keymap.handle(press("Enter", posting.querySelector(".tr")), 7000);
         assert.deepEqual(clicked.splice(0), ["read-open"]);
+        // held down (from a Remove whose row went, the focus is on the next row) it is the row's key and opens nothing
+        assert.equal(keymap.handle(press("Enter", posting.querySelector(".tr"), { repeat: true }), 7100), true);
+        assert.equal(keymap.handle(press("Enter", rows[0], { repeat: true }), 7200), true);
+        assert.deepEqual(clicked.splice(0), []);
         // the peek pane follows the row moved (m-list-views), and its own Up and Down leave a focused row to the row keys
         const views = moqui.qvt.components["m-list-views"];
         const peeked = [];
