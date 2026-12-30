@@ -32,8 +32,86 @@ fn update_in_place_on_a_server_static_screen_is_reported() {
     assert_eq!(found(r#"update-in-place="true""#), 0);
 }
 
+/// `value=""` on a parameter of an answer or a link is said, as it is the context's value of that name and takes nothing away. One
+/// with a `from`, one with neither (the value of the context, as meant), and a declared parameter of a screen are not.
+#[test]
+fn a_parameter_of_an_answer_with_an_empty_value_fails() {
+    let text = r#"<screen>
+    <parameter name="taskId" value=""/>
+    <transition name="save">
+        <default-response url="."><parameter name="taskId"/><parameter name="reviewId" value=""/></default-response>
+        <error-response url="."><parameter name="reviewId" from="null"/><parameter name="step" value="" from="next"/></error-response>
+    </transition>
+    <widgets><container>
+        <link url="." text="All"><parameter name="step" value="1"/><parameter name="view" value="" from=""/></link>
+    </container></widgets>
+</screen>"#;
+    let file = crate::screen_lint::lint_screen_text(std::path::Path::new("Empty.xml"), text)
+        .unwrap()
+        .unwrap();
+    let found: Vec<(u32, &str)> = file
+        .empty_parameters
+        .iter()
+        .map(|(line, detail)| (*line, detail.split(':').next().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (4, "<default-response> parameter reviewId"),
+            (8, "<link> parameter view")
+        ]
+    );
+    let said = "Empty.xml:4 <default-response> parameter reviewId: value=\"\" is no value, so it is reviewId from the context; \
+                from=\"null\" takes it away";
+    let report = crate::screen_lint::ScreenLintReport {
+        files: vec![file],
+        ..Default::default()
+    };
+    assert!(
+        report.failures().iter().any(|failure| failure == said),
+        "{:?}",
+        report.failures()
+    );
+}
+
+/// A name in a list's `key-fields` is a field of the list, or of the one it extends in another file, that the user does not fill. A
+/// field for finding in the list's head does not count as filled; a list with fields of a service is not checked for one it lacks.
+#[test]
+fn a_key_field_that_no_row_is_known_by_fails() {
+    let list = r#"<screen><widgets>
+    <form-list name="Steps" list="steps" key-fields="stepId, note,place"><field name="stepId"><header-field><text-find/></header-field><default-field><hidden/></default-field></field>
+        <field name="note"><default-field><text-line/></default-field></field></form-list>
+    <form-list name="Further" extends="component://acme/template/Forms.xml#Base" list="steps" key-fields="baseId,stepId"/>
+    <form-list name="Gone" extends="component://acme/template/None.xml#Base" list="steps" key-fields="anyId"/>
+    <form-list name="Auto" list="steps" key-fields="autoId"><auto-fields-service service-name="acme.Steps.update#Step"/></form-list>
+</widgets></screen>"#;
+    let forms = r#"<screen><widgets><form-list name="Base" list="steps"><field name="baseId"><default-field><display/></default-field></field></form-list></widgets></screen>"#;
+    let failures = failures_with(
+        "keys",
+        &[("screen/Steps.xml", list), ("template/Forms.xml", forms)],
+        "key-fields",
+    );
+    let found: Vec<&str> = failures
+        .iter()
+        .filter_map(|failure| failure.rsplit_once("Steps.xml:").map(|(_, rest)| rest))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "2 form-list Steps key-fields note: the user may change it; a key field is hidden or a display",
+            "2 form-list Steps key-fields place: it is no field of the list, so no row has it",
+            "4 form-list Further key-fields stepId: it is no field of the list, so no row has it",
+        ]
+    );
+}
+
 /// The bulk action findings of a component `acme` with these files, below its directory.
 fn bulk_failures(test: &str, files: &[(&str, &str)]) -> Vec<String> {
+    failures_with(test, files, "bulk action")
+}
+
+/// The failures that say `what` of a component `acme` with these files.
+fn failures_with(test: &str, files: &[(&str, &str)], what: &str) -> Vec<String> {
     let dir = std::env::temp_dir().join(format!("moqui-bulk-{test}-{}", std::process::id()));
     for (path, text) in files {
         let path = dir.join("acme").join(path);
@@ -45,7 +123,7 @@ fn bulk_failures(test: &str, files: &[(&str, &str)]) -> Vec<String> {
     report
         .failures()
         .into_iter()
-        .filter(|failure| failure.contains("bulk action"))
+        .filter(|failure| failure.contains(what))
         .collect()
 }
 

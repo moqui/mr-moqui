@@ -327,6 +327,45 @@ feature("a parent that shows the record is drawn in place with its page, asked f
     }
 })
 
+// the menu data's levels, each with the subscreen it opens with
+const LEVELS = [{ name: "apps", path: "/apps", defaultSubscreen: "Home" }, { name: "Rec", path: "/apps/Rec", defaultSubscreen: "Order" }, { name: "Order", path: "/apps/Rec/Order" }]
+feature("a save on a record's default tab that is answered with the record's own screen is drawn in place, and so where the app does not offer that tab; from another tab, or where a condition may choose another, it is gone to", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(NESTED.replace("return '/apps/Rec/Order?orderId=O1';},'/note'", "return '/apps/Rec?orderId=O1';},'/note'"))
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        const same = page.evaluate((levels) => {
+            window.levels = levels
+            window.found = (change, urls) => { vm.navMenuList = JSON.parse(JSON.stringify(levels)); change(vm.navMenuList); return urls.map((url) => { const params = moqui.inPlace.samePage(vm, url); return params ? moqui.objToSearch(params) : "no" }).join() }
+            const own = "/apps/Rec?orderId=O1"
+            return { plain: found(() => {}, [own, own + "&tab=", "/apps/Rec/Order?orderId=O1", "/apps/Rec?orderId=O2", "/apps?orderId=O1", "/apps/Other?orderId=O1"]),
+                over: found((menu) => { menu[0].defaultSubscreen = "Rec" }, ["/apps?orderId=O1"]),
+                conditional: found((menu) => { menu[1].defaultConditional = true }, [own, own + "&tab=lines&_openDialog=Why", own + "&tab=lines&more=1"]),
+                another: found((menu) => { menu[1].defaultSubscreen = "Files" }, [own]), extra: found((menu) => { menu[2].path += "/7" }, [own]), none: found((menu) => { menu.length = 0 }, [own]) }
+        }, LEVELS)
+        page.evaluate(() => { found(() => {}, []); asked.length = 0; type("Note", "half a note"); type("Edit", "Second"); return true })
+        pressed(page, "Save", 4)
+        page.waitFor(() => text("Title") === "Second" && text("Head") === "Second")
+        const drawn = page.evaluate(() => [input("Note").value, went.join(), asked.slice().sort().join()].join("|"))
+        page.evaluate(() => { found((menu) => { menu[1].defaultSubscreen = "Files" }, []); type("Edit", "Third"); named("Save").click(); return true })
+        page.waitFor(() => went.length > 0)
+        // the order's own screen has no place for its default tab
+        const bare = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        bare.setContent(PAGE.replace("currentPathList:['Order']", "currentPathList:['Order','Lines']"))
+        bare.waitFor(() => text("PanelText") === "Open" && idle())
+        bare.evaluate(() => { asked.length = 0; vm.navMenuList = [{ name: "Order", path: "/apps/Order", defaultSubscreen: "Lines" }, { name: "Lines", path: "/apps/Order/Lines" }]; type("Note", "half a note"); type("Edit", "Second"); return true })
+        pressed(bare, "Save", 3)
+        bare.waitFor(() => text("Title") === "Second" || went.length > 0)
+        return { same, drawn, another: page.evaluate(() => went.join()), bare: bare.evaluate(() => [input("Note").value, went.join(), asked.filter((one) => one.startsWith("Order")).length].join("|")) }
+    },
+    then({ same, drawn, another, bare }) {
+        same == { plain: "orderId=O1&tab=lines,orderId=O1,orderId=O1&tab=lines,no,no,no", over: "orderId=O1&tab=lines", conditional: "no,orderId=O1&tab=lines&_openDialog=Why,no", another: "no", extra: "no", none: "no" }
+        drawn == "half a note||Order.qvt?orderId=O1&tab=lines,POST /save,Panel.qvt,Rec.qvt?orderId=O1&tab=lines"
+        another == "/apps/Rec?orderId=O1"
+        bare == "half a note||1"
+    }
+})
+
 // with a read-only form that has no transition, a drop-down whose options depend on another field, and a container at an address of the record
 const DEPENDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form-link id="Info" action="/apps/Order" :fields-initial="{status:\\''+order.status+'\\',find:\\'\\'}" v-slot="f">'+line('status','Status')+line('find','Find')+'</m-form-link>'+
             '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null,phone:\\''+phone+'\\'}" v-slot="f">'+line('area','Area')+

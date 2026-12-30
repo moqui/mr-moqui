@@ -698,6 +698,14 @@ along with this software (see the LICENSE.md file). If not, see
                 The switch is above the list; the choice is kept as the user's LIST_VIEW_ preference for the form, and a view
                 parameter in the URL picks one. Without it, list and the view elements there are.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="key-fields" type="xs:string">
+            <xs:annotation><xs:documentation>A comma list of the fields that identify a row, as view-board key-fields; by default the
+                key fields of the entity whose values the rows are (none for other rows of a script's own). After a save drawn in place
+                (update-in-place) what was typed in the other rows goes back by itself only into the row with the same values of these;
+                without them, where a value the row posts changed, it is offered to be copied. Each is a field of the list whose value the row
+                posts and the user cannot change (hidden, or a display), and that stays the same as long as the record does: an id, never
+                a version, a hash, or the row's place in the list. For example key-fields="paragraphId".</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="peek-url" type="xs:string">
             <xs:annotation><xs:documentation>A Peek pane (IronStone style-guide §3.8): the transition or screen of a row's
                 detail, loaded with the row's first key field (view-board key-fields, else the hidden fields, else the

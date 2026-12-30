@@ -1192,3 +1192,73 @@ fn a_screen_updated_in_place_keeps_the_other_edits() {
     press(&mut session, &link, Key::Enter);
     assert_eq!(session.buffer("O.note"), "", "another record");
 }
+
+/// A parameter the answer names with nothing in it is taken off the screen's (a review that is done), as the browser does; one it
+/// does not name stays.
+#[test]
+fn a_save_in_place_takes_away_the_parameter_its_answer_names_with_nothing() {
+    let (mut session, link) = started("/task?id=1&reviewId=R1&view=all", &[IN_PLACE_JSON]);
+    let mut saved = TransitionOutcome::saved("Task saved");
+    saved.screen_url = "/task?id=1".to_string();
+    saved.parameters = map(&[("id", "1"), ("reviewId", ""), ("_openDialog", "")]);
+    link.answer_transition("/task/save", saved);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.parameters(), &map(&[("id", "1"), ("view", "all")]));
+    assert_eq!(session.buffer("O.note"), "draft");
+    assert!(session.dialogs_open().is_empty());
+}
+
+/// A save of a record's own screen is answered with that screen, where its default tab is shown: the tab is read again in place, by
+/// the paths that open it. A default that a condition chose is this one only for the same parameters, and another tab is gone from.
+#[test]
+fn a_save_answered_with_the_screen_over_a_default_tab_is_in_place() {
+    let tab = |name: &str, opened_from: &str| {
+        let screen = format!(
+            r#""screen": {{ "path": "/apps/app/Task/{name}", "pathList": ["apps", "app", "Task", "{name}"], "updateInPlace": true{opened_from} }}"#
+        );
+        IN_PLACE_JSON.replacen(
+            r#""screen": { "path": "/task", "title": "Task", "updateInPlace": true }"#,
+            &screen,
+            1,
+        )
+    };
+    let main = tab("Main", r#", "openedFrom": [{ "path": "/apps/app/Task" }]"#);
+    let own = tab(
+        "Own",
+        r#", "openedFrom": [{ "path": "/apps/app/Task", "conditional": true }]"#,
+    );
+    let files = tab("Files", "");
+    let header = r#"{"v":1,"screen":{"path":"/apps/app/Task","pathList":["apps","app","Task"]},"c":[]}"#;
+    // where the screen is after a save there that is answered with the record's own screen, and what is left of the draft
+    let after = |at: &str, answer: &str| {
+        let (mut session, link) = started(at, &[header, &main, &own, &files]);
+        let mut saved = TransitionOutcome::saved("Task saved");
+        saved.screen_url = answer.to_string();
+        link.answer_transition("/task/save", saved);
+        focus(&mut session, &link, "O.note");
+        typed(&mut session, &link, "draft");
+        focus(&mut session, &link, "S.size");
+        press(&mut session, &link, Key::Enter);
+        (session.path().to_string(), session.buffer("O.note").to_string())
+    };
+    let stays = |path: &str| (path.to_string(), "draft".to_string());
+    let (main, own) = ("/apps/app/Task/Main", "/apps/app/Task/Own");
+    // the address the shared shell has for it, too
+    assert_eq!(after("/apps/app/Task/Main?id=1", "/apps/app/Task?id=1"), stays(main));
+    assert_eq!(
+        after("/apps/app/Task/Main?id=1&list=2", "/qapps/app/Task?id=1"),
+        stays(main)
+    );
+    assert_eq!(after("/apps/app/Task/Own?id=1", "/apps/app/Task?id=1"), stays(own));
+    for (at, answer) in [
+        ("/apps/app/Task/Main?id=1", "/apps/app/Task?id=2"),
+        ("/apps/app/Task/Own?id=1", "/apps/app/Task?id=1&kind=b"),
+        ("/apps/app/Task/Own?id=1&kind=b", "/apps/app/Task?id=1"),
+        ("/apps/app/Task/Files?id=1", "/apps/app/Task?id=1"),
+    ] {
+        assert_ne!(after(at, answer).1, "draft", "{at} answered with {answer}");
+    }
+}

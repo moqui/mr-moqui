@@ -1219,3 +1219,104 @@ fn menu_data_lists_the_documents_of_each_level_with_the_path_that_sends_them() {
     assert!(send("/App/Open/screenDoc").contains("The open screen"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Each level of the menu data names the subscreen it opens with, as this user has it with these parameters, and whether a
+/// condition chose it, by which the browser takes the answer of a record's own screen as the tab it shows. The terminal's page of
+/// a screen with `update-in-place` names the paths that open it. A condition that fails leaves that level without one.
+#[test]
+fn each_level_of_the_menu_data_names_its_default_subscreen() {
+    let dir = std::env::temp_dir().join(format!("moqui-menu-defaults-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/App")).unwrap();
+    let base = dir.to_string_lossy().into_owned();
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text.replace("{dir}", &base)).unwrap();
+    write("Root.xml", ROOT);
+    let over = |condition: &str| {
+        format!(
+            r#"<screen require-authentication="false"><subscreens default-item="Main">{condition}
+                <subscreens-item name="Main" location="{{dir}}/Root/Page.xml"/><subscreens-item name="Files" location="{{dir}}/Root/Page.xml"/>
+            </subscreens><widgets><subscreens-active/></widgets></screen>"#
+        )
+    };
+    write(
+        "Root/App.xml",
+        r#"<screen require-authentication="false" default-menu-title="The App"><subscreens default-item="Task"/><widgets><subscreens-active/></widgets></screen>"#,
+    );
+    write("Root/App/Task.xml", &over(""));
+    write(
+        "Root/App/Own.xml",
+        &over(r#"<conditional-default condition="kind == 'b'" item="Files"/>"#),
+    );
+    write(
+        "Root/App/Bad.xml",
+        &over(r#"<conditional-default condition="(() => { throw new Error('no kind') })()" item="Files"/>"#),
+    );
+    write(
+        "Root/Page.xml",
+        r#"<screen require-authentication="false" update-in-place="true"><widgets><label text="page"/></widgets></screen>"#,
+    );
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    world.user("plain", None);
+    let get = |path: &str, query: &[(&str, &str)]| -> serde_json::Value {
+        let mut asked = request("GET", path);
+        asked.set_header("authorization", basic("plain"));
+        for (name, value) in query {
+            asked.query.push((name.to_string(), value.to_string()));
+        }
+        let response = serve_at(&world.factory, asked, &root);
+        let body = response.body_text();
+        assert_eq!(response.status, 200, "{path}: {body}");
+        serde_json::from_str(&body).unwrap()
+    };
+    let defaults = |path: &str, query: &[(&str, &str)]| -> Vec<(serde_json::Value, bool)> {
+        let menu = get(path, query);
+        let level = |entry: &serde_json::Value| {
+            (
+                entry.get("defaultSubscreen").cloned().unwrap_or_default(),
+                entry["defaultConditional"] == true,
+            )
+        };
+        menu.as_array().unwrap().iter().map(level).collect()
+    };
+    let (task, main, files, none) = (
+        serde_json::json!("Task"),
+        serde_json::json!("Main"),
+        serde_json::json!("Files"),
+        serde_json::Value::Null,
+    );
+    let last = (none.clone(), false);
+    // also where the page is another tab, and where the path names none
+    for path in ["/menuData/App/Task/Main", "/menuData/App/Task/Files", "/menuData/App"] {
+        assert_eq!(
+            defaults(path, &[]),
+            [(task.clone(), false), (main.clone(), false), last.clone()],
+            "{path}"
+        );
+    }
+    let own = |default: &serde_json::Value| [(task.clone(), false), (default.clone(), true), last.clone()];
+    assert_eq!(defaults("/menuData/App/Own/Main", &[]), own(&main));
+    assert_eq!(defaults("/menuData/App/Own/Main", &[("kind", "b")]), own(&files));
+    assert_eq!(
+        defaults("/menuData/App/Bad/Main", &[]),
+        [(task.clone(), false), last.clone(), last.clone()]
+    );
+
+    let opened_from = |path: &str, query: &[(&str, &str)]| {
+        let page = get(&format!("{path}.tui"), query);
+        page["screen"].get("openedFrom").cloned().unwrap_or_default()
+    };
+    let from = |path: &str, conditional: bool| serde_json::json!({ "path": path, "conditional": conditional });
+    assert_eq!(
+        opened_from("/App/Task/Main", &[]),
+        serde_json::json!([from("/App/Task", false), from("/App", false)])
+    );
+    assert_eq!(opened_from("/App/Task/Files", &[]), none);
+    assert_eq!(
+        opened_from("/App/Own/Main", &[]),
+        serde_json::json!([from("/App/Own", true)])
+    );
+    assert_eq!(opened_from("/App/Own/Main", &[("kind", "b")]), none);
+    assert_eq!(opened_from("/App/Bad/Main", &[]), none);
+    let _ = std::fs::remove_dir_all(&dir);
+}

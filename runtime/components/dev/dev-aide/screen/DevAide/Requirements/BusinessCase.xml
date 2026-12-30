@@ -178,7 +178,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="No sections yet: an Origin Story, the Mission and the Vision say why the organization does what its stories tell." style="m-muted"
                         condition="!narrativeRows.length"/>
                 <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
-                <form-list name="NarrativeRows" list="narrativeRows" transition="setNarrative" paginate="false">
+                <form-list name="NarrativeRows" list="narrativeRows" transition="setNarrative" key-fields="title" paginate="false">
                     <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
                     <field name="title"><default-field title="Section"><display style="text-weight-bold" also-hidden="true"/></default-field></field>
                     <field name="text">
@@ -227,7 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-toolbar><box-body>
                 <label type="p" text="No objectives yet." style="m-muted" condition="!objectiveRows.length"/>
                 <!-- hemp: dev-aide:outline/BusinessCase#ejf91 -->
-                <form-list name="ObjectiveRows" list="objectiveRows" transition="updateObjective" paginate="false">
+                <form-list name="ObjectiveRows" list="objectiveRows" transition="updateObjective" key-fields="itemId" paginate="false">
                     <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
                     <field name="itemId" from="id"><default-field><hidden/></default-field></field>
                     <field name="levelText"><default-field title="Objective"><display/></default-field></field>

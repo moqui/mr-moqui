@@ -196,9 +196,20 @@ fn select_attributes(form: &MNode) -> (String, String) {
     (selected.join(","), shown.join(", "))
 }
 
+/// The fields that an element's `key-fields` names, a comma list: those that identify a row.
+pub(crate) fn key_field_names(node: &MNode) -> Vec<String> {
+    node.attribute("key-fields")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The fields a form-list's `entity-find` selects, as Java's `FormListRenderInfo`: the fields of the
 /// columns (the `form-list-column` or `columns` field refs, otherwise each field whose widget is not
-/// hidden), then the hidden fields that have a `default-field`, then the fields the `view-board`,
+/// hidden), then the hidden fields that have a `default-field`, then the list's `key-fields` and the fields the `view-board`,
 /// `view-calendar`, `view-tree` and `view-lanes` name (not in Java). A user's saved column selection comes through the node: as in Java,
 /// `render_form_for_user` rebuilds the form with those columns.
 fn form_select_fields(form: &MNode) -> Vec<String> {
@@ -231,6 +242,9 @@ fn form_select_fields(form: &MNode) -> Vec<String> {
         if list_field_hidden_widget(field) && field.first_named("default-field").is_some() {
             push(field.attribute("name").unwrap_or_default());
         }
+    }
+    for name in key_field_names(form) {
+        push(name);
     }
     // the fields the board and calendar views read (a start, an all-day flag, a sum), which need not be columns
     for (view, attributes) in [

@@ -1415,10 +1415,10 @@
             return typeof text === "string" && /<m-subscreens-/.test(text) &&
                 !text.replace(/<!--[\s\S]*?-->/g, "").replace(/<\/?(?:div|m-subscreens-(?:panel|tabs|active))\b[^<>]*>/g, "").trim();
         },
-        // The levels above the one that shows the page's screen that show something of the record too (a title over its tabs), each to
-        // be drawn again with it; null when one of them does not take an answer in place.
-        above(rootVm_) {
-            const levels = rootVm_.activeSubscreens.slice(0, rootVm_.currentPathList.length - 1);
+        // The levels above vm, the one that shows the page's screen (page), that show something of the record too (a title over its
+        // tabs), each to be drawn again with it; null when one of them does not take an answer in place.
+        above(rootVm_, vm) {
+            const levels = rootVm_.activeSubscreens.slice(0, vm.pathIndex);
             const kept = (level) => moqui.componentCache.containsKey(rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, level.pathIndex + 1).join("/"));
             const drawn = levels.filter((level) => !kept(level) && !inPlace.frame(level));
             return drawn.every(inPlace.of) ? drawn : null;
@@ -1430,16 +1430,19 @@
             return screen && typeof screen.shellRefresh === "function" ? screen : null;
         },
         // The level of the page that shows its screen, when that and those above it that show something take an answer in place, else null.
+        // Where the last one shown has no place for its default tab (one the app does not offer), the page is that one.
         page(rootVm_) {
             const levels = (rootVm_ && rootVm_.activeSubscreens) || [];
-            const at = ((rootVm_ && rootVm_.currentPathList) || []).length - 1;
+            const last = ((rootVm_ && rootVm_.currentPathList) || []).length - 1;
+            const deepest = inPlace.of(levels[levels.length - 1]);
+            const at = levels.length <= last && deepest && !/<m-subscreens-/.test(deepest.text()) ? levels.length - 1 : last;
             const body = rootVm_ && rootVm_.bodyParameters;
             if (!(inPlace.of(levels[at]) || inPlace.own(levels[at])) || !moqui.isEmptyObject(body || {})) return null;
             // the lanes load the page for their changes, and a tree while it has some
             const el = levels[at].$el && levels[at].$el.parentElement;
             if (el && el.querySelector('.m-list-views[data-view="lanes"]')) return null;
             if (Array.from(laneQueues.values()).some((queue) => queue.changes.length)) return null;
-            return inPlace.above(rootVm_) ? levels[at] : null;
+            return inPlace.above(rootVm_, levels[at]) ? levels[at] : null;
         },
         // The parameters for the screen again when url is the one shown at (a URL): what the address has and those of url, with which it
         // shows the same record. null when it is another page: another path, or a parameter with another value.
@@ -1454,6 +1457,25 @@
             // one that is named with nothing in it is taken away (asked)
             Object.keys(asked).forEach((name) => { if (empty(asked[name])) delete now[name]; });
             return Object.assign(now, Object.fromEntries(Object.entries(asked).filter(([, value]) => !empty(value))));
+        },
+        // The same for the page shown and the url of a save's answer, which may name a screen over the page's that opens it by its default
+        // subscreens: a record's own screen, where its first tab is shown. The menu data says what each level opens with. A default that
+        // a condition chose is this page only for the address's own parameters.
+        samePage(rootVm_, url) {
+            const at = rootVm_.currentLinkUrl;
+            const parse = (text) => moqui.parseHref(rootVm_.getLinkPath ? rootVm_.getLinkPath(text) : text);
+            const [here, to] = [parse(at), parse(url)];
+            if (here.path === to.path) return inPlace.same(rootVm_, at, url);
+            const menu = rootVm_.navMenuList || [];
+            const from = menu.findIndex((entry) => parse(entry.path).path === to.path);
+            const opens = from < 0 ? [] : menu.slice(from, -1);
+            if (!opens.length || parse(menu[menu.length - 1].path).path !== here.path || opens.some((entry, index) => entry.defaultSubscreen !== menu[from + index + 1].name)) return null;
+            if (opens.some((entry) => entry.defaultConditional)) {
+                const given = (search) => JSON.stringify(Object.entries(moqui.searchToObj(search)).filter(([name, value]) =>
+                    name !== "_openDialog" && !(name in (moqui.pageParameters || {})) && value !== undefined && value !== null && String(value) !== "").sort());
+                if (given(here.search) !== given(to.search)) return null;
+            }
+            return inPlace.same(rootVm_, at, here.path + (to.search ? "?" + to.search : ""));
         },
         // The URL of a save's answer with the parameters it takes away (an empty one in the response) named with nothing in them: its
         // screenUrl leaves those out, and only its screenParameters say so. For same and answer; a page that loads anew goes by screenUrl.
@@ -1560,7 +1582,7 @@
         answer(from, url, done, alone, unasked) {
             const rootVm_ = from.$root;
             const vm = inPlace.page(rootVm_);
-            const params = vm && url ? inPlace.same(rootVm_, rootVm_.currentLinkUrl, url) : null;
+            const params = vm && url ? inPlace.samePage(rootVm_, url) : null;
             if (!params) return false;
             inPlace.closeAround(from, vm);
             const shown = Object.assign({}, params);
@@ -1568,12 +1590,14 @@
             if (root.history && root.history.replaceState && moqui.objToSearch(shown) !== rootVm_.currentSearch) {
                 rootVm_.currentParameters = shown;
                 vm.searchUsed = rootVm_.currentSearch;
+                // the menu data is not asked for again: what a condition chose was for the parameters before
+                (rootVm_.navMenuList || []).forEach((entry) => { if (entry.defaultConditional) entry.defaultSubscreen = null; });
                 root.history.replaceState(root.history.state, "", rootVm_.currentLinkUrl);
                 if (rootVm_.rememberHistory) rootVm_.rememberHistory();
             }
             // all at the same time, not one after the other as they load: what was saved is there for each. A panel the page no longer
             // has is gone with its answer, one it gives another address loads that, and a new one loads as it is made.
-            const above = inPlace.above(rootVm_);
+            const above = inPlace.above(rootVm_, vm);
             if (!inPlace.of(vm)) { inPlace.ownAgain(vm, above, params, shown, done, alone, unasked); return true; }
             const panels = () => { if (!alone) above.concat(vm).forEach(inPlace.panels); };
             inPlace.refresh(vm, params, done, panels, unasked);
@@ -4429,7 +4453,7 @@
                 if (good) inPlace.saves++;
                 // the page shown takes it in place (update-in-place)
                 const placed = good && !wizard && !keep && !stays && !this.mAnswer && !!resp && !!resp.screenUrl && !!inPlace.page(this.$root) &&
-                    !!inPlace.same(this.$root, this.$root.currentLinkUrl, inPlace.asked(resp));
+                    !!inPlace.samePage(this.$root, inPlace.asked(resp));
                 if (resp && moqui.isPlainObject(resp)) {
                     rest = moqui.placeFieldErrors(this, resp);
                     // the page, or a container of it, drawn again: the keyboard goes back to what opened the dialog, or to the button

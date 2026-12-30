@@ -303,19 +303,23 @@ save adds or removes something before it.
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
   parameter with another value than the address has. A parameter that
   the answer takes away (an empty one in the response, which its `screenParameters` name) goes from the address and the page; one it does not
-  name stays. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
+  name stays. `_openDialog` is not compared; that dialog opens once the page is drawn. An answer that names a screen over the page which opens
+  it by its default subscreens (a record's own screen, where its first tab is shown) is the page too (`inPlace.samePage`): the menu data
+  names each level's `defaultSubscreen` as the user has it. Where a `conditional-default` had a part in it (`defaultConditional`) the
+  answer must have the address's own parameters, as with others it may be another tab; from another tab the answer is gone to. Any other
   answer loads as before, and so does one while the page's list shows lanes, or while moves in a tree or in lanes
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
   key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
   same record (`moqui.watch.rowKey`), else it is offered to be copied. The row is known by the key fields of its view, or by those the list
-  names (`data-key-fields`) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
+  has (`data-key-fields`: the form-list's `key-fields`, else the key of the entity its rows are values of) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
   `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
   are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
   key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
   list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.
 - **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
   for at the same time as the page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps
   (`componentCache`), is not asked for; with any other the page loads as before.

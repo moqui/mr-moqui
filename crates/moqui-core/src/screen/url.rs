@@ -391,17 +391,11 @@ impl Walk<'_> {
             if last.subscreens.always_use_full_path {
                 self.info.always_use_full_path = true;
             }
-            let mut chosen = self.subscreens_default(&last)?;
-            for (condition, item) in &last.subscreens.conditional_defaults {
+            let default = default_subscreen(self.factory, &last)?;
+            if default.conditional {
                 self.info.reusable = false;
-                // the screen's own choice, not a widget expression: the server-static check's wrapped `ec` is not for it
-                let _real_ec = crate::script::WidgetWrap::set(false);
-                if crate::script::eval_condition(condition)? {
-                    chosen = Some(item.clone());
-                    break;
-                }
             }
-            let Some(name) = chosen.or_else(|| last.subscreens.default_item.clone()) else {
+            let Some(name) = default.name else {
                 break;
             };
             let Some(item) = last.subscreens.get(&name) else {
@@ -502,61 +496,139 @@ impl Walk<'_> {
             .then(|| item.clone())
     }
 
-    /// The `moqui.screen.SubscreensDefault` rows of a screen, in order, the last whose condition holds (Java's
-    /// ScreenUrlInfo). A conditional row makes the path one that cannot be cached.
-    fn subscreens_default(&mut self, screen: &ScreenDef) -> Result<Option<String>, Error> {
-        let Some(entity) = self.factory.entity() else {
-            return Ok(None);
-        };
-        // only the read is the framework's: a row's condition below runs with the rights of who opens the screen
-        let found = {
-            let _authz =
-                crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::disable_authz);
-            entity.find("moqui.screen.SubscreensDefault").and_then(|find| {
-                find.eq("screenLocation", moqui_lib::object::Value::string(&screen.location))
-                    .order_by("defaultSeqId", false)
-                    .use_cache(true)
-                    .list()
-            })
-        };
-        let rows = match found {
-            Ok(rows) => rows,
-            // A database without the screen tables has no rows.
-            Err(_) if super::definition::screen_entity_absent(&entity, "moqui.screen.SubscreensDefault") => {
-                return Ok(None)
-            }
-            // Any other failure is not "no rows", so this path must be resolved again.
-            Err(err) => {
-                tracing::warn!("could not read SubscreensDefault rows for {}: {err}", screen.location);
-                self.info.reusable = false;
-                return Ok(None);
-            }
-        };
-        let mut chosen = None;
-        for row in rows.values() {
-            let text = |name: &str| {
-                row.get(name)
-                    .map(moqui_lib::object::to_plain_string)
-                    .unwrap_or_default()
-            };
-            let condition = text("conditionExpression");
-            if !condition.is_empty() {
-                self.info.reusable = false;
-                if !crate::script::eval_condition(&condition)? {
-                    continue;
-                }
-            }
-            let name = text("subscreenName");
-            if !name.is_empty() {
-                chosen = Some(name);
-            }
-        }
-        Ok(chosen)
-    }
-
     fn has_child(&self, screen: &ScreenDef, name: &str) -> bool {
         screen.has_transition(name) || self.screen_item(screen, name).is_some()
     }
+}
+
+/// The subscreen a screen opens with ([`default_subscreen`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct DefaultSubscreen {
+    /// None for a screen without a `default-item`.
+    pub name: Option<String>,
+    /// A condition was asked for it, or its rows could not be read: with other parameters, or later, it may be another.
+    pub conditional: bool,
+}
+
+/// The default subscreen of `screen` as whoever asks has it now: its first `conditional-default` whose condition holds, else its
+/// `SubscreensDefault` rows' ([`default_row`]), else its `default-item`.
+///
+/// # Errors
+///
+/// Returns an error when a condition fails.
+pub(super) fn default_subscreen(
+    factory: &ExecutionContextFactory,
+    screen: &ScreenDef,
+) -> Result<DefaultSubscreen, Error> {
+    let Some(default_item) = &screen.subscreens.default_item else {
+        return Ok(DefaultSubscreen::default());
+    };
+    let (mut chosen, mut conditional) = default_row(factory, screen)?;
+    for (condition, item) in &screen.subscreens.conditional_defaults {
+        conditional = true;
+        // the screen's own choice, not a widget expression: the server-static check's wrapped `ec` is not for it
+        let _real_ec = crate::script::WidgetWrap::set(false);
+        if crate::script::eval_condition(condition)? {
+            chosen = Some(item.clone());
+            break;
+        }
+    }
+    Ok(DefaultSubscreen {
+        name: chosen.or_else(|| Some(default_item.clone())),
+        conditional,
+    })
+}
+
+/// The `moqui.screen.SubscreensDefault` rows of a screen, in order, the last whose condition holds (Java's
+/// ScreenUrlInfo), and whether another time it may be another: a row has a condition, or the rows could not be read. The
+/// path is then one that cannot be cached.
+fn default_row(factory: &ExecutionContextFactory, screen: &ScreenDef) -> Result<(Option<String>, bool), Error> {
+    let Some(entity) = factory.entity() else {
+        return Ok((None, false));
+    };
+    // only the read is the framework's: a row's condition below runs with the rights of who opens the screen
+    let found = {
+        let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::disable_authz);
+        entity.find("moqui.screen.SubscreensDefault").and_then(|find| {
+            find.eq("screenLocation", moqui_lib::object::Value::string(&screen.location))
+                .order_by("defaultSeqId", false)
+                .use_cache(true)
+                .list()
+        })
+    };
+    let rows = match found {
+        Ok(rows) => rows,
+        // A database without the screen tables has no rows.
+        Err(_) if super::definition::screen_entity_absent(&entity, "moqui.screen.SubscreensDefault") => {
+            return Ok((None, false));
+        }
+        // Any other failure is not "no rows", so this path must be resolved again.
+        Err(err) => {
+            tracing::warn!("could not read SubscreensDefault rows for {}: {err}", screen.location);
+            return Ok((None, true));
+        }
+    };
+    let mut chosen = None;
+    let mut conditional = false;
+    for row in rows.values() {
+        let text = |name: &str| {
+            row.get(name)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default()
+        };
+        let condition = text("conditionExpression");
+        if !condition.is_empty() {
+            conditional = true;
+            if !crate::script::eval_condition(&condition)? {
+                continue;
+            }
+        }
+        let name = text("subscreenName");
+        if !name.is_empty() {
+            chosen = Some(name);
+        }
+    }
+    Ok((chosen, conditional))
+}
+
+/// A path above a page that opens it: from there the default subscreens lead to the page ([`opened_from`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct OpenedFrom {
+    /// As an answer's `screenUrl` has it, without its parameters.
+    pub path: String,
+    /// A condition had a part in it ([`DefaultSubscreen::conditional`]).
+    pub conditional: bool,
+}
+
+/// The paths above the page of `info` that open it by their default subscreens, the nearest first. A condition is asked as the
+/// walk asks it, so before the path's actions run. One that fails is logged, and ends the list. None for a transition's path or one
+/// with an extra path, which no default leads to.
+pub(super) fn opened_from(factory: &ExecutionContextFactory, info: &ScreenUrlInfo) -> Vec<OpenedFrom> {
+    let mut out = Vec::new();
+    if info.target_transition_name.is_some() || !info.extra_path.is_empty() {
+        return out;
+    }
+    let mut conditional = false;
+    // `path_defs` starts with the root, so the screen above the name at `index` is at `index`
+    for index in (1..info.full_path.len()).rev() {
+        let Some(above) = info.path_defs.get(index) else { break };
+        let default = match default_subscreen(factory, above) {
+            Ok(default) => default,
+            Err(err) => {
+                tracing::warn!("could not find the default subscreen of {}: {err}", above.location);
+                break;
+            }
+        };
+        if default.name.as_ref() != Some(&info.full_path[index]) {
+            break;
+        }
+        conditional |= default.conditional;
+        out.push(OpenedFrom {
+            path: format!("{}{}", crate::web::link_prefix(), encode_path(&info.full_path[..index])),
+            conditional,
+        });
+    }
+    out
 }
 
 /// A declared screen parameter that a URL built for a link, a form, a menu item or a redirect never carries: `peek`, the
