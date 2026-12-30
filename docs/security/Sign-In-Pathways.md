@@ -96,7 +96,8 @@ after failed attempts, whatever the pathway ([Account-Notices](Account-Notices.m
 
 An OpenID provider says in its signed ID token how it signed the user in (`acr`, the level; `amr`, the methods) and when
 (`auth_time`). Three fields of the provider's configuration (Admin or Tools; `OidcFlow`) hold a sign-in to it. All are empty,
-so not checked, until they are set:
+so not checked, until they are set; for an enabled provider an access administrator (`ADMIN_ACCESS_MANAGE`) sets them,
+and who enables a disabled one is shown them and what changed since it was last enabled:
 
 - **Sign-in level required** (`requiredAcr`): the token's `acr` must be one of these values, separated by spaces. They are
   sent with the request (`acr_values`), so a provider that supports it asks the user for what is missing.

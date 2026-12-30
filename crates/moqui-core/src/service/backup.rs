@@ -71,6 +71,9 @@ pub(crate) const DESTINATION_PARAMETERS: [&str; 5] = [
     "mirrorEncrypt",
     "mirrorRecipient",
 ];
+/// The parameters that say how many archives a run keeps; it removes the rest, so who may not take the archives away may not
+/// keep fewer of them either (SEC-TLS-240).
+pub(crate) const RETENTION_PARAMETERS: [&str; 4] = ["dailyCount", "weeklyCount", "monthlyCount", "yearlyCount"];
 const DOWNLOAD_PERMISSION: &str = "ADMIN_BACKUP_DOWNLOAD";
 
 pub(in crate::service) fn register(
@@ -205,14 +208,30 @@ fn deliver_alert(
     matches!(send(payload.to_string()), Some(200..=299))
 }
 
-/// `get#BackupDestination`: the parameters that say where this service's archives go ([`DESTINATION_PARAMETERS`]) and
-/// the service's name, for the security rules on the rows that set them (`Security.eecas.xml` `BackupDestination*`,
-/// `BackupDestination.js`), so the list is kept once.
+/// `get#BackupDestination`: the parameters that say where this service's archives go ([`DESTINATION_PARAMETERS`]) and how
+/// many it keeps ([`RETENTION_PARAMETERS`]), and the service's name, for the security rules on the rows that set them
+/// (`Security.eecas.xml` `BackupDestination*`, `BackupDestination.js`), so the lists are kept once. `keepsFewer` is
+/// whether a backup job with `jobParameters`, its parameters as a write would leave them (none for a job without any), would
+/// keep fewer archives than the stored jobs do ([`keeps_enough`]).
 pub(super) fn get_backup_destination(
-    _parameters: &BTreeMap<String, Value>,
-    _facade: &EntityFacade,
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    // a job with no parameters keeps the default counts
+    let after = match parameters.get("jobParameters") {
+        Some(Value::Map(after)) => after
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    let keeps_fewer = !keeps_enough(&after, &stored_jobs(facade)?);
     Ok(BTreeMap::from([
+        (
+            "retentionNameList".to_string(),
+            Value::List(RETENTION_PARAMETERS.iter().map(|name| Value::string(*name)).collect()),
+        ),
+        ("keepsFewer".to_string(), Value::Bool(keeps_fewer)),
         (
             "parameterNameList".to_string(),
             Value::List(DESTINATION_PARAMETERS.iter().map(|name| Value::string(*name)).collect()),
@@ -232,28 +251,74 @@ pub(crate) fn destination(parameters: &BTreeMap<String, Value>) -> [String; 5] {
     })
 }
 
-/// Why this call may not send its archives where it says, or None: the default directory with no mirror, a call with
-/// authorization disabled (a setup, the job runner as the system), a holder of `ADMIN_BACKUP_DOWNLOAD`, and the
-/// destination of a `ServiceJob` of this service as it is stored (a run of the job, which only a holder sets up:
-/// `Security.eecas.xml` `BackupDestination*`) pass. Anyone else naming another directory or mirror, by Service Run or
-/// any other call, is refused (plans/archive/Security-Review-Medium.md SEC-TLS-83).
+/// How many daily, weekly, monthly and yearly archives a call keeps; with no `yearlyCount`, every yearly one.
+fn kept_counts(parameters: &BTreeMap<String, Value>) -> [u32; 4] {
+    [
+        count_param(parameters, "dailyCount", 7),
+        count_param(parameters, "weeklyCount", 5),
+        count_param(parameters, "monthlyCount", 12),
+        optional_count(parameters, "yearlyCount").unwrap_or(u32::MAX),
+    ]
+}
+
+/// Whether a run with these parameters keeps at least the archives that the stored jobs leave in each place it writes to, its
+/// directory and its mirror: of each count the lowest one of the jobs that write there, as every job's run removes the older
+/// ones; where no job writes, the default count.
+fn keeps_enough(parameters: &BTreeMap<String, Value>, jobs: &[BTreeMap<String, Value>]) -> bool {
+    let kept = kept_counts(parameters);
+    ["backupDir", "systemMessageRemoteId"].into_iter().all(|name| {
+        let place = param_text(parameters, name).trim().to_string();
+        if name == "systemMessageRemoteId" && place.is_empty() {
+            return true;
+        }
+        let floor = jobs
+            .iter()
+            .filter(|job| param_text(job, name).trim() == place)
+            .map(kept_counts)
+            .reduce(|low, counts| std::array::from_fn(|index| low[index].min(counts[index])))
+            .unwrap_or_else(|| kept_counts(&BTreeMap::new()));
+        kept.iter().zip(floor).all(|(kept, floor)| *kept >= floor)
+    })
+}
+
+/// Why this call may not send its archives where it says or keep as few as it says, or None. A call with authorization
+/// disabled (a setup, the job runner as the system) and a holder of `ADMIN_BACKUP_DOWNLOAD` pass. For anyone else, by
+/// Service Run or any other call, the destination is the default directory with no mirror or that of a `ServiceJob` of this
+/// service as it is stored (a run of the job, which only a holder sets up: `Security.eecas.xml` `BackupDestination*`;
+/// plans/archive/Security-Review-Medium.md SEC-TLS-83), and the counts are no lower than the job's ([`keeps_enough`]).
 fn destination_refusal(
     facade: &EntityFacade,
     parameters: &BTreeMap<String, Value>,
 ) -> Result<Option<String>, LibError> {
-    let given = destination(parameters);
-    if given == destination(&BTreeMap::new())
-        || ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(true)
+    if ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(true)
         || crate::user::has_permission(DOWNLOAD_PERMISSION).unwrap_or(false)
     {
         return Ok(None);
     }
+    let given = destination(parameters);
+    let jobs = stored_jobs(facade)?;
+    if given != destination(&BTreeMap::new()) && !jobs.iter().any(|job| destination(job) == given) {
+        return Ok(Some(format!(
+            "A backup sent to another directory or mirror than a backup job's takes the whole database off the server: it needs {DOWNLOAD_PERMISSION}"
+        )));
+    }
+    if !keeps_enough(parameters, &jobs) {
+        return Ok(Some(format!(
+            "A backup that keeps fewer archives than the backup job removes older ones: it needs {DOWNLOAD_PERMISSION}"
+        )));
+    }
+    Ok(None)
+}
+
+/// The stored parameters of each `ServiceJob` of this service.
+fn stored_jobs(facade: &EntityFacade) -> Result<Vec<BTreeMap<String, Value>>, LibError> {
     let jobs = facade
         .find(SERVICE_JOB)?
         .disable_authz()
         .use_cache(false)
         .eq("serviceName", Value::string(SERVICE_NAME))
         .list()?;
+    let mut stored = Vec::new();
     for job in jobs.iter() {
         let rows = facade
             .find(JOB_PARAMETER)?
@@ -261,17 +326,13 @@ fn destination_refusal(
             .use_cache(false)
             .eq("jobName", Value::string(field(job, "jobName")))
             .list()?;
-        let stored: BTreeMap<String, Value> = rows
-            .iter()
-            .map(|row| (field(row, "parameterName"), Value::string(field(row, "parameterValue"))))
-            .collect();
-        if destination(&stored) == given {
-            return Ok(None);
-        }
+        stored.push(
+            rows.iter()
+                .map(|row| (field(row, "parameterName"), Value::string(field(row, "parameterValue"))))
+                .collect(),
+        );
     }
-    Ok(Some(format!(
-        "A backup sent to another directory or mirror than a backup job's takes the whole database off the server: it needs {DOWNLOAD_PERMISSION}"
-    )))
+    Ok(stored)
 }
 
 fn request_from(parameters: &BTreeMap<String, Value>) -> Result<BackupRequest, String> {
@@ -285,12 +346,13 @@ fn request_from(parameters: &BTreeMap<String, Value>) -> Result<BackupRequest, S
         &crate::context::conf_env::setting(DIR_PROPERTY),
     )?;
     let minutes = count_param(parameters, "timeoutMinutes", 120).max(1);
+    let [daily, weekly, monthly, _] = kept_counts(parameters);
     Ok(BackupRequest {
         mode,
         backup_dir: dir,
-        daily: count_param(parameters, "dailyCount", 7),
-        weekly: count_param(parameters, "weeklyCount", 5),
-        monthly: count_param(parameters, "monthlyCount", 12),
+        daily,
+        weekly,
+        monthly,
         yearly: optional_count(parameters, "yearlyCount"),
         full_every: count_param(parameters, "fullEvery", 7),
         chain_incrementals: flag_param(parameters, "chainIncrementals"),
