@@ -801,10 +801,17 @@ feature("the JMP account screen says when federation cannot ask JMP, and the Tru
         })
         const account = render(root, "Settings/JmpCommands", "html", {chatBridgeId: bridge})
         const trunks = render("component://tools/screen/System.xml", "Voice/Trunks", "html", {presetProfile: "VppJmp"})
+        // the trunk that is saved from it, not in use: the page drawn in place no longer opens the dialog with JMP's settings
+        const stored = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("tui").render("Voice/Trunks/storeTrunk",
+            {name: "Preset trunk", host: "sip.preset.test", providerProfileEnumId: "VppJmp", disabled: "Y"}, "post")
+        ec.message.clearErrors()
         sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", bridge).deleteAll())
-        return {account, trunks}
+        const saved = sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("name", "Preset trunk").deleteAll())
+        return {account, trunks, stored, saved}
     },
-    then({account, trunks}) {
+    then({account, trunks, stored, saved}) {
+        stored.errorMessages.length == 0 && saved == 1
+        JSON.parse(stored.output).screenParameters.presetProfile === ""
         account.status == 200 && !account.broken
         account.output.includes("JMP account") && account.output.includes("could not be listed")
         trunks.status == 200 && !trunks.broken

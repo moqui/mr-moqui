@@ -55,6 +55,13 @@ function setThroughTab() {
     ec.message.clearErrors()
     return errors
 }
+// A post to the screen's own transition: the parameters that its answer names, for the page drawn in place.
+function answerOf(transition, parameters) {
+    const str = ec.screen.makeTest().rootScreen(monitorRoot).renderMode("tui").render("Monitor/Settings/" + transition, parameters, "post")
+    const errors = str.errorMessages.join(" | ")
+    ec.message.clearErrors()
+    return {errors, given: JSON.parse(String(str.output || "{}")).screenParameters || {}}
+}
 function grant() {
     sys(() => make("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "MONITOR_SETTINGS", fromDate: new Date(Date.now() - 60000)}))
 }
@@ -130,10 +137,19 @@ feature("withMONITOR_SETTINGS a set shows beside the on-disk value until it is r
         const unknown = errorsOf("set#RuntimeSetting", Object.assign({}, CHANGE, {key: "telemetry/receiver@concurrent-requests"}))
         const reverted = call(SERVICES + "revert#RuntimeSetting", {key: KEY}).reverted
         const after = setting(KEY)
+        // by the screen's dialog, which an address opens (changeKey, _openDialog)
+        const changed = answerOf("setSetting", CHANGE)
+        const taken = setting(KEY).effective
+        const back = answerOf("revertSetting", {key: KEY})
         ungrant()
-        return {set, during, page, badDuration, unknown, reverted, after}
+        return {set, during, page, badDuration, unknown, reverted, after, changed, taken, back}
     },
-    then({set, during, page, badDuration, unknown, reverted, after}) {
+    then({set, during, page, badDuration, unknown, reverted, after, changed, taken, back}) {
+        changed.errors == ""
+        taken == "42"
+        changed.given.changeKey === "" && changed.given._openDialog === ""
+        back.errors == ""
+        back.given.changeKey === "" && back.given._openDialog === ""
         set.override.value == "42"
         set.onDisk == "600"
         set.extended == false
