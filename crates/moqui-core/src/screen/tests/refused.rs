@@ -45,6 +45,12 @@ const PRICES: &str = r#"<screen require-authentication="false">
             <field name="productId"><default-field><display/></default-field></field>
             <field name="title"><default-field><text-line/></default-field></field>
             <field name="go"><default-field><submit/></default-field></field></form-single>
+        <form-single name="Secret" transition="save">
+            <field name="shareToken" from="'T' + productId"><default-field><hidden/></default-field></field>
+            <field name="bulkKey" from="ec.context.get('productId') + String(Math.random())"><default-field><hidden/></default-field></field>
+            <field name="version" from="'its own'"><default-field><hidden/></default-field></field>
+            <field name="siteName"><default-field><text-line/></default-field></field>
+            <field name="go"><default-field><submit/></default-field></field></form-single>
         <form-single name="Addressed" transition="save">
             <field name="text"><default-field><text-line/></default-field></field>
             <field name="go"><default-field><submit/></default-field></field></form-single>
@@ -185,4 +191,17 @@ fn a_row_form_that_does_not_say_its_record_gets_nothing_back() {
         "note",
     );
     assert_eq!(notes, ["", ""]);
+}
+
+/// What the session never keeps of a submit, a value named like a secret, does not make the form one of another record, nor
+/// does a one-time key, nor a field that has the name of a page's parameter and a value of its own.
+#[test]
+fn a_form_with_a_secret_or_a_name_of_the_address_gets_its_values_back() {
+    let site = Site::new("secret");
+    let body = "moquiFormName=Secret&shareToken=TP1&bulkKey=old&version=its+own&siteName=99";
+    let next = "productId=P1&version=v1";
+    assert_eq!(site.after(body, HTML, next, "siteName"), ["99"]);
+    assert_eq!(site.after(body, HTML, next, "shareToken"), ["TP1"]);
+    let changed = body.replace("its+own", "another");
+    assert_eq!(site.after(&changed, HTML, next, "siteName"), [""]);
 }

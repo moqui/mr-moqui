@@ -54,7 +54,7 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
         assert.equal(selected.policyList[0].stepsText, "Escalate")
         assert.equal(selected.policyForm.sequenceNum, "1000000")
         assert.equal(selected.policyForm.cooldownMinutes, "0")
-        const rejectedPolicy = inspect({}, {moquiFormName: "StorePolicy", description: "", contactJson: "", minConfidence: "not a number",
+        const rejectedPolicy = inspect({}, {moquiFormName: "StorePolicy", policyId: policy.policyId, description: "", contactJson: "", minConfidence: "not a number",
             sequenceNum: "1000001", ladderJson: "not JSON"})
         assert.equal(rejectedPolicy.policyForm.description, "")
         assert.equal(rejectedPolicy.policyForm.contactJson, "")
@@ -62,11 +62,16 @@ feature("recovery editors load configuration, keep rejected blanks and separate 
         assert.equal(rejectedPolicy.policyForm.sequenceNum, "1000001")
         assert.equal(rejectedPolicy.policyForm.ladderJson, "not JSON")
         assert.equal(rejectedPolicy.adapterForm.description, adapter.description)
-        const rejectedAdapter = inspect({}, {moquiFormName: "StoreAdapter", instructions: "", secretProperty: "", headerPropertiesJson: "{}"})
+        const rejectedAdapter = inspect({}, {moquiFormName: "StoreAdapter", adapterId: adapter.adapterId, instructions: "", secretProperty: "",
+            headerPropertiesJson: "{}"})
         assert.equal(rejectedAdapter.adapterForm.instructions, "")
         assert.equal(rejectedAdapter.adapterForm.secretProperty, "")
         assert.equal(rejectedAdapter.adapterForm.headerPropertiesJson, "{}")
         assert.equal(rejectedAdapter.policyForm.description, policy.description)
+        // what was refused of another policy is not put in this one's form
+        const ofAnother = inspect({}, {moquiFormName: "StorePolicy", policyId: "ANOTHER", description: "of another"})
+        assert.equal(ofAnother.policyForm.policyId, policy.policyId)
+        assert.equal(ofAnother.policyForm.description, policy.description)
         const fresh = inspect({editPolicyId: "", editAdapterId: ""})
         assert.equal(fresh.policyForm.policyId, "")
         assert.equal(fresh.policyForm.mode, "advisory")
