@@ -149,7 +149,7 @@
         ASK: 150,
         now: () => Date.now(),
         random: () => Math.random(),
-        state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], conflictShow: false, overDialog: false,
+        state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], once: [], conflictShow: false, overDialog: false,
             people: [], peopleOpen: false, peopleOver: false, changer: "" }),
 
         // ---- the tab ----
@@ -774,13 +774,11 @@
             return text.slice(1, -1).replace(/\\(u[0-9a-f]{4}|.)/gi, (match, ch) => (ch === "n" ? "\n" : ch === "r" ? "\r" : ch.length > 1 ? String.fromCharCode(parseInt(ch.slice(1), 16)) : ch));
         },
         // A merged screen's text as what the user can see of it: without the values of the fields no control shows (stamps, keys made
-        // anew), without what is marked data-volatile or m-volatile. all: with its lists, page: without; hidden: those values by form and field;
-        // forms: each with its name and both kinds of values.
+        // anew), without what is marked data-volatile or m-volatile. all: with its lists, page: without; hidden: those values by form and field.
         read(text) {
             // the browser keeps a template's content apart
             const doc = new root.DOMParser().parseFromString("<body>" + String(text || "").replace(/<(\/?)template\b/g, "<$1m-template"), "text/html");
             const hidden = {};
-            const forms = [];
             doc.querySelectorAll("m-form, m-form-link").forEach((form) => {
                 const shown = new Set();
                 const inner = form.innerHTML;
@@ -790,7 +788,6 @@
                 const values = {};
                 form.setAttribute(":fields-initial", JSON.stringify(entries.filter(([name, value]) => shown.has(name) || (values[name] = value, false))));
                 hidden[form.getAttribute("name") || ""] = values;
-                forms.push({ name: form.getAttribute("name") || "", hidden: values, shown: Object.fromEntries(entries.filter(([name]) => shown.has(name))) });
             });
             doc.querySelectorAll('[data-volatile], .m-volatile, input[type="hidden"]').forEach((el) => el.remove());
             const all = watch.timeless(doc.body.innerHTML);
@@ -800,7 +797,7 @@
                 [":rows", ":board", ":calendar", ":tree"].forEach((name) => el.removeAttribute(name));
                 Array.from(el.children).filter((kid) => kid.localName === "m-template").forEach((kid) => kid.remove());
             });
-            return { all, page: watch.timeless(doc.body.innerHTML), hidden, forms };
+            return { all, page: watch.timeless(doc.body.innerHTML), hidden };
         },
         // Nothing the user sees changed, but a stamp or a key a form will send did.
         takeHidden(part, was, now) {
@@ -817,51 +814,12 @@
             });
         },
 
-        // The names of a version that a save checks: not that of a version chosen, compared or restored.
-        VERSION: /^(?:expected\w*|lastUpdated)(?:Stamp|Version|Revision|Hash)$|^(?:(?:record|order|agreement|schedule)R|r)evision$/,
-        // A form is about to be sent from a page (text) that is kept for what it shows once, while a newer answer of it (now) waits
-        // (moqui.inPlace, hold). It sends what the user sees in it, with the version that the newer has for the same record; but only
-        // when no other save changed what they see: a field may differ that was filled with what is given once, so that the page before
-        // (before) has the value of now. Else, and for a button with no field, it keeps the version of what they see, by which the
-        // server tells them.
-        renews(form, text, now, before) {
-            const name = nameOf(form);
-            const mine = watch.read(text).forms.filter((one) => one.name === name);
-            if (mine.length !== 1 || !Object.keys(mine[0].shown).length) return;
-            const [{ shown, hidden }] = mine;
-            const record = (one) => JSON.stringify(Object.entries(one.hidden).filter(([field]) => !watch.VERSION.test(field) && !/^operationKey$|^moqui/.test(field)).sort());
-            // the form of the same record there, when it is the only one: a row may have another number
-            const same_ = (html) => {
-                const bare = (one) => (inRow(one) ? rowless(one) : one);
-                const all = html ? watch.read(html).forms.filter((one) => bare(one.name) === bare(name) && record(one) === record(mine[0])) : [];
-                return all.length === 1 ? all[0] : null;
-            };
-            const newer = same_(now);
-            const older = same_(before);
-            if (!newer || !Object.keys(shown).every((field) => newer.shown[field] === shown[field] || (older && older.shown[field] === newer.shown[field]))) return;
-            Object.keys(hidden).filter((field) => watch.VERSION.test(field)).forEach((field) => {
-                const value = newer.hidden[field] === undefined ? null : watch.literal(newer.hidden[field]);
-                if (value === null || form.fields[field] !== watch.literal(hidden[field])) return;
-                form.fields[field] = value;
-                form.fieldsOriginal[field] = value;
-            });
-        },
-
         // ---- the notice ----
 
         pend(part, change) {
             part.pending = change;
             if (change.what !== "list") watch.state.postponed = watch.state.postponed && !change.told.records.length;
             watch.showNotice();
-        },
-        // vm shows text, and there is a newer answer of its screen (now), which the user may take (moqui.inPlace, hold); without now it has
-        // been drawn.
-        offers(vm, text, now) {
-            const part = vm.watchPart_;
-            if (!watch.on || !part || !part.live || watch.parts.get(part.id) !== part) return;
-            Object.assign(part, { text, once: false, pending: null });
-            if (now) watch.pend(part, { told: { changed: true, own: true, records: [] }, what: "page", text: now, textAt: part.textAt, result: { headers: new root.Headers() } });
-            else watch.showNotice();
         },
         pendingParts: () => Array.from(watch.parts.values()).filter((part) => part.pending),
         // the nearest dialog a component is in that is open
@@ -1371,6 +1329,7 @@
             });
             watch.state.conflicts = [];
             watch.state.lost = [];
+            watch.state.once = [];
             watch.state.conflictShow = false;
         },
         // What was typed and has no field any more is shown, to be copied. A form that was not made again has it still.
@@ -1379,6 +1338,13 @@
             watch.kept = [];
             if (!lost.length) return;
             watch.state.lost = lost.map((item) => ({ label: item.label, text: item.mineText }));
+            watch.ask();
+        },
+
+        // What was shown only once and went from the page with changes the user did not ask for (moqui.inPlace, put), to be copied.
+        offer(texts) {
+            if (!texts.length) return;
+            watch.state.once.push(...texts);
             watch.ask();
         },
 
@@ -1551,7 +1517,7 @@
                     '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'List changed: refresh\')" @click="refresh"></q-btn></div>' +
-                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="t(\'Changed by you and someone else\')" width="720" @on-hide="closed">' +
+                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="s.conflicts.length || s.lost.length ? t(\'Changed by you and someone else\') : t(\'No longer on the page\')" width="720" @on-hide="closed">' +
                     '<div class="q-gutter-y-md">' +
                         '<div v-if="s.conflicts.length > 1" class="row q-gutter-x-sm"><q-btn dense flat no-caps color="primary" data-watch="all-mine" :label="t(\'All mine\')" @click="choose(\'mine\')"></q-btn>' +
                             '<q-btn dense flat no-caps color="primary" data-watch="all-theirs" :label="t(\'All theirs\')" @click="choose(\'theirs\')"></q-btn></div>' +
@@ -1563,6 +1529,8 @@
                                 '<q-input v-if="item.choice === \'edit\'" v-model="item.edited" type="textarea" autogrow dense outlined :aria-label="item.label"></q-input></div></div>' +
                         '<div v-if="s.lost.length"><div v-text="t(\'What you typed here is no longer on the page. Copy what you need:\')"></div>' +
                             '<div v-for="(item, index) in s.lost" :key="index" class="m-watch-text"><span class="text-weight-medium">{{item.label}}:</span> {{item.text}}</div></div>' +
+                        '<div v-if="s.once.length"><div v-text="t(\'This is shown only this once. The page has changed and shows it no more. Copy what you need:\')"></div>' +
+                            '<div v-for="(text, index) in s.once" :key="index" class="m-watch-text" data-watch="once" v-text="text"></div></div>' +
                         '<div class="row justify-end"><q-btn unelevated no-caps color="primary" data-watch="resolve" :disable="!decided" :label="s.conflicts.length ? t(\'Use these\') : t(\'Close\')" @click="resolve"></q-btn></div>' +
                     '</div></m-dialog>' +
             '</div>',

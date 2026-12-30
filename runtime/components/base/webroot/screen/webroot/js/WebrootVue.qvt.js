@@ -1248,15 +1248,8 @@
     const inPlace = {
         // the saves answered so far: a page asked for before one may show what there was before it
         saves: 0,
-        // the times a screen was asked for, by which two answers are told apart
-        asks: 0,
-        // how often it is looked whether a value given once is still shown (tests set it)
-        LOOK: 1000,
         // how long an answer waits for a card or an event that is dragged, or whose move is not answered
         WAIT: 15000,
-        // Whether an answer shows what the server gives only once (a link just made, a code), which asking again would lose: the server
-        // says so, or the value is marked.
-        gives: (text, headers) => (!!headers && headers.get("X-Moqui-Watch") === "once") || /\bm-shown-once\b/.test(text),
         // The vnodes of two templates have not the same shape, so what the compiler says of one is no guide to the other: each is
         // compared whole. An element or component with an id is the one that had it before, wherever it is among its siblings now, and
         // so is a part of the record layout (m-record-body), as an alert may come before it.
@@ -1292,7 +1285,7 @@
             }
             return node;
         },
-        component(text, divId, gives) {
+        component(text, divId) {
             const drawn = root.Vue.reactive({ count: 0 });
             let shown = text;
             let compiled = null;
@@ -1307,17 +1300,7 @@
             return markRaw({ name: "mInPlace", render,
                 // count: a component that copies a property as it is made takes it again when this changes (m-editable)
                 provide() { return { mInPlace: drawn }; },
-                // once: it shows what is given once. from: which time of asking it is the answer of, at: how often was asked when it was
-                // drawn. held: a newer one, which waits (hold), before: the page there was before
-                mqInPlace: { text: () => shown, once: !!gives, from: 0, at: inPlace.asks, seen: false, held: null, before: null,
-                    take(now, once, from) {
-                        // two that crossed: the one before both
-                        if (!(from < this.from)) this.before = shown;
-                        shown = now;
-                        compiled = null;
-                        Object.assign(this, { once: !!once, from: from || inPlace.asks, at: inPlace.asks, seen: false, held: null });
-                        drawn.count++;
-                    } } });
+                mqInPlace: { text: () => shown, take(now) { shown = now; compiled = null; drawn.count++; } } });
         },
         // what shows a screen in place in vm (a level of the page, a container), or null
         of(vm) { const comp = vm && (vm.activeComponent || vm.curComponent); return (comp && comp.mqInPlace) || null; },
@@ -1366,64 +1349,48 @@
             if (Object.keys(asked).some((name) => name !== "_openDialog" && !empty(asked[name]) && !empty(now[name]) && String(asked[name]) !== String(now[name]))) return null;
             return Object.assign(now, Object.fromEntries(Object.entries(asked).filter(([, value]) => !empty(value))));
         },
-        // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js).
-        put(vm, text, once, from) {
-            const place = inPlace.of(vm);
+        // What the page shows only once (m-shown-once: a link just made, a code), as text to copy: its lines, but for the names of icons, and
+        // what is in its fields.
+        shownOnce: () => Array.from(root.document.querySelectorAll(".m-shown-once"), (el) => {
+            const icons = Array.from(el.querySelectorAll(".q-icon"), (icon) => icon.textContent);
+            const fields = Array.from(el.querySelectorAll('input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="file"]), textarea'), (field) => field.value);
+            return el.innerText.split("\n").filter((line) => !icons.includes(line)).concat(fields).filter((line) => line.trim()).join("\n");
+        }),
+        // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js). unasked:
+        // the user did not ask for it, so what it takes away that is shown only once is offered to be copied.
+        put(vm, text, unasked) {
+            const { take } = inPlace.of(vm);
+            const once = unasked && moqui.watch ? inPlace.shownOnce() : [];
             // a form that comes with it does not take the cursor
             formFocus.reload();
-            if (moqui.watch) moqui.watch.redraws(vm, () => place.take(text, once, from)); else place.take(text, once, from);
-        },
-        // Whether vm shows what was given once: until another answer is drawn, or a marked value that was seen is gone (its dialog closed).
-        keeps(vm) {
-            const place = inPlace.of(vm);
-            if (!place || !place.once) return false;
-            const marked = !!root.document.querySelector(".m-shown-once");
-            if (marked) place.seen = true;
-            return marked || !place.seen;
-        },
-        // A newer answer than the one vm shows ({text, once, from}), which would take away what was given once. It is drawn when the user
-        // applies it in Entity Watch's notice, or that value is gone; and the answer of the user's next save takes its place.
-        hold(vm, held) {
-            const place = inPlace.of(vm);
-            place.held = held;
-            if (moqui.watch) moqui.watch.offers(vm, place.text(), held.text);
-            const timer = setInterval(() => {
-                if (place.held !== held || inPlace.of(vm) !== place || vm.$.isUnmounted) clearInterval(timer);
-                else if (!inPlace.keeps(vm)) {
-                    if (moqui.watch) moqui.watch.offers(vm, held.text);
-                    inPlace.put(vm, held.text, held.once, held.from);
-                }
-            }, inPlace.LOOK);
-        },
-        // A form is about to be sent: from a page that is held back it goes as the user sees it, with the version of now where that is right.
-        sends(form) {
-            const place = inPlace.of(inPlace.around(form));
-            if (place && place.held && moqui.watch) moqui.watch.renews(form, place.text(), place.held.text, place.before);
+            if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
+            if (once.length) vm.$nextTick(() => { const now = inPlace.shownOnce(); moqui.watch.offer(once.filter((one) => one && !now.includes(one))); });
         },
         // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
         // when a save was answered meanwhile and the screen is asked for once more. unasked: not for a save of the user's in a form or a
-        // field, so it takes nothing away that was given once. An answer that has such a value is drawn whatever came since.
+        // field (put).
         refresh(vm, params, done, again, unasked) {
             const rootVm_ = vm.$root;
             const comp = vm.activeComponent || vm.curComponent;
-            const mine = vm.inPlaceAsked_ = { at: ++inPlace.asks };
+            const mine = vm.inPlaceAsked_ = { unasked };
             const { saves } = inPlace;
             const isPage = !!vm.activeComponent;
             const page = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : "";
             // a level above the page's own is asked for as loadActive does
             const above = isPage && vm.pathIndex < rootVm_.currentPathList.length - 1;
             const at = above ? rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, vm.pathIndex + 1).join("/") : page || moqui.parseHref(vm.curUrl).path;
-            const over = (drawn, goesOn) => { rootVm_.loading = Math.max(0, rootVm_.loading - 1); if (done && !goesOn) done(drawn); };
-            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
-            const opens = () => {
-                const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
-                if (dialog && "isShown" in dialog) dialog.isShown = true;
+            const over = (drawn, goesOn) => {
+                rootVm_.loading = Math.max(0, rootVm_.loading - 1);
+                if (vm.inPlaceAsked_ === mine) vm.inPlaceAsked_ = null;
+                if (done && !goesOn) done(drawn);
             };
+            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted;
             rootVm_.loading++;
             let since = 0;
             const take = (now) => {
                 const next = now && now.mqInPlace;
-                const once = !!next && next.once;
+                // it shows something only once, so it is drawn though it is behind, before the page of now
+                const once = !!next && /\bm-shown-once\b/.test(next.text());
                 // asked for again since
                 const late = vm.inPlaceAsked_ !== mine;
                 if (!there() || (late && !once)) { over(false); return; }
@@ -1434,22 +1401,18 @@
                     // a drag whose end was missed holds up no other
                     listViewsShown.forEach((list) => list.waitedFor());
                 }
-                const behind = inPlace.saves !== saves;
-                if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, unasked); if (again) again(); return; }
+                const behind = late || inPlace.saves !== saves;
+                if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, mine.unasked); if (again) again(); return; }
                 if (next) {
-                    const place = inPlace.of(vm);
-                    if (!once && (unasked || mine.at <= place.at) && inPlace.keeps(vm)) {
-                        inPlace.hold(vm, { text: next.text(), once, from: mine.at });
-                        opens();
-                        over(false);
-                        return;
-                    }
-                    // of two that crossed, the newer was drawn, or is held already
-                    const newer = [place.held, { text: place.text(), once: place.once, from: place.from }].find((one) => one && one.from > mine.at);
-                    inPlace.put(vm, next.text(), once, mine.at);
-                    vm.$nextTick(() => { opens(); over(true); });
-                    if (newer) inPlace.hold(vm, newer);
-                    else if (behind && !late) {
+                    inPlace.put(vm, next.text(), mine.unasked || late);
+                    vm.$nextTick(() => {
+                        const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
+                        if (dialog && "isShown" in dialog) dialog.isShown = true;
+                        over(true);
+                    });
+                    // the page of now is on its way already, or is asked for
+                    if (late && vm.inPlaceAsked_) vm.inPlaceAsked_.unasked = true;
+                    else if (behind) {
                         const { _openDialog, ...shown } = params;
                         inPlace.refresh(vm, shown, null, again, true);
                         if (again) again();
@@ -1551,7 +1514,7 @@
             if (qvt.config && qvt.config.qvt && qvt.config.qvt.build === "runtime") {
                 throw new Error("This page loads the runtime build of Vue and cannot compile a server-merged qvt response");
             }
-            if (info.headers && info.headers.get("X-Moqui-In-Place") === "true") return inPlace.component(text, info.divId, inPlace.gives(text, info.headers));
+            if (info.headers && info.headers.get("X-Moqui-In-Place") === "true") return inPlace.component(text, info.divId);
             return moqui.mergedFragmentComponent(text, info.divId);
         }
     };
@@ -3139,7 +3102,7 @@
             },
             // changes made elsewhere (WebrootWatch.js)
             watchTake(answer) {
-                if (inPlace.of(this)) inPlace.put(this, answer.text, inPlace.gives(answer.text, answer.headers)); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
+                if (inPlace.of(this)) inPlace.put(this, answer.text, true); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
             },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
@@ -4142,7 +4105,6 @@
         methods: {
             submitForm() {
                 if (this.disable) return;
-                inPlace.sends(this);
                 if (this.noValidate) this.submitGo();
                 else this.$refs.qForm.validate().then((success) => {
                     if (success) this.submitGo();
@@ -8009,7 +7971,7 @@
             },
             // changes made elsewhere (WebrootWatch.js): the levels below register and load again
             watchTake(answer) {
-                if (inPlace.of(this)) { inPlace.put(this, answer.text, inPlace.gives(answer.text, answer.headers)); return; }
+                if (inPlace.of(this)) { inPlace.put(this, answer.text, true); return; }
                 this.$root.activeSubscreens.splice(this.pathIndex + 1);
                 this.activeComponent = moqui.mergedFragmentComponent(answer.text);
                 this.useKey++;

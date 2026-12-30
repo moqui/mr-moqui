@@ -321,14 +321,11 @@ save adds or removes something before it.
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
   `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
   asked for again when that was saved meanwhile (`inPlace.saves`). A move in a tree that waits for its list's rows goes on from the page's. The open card of an event follows its event.
-- **What is given once** (a link just made, a code): an answer with the class `m-shown-once` in it, or the header `X-Moqui-Watch: once`, is
-  drawn whatever was saved since it was asked for. While it shows, a newer answer that no save of the user's asked for since (another save
-  that crossed it, `moqui.inPlace.reload`, a panel's or a list's own reload) is held (`inPlace.hold`). It is drawn when the user applies it
-  in Entity Watch's notice or when the marked value is gone (its dialog closed), and the next save's page takes its place. A form sent
-  meanwhile goes as the user sees it, a draft in its fields too, with the held page's version (`expectedRevision`, `lastUpdatedStamp`, ...:
-  `moqui.watch.VERSION`) when that has the form for the same record and no other save changed what the form shows; else, and for a button
-  with no field, with the version the page was shown with, so the server refuses it when the record was changed. A screen that takes a value from the session as it is drawn has to
-  mark it: the header does not tell of `ec.web.sessionAttributes`.
+- **What is given once** (a link just made, a code, a draft in a form's fields) has the class `m-shown-once` on the element with it. The page is
+  always drawn as it is now, so the next answer takes it away, as a page load does. An answer that has such an element is drawn though another
+  save crossed it, and then the page is asked for again. An answer the user did not ask for (that one, `moqui.inPlace.reload`, a panel's
+  or a list's own reload, changes of others) offers what it takes away to be copied (`moqui.watch.offer`), also with Entity Watch off: the
+  element's text and the values of its fields (`inPlace.shownOnce`), so the class is on the value and not on a label beside it.
 - **A `.qvue` page** (the page's own screen) with a `shellRefresh()` method reads its data again by that, called once for a save that is
   answered with the page; the levels above it are drawn in place, and the containers in it load again. The method takes new data as after the page's own saves: an
   `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.
