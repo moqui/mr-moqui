@@ -1236,6 +1236,26 @@ places.settle("e:" + editionId, revision)                             // the per
 - **Without a connection** what waits is kept in `localStorage`, sealed as drafts are (`moqui.sealUnsent`), and sent by the next page of the account. A sign-out removes it, with the device's key, and does not ask first; so does the sign-in of another account. In the desktop and phone apps it waits in the page alone.
 - **`m-media-ask`** is the question, as the player's bar has it: `text`, `can-go`, and the events `go` and `stay`, each with `{event, from}`, `from` being the control that had the focus before.
 
+## Marks and notes
+
+`moqui.mediaMarks` has the bookmarks, highlights and notes of a person in one book or audiobook, for every page that shows or takes some (`js/WebrootMediaMarks.js`, loaded by `await moqui.mediaMarks.ready()`). A page sends no mark with a note by itself.
+
+```js
+const marks = moqui.mediaMarks.open({ editionId, title, lists: ["highlights", "bookmarks"],           // the first has those with a color; one list alone has none
+    read: (name) => this[name], write: (name, list) => { this[name] = list },                         // the page's own lists, which it draws; isUnsent: not saved yet
+    placeOf: (one) => ({ cfi, chapter, ... }),                                                        // what is sent with a new one, and what it is drawn by
+    send: async (action, id, fields, { signal }) => json,                                             // save, remove, putBack
+    tell: (notice) => this.$q.notify(notice), mayUndo: (mark, name) => true })
+const typed = await marks.restore()                                                                   // once the page has its lists
+marks.type({ id, note, was })                                                                         // as the person types; note: null as they leave it
+marks.change({ id, note, color, was }, (promise) => { ... })                                          // Save: the field stays open until promise is there
+marks.add({ key, note, color, ...place }, (promise) => { ... })                                       // a new one, by its own key (newKey())
+```
+
+- **A draft goes only when the server has the very text.** Until then it is kept as drafts are (`moqui.drafts`, `home.book.note.`), shown as `isUnsent`, and sent again after 30 seconds, once the browser is online, and as the page is opened the next time. `restore` waits for the drafts to be read, and answers the notes that were typed and never saved.
+- **What `send` has to pass on**: with every save, also of a new mark, `fields.wasList`, what the person saw and what was sent since without an answer; for a new one `fields.ref`, its own key; and in the answer `{id, note, color, isRemoved, isChangedElsewhere}`. mr-mantle's `save#MediaBookmark` has them. An answer without an `id`, or a status below 500 that no waiting helps, is a refusal: the note stays, and goes again by the person.
+- **Another device**: of a mark that was changed there both are kept, and a note to one that was taken away there is a new one. `redraw()` after the page read its lists anew, `remove(id)`, and `close()` as it goes.
+
 ## Floats
 
 Windows over the shell that are not dialogs: not modal, several at once, moved and resized by mouse, touch, pen and keys
