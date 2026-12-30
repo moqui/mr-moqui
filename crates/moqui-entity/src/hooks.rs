@@ -342,7 +342,15 @@ pub fn now_millis() -> i64 {
 
 /// Java's `ec.user.nowTimestamp` as epoch millis: the entered context's effective time, or the clock.
 pub fn now_effective_millis() -> i64 {
-    (get().effective_millis)().unwrap_or_else(now_millis)
+    (get().effective_millis)().unwrap_or_else(now_given)
+}
+
+/// The clock, epoch millis, for what goes by the time now: a filter that is made with it goes on with the clock while a page
+/// is open ([`crate::entity::watch::grounds::gave_now`]).
+pub fn now_given() -> i64 {
+    let now = now_millis();
+    crate::entity::watch::grounds::gave_now(now);
+    now
 }
 
 /// A `Timestamp` value of epoch `millis`.
@@ -478,12 +486,22 @@ pub fn trace_statement(sql: &str) -> Option<Box<dyn StatementTrace>> {
 /// [`crate::testing::json_fields::VIEWERS`].
 #[cfg(test)]
 pub(crate) mod viewer {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use super::EntityHooks;
+    use crate::entity::watch::Origin;
 
     thread_local! {
         static USER: Cell<Option<&'static str>> = const { Cell::new(None) };
+        static ORIGIN: RefCell<Origin> = RefCell::default();
+    }
+
+    /// Run `body` as the request of the tab that `origin` names.
+    pub(crate) fn as_writer<T>(origin: Origin, body: impl FnOnce() -> T) -> T {
+        ORIGIN.replace(origin);
+        let result = body();
+        ORIGIN.take();
+        result
     }
 
     /// Run `body` as `user`: `member` is in every group, and `admin` in none and administers the custom fields.
@@ -497,6 +515,7 @@ pub(crate) mod viewer {
     inventory::submit! {
         EntityHooks {
             user_id: || USER.get().map(str::to_string),
+            origin: || ORIGIN.with_borrow(Clone::clone),
             in_group: |_| Ok(USER.get() == Some("member")),
             has_permission: |permission| {
                 Ok(USER.get() == Some("admin") && permission == crate::entity::custom_fields::ADMIN_PERMISSION)

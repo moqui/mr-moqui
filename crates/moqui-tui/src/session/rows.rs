@@ -19,6 +19,10 @@
 //! Which row is a record's is said by the list's key fields where it names them, else by the values the row posts. Where
 //! others changed one of these, or rows post the same, what is left must say it beyond doubt: text put apart is told to the
 //! user, and text in another record would be saved there.
+//!
+//! The list's cursor goes with its record too, as does the highlight of a board, a calendar or another view of the rows, so
+//! that the next key acts on what the user has chosen; when the record is gone they stay at their place. The rows marked are
+//! known by their ids, and the mark of one that is gone goes with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -26,7 +30,7 @@ use std::sync::Arc;
 use super::shell::MenuAct;
 use super::{Overlay, Session};
 use crate::forms::{FormInfo, Index, Scope};
-use crate::model::{Cell, Node, Widget};
+use crate::model::{Cell, ListRow, Node, Widget};
 use crate::state::{Purpose, Then};
 
 /// What a row's record is known by, or an entry's of a `section-iterate`: what it repeats is as a row of a list here, under the
@@ -95,14 +99,11 @@ impl Record {
                 posted.insert(format!("{number}.url"), url.clone());
                 continue;
             }
-            let forms = index.forms.values().filter(|form| {
-                let within = |item: &crate::forms::FocusItem| item.scope == Scope::Dialog(id.clone());
-                index
-                    .order
-                    .iter()
-                    .any(|item| within(item) && form.fields.contains(&item.node))
-            });
-            for form in forms {
+            let scope = Scope::Dialog(id.clone());
+            let within = index.order.iter().filter(|item| item.scope == scope);
+            let nodes: BTreeSet<&String> = within.map(|item| &item.node).collect();
+            let has_one = |form: &&FormInfo| form.fields.iter().any(|field| nodes.contains(field));
+            for form in index.forms.values().filter(has_one) {
                 for (name, value) in &form.hidden {
                     posted.insert(format!("{number}.{name}"), value.clone());
                 }
@@ -480,10 +481,11 @@ pub(super) struct Apart {
 
 impl Session {
     /// The lists came again, `before` being what was on screen: the edits, the row's editor and its open dialogs go with
-    /// their records.
+    /// their records, and the cursor.
     pub(super) fn follow_rows(&mut self, before: &Index) {
         self.close_questions(before);
         let on = self.focus_id().split('#').next().unwrap_or_default().to_string();
+        self.follow_cursors(before);
         let dirty: BTreeSet<String> = self
             .edits
             .dirty_keys()
@@ -508,8 +510,7 @@ impl Session {
                         || (is_repeat && dialogs_of(before, list, *at).contains(&on))
                 })
                 .collect();
-            let is_there = is_repeat || before.repeated_lists.contains_key(list) || self.index.lists.contains_key(list);
-            if rows.is_empty() || !is_there {
+            if rows.is_empty() {
                 continue;
             }
             let was: Arc<[Record]> = records_of(before, list, self.parameters()).into();
@@ -553,7 +554,7 @@ impl Session {
             moves.extend(places.into_iter().map(|(at, to)| (list, at, Arc::clone(&was), to)));
         }
         self.follow_dialogs(&dialogs);
-        self.follow_entry(before, &on);
+        self.follow_entry(before, &on, &dialogs, &moves);
         let mut keys = BTreeMap::new();
         let mut gone = Vec::new();
         for (list, at, among, to) in moves {
@@ -629,9 +630,15 @@ impl Session {
             })
             .collect();
         self.edits.rename(&keys);
+        // the place in a text goes with it
+        let ids: Vec<(String, String)> = keys.iter().map(|(from, to)| (from.clone(), to.clone())).collect();
+        let places: Vec<_> = ids.iter().map(|(from, _)| self.cursors.remove(from)).collect();
         for id in keys.keys().chain(keys.values()) {
             self.cursors.remove(id);
             self.field_edits.remove(id);
+        }
+        for ((_, to), place) in ids.into_iter().zip(places) {
+            self.cursors.extend(place.map(|place| (to, place)));
         }
         if !texts.is_empty() {
             let text = texts.join(", ");
@@ -639,6 +646,103 @@ impl Session {
                 format!("Typed in a row that is not shown now, and kept while you stay here: {text}"),
                 true,
             );
+        }
+    }
+
+    /// The cursors and the marks of the lists go with their records, and the highlights of their other views. Not where other
+    /// rows were asked for: the cursor is where the page or the order asked for puts it, and marks last over pages.
+    fn follow_cursors(&mut self, before: &Index) {
+        for (id, info) in &before.components {
+            let now = self.index.components.get(id).filter(|now| now.name == info.name);
+            let Some((now, state)) = now.zip(self.components.get_mut(id)) else {
+                continue;
+            };
+            let component = crate::components::find(&now.name).filter(|_| now.props != info.props);
+            if let Some(component) = component {
+                let was = component.items(&info.props, state);
+                crate::components::follow_item(component, &was, &now.props, state);
+            }
+        }
+        if self.other_rows {
+            return;
+        }
+        let on = self.focus_id().to_string();
+        let mut cursors = Vec::new();
+        for name in names_of(before).filter(|name| !before.repeats.contains_key(*name)) {
+            if let Some(ids) = before.repeated_lists.get(name) {
+                self.follow_lists(before, name, ids, &mut cursors);
+                continue;
+            }
+            let Some((was, now)) = before.lists.get(name).zip(self.index.lists.get(name)) else {
+                continue;
+            };
+            if let Some(marked) = self
+                .selected
+                .get_mut(name)
+                .filter(|_| was.paging.size == now.paging.size)
+            {
+                let has = |rows: &[ListRow], id: &String| rows.iter().any(|row| id == row.mark());
+                marked.retain(|id| has(&now.rows, id) || !has(&was.rows, id));
+            }
+            // one the user has not been in is at its start
+            let at = self.rows.get(name).copied();
+            let Some(at) = at.or_else(|| (on == *name || !self.overlays.is_empty()).then_some(0)) else {
+                continue;
+            };
+            if at >= was.rows.len() || was.rows == now.rows {
+                continue;
+            }
+            let was = records_of(before, name, self.parameters());
+            let now = records_of(&self.index, name, self.parameters());
+            if let Some(to) = was[at].find(Some(at), &was, &now) {
+                cursors.push((name.clone(), to));
+            }
+        }
+        self.rows.extend(cursors);
+    }
+
+    /// The same for the lists in the entries of a `section-iterate`, which have the number of their entry and may be of another now:
+    /// `ids` were theirs. What is marked goes too, and the focus of a list that is in another entry.
+    fn follow_lists(&mut self, before: &Index, name: &str, ids: &[String], cursors: &mut Vec<(String, usize)>) {
+        let was = records_of(before, name, self.parameters());
+        let now = records_of(&self.index, name, self.parameters());
+        if was == now {
+            return;
+        }
+        let on = self.focus_id().to_string();
+        let at_rows: Vec<Option<usize>> = ids.iter().map(|id| self.rows.remove(id)).collect();
+        let marks: Vec<_> = ids.iter().map(|id| self.selected.remove(id)).collect();
+        let mut start = 0;
+        for ((id, at), marked) in ids.iter().zip(at_rows).zip(marks) {
+            let Some(list) = before.lists.get(id) else { continue };
+            let to = |at: usize| {
+                let to = place_of(before, name, start + at, &was, &now)?;
+                let (id, row) = own_row(&self.index, name, to);
+                Some((id.to_string(), row))
+            };
+            let at = at
+                .or_else(|| (on == *id).then_some(0))
+                .filter(|at| *at < list.rows.len());
+            let place = at.and_then(to);
+            let is_marked = |row: &ListRow| marked.as_ref().is_some_and(|marked| marked.contains(row.mark()));
+            let marks_now: Vec<(String, usize)> = (0..list.rows.len())
+                .filter(|at| is_marked(&list.rows[*at]))
+                .filter_map(to)
+                .collect();
+            for (id, row) in marks_now {
+                if let Some(row) = self.index.lists.get(&id).and_then(|list| list.rows.get(row)) {
+                    self.selected.entry(id).or_default().insert(row.mark().clone());
+                }
+            }
+            if let Some((to, row)) = place {
+                if on == *id && to != *id {
+                    if let Some(item) = self.focus.get_mut(self.focus_at) {
+                        item.key.clone_from(&to);
+                    }
+                }
+                cursors.push((to, row));
+            }
+            start += list.rows.len();
         }
     }
 
@@ -654,9 +758,15 @@ impl Session {
         (dialogs_in(before, list, at, self.parameters()), now.unwrap_or_default())
     }
 
-    /// The focus goes with its entry of a `section-iterate`, and to no other's: `on` is the node that has it. A button or a link
-    /// may say another thing to do now than before, as Go on where Pause was.
-    fn follow_entry(&mut self, before: &Index, on: &str) {
+    /// The focus goes with its row, or its entry of a `section-iterate`, and to no other's: `on` is the node that has it. A button
+    /// or a link of an entry may say another thing to do now than before, as Go on where Pause was.
+    fn follow_entry(
+        &mut self,
+        before: &Index,
+        on: &str,
+        dialogs: &BTreeMap<String, Option<String>>,
+        moves: &[Move<'_>],
+    ) {
         let to = if let Some(name) = name_of_link(before, on) {
             self.link_now(before, name, on, is_of_act)
         } else {
@@ -671,18 +781,31 @@ impl Session {
                 .repeats
                 .iter()
                 .flat_map(|(name, ids)| (0..ids.len()).map(move |at| (name, at)));
-            let Some((name, at, field)) = entries.find_map(|(name, at)| Some((name, at, of(&name, at)?))) else {
-                return;
-            };
-            let was = records_of(before, name, self.parameters());
-            let now = records_of(&self.index, name, self.parameters());
-            let place = was[at].find_by_all(Some(at), &was, &now, is_of_act);
-            place.and_then(|to| {
-                if field.is_empty() {
-                    return dialogs_of(&self.index, name, to).first().cloned();
-                }
-                fields_of(&self.index, name, to).remove(&field)
-            })
+            if let Some((name, at, field)) = entries.find_map(|(name, at)| Some((name, at, of(&name, at)?))) {
+                let was = records_of(before, name, self.parameters());
+                let now = records_of(&self.index, name, self.parameters());
+                let place = was[at].find_by_all(Some(at), &was, &now, is_of_act);
+                place.and_then(|to| {
+                    if field.is_empty() {
+                        return dialogs_of(&self.index, name, to).first().cloned();
+                    }
+                    fields_of(&self.index, name, to).remove(&field)
+                })
+            } else if let Some(to) = dialogs.get(on) {
+                to.clone()
+            } else {
+                let mut fields = moves.iter().filter_map(|(name, at, _, to)| {
+                    let was = fields_of(before, name, *at);
+                    let (field, _) = was.iter().find(|(_, id)| *id == on)?;
+                    let (own, own_now) = self.dialogs_were_and_are(before, name, *at, *to);
+                    let there = to.map(|to| fields_of(&self.index, name, to)).unwrap_or_default();
+                    Some(field_now(field, &own, &own_now).and_then(|field| there.get(&field).cloned()))
+                });
+                let Some(to) = fields.next() else {
+                    return;
+                };
+                to
+            }
         };
         if to.as_deref() == Some(on) {
             return;

@@ -538,7 +538,12 @@ fn the_address_of_a_page_can_be_gone_to_again() {
     let mut agent = Agent::open(link, "/edit", 100, 30);
     // a value with a space and a & in it, as a search has
     let there = agent.run("go /edit?x=two words %26 more");
-    assert_eq!(lines(&there.text)[0], "path /edit?x=two+words+%26+more", "{}", there.text);
+    assert_eq!(
+        lines(&there.text)[0],
+        "path /edit?x=two+words+%26+more",
+        "{}",
+        there.text
+    );
     let again = agent.run("go /edit?x=two+words+%26+more");
     assert_eq!(lines(&again.text)[0], lines(&there.text)[0], "{}", again.text);
 }

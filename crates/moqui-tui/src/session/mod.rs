@@ -277,6 +277,8 @@ enum Intent {
     Navigate { history: bool },
     /// The same screen again (paging, sort, refresh, after a save): edits that are still dirty stay.
     Reload,
+    /// The same screen again, which the user did not ask for: as a reload, but one that fails is not told.
+    Quiet,
 }
 
 /// The form a transition was posted from, to apply its answer.
@@ -354,6 +356,8 @@ pub struct Session {
     dialog_after: Option<(String, String)>,
     /// The screen is being drawn again in place and its containers still have the bodies from before, which are asked for again.
     bodies_before: bool,
+    /// Another page, order or find of the lists comes: a list's cursor does not go with its record.
+    other_rows: bool,
     /// The text field a form-single's `focus-field` put the cursor in as the screen came (not after its own submit,
     /// not in a dialog): while it is empty and untouched (no key since), the screen's keys act there, as the browser's
     /// `formFocus.placed`. Any key takes it.
@@ -531,6 +535,7 @@ impl Session {
             focus_after: None,
             dialog_after: None,
             bodies_before: false,
+            other_rows: false,
             placed: None,
             start_loads: BTreeMap::new(),
             walk: None,
@@ -1407,13 +1412,7 @@ impl Session {
                 let at = self.row_at(&item.key);
                 self.list_page(&item.key)
                     .get(at)
-                    .map(|row| {
-                        row.cells
-                            .iter()
-                            .map(Cell::plain)
-                            .collect::<Vec<_>>()
-                            .join("\t")
-                    })
+                    .map(|row| row.cells.iter().map(Cell::plain).collect::<Vec<_>>().join("\t"))
                     .unwrap_or_default()
             }
             FocusKind::Link => self
@@ -2312,6 +2311,12 @@ impl Session {
         self.request_level(&location.path, location.parameters, Intent::Reload);
     }
 
+    /// The current screen again, which nobody asked for.
+    fn reload_quietly(&mut self) {
+        let location = self.nav.location();
+        self.request_level(&location.path, location.parameters, Intent::Quiet);
+    }
+
     /// The current screen and its record headers again: F5, or a component's answer that reloads the screen.
     pub fn refresh(&mut self) {
         self.reload();
@@ -2328,16 +2333,19 @@ impl Session {
             .iter()
             .map(|level| (level.model.screen.path.clone(), level.parameters.clone()))
             .collect();
-        let page = self.path().to_string();
         for (path, parameters) in parents {
-            let call = LinkCall::Parent {
-                path: level_path(&path),
-                page: page.clone(),
-                parameters: parameters.clone(),
-            };
-            if let Some(id) = self.lanes.push(Purpose::Parent(path), call) {
-                self.intents.insert(id, (Intent::Reload, parameters));
-            }
+            self.reload_parent(path, parameters);
+        }
+    }
+
+    fn reload_parent(&mut self, path: String, parameters: BTreeMap<String, String>) {
+        let call = LinkCall::Parent {
+            path: level_path(&path),
+            page: self.path().to_string(),
+            parameters: parameters.clone(),
+        };
+        if let Some(id) = self.lanes.push(Purpose::Parent(path), call) {
+            self.intents.insert(id, (Intent::Reload, parameters));
         }
     }
 
@@ -2399,6 +2407,10 @@ impl Session {
             .unwrap_or((Intent::Reload, self.nav.leaf_parameters().clone()));
         let model = match result {
             Ok(model) => model,
+            Err(_) if intent == Intent::Quiet => {
+                self.watch_not_redrawn();
+                return;
+            }
             Err(err) => {
                 self.set_message(err.to_string(), true);
                 self.follow_editors();
@@ -2407,6 +2419,7 @@ impl Session {
             }
         };
         let navigate = matches!(intent, Intent::Navigate { .. });
+        let typed = (intent == Intent::Quiet).then(|| self.typed_in());
         if let Intent::Navigate { history: true } = intent {
             if !self.model().screen.path.is_empty() {
                 let kept = self.kept_here();
@@ -2435,6 +2448,7 @@ impl Session {
             Vec::new()
         };
         self.awaited_dialog = None;
+        self.other_rows = !navigate && parameters != *self.nav.leaf_parameters();
         let missing = self.nav.set_leaf(model, parameters.clone());
         let parents_come = !missing.is_empty();
         self.edits.forget_saved();
@@ -2485,6 +2499,11 @@ impl Session {
         self.reindex(!navigate);
         self.after_screen(navigate, path_changed);
         self.bodies_before = false;
+        self.other_rows = false;
+        if let Some(typed) = typed {
+            self.close_gone();
+            self.tell_kept(typed);
+        }
         if navigate {
             self.restoring.clear();
         }
@@ -2788,8 +2807,9 @@ impl Session {
             .map(|(id, list)| (id.clone(), list.rows.len()))
             .collect();
         for (id, rows) in lists {
-            let at = self.rows.entry(id).or_insert(0);
-            *at = (*at).min(rows.saturating_sub(1));
+            if let Some(at) = self.rows.get_mut(&id) {
+                *at = (*at).min(rows.saturating_sub(1));
+            }
         }
         self.follow_editors();
         self.rebuild_focus();
@@ -2816,7 +2836,7 @@ impl Session {
         }
     }
 
-    /// Index the levels on screen. With `keep` what was typed in a list goes with its rows.
+    /// Index the levels on screen. With `keep` what was typed in a list goes with its rows, and so does its cursor.
     fn index_screen(&mut self, keep: bool) {
         let index = Index::with_extras(self.nav.models(), &self.extras);
         let before = std::mem::replace(&mut self.index, index);

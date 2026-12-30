@@ -132,21 +132,28 @@ thread_local! {
 
 /// The request on this thread is one of a terminal client in this process, until this is dropped ([`of_link`]).
 #[must_use = "the request is the link's only while this lives"]
-pub struct LinkRequest(Option<check::Check>);
+pub struct LinkRequest {
+    check: Option<check::Check>,
+    _rights: Option<read::Request>,
+}
 
 /// The render on this thread from here on is a request of the terminal client with the link `link`: what it reads is noted
 /// for the tab its header names, as a browser's request is, though it has no web session and no login key. `checks`: it only
-/// looks whether something changed (`watch/check.rs`), so it leaves nothing behind. Its user is signed in already.
-pub fn of_link(link: &Arc<str>, checks: bool) -> LinkRequest {
+/// looks whether something changed (`watch/check.rs`), so it leaves nothing behind. Its user is signed in already, and nothing of
+/// what they may see is read yet.
+pub fn of_link(facade: Option<&EntityFacade>, link: &Arc<str>, checks: bool) -> LinkRequest {
     LINK.with(|held| *held.borrow_mut() = Some(Arc::clone(link)));
-    LinkRequest(checks.then(check::start))
+    LinkRequest {
+        check: checks.then(check::start),
+        _rights: facade.map(read::begin_request),
+    }
 }
 
 impl LinkRequest {
     /// Whether it asked for something a check may not do, so what it answers is not the screen.
     #[must_use]
     pub fn refused(&self) -> bool {
-        self.0.is_some() && check::refused()
+        self.check.is_some() && check::refused()
     }
 }
 
@@ -339,6 +346,13 @@ pub(crate) fn ago_words() -> Option<serde_json::Value> {
     (!words.is_empty()).then(|| words.into())
 }
 
+/// A request that may load a part of a tab's page begins on this thread, before anything of its user is known: what it is read by
+/// counts from here on.
+pub(crate) fn begin_request(request: &web::WebRequest, facade: Option<&EntityFacade>) -> Option<read::Request> {
+    request.header(TAB_HEADER)?;
+    facade.map(read::begin_request)
+}
+
 /// Note what the request on this thread reads from now on, when it loads a part of a tab's page for a signed-in user at
 /// a browser or a terminal client: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
 pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -> Option<Reading> {
@@ -364,7 +378,7 @@ pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -
     if check::checking() && facade.watches().may_check(&part.key, scope) {
         check::set_uncounted();
     }
-    let reader = read::start(&facade)?;
+    let reader = read::start_page(&facade)?;
     Some(Reading {
         facade,
         member: tab.member.to_string(),

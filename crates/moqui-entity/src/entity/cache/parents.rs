@@ -78,7 +78,7 @@ fn named_record_meets(facade: &EntityFacade, exists: &Exists, fields: &FieldMap)
         question.push(',');
     }
     write_condition(&exists.condition, &mut question);
-    if kept_answer(facade, &exists.entity_name, &question, |_, _| ()).is_some() {
+    if kept_answer(facade, &exists.entity_name, &question, |_, _, _| ()).is_some() {
         return Ok(true);
     }
     let _hits = RustOnlyEntityHits::enter(RustOnlyEntityHits::WRITE_FILTER);
@@ -94,7 +94,7 @@ fn named_record_meets(facade: &EntityFacade, exists: &Exists, fields: &FieldMap)
     }
     let mut entities = exists.condition.exists_entities();
     entities.push(exists.entity_name.clone());
-    keep_answer(facade, &exists.entity_name, question, entities, Value::Bool(true));
+    keep_answer(facade, &exists.entity_name, question, entities, Value::Bool(true), None);
     Ok(true)
 }
 

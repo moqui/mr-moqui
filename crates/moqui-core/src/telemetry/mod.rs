@@ -18,6 +18,7 @@ use moqui_lib::sync::lock;
 
 use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::document::Document;
+use crate::entity::watch::LeftOut;
 
 pub mod browser;
 pub mod client;
@@ -1375,6 +1376,9 @@ const FILESYSTEM_GAUGES: [(&str, FilesystemGauge); 2] = [
     }),
 ];
 
+/// The attribute of the series of `moqui.entity.watch.lists.left_out`: the limit that the lists were over.
+pub const WATCH_LIMIT_ATTRIBUTE: &str = "moqui.entity.watch.limit";
+
 fn register_resource_gauges(factory: &Arc<ExecutionContextFactory>, telemetry: &Telemetry) {
     for (name, value) in RESOURCE_GAUGES {
         let weak = Arc::downgrade(factory);
@@ -1411,13 +1415,31 @@ fn register_resource_gauges(factory: &Arc<ExecutionContextFactory>, telemetry: &
         ("moqui.entity.watch.tabs", 0),
         ("moqui.entity.watch.records", 1),
         ("moqui.entity.watch.memory", 2),
+        ("moqui.entity.watch.lists", 3),
     ] {
         let weak = Arc::downgrade(factory);
         telemetry.observe_gauge(name, move || {
             let stats = weak.upgrade()?.entity()?.watches().stats();
-            Some([stats.tabs, stats.watches, stats.bytes][which] as f64)
+            Some([stats.tabs, stats.watches, stats.bytes, stats.lists][which] as f64)
         });
     }
+    let weak = Arc::downgrade(factory);
+    telemetry.observe_gauge_series("moqui.entity.watch.lists.left_out", move || {
+        let of_facade = weak.upgrade().and_then(|factory| {
+            let stats = factory.entity()?.watches().stats();
+            Some(stats.of_lists.left_out_by)
+        });
+        let counts = LeftOut::ALL.iter().zip(of_facade.into_iter().flatten());
+        // a limit that nothing was left out for has no series
+        let counts = counts.filter(|(_, count)| *count > 0);
+        counts
+            .map(|(why, count)| {
+                let mut attributes = Document::default();
+                attributes.insert(WATCH_LIMIT_ATTRIBUTE.to_string(), Value::string(why.name()));
+                (attributes, count as f64)
+            })
+            .collect()
+    });
     let weak = Arc::downgrade(factory);
     telemetry.observe_gauge("moqui.request.pool.busy", move || {
         Some(weak.upgrade()?.request_pool().status().busy as f64)

@@ -364,8 +364,14 @@ save adds or removes something before it.
   `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
   asked for again when that was saved meanwhile (`inPlace.saves`). It also waits while something is pressed, by pointer or
   by a key on a button, until the click was handled (2 s at most, `inPlace.PRESS`), as the browser gives the click to the element that was pressed, which may be another
-  record's once the page is drawn; a click whose page was drawn meanwhile does nothing. A change in lanes or a tree that waits to be saved
+  record's once the page is drawn; a click whose page was drawn meanwhile does nothing. `inPlace.pressing()` is the one place that knows of a
+  press, with a drag of the browser's own; a key's lasts until it goes up, and of the clicks it gives while it is held only the first one counts.
+  What nobody asked for (`moqui.watch.drawSoon`) waits while `inPlace.isBusy()`: also while the mouse goes over a row or a card
+  (`inPlace.pointed`), and for half a second after it a press where another record is than before does nothing (`inPlace.aimed`, `isMissed`).
+  A change in lanes or a tree that waits to be saved
   stays where it was put and goes on from the page's rows ([List views](#the-changes-of-the-lanes-and-of-a-tree)). The open card of an event follows its event.
+- **The template** of each page drawn is compiled in the browser with `moqui.qvt.compile`: `Vue.compile` keeps the render function of every text it
+  was given for as long as the page is open, about 0.9 MB for a text of 160 KB, and this keeps none.
 - **What is given once** (a link just made, a code, a draft in a form's fields) has the class `m-shown-once` on the element with it. The page is
   always drawn as it is now, so the next answer takes it away, as a page load does. An answer that has such an element is drawn though another
   save crossed it, and then the page is asked for again. An answer the user did not ask for (that one, `moqui.inPlace.reload`, a panel's
@@ -401,7 +407,7 @@ starts the form again (its first values, but the fields named in `keep-values` a
 a form with a `submit-reload-id` loads only that container, one with `submit-stay` loads nothing, and the dialog stays as it is. A link's hidden form
 (`m-link-form`) and a row form of a list in the dialog take no part. The screen loading again makes the dialog anew, so the
 dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`, and as it goes (`beforeUnmount`,
-`leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
+`leaving`) what the user typed since the save; the dialog made with that id, and for the same record where it is one of several with a number, on the same screen within 30 s takes them
 (`take`), opens and gives them to its forms (`keptValues` as first values, `keptTyped` as typed, read in `m-form`'s
 `created`), and a dynamic dialog asks for its screen again. The form started again shows no validation (Quasar's
 `resetValidation` after the emptied fields are drawn, so a required one is not marked Required). The dialog made again opens with
@@ -450,12 +456,18 @@ and gives the row forms it makes the same.
 shown (a dialog that is a screen of its own answers `url=".."`; the address may have more parameters than the answer), or reloads a
 container (`submit-reload-id`), the screen drawn again has the focus on the button that sent the form, or on the control that opened
 the form's dialog (for an item of a menu, the menu's button). It is found again by its label in the nearest box around it that has an
-id; when the save took it away, the focus goes to the same button of the row now in its place, else to the control in its place.
+id; when the save took it away, the focus goes to the same button now in its place, else to the control in its place, but in a row of a
+list to no control of another record (below).
 An add row that is the last of a list's rows (not a `last-row-field` row) has the cursor in its first field after its own save,
 so the next line is typed at once: the line it added has its place and its form's id, `<list>_<n>`, and it is `<list>_<n + 1>`.
 A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
-as it closes. The page does not scroll to it.
+as it closes. The page does not scroll to it. In an entry of a `section-iterate`, in a row of a list and in an entry within a row that is by
+the record and not by the ID or the number, which another entry may have by then (in a `section-iterate` within another each group has the
+same IDs): the focus goes with the entry, in a field and on a button, after the user's own save and after a change made elsewhere. A row is
+known by the key fields of its list, else by what its forms and links send. Where the entry is gone no field and no button has the focus, as
+what is typed next, or a second Enter, would be for another record: after a button of a row it is on the row that is there now, from
+which the arrow keys, Enter (open) and Tab go on, and else on nothing. Enter that is still held from the button opens nothing there (`moqui.listKeys.handle`).
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
 while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on the
 field with the error, else on the form's `focus-field`, its text selected, so the correction is typed at once (`m-form`
@@ -2083,10 +2095,15 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   closes when its page is left (Back), and nothing is sent. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
+- An entry of a `section-iterate` is in no list, so its dialog goes by what it sends, else by what it says; so does that of an entry within a row, as
+  the list's key fields tell only the row. A page made anew opens a row's dialog
+  again where its record is, and that of an entry not (`moqui.watch.reopens`).
 - A card of a board, like a step or a row of the tree, is its record's where the key fields are known, so its cells and what is open over it
   go with it when its number is another.
 - The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with
-  its cursor, so that what is typed on goes there too. The record is known in the same way, or by its IDs where no other row has the same. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
+  its cursor, so that what is typed on goes there too. The record is known in the same way, or where no other row has the same by what lasts in it: its IDs, each value named like a key
+  (a sequence, a line, a date) and where it is sent, so another item of the same order is not it. A field whose record is gone loses it, and so does a
+  button when the page is drawn for a change made elsewhere (in a list the row there now has it). An entry of a `section-iterate` within a row goes by itself and not by the row. A drop-down or a calendar that is open in a row
   is closed when the row is another record's (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
@@ -2499,7 +2516,7 @@ press just after a door counts for the place behind it: `noSound` there is taken
 `moqui.watch` (`WebrootWatch.js`) tells the user when a record the page shows was changed elsewhere, and puts the change in
 without losing what they typed. What the user sees and how the server knows is in [Entity-Watch](../logic/Entity-Watch.md).
 Screens drawn by the macros need nothing: each level of the screen, `m-dynamic-container`, `m-dynamic-dialog` and list of a
-server-static screen is a part of the page the server knows the records of.
+server-static screen is a part of the page the server knows the records of, and the conditions of its lists.
 
 A `.qvue` that loads its own data asks to be told, in `created()`:
 
@@ -2519,6 +2536,10 @@ nothing is left alone, as one with live updates of its own (Chat) should be.
 - The names are those of the GETs to watch, the only ones when they are given. A page told of a change asks each of them
   again by itself, to see whether the answer is another, so one that writes (Files' `detail` notes what was opened) or takes
   long must not be among them.
+- The server holds the conditions of the finds that a GET makes ([Lists](../logic/Entity-Watch.md#lists)), so the screen is told of a row that
+  comes into its list too, with nothing said for it. A row that the user made or changed in the same tab is not offered to them and not
+  drawn by itself: show it when its save is answered. When a right of the user's ended the callback runs unasked, with the paths that are
+  others now.
 - Leave out of an answer what is another at each change and is not shown, as the head commit of a git drive: the page would
   offer a refresh that shows nothing new.
 - A list that takes the place of another ends the watch of that one with `moqui.watch.unshown(this, ["orders"])`. A GET of

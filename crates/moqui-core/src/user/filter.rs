@@ -28,6 +28,7 @@ use super::authz::{
 };
 use super::login::entity_facade;
 use crate::context::{conf_env, Error, ExecutionContext};
+use crate::entity::watch::grounds;
 use crate::entity::{EntityFacade, EntityValue, FieldMap};
 use moqui_entity::hooks::{OutsideWrite, WriteCheck, WriteFilters};
 
@@ -970,7 +971,11 @@ fn condition_passes(expression: &str) -> Result<bool, Error> {
     if expression.is_empty() {
         return Ok(true);
     }
-    crate::script::eval_condition(expression)
+    // what it reads is part of what a tab's page is read by, as what a map reads (maps.rs)
+    let making = grounds::begin();
+    let passes = crate::script::eval_condition(expression)?;
+    drop(making.map(grounds::Making::end));
+    Ok(passes)
 }
 
 /// A filter's map as it is evaluated, and how its entries are joined and compared.

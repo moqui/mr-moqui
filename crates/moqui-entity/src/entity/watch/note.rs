@@ -13,7 +13,8 @@
  */
 
 //! The records a transaction writes, kept until it commits: each record's key and the names of the fields written, never
-//! the values. The entity cache calls this for each write and when a frame ends, in the order that matters: the caches
+//! the values: those of a row are kept only until then and only for the lists of pages ([`super::written`]). The entity cache
+//! calls this for each write and when a frame ends, in the order that matters: the caches
 //! are cleared first, so a tab that reads again reads what was committed.
 
 use std::cell::RefCell;
@@ -28,11 +29,11 @@ use super::super::value::FieldMap;
 use super::news::{Change, Origin};
 use super::plan::Plan;
 use super::ring::Record;
+use super::written::{Grounds, RowWrite, Written, STAMP};
+use super::Watches;
 
 /// The records of one entity kept for one transaction; past it the commit says that the entity changed.
-const KEPT: usize = 5_000;
-/// The field every update writes.
-const STAMP: &str = "lastUpdatedStamp";
+pub(crate) const KEPT: usize = 5_000;
 
 #[derive(Default)]
 struct Notes {
@@ -40,6 +41,10 @@ struct Notes {
     wide: bool,
     origin: Origin,
     records: Vec<(Record, Arc<Change>)>,
+    /// What the lists of pages are judged by.
+    written: Written,
+    /// What filters were made of was looked at already ([`doubt_grounds`]).
+    is_grounded: bool,
 }
 
 thread_local! {
@@ -48,14 +53,12 @@ thread_local! {
 }
 
 /// Note a write of the rows `rows` of the entity `full_name`. `frame` is the transaction frame, none for a write that
-/// committed by itself; `began_unnoted` is whether the frame wrote the entity before anything was noted. `fields` are the
-/// names an update wrote, when they are known.
+/// committed by itself; `began_unnoted` is whether the frame wrote the entity before anything was noted.
 pub(crate) fn write<'a>(
     facade: &EntityFacade,
     full_name: &str,
-    operation: &str,
+    write: &RowWrite<'_>,
     rows: impl Iterator<Item = &'a FieldMap>,
-    fields: Option<&[String]>,
     frame: Option<u64>,
     began_unnoted: bool,
 ) {
@@ -71,8 +74,9 @@ pub(crate) fn write<'a>(
             origin: (crate::hooks::get().origin)(),
             ..Notes::default()
         };
-        add(&mut notes, &plan, operation, rows, fields);
-        watches.publish(&finished(notes, &plan));
+        add(watches, &mut notes, &plan, write, rows);
+        doubt(watches, &notes, &plan);
+        finish(watches, notes, &plan);
         return;
     };
     NOTES.with(|slot| {
@@ -80,33 +84,37 @@ pub(crate) fn write<'a>(
         let notes = slot.entry((frame, full_name.to_string())).or_insert_with(|| Notes {
             wide: began_unnoted,
             origin: (crate::hooks::get().origin)(),
-            records: Vec::new(),
+            ..Notes::default()
         });
-        add(notes, &plan, operation, rows, fields);
+        add(watches, notes, &plan, write, rows);
     });
 }
 
 fn add<'a>(
+    watches: &Watches,
     notes: &mut Notes,
     plan: &Plan,
-    operation: &str,
+    write: &RowWrite<'_>,
     rows: impl Iterator<Item = &'a FieldMap>,
-    fields: Option<&[String]>,
 ) {
+    let (operation, fields) = (write.operation, write.fields);
     if notes.wide {
         return;
     }
     let change = change_of(notes, operation, fields);
     // a row that comes or goes changes what is shown of the record it belongs to
     let owners = plan.full && operation != "update";
-    for row in rows {
-        match plan.maker.key(row) {
-            Some(key) => notes.records.push((Record::Key(key), Arc::clone(&change))),
+    for values in rows {
+        match plan.maker.key(values) {
+            Some(key) => {
+                notes.records.push((Record::Key(key), Arc::clone(&change)));
+                notes.written.add(&watches.lists, plan, key, values, write, &change);
+            }
             // a raw write that names no row: all of the entity
             None => notes.wide = true,
         }
         if owners {
-            let owners = plan.owner_keys(row);
+            let owners = plan.owner_keys(values);
             notes
                 .records
                 .extend(owners.map(|(key, _)| (Record::Key(key), Arc::clone(&change))));
@@ -114,6 +122,7 @@ fn add<'a>(
         if notes.wide || notes.records.len() > KEPT {
             notes.wide = true;
             notes.records = Vec::new();
+            notes.written = Written::default();
             return;
         }
     }
@@ -139,20 +148,79 @@ fn change_of(notes: &Notes, operation: &str, fields: Option<&[String]>) -> Arc<C
     })
 }
 
-fn finished(notes: Notes, plan: &Plan) -> Vec<(Record, Arc<Change>)> {
-    if !notes.wide {
-        return notes.records;
+/// Say what is noted. A list is told that some rows changed, which ones is not known, only when it has no filter: of any
+/// other that would say that there are rows its user may not see ([`super::Watches::take_news`]).
+fn finish(watches: &Watches, notes: Notes, plan: &Plan) {
+    let any = |origin| {
+        Arc::new(Change {
+            origin,
+            fields: Vec::new(),
+        })
+    };
+    if notes.wide {
+        watches.publish(&[(Record::AnyOf(plan.entity), any(notes.origin))], plan.entity);
+        return;
     }
-    let change = Arc::new(Change {
-        origin: notes.origin,
-        fields: Vec::new(),
+    watches.publish(&notes.records, plan.entity);
+    let mut news = notes.written.finish(&watches.lists, plan);
+    if news.is_wide {
+        let change = any(notes.origin);
+        for list in watches.lists.unfiltered(plan.entity) {
+            if !news.told.iter().any(|(told, _)| *told == list) {
+                news.told.push((list, Arc::clone(&change)));
+            }
+        }
+        news.silent += 1;
+    }
+    watches.publish_lists(news);
+}
+
+/// Put in doubt what filters were made of and `notes` may change.
+fn doubt(watches: &Watches, notes: &Notes, plan: &Plan) {
+    let grounds = if notes.wide {
+        Grounds::All
+    } else {
+        notes.written.grounds(&watches.lists, plan)
+    };
+    match grounds {
+        Grounds::Of(lists) => watches.doubt(&lists),
+        Grounds::All => watches.doubt_all(plan.entity),
+    }
+}
+
+/// So for all that the frame wrote, before anyone is told of any of it.
+fn doubt_grounds(facade: &EntityFacade, frame: u64) {
+    let watches = facade.watches();
+    if !watches.has_any_grounds() {
+        return;
+    }
+    let names: Vec<String> = NOTES.with(|slot| {
+        let slot = slot.borrow();
+        let of_it = slot
+            .iter()
+            .filter(|((of, _), notes)| *of == frame && !notes.is_grounded);
+        of_it.map(|((_, name), _)| name.clone()).collect()
     });
-    vec![(Record::AnyOf(plan.entity), change)]
+    for name in names {
+        let Ok(Some(plan)) = cache::watch_plan(facade, &name) else {
+            continue;
+        };
+        NOTES.with(|slot| {
+            if let Some(notes) = slot.borrow_mut().get_mut(&(frame, name)) {
+                doubt(watches, notes, &plan);
+                notes.is_grounded = true;
+            }
+        });
+    }
 }
 
 /// The frame committed its writes of the entity `full_name`: say so. With nothing noted, all of them were written before
 /// anyone watched. `in_sim` is whether the writes were a simulation's.
 pub(crate) fn committed(facade: &EntityFacade, frame: u64, full_name: &str, in_sim: bool) {
+    super::rights::committed(facade, frame);
+    if !in_sim {
+        doubt_grounds(facade, frame);
+    }
     let notes = take(frame, full_name);
     let watches = facade.watches();
     if in_sim || !watches.noting() {
@@ -164,13 +232,17 @@ pub(crate) fn committed(facade: &EntityFacade, frame: u64, full_name: &str, in_s
     let notes = notes.unwrap_or_else(|| Notes {
         wide: true,
         origin: (crate::hooks::get().origin)(),
-        records: Vec::new(),
+        ..Notes::default()
     });
-    watches.publish(&finished(notes, &plan));
+    if !notes.is_grounded {
+        doubt(watches, &notes, &plan);
+    }
+    finish(watches, notes, &plan);
 }
 
 /// The frame rolled back.
 pub(crate) fn rolled_back(frame: u64, full_name: &str) {
+    super::rights::rolled_back(frame);
     take(frame, full_name);
 }
 
@@ -207,4 +279,5 @@ pub fn note_changed(
 /// Forget the notes of frames that are gone.
 pub(crate) fn clear() {
     NOTES.with(|slot| slot.borrow_mut().clear());
+    super::rights::clear();
 }

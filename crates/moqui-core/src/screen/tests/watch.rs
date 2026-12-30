@@ -77,6 +77,13 @@ fn fixture(name: &str) -> PathBuf {
          <widgets><context record-entity=\"{JOB}\" record-id=\"${{printJobId}}\"/></widgets></screen>"
     );
     std::fs::write(dir.join("Root/Named.xml"), named).unwrap();
+    // the jobs of one name, and a page that fails after it read them
+    let jobs = format!(
+        "<screen {anyone}><actions><script>context.jobs = ec.entity.find(\"{JOB}\")\
+         .condition(\"jobName\", ec.web.parameters.name).list();\
+         if (ec.web.parameters.fail) ec.web.sendError(500, \"no\", null);</script></actions><widgets><label text=\"x\"/></widgets></screen>"
+    );
+    std::fs::write(dir.join("Root/Jobs.xml"), jobs).unwrap();
     let notes = format!(
         "<screen {anyone}><widgets><render-mode><text type=\"qvt\">${{ec.web.savedMessages.map((one) =&gt; one.message).join()}}</text></render-mode>\
          </widgets></screen>"
@@ -234,6 +241,44 @@ fn a_request_registers_what_it_read_for_its_tab() {
     assert!(watchers.is_empty(), "the last part shown names no record: {watchers:?}");
 }
 
+/// A list on a page is watched by its condition: the tab is told of a row that comes into it, though the page did not read it,
+/// and of no other. What is no page of a tab, or fails, leaves no list behind.
+#[test]
+fn a_list_on_a_page_is_told_of_a_row_that_comes_into_it() {
+    let page = Page::open("jobs");
+    let facade = &page.world.facade;
+    let lists = || facade.watches().stats().lists;
+    let get = |tab: &str, name: &str, fail: &str| {
+        let mut asked = request("GET", "/Jobs.qvt");
+        asked.query = vec![
+            ("name".to_string(), name.to_string()),
+            ("fail".to_string(), fail.to_string()),
+        ];
+        page.send(asked, tab).status
+    };
+    let make = |id: &str, name: &str| {
+        let mut job = facade.make_value(JOB).unwrap();
+        job.set("printJobId", Value::string(id));
+        job.set("jobName", Value::string(name));
+        job.create(facade).unwrap();
+    };
+    assert_eq!((get("", "late", ""), get("tab1", "late", ""), lists()), (200, 200, 0));
+    assert_ne!(get("tab1;;page;1", "late", "Y"), 200);
+    assert_eq!(lists(), 0, "a failed page");
+    assert_eq!((get("tab1;;page;2", "late", ""), lists()), (200, 1));
+    assert!(page.news("tab1", "page", 2).is_empty());
+    make("P3", "early");
+    assert!(page.news("tab1", "page", 2).is_empty());
+    make("P4", "late");
+    let news = page.news("tab1", "page", 2);
+    assert_eq!(news.len(), 1, "{news:?}");
+    let part = &news[0].scopes[0];
+    assert!(
+        part.changed && part.focus.is_empty(),
+        "nothing of the row is said: {part:?}"
+    );
+}
+
 /// A page had the record that its context names when a find with its user's own authorization gave it: not when no find did, and
 /// not when code read it with authorization disabled, as a check that then refuses does.
 #[test]
@@ -349,7 +394,7 @@ fn a_terminal_in_this_process_watches_by_its_link() {
         let context = page.world.factory.new_context();
         let _entered = context.enter();
         crate::user::internal_login_user("ada").unwrap();
-        let asked = crate::watch::of_link(&link, checks);
+        let asked = crate::watch::of_link(page.world.factory.entity().as_ref(), &link, checks);
         let output = crate::screen::make_render(&page.world.factory)
             .root_screen(page.root.as_str())
             .screen_path(path)

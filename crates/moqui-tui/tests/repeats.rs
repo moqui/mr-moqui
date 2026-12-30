@@ -487,6 +487,55 @@ fn a_row_of_a_list_in_an_entry_stays_in_its_group() {
     }
 }
 
+/// The cursor, what is marked and the focus of a list in an entry go with its group, whose list has another number then: the rows
+/// of the next group have the same marks.
+#[test]
+fn the_cursor_and_the_marks_of_a_list_in_an_entry_go_with_its_group() {
+    let page = |groups: &[&str]| {
+        let list = |(at, group): (usize, &&str)| {
+            let row = |seq: &str| {
+                json!({ "id": seq, "selectId": seq, "hidden": [{ "name": "groupId", "value": group }, { "name": "seq", "value": seq }],
+                    "cells": [seq] })
+            };
+            json!({ "t": "formList", "id": numbered("Items", at), "name": "Items", "keyFields": ["seq"],
+                "rowSelection": { "idField": "seq", "parameter": "seqs", "listMode": "true" },
+                "columns": [{ "title": "Seq" }], "rows": [row("01"), row("02")] })
+        };
+        vec![iterated(groups.iter().enumerate().map(list).collect())]
+    };
+    let marks = |ben: &Ben, id: &str| {
+        ben.session
+            .selected(id)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    for (now, place) in [
+        (vec!["B", "C"], Some("Items")),
+        (vec!["C", "A", "B"], Some("Items~3")),
+        (vec!["A", "C"], None),
+    ] {
+        let mut ben = Ben::at_page(page(&["A", "B", "C"]));
+        ben.at("Items~2");
+        ben.press(Key::Down);
+        ben.press(Key::Char(' '));
+        assert_eq!(
+            (ben.session.row_at("Items~2"), marks(&ben, "Items~2")),
+            (1, vec!["02".to_string()])
+        );
+        ben.shows(page(&now));
+        for id in ["Items", "Items~2", "Items~3"] {
+            let is_its = place == Some(id);
+            assert_eq!(marks(&ben, id).len(), usize::from(is_its), "{id} of {now:?}");
+            assert_eq!(ben.session.row_at(id), usize::from(is_its), "{id} of {now:?}");
+        }
+        if let Some(place) = place {
+            assert_eq!(ben.session.focus_id(), place);
+        }
+    }
+}
+
 /// Entries in a row of a list, each with a dialog: the row is the same one, and the dialog is its entry's.
 #[test]
 fn a_dialog_of_an_entry_in_a_row_stays_with_it() {

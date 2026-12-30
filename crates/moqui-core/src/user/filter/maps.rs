@@ -28,6 +28,7 @@ use super::super::{session, withhold};
 use super::{authz_ids, Filter};
 use crate::context::{Error, ExecutionContext};
 use crate::entity::cache::{keep_answer, kept_answer};
+use crate::entity::watch::grounds;
 use crate::entity::EntityFacade;
 
 /// A map as it is evaluated.
@@ -98,13 +99,17 @@ pub(super) fn evaluate(
         None
     };
     if let Some(key) = &key {
-        let kept = kept_answer(facade, entity_name, key, |answer, entities| {
+        let kept = kept_answer(facade, entity_name, key, |answer, entities, rest| {
+            if grounds::wanted() {
+                // one that was made while no page asked what it reads is made again
+                grounds::rests_on(rest?);
+            }
             for entity in entities {
                 note_entity_read(entity);
             }
-            entries(answer)
+            Some(entries(answer))
         });
-        if let Some(map) = kept {
+        if let Some(map) = kept.flatten() {
             return Ok(map);
         }
     }
@@ -115,7 +120,10 @@ pub(super) fn evaluate(
         });
     });
     let ending = Ending;
+    // for the page of a tab, which rests on what the map reads
+    let making = grounds::begin();
     let map = crate::script::eval_map(expression)?;
+    let rest = making.map(grounds::Making::end);
     let mut read = ending.end();
     if read.is_empty() {
         return Ok(map);
@@ -125,7 +133,7 @@ pub(super) fn evaluate(
     filter.reads.store(true, Ordering::Relaxed);
     if let Some(key) = key.or_else(|| key_of(expression)) {
         let answer = Value::Map(map.iter().map(|(name, value)| (name.clone(), value.clone())).collect());
-        keep_answer(facade, entity_name, key, read.into_iter().collect(), answer);
+        keep_answer(facade, entity_name, key, read.into_iter().collect(), answer, rest);
     }
     Ok(map)
 }

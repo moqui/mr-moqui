@@ -119,6 +119,14 @@ impl Component for Board {
         source_of(props, state)
     }
 
+    fn shows_rows(&self) -> bool {
+        true
+    }
+
+    fn items(&self, props: &Value, state: &ComponentState) -> Vec<String> {
+        read(props, state).cards.into_iter().map(|card| card.id).collect()
+    }
+
     fn lines(&self, props: &Value, state: &ComponentState, width: u16, wide: bool) -> Vec<Line> {
         if let Some(line) = waiting(state) {
             return vec![line];

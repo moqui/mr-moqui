@@ -70,15 +70,21 @@ struct Server {
     /// What the bodies of the dialogs begin with, and the header of the last request for one.
     body: Mutex<String>,
     asked: Mutex<String>,
+    /// The header of the last request for the list.
+    list: Mutex<String>,
 }
 
 impl Server {
     fn text(&self) -> String {
         let rows = self.rows.lock().unwrap();
+        let cards = rows
+            .iter()
+            .map(|row| json!({ "id": format!("R{}", row.record), "title": row.shown, "group": "G" }));
+        let cards: Vec<Value> = cards.collect();
         let rows = rows.iter().enumerate().map(|(at, row)| {
             let id = if row.id.is_empty() { at.to_string() } else { row.id.clone() };
             let hidden: Vec<Value> = row.hidden.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
-            json!({ "id": id, "hidden": hidden, "cells": [row.shown,
+            json!({ "id": id, "selectId": format!("R{}", row.record), "hidden": hidden, "cells": [row.shown,
                 { "t": "field", "id": format!("L.quantity.{at}"), "name": "quantity", "title": "Quantity", "w": { "kind": "textLine", "value": row.quantity } },
                 { "t": "field", "id": format!("L.update.{at}"), "name": "update", "title": "Update", "w": { "kind": "submit", "text": "Update" } },
                 { "t": "dynamicDialog", "id": format!("View.{at}"), "url": format!("/view?record={}", row.record), "button": "View", "title": "View" }] })
@@ -86,9 +92,12 @@ impl Server {
         json!({
             "v": 1, "screen": { "path": PATH, "pathList": ["apps", "app", "Items"], "title": "Items" },
             "c": [
+                { "t": "component", "id": "Board", "name": "board",
+                  "props": { "groups": [{ "id": "G", "label": "Open" }, { "id": "H", "label": "Done" }], "rows": cards, "move": "move" } },
                 { "t": "field", "id": "find", "name": "find", "title": "Find", "w": { "kind": "textLine", "value": "" } },
                 { "t": "formList", "id": "L", "name": "L", "transitionUrl": "/apps/app/Items/item", "writes": true,
-                  "columns": [{ "title": "Item" }, { "title": "Quantity" }, { "title": "" }, { "title": "" }], "rows": rows.collect::<Vec<Value>>() },
+                  "rowSelection": { "idField": "itemId", "parameter": "itemIds", "listMode": "true" },
+                  "columns": [{ "title": "Item", "orderBy": "itemId" }, { "title": "Quantity" }, { "title": "" }, { "title": "" }], "rows": rows.collect::<Vec<Value>>() },
                 { "t": "link", "id": "Next", "text": "Next", "url": "/apps/app/Other" }]
         })
         .to_string()
@@ -137,6 +146,9 @@ impl ScreenLink for Server {
 
     fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
         let mut text = self.text();
+        if let LinkCall::Level { .. } = call {
+            self.list.lock().unwrap().clone_from(&tab.header);
+        }
         if let LinkCall::Fragment { url, .. } = call {
             if !tab.check {
                 self.asked.lock().unwrap().clone_from(&tab.header);
@@ -230,6 +242,23 @@ impl Ben {
     fn message(&self) -> &str {
         self.session.message()
     }
+
+    /// The server tells of the list, and the time to look at it comes.
+    fn hears(&mut self, mut news: Value) {
+        let asked = self.server.list.lock().unwrap().clone();
+        let parts: Vec<&str> = asked.split(';').collect();
+        (news["scope"], news["load"]) = (json!(parts[2]), json!(parts[3].parse::<u64>().unwrap()));
+        self.session.on_push(&Push {
+            topic: WATCH_TOPIC.to_string(),
+            message: json!({ "watch": "news", "tab": parts[0], "number": 1, "scopes": [news] }),
+            frame: true,
+            ..Push::default()
+        });
+        for minutes in 1..4 {
+            self.session.on_time(Instant::now() + Duration::from_secs(61 * minutes));
+            self.session.run_now(&self.server);
+        }
+    }
 }
 
 fn item(record: usize, status: &str) -> Row {
@@ -256,9 +285,97 @@ fn an_open_editor_stays_with_its_record() {
     ben.edit(1);
     ben.typed(1, "8");
     ben.edit(0);
+    assert!(ben.session.focus_key("L.quantity.0"));
+    ben.press(Key::Left);
     ben.reads(&[item(4, "New"), item(1, "New"), item(2, "New"), item(3, "New")]);
     assert_eq!(ben.editor(), Some(1));
     assert_eq!([ben.shows(0), ben.shows(1), ben.shows(2)], ["1", "17", "18"]);
+    // the user types on where they were
+    assert_eq!(ben.session.focus_id(), "L.quantity.1");
+    ben.press(Key::Char('5'));
+    assert_eq!(ben.shows(1), "157");
+}
+
+/// The next key acts on the record the user has chosen, wherever its row is now, and on what is at its place when it is gone.
+#[test]
+fn the_cursor_and_the_marks_go_with_their_records() {
+    let items = |records: &[usize]| records.iter().map(|record| item(*record, "New")).collect::<Vec<_>>();
+    let marks = |ben: &Ben| {
+        ben.session
+            .selected("L")
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let mut ben = Ben::new(&items(&[1, 2, 3]));
+    // one the user has not been in starts at its first row
+    ben.reads(&items(&[9, 1, 2, 3]));
+    assert_eq!(ben.session.row_at("L"), 0);
+    ben.reads(&items(&[1, 2, 3]));
+    assert!(ben.session.focus_key("L"));
+    ben.press(Key::Char(' '));
+    ben.reads(&items(&[4, 1, 2, 3]));
+    assert_eq!((ben.session.row_at("L"), marks(&ben)), (1, vec!["R1".to_string()]));
+    ben.press(Key::Down);
+    ben.press(Key::Char(' '));
+    ben.reads(&items(&[2, 5, 3, 1]));
+    assert_eq!(
+        (ben.session.row_at("L"), marks(&ben)),
+        (0, vec!["R1".to_string(), "R2".to_string()])
+    );
+    // gone: the cursor stays at the place, and nothing is done to a record that is not shown
+    ben.reads(&items(&[5, 3, 1]));
+    assert_eq!((ben.session.row_at("L"), marks(&ben)), (0, vec!["R1".to_string()]));
+    ben.press(Key::End);
+    ben.reads(&items(&[5, 3]));
+    assert_eq!((ben.session.row_at("L"), marks(&ben)), (1, Vec::new()));
+    // in another order it starts at the first
+    ben.server.set(&items(&[3, 5]));
+    ben.press(Key::Char('s'));
+    assert_eq!(ben.session.row_at("L"), 0);
+}
+
+/// The highlight of a board stays on its card, so that the card the user picked up is the one that is moved.
+#[test]
+fn the_highlight_of_a_board_goes_with_its_card() {
+    let items = |records: &[usize]| records.iter().map(|record| item(*record, "New")).collect::<Vec<_>>();
+    let at = |ben: &Ben| {
+        ben.session
+            .component_state("Board")
+            .map(|state| (state.at, state.choosing))
+    };
+    let mut ben = Ben::new(&items(&[1, 2, 3]));
+    assert!(ben.session.focus_key("Board"));
+    ben.press(Key::Down);
+    ben.reads(&items(&[4, 1, 2, 3]));
+    assert_eq!(at(&ben), Some((2, None)));
+    ben.press(Key::Char('m'));
+    ben.server.set(&items(&[1, 2, 3]));
+    ben.session.refresh();
+    ben.session.run_now(&ben.server);
+    assert_eq!(at(&ben), Some((1, Some(0))));
+    // gone while it is picked up: no other is moved in its place
+    ben.server.set(&items(&[1]));
+    ben.session.refresh();
+    ben.session.run_now(&ben.server);
+    assert_eq!(at(&ben), Some((0, None)));
+}
+
+/// A list that does not show what the user saved in this session is read again by itself; one from elsewhere is told.
+#[test]
+fn a_row_the_user_made_is_shown_without_a_word() {
+    let mut ben = Ben::new(&[item(1, "New"), item(2, "New")]);
+    assert!(ben.session.focus_key("L"));
+    ben.press(Key::Down);
+    ben.server.set(&[item(3, "New"), item(1, "New"), item(2, "New")]);
+    ben.hears(json!({ "changed": false, "own": true }));
+    assert!(ben.session.changed_notice().is_none());
+    assert_eq!((ben.session.row_at("L"), ben.message()), (2, ""));
+    ben.server.set(&[item(1, "New"), item(2, "New")]);
+    ben.hears(json!({ "changed": true, "own": true }));
+    assert!(ben.session.changed_notice().is_some());
+    assert_eq!(ben.session.row_at("L"), 2);
 }
 
 /// A row whose status another changed is still that record's, and one that is another record's is not taken for it.

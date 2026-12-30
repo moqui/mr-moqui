@@ -25,6 +25,9 @@ use crate::entity::{EntityFacade, FieldMap};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
 
+#[path = "lists_tests.rs"]
+mod lists;
+
 const THING: &str = "moqui.test.WatchThing";
 const LINE: &str = "moqui.test.WatchLine";
 
@@ -41,6 +44,11 @@ fn text(value: &str) -> Value {
 
 /// A facade over a few entities of the test's own beside the framework's.
 fn open() -> EntityFacade {
+    open_with("")
+}
+
+/// So with the entities `more` too.
+fn open_with(more: &str) -> EntityFacade {
     let dir = std::env::temp_dir().join(format!(
         "moqui-watch-{}-{:?}",
         std::process::id(),
@@ -73,14 +81,29 @@ fn open() -> EntityFacade {
             <field name="fromDate" type="date-time" is-pk="true"/><field name="amount" type="number-decimal" is-pk="true"/>
             <field name="count" type="number-integer" is-pk="true"/><field name="label" type="text-medium"/>
         </entity>
+        <entity entity-name="WatchTask" package="moqui.test">
+            <field name="taskId" type="id" is-pk="true"/><field name="thingId" type="id"/><field name="statusId" type="id"/>
+            <field name="label" type="text-medium"/><field name="amount" type="number-decimal"/>
+            <field name="fromDate" type="date-time"/>
+        </entity>
+        <view-entity entity-name="WatchTaskThing" package="moqui.test">
+            <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
+            <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing" join-from-alias="TSK" join-optional="true">
+                <key-map field-name="thingId"/></member-entity>
+            <alias name="taskId" entity-alias="TSK"/><alias name="statusId" entity-alias="TSK"/>
+            <alias name="thingId" entity-alias="TSK"/><alias name="ownerId" entity-alias="THG"/>
+            <alias name="thingLabel" entity-alias="THG" field="label"/>
+        </view-entity>
         <view-entity entity-name="WatchThingLine" package="moqui.test">
             <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing"/>
             <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine" join-from-alias="THG">
                 <key-map field-name="thingId"/></member-entity>
             <alias name="thingId" entity-alias="THG"/><alias name="label" entity-alias="THG"/>
             <alias name="lineId" entity-alias="LIN"/><alias name="note" entity-alias="LIN"/>
-        </view-entity>
-        </entities>"#,
+        </view-entity>"#
+            .to_string()
+            + more
+            + "</entities>",
     )
     .unwrap();
     let facade = testing::open_groups_with_components("logging", std::slice::from_ref(&dir));
@@ -665,7 +688,7 @@ fn a_render_older_than_the_changes_kept_is_told_to_check() {
     let old = made_up(&watches, 0, 1);
     let change = Arc::default();
     for at in 0..20_000 {
-        watches.publish(&[(super::Record::Key(at), Arc::clone(&change))]);
+        watches.publish(&[(super::Record::Key(at), Arc::clone(&change))], 0);
     }
     let new = made_up(&watches, 0, 1);
     watches.register(part(&key, "old", 1), old);
@@ -699,7 +722,7 @@ fn a_tab_is_not_told_of_its_own_change_as_anothers() {
             },
             fields: vec![Arc::from("label")],
         });
-        watches.publish(&[(super::Record::Key(record), change)]);
+        watches.publish(&[(super::Record::Key(record), change)], 0);
         only(watches.take_news())
     };
     let own = change("U1", "a", None);
@@ -720,7 +743,7 @@ fn a_tab_is_not_told_of_its_own_change_as_anothers() {
     watches.show(key.clone(), session("s1"), 1, live(&[("main", 1), ("within", 2)], 2));
     let _ = watches.take_news();
     let change = Arc::new(super::Change::default());
-    watches.publish(&[(super::Record::Key(record), change)]);
+    watches.publish(&[(super::Record::Key(record), change)], 0);
     let news = watches.take_news();
     let told = news[0].scopes.iter().map(|scope| (&*scope.scope, scope.focus.len()));
     assert_eq!(told.collect::<Vec<_>>(), [("main", 1), ("within", 1)]);
@@ -747,7 +770,7 @@ fn change(watches: &Watches, keys: impl IntoIterator<Item = u64>) {
         .into_iter()
         .map(|key| (super::Record::Key(made_up_key(key)), Arc::clone(&change)))
         .collect();
-    watches.publish(&changes);
+    watches.publish(&changes, 0);
 }
 
 /// News that were sent and not heard before the socket closed are made up for: the tab, back on another socket, is told
@@ -1188,15 +1211,18 @@ fn watch_scale() {
         black_box(black_box(&watches).noting());
     });
     time("a change nobody watches", 1_000_000, &|at| {
-        watches.publish(&[(super::Record::Key(made_up_key(at | 1 << 50)), Arc::clone(&change))]);
+        watches.publish(
+            &[(super::Record::Key(made_up_key(at | 1 << 50)), Arc::clone(&change))],
+            0,
+        );
     });
     time("a change one tab watches", 1_000_000, &|at| {
-        watches.publish(&[(super::Record::Key(made_up_key(at)), Arc::clone(&change))]);
+        watches.publish(&[(super::Record::Key(made_up_key(at)), Arc::clone(&change))], 0);
     });
     time("the news of every tab", 1, &|_| {
         assert_eq!(watches.take_news().len(), 10_000)
     });
-    watches.publish(&[(super::Record::AnyOf(1), change)]);
+    watches.publish(&[(super::Record::AnyOf(1), change)], 0);
     time("an entity changed, 200,000 watches of it", 1, &|_| {
         assert_eq!(watches.take_news().len(), 10_000);
     });
@@ -1283,7 +1309,7 @@ fn a_form_is_shared_while_its_page_shows_it() {
             origin,
             ..Default::default()
         };
-        watches.publish(&[(super::Record::Key(record), Arc::new(change))]);
+        watches.publish(&[(super::Record::Key(record), Arc::new(change))], 0);
         let told = watches.take_news().into_iter().flat_map(|news| news.scopes);
         told.flat_map(|scope| scope.focus)
             .map(|focus| focus.id.to_string())

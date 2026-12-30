@@ -24,6 +24,9 @@ use crate::context::{Authz, ExecutionContextFactory, Tarpit};
 use crate::entity::EntityFacade;
 use crate::script::{clear_context_stack, set_context_name};
 
+#[path = "filter_watch_tests.rs"]
+mod watched;
+
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // not in a moqui package: the entity filters leave the framework's entities alone
@@ -61,6 +64,7 @@ const PRODUCT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <field name="planId" type="id" is-pk="true"/>
         <field name="ownerPartyId" type="id"/>
         <field name="planName" type="text-short"/>
+        <field name="fromDate" type="date-time"/><field name="thruDate" type="date-time"/>
     </entity>
     <view-entity entity-name="ProductBooks" package="test.product">
         <member-entity entity-alias="BOOK" entity-name="test.product.ProductBook"/>

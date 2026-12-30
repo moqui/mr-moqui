@@ -915,6 +915,17 @@ pub struct ListRow {
     pub total: bool,
 }
 
+impl ListRow {
+    /// What the row is known by among those selected.
+    pub fn mark(&self) -> &String {
+        if self.select_id.is_empty() {
+            &self.id
+        } else {
+            &self.select_id
+        }
+    }
+}
+
 /// A list cell: plain text, one node (a link, or a field of a row form), or the parts of a column that stacks several
 /// fields, one under the other.
 ///

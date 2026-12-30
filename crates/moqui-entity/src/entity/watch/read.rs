@@ -18,12 +18,19 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
+use moqui_db::sql::Condition;
+
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
+use super::facet::ListFind;
 use super::forms::Form;
+use super::grounds::{self, Again, Asked, Resting};
 use super::index::ByKey;
+use super::key::HashKey;
+use super::lists::{Basis, Hold, Holder, LeftOut};
 use super::news::Focus;
 use super::ring::Mark;
+use super::times::{typed, Times, Unsure};
 use super::{Interest, Watches};
 
 struct Reading {
@@ -39,8 +46,13 @@ struct Reading {
     /// The most records noted, and the most of one find.
     most: usize,
     find_rows: usize,
+    /// The lists of a page of a tab, and the most of them; none for what no tab will show.
+    lists: Vec<Hold>,
+    most_lists: usize,
+    /// What it is read by.
+    basis: Basis,
     /// Writes are noted from before the first read on.
-    _interest: Interest,
+    interest: Interest,
 }
 
 thread_local! {
@@ -48,6 +60,8 @@ thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
     /// See [`primary_only`].
     static PRIMARY: Cell<bool> = const { Cell::new(false) };
+    /// See [`begin_request`].
+    static RIGHTS: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
 /// What a render read, to register as its watches ([`super::Watches::register`]).
@@ -58,6 +72,12 @@ pub struct Seen {
     pub(super) forms: Vec<Arc<Form>>,
     pub(super) mark: Mark,
     pub(super) replica: bool,
+    /// The lists, each by its condition. They go with this when no tab takes it.
+    pub(super) lists: Vec<Hold>,
+    /// What it was read by; none for what no render here read.
+    pub(super) basis: Option<Basis>,
+    /// Writes are noted until it is registered, with no other page open too.
+    pub(super) _interest: Option<Interest>,
 }
 
 impl Seen {
@@ -105,6 +125,36 @@ pub struct Reader {
     _thread: std::marker::PhantomData<*const ()>,
 }
 
+/// A request begins on this thread, and nothing of its user is known yet: what its page is read by counts from here on, until
+/// this is dropped. For a user whose rights are taken away while they are looked up.
+#[must_use = "the request ends with this"]
+pub struct Request {
+    before: Option<u64>,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+pub fn begin_request(facade: &EntityFacade) -> Request {
+    let rights = facade.watches().lists.rights();
+    Request {
+        before: RIGHTS.with(|held| held.replace(Some(rights))),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        RIGHTS.with(|held| held.set(self.before));
+    }
+}
+
+/// [`start`] for a part of a tab's page, whose lists are watched by their conditions too ([`list`]).
+pub fn start_page(facade: &EntityFacade) -> Option<Reader> {
+    let reader = start(facade)?;
+    let most = facade.watches().settings().max_tab_lists;
+    set_most_lists(most);
+    Some(reader)
+}
+
 /// Note what the finds of `facade` on this thread read from now on. None when the conf turns watching off.
 pub fn start(facade: &EntityFacade) -> Option<Reader> {
     let watches = facade.watches();
@@ -113,9 +163,16 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
         return None;
     }
     let interest = watches.take_interest();
+    let rights = RIGHTS.with(Cell::get).unwrap_or_else(|| watches.lists.rights());
+    let user = (crate::hooks::get().user_id)();
     let reading = Reading {
         watches: Arc::clone(watches),
-        user: (crate::hooks::get().user_id)(),
+        basis: Basis {
+            user: Arc::from(user.as_deref().unwrap_or_default()),
+            rights,
+            grounds: Vec::new(),
+        },
+        user,
         mark: watches.mark(),
         records: ByKey::default(),
         focus: Vec::new(),
@@ -123,7 +180,9 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
         replica: false,
         most: settings.max_tab_records,
         find_rows: settings.max_find_rows,
-        _interest: interest,
+        lists: Vec::new(),
+        most_lists: 0,
+        interest,
     };
     let before = READING.with(|slot| slot.borrow_mut().replace(reading));
     let was_on = ON.with(|on| on.replace(true));
@@ -141,6 +200,10 @@ impl Reader {
         let reading = READING.with(|slot| slot.borrow_mut().take());
         match reading {
             Some(mut reading) => Seen {
+                lists: {
+                    reading.lists.shrink_to_fit();
+                    reading.lists
+                },
                 focus: {
                     for focus in &mut reading.focus {
                         focus.read |= reading.records.get(&focus.key).is_some_and(|(_, own)| *own);
@@ -161,6 +224,8 @@ impl Reader {
                     .collect(),
                 mark: reading.mark,
                 replica: reading.replica,
+                basis: Some(reading.basis),
+                _interest: Some(reading.interest),
             },
             // cleared with the thread's other state: nothing is known, so nothing is watched
             None => Seen {
@@ -169,6 +234,9 @@ impl Reader {
                 forms: Vec::new(),
                 mark: Mark { number: 0, at: 0 },
                 replica: false,
+                lists: Vec::new(),
+                basis: None,
+                _interest: None,
             },
         }
     }
@@ -226,6 +294,191 @@ pub(crate) fn own() -> bool {
     }
     let user = (hooks.user_id)();
     READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.user == user))
+}
+
+/// Whether a list found now is watched: for a page of a tab, by a find held to its user's own authorization.
+pub(crate) fn wants_lists() -> bool {
+    on() && READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.most_lists > 0)) && own()
+}
+
+/// The lists of the page made on this thread are not held while it lives; its records are.
+#[must_use = "lists are left out only while the guard lives"]
+pub(crate) struct ListsPaused(usize);
+
+pub(crate) fn pause_lists() -> ListsPaused {
+    ListsPaused(set_most_lists(0))
+}
+
+impl Drop for ListsPaused {
+    fn drop(&mut self) {
+        set_most_lists(self.0);
+    }
+}
+
+fn set_most_lists(most: usize) -> usize {
+    READING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        slot.as_mut()
+            .map_or(0, |reading| std::mem::replace(&mut reading.most_lists, most))
+    })
+}
+
+/// A list that a page is about to read.
+pub(crate) struct Listed<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) own: Option<Condition>,
+    /// The entity filter of the user.
+    pub(crate) filter: Option<Condition>,
+    pub(crate) order: Vec<&'a str>,
+    /// For a distinct find, the fields it selects; with none of them all.
+    pub(crate) distinct: Option<Vec<&'a str>>,
+    /// It may be read as it was a while ago: from a replica.
+    pub(crate) behind: bool,
+}
+
+/// A list held for a page that does not show it yet: gone when it is dropped.
+#[must_use = "the list is let go with this"]
+pub(crate) struct HeldList(Hold);
+
+/// Whose page is made on this thread, when its lists are watched, and how many more it may have.
+fn page() -> Option<(Arc<Watches>, Arc<str>, usize)> {
+    READING.with(|slot| {
+        let slot = slot.borrow();
+        let reading = slot.as_ref().filter(|reading| reading.most_lists > 0)?;
+        reading.user.as_ref()?;
+        Some((
+            Arc::clone(&reading.watches),
+            Arc::clone(&reading.basis.user),
+            reading.most_lists.saturating_sub(reading.lists.len()),
+        ))
+    })
+}
+
+/// Whether a page is made on this thread whose lists are watched.
+pub(super) fn is_page() -> bool {
+    page().is_some()
+}
+
+/// Hold the find of `listed`, for a list or for what a filter is made of (`again`).
+fn hold(
+    facade: &EntityFacade,
+    (watches, user): (&Arc<Watches>, Arc<str>),
+    listed: Listed<'_>,
+    again: Option<Again>,
+) -> Result<(Hold, HashKey), Option<LeftOut>> {
+    let key = watches.hash_key().ok_or(None)?;
+    let now = jiff::Timestamp::now();
+    let own = typed(facade, listed.name, listed.own);
+    let filter = typed(facade, listed.name, listed.filter);
+    let marked = |condition: &Option<Condition>, times: &Times, unsure| {
+        let condition = condition.as_ref();
+        condition.map(|condition| times.marked(condition, unsure))
+    };
+    let mut readings = None;
+    let (own, filter) = if again.is_none() {
+        // the page looks for itself, and only what its user may see is to be sure
+        let own = marked(&own, &Times::of(Vec::new(), now, now), Unsure::Since);
+        (own, marked(&filter, &grounds::made_filter().times(now), Unsure::Narrow))
+    } else {
+        let times = grounds::made_so_far().times(now);
+        let read = |unsure| (marked(&own, &times, unsure), marked(&filter, &times, unsure));
+        let (given, as_now) = (read(Unsure::Given), read(Unsure::Now));
+        if given == as_now {
+            given
+        } else {
+            readings = Some(Box::new([given, as_now]));
+            read(Unsure::Wide)
+        }
+    };
+    let find = ListFind {
+        name: listed.name,
+        own,
+        filter,
+        order: listed.order,
+        distinct: listed.distinct.filter(|_| again.is_none()),
+        now,
+        ground: again,
+        readings,
+    };
+    let (bytes, user_bytes) = watches.list_limits();
+    let settings = watches.settings();
+    let holder = Holder {
+        user,
+        behind: listed.behind,
+        most: settings.max_entity_lists,
+        user_most: (settings.max_entity_lists * settings.max_user_percent / 100).max(1),
+        bytes,
+        user_bytes,
+    };
+    Ok((watches.lists.hold(facade, key, &find, &holder)?, key))
+}
+
+/// Hold a list for the page made on this thread. Before its query: of a row that is committed later its tab is told, and one
+/// committed before is among those it reads.
+pub(crate) fn list(facade: &EntityFacade, listed: Listed<'_>) -> Option<HeldList> {
+    // the collector is not held while the condition is made ready, which may evaluate an expression
+    let (watches, user, room) = page()?;
+    if room == 0 {
+        watches.lists.leave_out(listed.name, LeftOut::TabLists);
+        return None;
+    }
+    if let Some(why) = grounds::filter_lost() {
+        watches.lists.leave_out(listed.name, why);
+        return None;
+    }
+    if listed.behind && watches.lists.keep_prints(super::now()) {
+        watches.begin_prints();
+    }
+    let name = listed.name;
+    match hold(facade, (&watches, user), listed, None) {
+        Ok((hold, _)) => Some(HeldList(hold)),
+        Err(why) => {
+            if let Some(why) = why {
+                watches.lists.leave_out(name, why);
+            }
+            None
+        }
+    }
+}
+
+/// Hold a find that the map of a filter makes on this thread, so before its query too. None when it is not followed, which is
+/// noted.
+pub(crate) fn ground(facade: &EntityFacade, listed: Listed<'_>, again: Again) -> Option<Asked> {
+    let selected = again.selected.clone();
+    let held = page()
+        .filter(|_| !listed.behind)
+        .ok_or(None)
+        .and_then(|(watches, user, _)| hold(facade, (&watches, user), listed, Some(again)));
+    match held {
+        Ok((hold, key)) => Some(Asked::new(hold, key, selected)),
+        Err(why) => {
+            // the lists with the filter are counted under the name of the limit
+            let why = why.unwrap_or(LeftOut::NotFollowed);
+            grounds::lose_for(why, &format!("a find that is not held ({})", why.name()));
+            None
+        }
+    }
+}
+
+/// The page made on this thread rests on `more` too. False when that is more than is followed.
+pub(super) fn rest_on(more: &[Resting]) -> bool {
+    READING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        slot.as_mut().is_none_or(|reading| reading.basis.add(more))
+    })
+}
+
+/// The page made on this thread shows the list.
+pub(crate) fn show_list(list: Option<HeldList>) {
+    let Some(HeldList(hold)) = list else {
+        return;
+    };
+    with_reading(|reading| {
+        if !reading.lists.iter().any(|held| held.same_as(&hold)) {
+            reading.lists.push(hold);
+        }
+        true
+    });
 }
 
 /// Note the records of `keys`, all of the entity with the number `entity`; `own`, when the user's own authorization gave them.

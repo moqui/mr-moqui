@@ -250,7 +250,7 @@ feature("what has no place on the page after a save is offered at once, with wha
         })
         took < 2500
         waits == "1000,early,late"
-        first == "No longer on the page | note: one"
-        second == "No longer on the page | note: one | note: two"
+        first == "What you typed | note: one"
+        second == "What you typed | note: one | note: two"
     }
 })

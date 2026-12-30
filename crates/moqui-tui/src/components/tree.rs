@@ -85,6 +85,19 @@ impl Component for Tree {
         None
     }
 
+    fn shows_rows(&self) -> bool {
+        true
+    }
+
+    fn items(&self, props: &Value, state: &ComponentState) -> Vec<String> {
+        let rows = list(props, state, "rows");
+        let visible = shown(&rows, &state.closed);
+        visible
+            .iter()
+            .map(|entry| text_of(rows[entry.row].get("key")))
+            .collect()
+    }
+
     fn lines(&self, props: &Value, state: &ComponentState, width: u16, _wide: bool) -> Vec<Line> {
         let rows = list(props, state, "rows");
         if rows.is_empty() {

@@ -330,6 +330,7 @@ fn shared_body(own: &str, shared: &Shared) -> Json {
                 "user": origin.user.as_deref(), "tab": origin.tab.as_deref(), "document": origin.document.as_deref(),
                 "run": origin.run.as_deref(), "loginKey": origin.login_key.as_deref(),
                 "fields": names(fields), "keys": one.keys, "entities": names(&one.entities),
+                "written": names(&one.written),
             })
         })
         .collect();
@@ -416,6 +417,8 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
         }),
         keys: keys(list(one, "keys")).collect(),
         entities: names(one, "entities"),
+        // none from a member of an earlier version
+        written: names(one, "written"),
     });
     watches.receive(&Shared {
         changes: changes.collect(),

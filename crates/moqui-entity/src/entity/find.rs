@@ -577,15 +577,26 @@ impl EntityFind {
             return Ok(None);
         }
         let _authz = self.authz_guard();
+        let wanted = self.wants_list(operation);
         if authorization_filters() && (crate::hooks::get().entity_filters_apply)(&self.entity_name) {
             return Ok(None);
         }
         // with no filter that applies, the combined condition is the find's own, made once and moved into the lookup
         let lookup = self.lookup_unfiltered();
+        let list = wanted.and_then(|_| self.held_list(lookup.condition.as_ref()));
+        let ground = self.ground(lookup.condition.as_ref(), false);
         let Some(cached) = cache::shared_cache_hit(&self.facade, &lookup)? else {
+            if let Some(ground) = ground {
+                ground.not_made();
+            }
             return Ok(None);
         };
+        if let Some(ground) = ground {
+            ground.rows(cached.iter().map(EntityValue::fields));
+        }
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
+        // not before it is known that the user may view the entity
+        watch::read::show_list(list);
         watch::rows::note_rows(&self.facade, &self.entity_name, cached.iter().map(EntityValue::fields));
         Ok(Some(self.attach_l10n(cached)))
     }
@@ -596,13 +607,26 @@ impl EntityFind {
             return Ok(EntityList::new(Vec::new()));
         }
         if let Some(nearest) = &self.nearest {
+            watch::grounds::lose("a nearest find");
             return self.nearest_internal(nearest, operation).map(|(list, _)| list);
         }
         // The view frame is what authorizes the read, and the filters come from its record.
         let _authz = self.authz_guard();
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
         cache::sim_check_find(&self.facade, &self.entity_name)?;
+        let wanted = self.wants_list(operation);
         let condition = self.combined();
+        watch::read::show_list(wanted.and_then(|_| self.held_list(condition.as_ref())));
+        let ground = self.ground(condition.as_ref(), false);
+        let list = self.read_list(condition)?;
+        if let Some(ground) = ground {
+            ground.rows(list.iter().map(EntityValue::fields));
+        }
+        Ok(list)
+    }
+
+    /// The rows that meet `condition`, from a cache or the database.
+    fn read_list(&self, condition: Option<Condition>) -> Result<EntityList, Error> {
         let lookup = self.lookup(condition.as_ref());
         if let Some(schema) = self.sim_view_schema(false)? {
             let plan = self.plan(false, condition)?;
@@ -626,7 +650,10 @@ impl EntityFind {
         self.record_query(&plan.sql);
         after_statement(&self.facade, &plan.tx, false);
         cache::note_db_read(&plan.tx);
-        let values = self.rows_to_values(&plan, rows)?;
+        let mut values = self.rows_to_values(&plan, rows)?;
+        if let Some(frame) = self.read_frame(&plan.tx) {
+            values = values.into_iter().map(|value| value.read_in(frame)).collect();
+        }
         let list = EntityList::new(values);
         if self.stored {
             return Ok(self.attach_l10n(list));
@@ -817,12 +844,23 @@ impl EntityFind {
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", "count")?;
         cache::sim_check_find(&self.facade, &self.entity_name)?;
         if let Some(schema) = self.sim_view_schema(true)? {
+            watch::grounds::lose("a view in a simulation");
             let plan = self.plan(true, self.combined())?;
             let rows = cache::query_sim(&self.facade, &schema, &plan.sql, &plan.params)?;
             self.record_query(&plan.sql);
             return count_of(&rows);
         }
         let condition = self.combined();
+        let ground = self.ground(condition.as_ref(), true);
+        let count = self.read_count(condition)?;
+        if let Some(ground) = ground {
+            ground.count(count);
+        }
+        Ok(count)
+    }
+
+    /// How many rows meet `condition`, from a cache or the database.
+    fn read_count(&self, condition: Option<Condition>) -> Result<i64, Error> {
         if self.blind_checked(condition.as_ref())? {
             return self.count_checked();
         }
@@ -949,7 +987,10 @@ impl EntityFind {
         }
         let _authz = self.authz_guard();
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", "iterator")?;
+        watch::grounds::lose("an iterator");
+        let wanted = self.wants_list("list");
         let condition = self.combined();
+        watch::read::show_list(wanted.and_then(|_| self.held_list(condition.as_ref())));
         let lookup = self.lookup(condition.as_ref());
         if let Some(cached) = self.before_query(&lookup)? {
             return Ok(EntityListIterator::memory(self.facade, self.entity_name, cached));
@@ -976,6 +1017,7 @@ impl EntityFind {
         after_statement(&self.facade, &plan.tx, false);
         cache::note_db_read(&plan.tx);
         let token = plan.tx.frame_token();
+        let read_frame = self.read_frame(&plan.tx);
         Ok(EntityListIterator::stream(
             self.facade,
             self.entity_name,
@@ -984,6 +1026,7 @@ impl EntityFind {
             StreamTx {
                 tx: plan.tx,
                 token,
+                read_frame,
                 scope,
             },
             self.scrollable,
@@ -1057,6 +1100,71 @@ impl EntityFind {
             return condition;
         }
         (crate::hooks::get().entity_filters)(&self.entity_name, condition)
+    }
+
+    /// Whether this find's list is one to hold for the page of a tab (docs/logic/Entity-Watch.md), asked before the user's
+    /// entity filter is made. Not one of groups, whose rows are not records.
+    fn wants_list(&self, operation: &str) -> Option<()> {
+        let of_records = operation == "list" && self.having.is_empty() && self.nearest.is_none();
+        let wanted = of_records && watch::read::wants_lists() && !watch::note::in_sim(&self.entity_name);
+        wanted.then(watch::grounds::begin_filter)
+    }
+
+    /// Hold this find's list, before its query. `condition` is the one it runs with, the user's entity filter in it.
+    fn held_list(&self, condition: Option<&Condition>) -> Option<watch::read::HeldList> {
+        watch::read::list(&self.facade, self.listed(condition))
+    }
+
+    fn listed(&self, condition: Option<&Condition>) -> watch::read::Listed<'_> {
+        let (own, filter) = split_filter(self.unfiltered(), condition);
+        let named = self.order.iter().map(|order| &order.field);
+        let order = named.filter(|field| field.expr.is_none() && field.entity_alias.is_none());
+        watch::read::Listed {
+            name: &self.entity_name,
+            own,
+            filter,
+            order: order.map(|field| field.name.as_str()).collect(),
+            distinct: self
+                .distinct
+                .then(|| self.select_fields.iter().map(String::as_str).collect()),
+            // the snapshot of a transaction is behind too
+            behind: self.reads_replica() || self.facade.snapshot_frame(&self.entity_name),
+        }
+    }
+
+    fn reads_replica(&self) -> bool {
+        let replica = self.use_clone && !self.lock.is_locking() && !watch::read::reads_primary();
+        replica && self.facade.reads_clone(&self.entity_name)
+    }
+
+    /// Hold this find before its query, when the map of an entity filter makes it: the page rests on what it answers. `counts`
+    /// is whether it counts the rows only.
+    fn ground(&self, condition: Option<&Condition>, counts: bool) -> Option<watch::grounds::Asked> {
+        if !watch::grounds::making() {
+            return None;
+        }
+        if self.stored || !self.having.is_empty() {
+            watch::grounds::lose("a find of stored values or with having");
+            return None;
+        }
+        let again = watch::grounds::Again {
+            selected: self.select_fields.clone(),
+            order: self.order.clone(),
+            limit: self.limit,
+            offset: self.offset,
+            distinct: self.distinct,
+            counts,
+        };
+        watch::read::ground(&self.facade, self.listed(condition), again)
+    }
+
+    /// The transaction frame a query on `tx` reads in, for the values it gives, while pages are watched and from the database
+    /// that is written.
+    fn read_frame(&self, tx: &TransactionManager) -> Option<u64> {
+        if !self.facade.watches().noting() || self.reads_replica() {
+            return None;
+        }
+        tx.frame_token()
     }
 
     /// Read the rows nearest to a vector of the entity's `type="vector"` field `field` (docs/data/Vector-Search.md),
@@ -1585,6 +1693,19 @@ fn lone_pk_equals(
     }
 }
 
+/// A find's own condition and the user's entity filter, of `combined`, which the hook made of both: `own` and the filter in an
+/// `And`, or the filter alone where there is no other. Anything else counts whole as the filter, which says less.
+fn split_filter(own: Option<Condition>, combined: Option<&Condition>) -> (Option<Condition>, Option<Condition>) {
+    match (own, combined) {
+        (own, None) => (own, None),
+        (Some(own), Some(combined)) if own == *combined => (Some(own), None),
+        (Some(own), Some(Condition::And(parts))) if parts.len() == 2 && parts[0] == own => {
+            (Some(own), Some(parts[1].clone()))
+        }
+        (_, Some(combined)) => (None, Some(combined.clone())),
+    }
+}
+
 fn authorization_filters() -> bool {
     crate::hooks::entered() && !(crate::hooks::get().authz_disabled)()
 }
@@ -1649,6 +1770,8 @@ fn has_aggregate(entity: &moqui_db::model::EntityDefinition) -> bool {
 struct StreamTx {
     tx: TransactionManager,
     token: Option<u64>,
+    /// See [`EntityFind::read_frame`].
+    read_frame: Option<u64>,
     scope: Option<crate::transaction::TxScope>,
 }
 
@@ -2020,14 +2143,12 @@ impl EntityListIterator {
             };
             self.consumed += 1;
             let name: Arc<str> = Arc::from(self.entity_name.as_str());
-            return Ok(Some(sealed_value(
-                &self.facade,
-                &name,
-                &self.json,
-                stored,
-                sealed,
-                &self.hidden,
-            )));
+            let value = sealed_value(&self.facade, &name, &self.json, stored, sealed, &self.hidden);
+            let frame = self.tx.as_ref().and_then(|stream| stream.read_frame);
+            return Ok(Some(match frame {
+                Some(frame) => value.read_in(frame),
+                None => value,
+            }));
         }
     }
 

@@ -114,6 +114,14 @@ impl Component for Calendar {
         source_of(props, state)
     }
 
+    fn shows_rows(&self) -> bool {
+        true
+    }
+
+    fn items(&self, props: &Value, state: &ComponentState) -> Vec<String> {
+        events(props, state).into_iter().map(|event| event.id).collect()
+    }
+
     fn lines(&self, props: &Value, state: &ComponentState, width: u16, wide: bool) -> Vec<Line> {
         let shown = month(props, state);
         let mut lines = vec![vec![

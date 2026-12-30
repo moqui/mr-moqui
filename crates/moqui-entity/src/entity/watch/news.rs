@@ -16,9 +16,11 @@
 
 use std::sync::Arc;
 
+use super::tabs::TabKey;
+
 /// Who wrote, as the thread's context had it at a frame's first write. No values: a tab reads the screen again under its
 /// own user's authorization.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Origin {
     pub user: Option<Arc<str>>,
     /// The tab whose request it was.
@@ -38,6 +40,16 @@ pub struct Change {
     pub origin: Origin,
     /// The names of the fields written; empty for a created or deleted record, or when they are not known.
     pub fields: Vec<Arc<str>>,
+}
+
+impl Change {
+    /// Whether the tab `tab` may go on without reading its page again for this: it made the change itself, or a document that
+    /// is edited together was saved, which who has it open sees already.
+    pub(super) fn is_seen_by(&self, tab: Option<&TabKey>) -> bool {
+        let own =
+            |tab: &TabKey| self.origin.tab.as_ref() == Some(&tab.tab) && self.origin.user.as_ref() == Some(&tab.user);
+        self.origin.document.is_some() || tab.is_some_and(own)
+    }
 }
 
 /// A record a screen is about: who else has it as one is told, and who changed it.
@@ -74,7 +86,7 @@ pub struct ScopeNews {
     pub changed: bool,
     /// Something it read was changed by a request of the tab itself.
     pub own: bool,
-    /// Its watches are gone by a limit: it is told of nothing more until it is read again.
+    /// Its watches are gone, by a limit or as its user's rights are others: it is told of nothing more until it is read again.
     pub lapsed: bool,
     /// The documents whose own saves changed something it read.
     pub documents: Vec<Arc<str>>,
@@ -88,6 +100,13 @@ impl ScopeNews {
             load,
             ..Self::default()
         }
+    }
+
+    /// That its watches are gone, and nothing else: what its user may hear of it nobody can say any more.
+    pub(super) fn lapse(scope: &Arc<str>, load: u64) -> Self {
+        let mut news = Self::of(scope, load);
+        news.lapsed = true;
+        news
     }
 
     /// Add what `other` says of the same part.

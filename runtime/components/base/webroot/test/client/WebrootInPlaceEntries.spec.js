@@ -20,6 +20,7 @@ feature("an open dialog of an entry of a section-iterate, also of one within ano
         page.setContent(ENTRIES)
         page.waitFor(() => text("PanelText") === "Open" && idle())
         return page.evaluate(async () => {
+            Quasar.QDialog.props.transitionDuration.default = 0
             const wait = (ms) => new Promise((done) => setTimeout(done, ms))
             const until = async (fn) => { for (let left = 300; left; left--) { if (fn()) return; await wait(10) } throw new Error("waited for " + fn) }
             const { watch } = moqui
@@ -33,15 +34,18 @@ feature("an open dialog of an entry of a section-iterate, also of one within ano
                 await wait(60)
             }
             const [a, b, c] = [["A", ["1", "2"]], ["B", ["1", "2"]], ["C", ["1"]]]
-            const changes = { same: [a, b, c], added: [["Z", ["1"]], a, b, c], gone: [a, ["B", ["2"]], c], before: [["A", ["2"]], b, c], group: [b, c], its: [a, c] }
+            const changes = { same: [a, b, c], added: [["Z", ["1"]], a, b, c], gone: [a, ["B", ["2"]], c], before: [["A", ["2"]], b, c], group: [b, c], its: [a, c],
+                // item 1 is the only one of its group, and item 2 comes in its place
+                alone: [["B", ["2"]]] }
             const out = {}
             for (const name of ["entry", "nested", "list", "row"]) {
                 window.kind = name
                 const all = []
                 for (const [change, now] of Object.entries(changes)) {
-                    await drawn([a, b, c])
+                    const isAlone = change === "alone"
+                    await drawn(isAlone ? [["B", ["1"]]] : [a, b, c])
                     posted.length = 0
-                    buttons()[2].click()
+                    buttons()[isAlone ? 0 : 2].click()
                     await until(note)
                     note().value = "ours"
                     note().dispatchEvent(new Event("input", { bubbles: true }))
@@ -66,9 +70,9 @@ feature("an open dialog of an entry of a section-iterate, also of one within ano
     },
     then(out) {
         // one that has another ID by then is another's, and closes; in a list and among other groups an entry may have the ID it had
-        out.entry == "same B 1 ours; added offered ours; gone offered ours; before offered ours; group offered ours; its offered ours"
-        out.nested == "same B 1 ours; added B 1 ours; gone offered ours; before B 1 ours; group offered ours; its offered ours"
-        out.list == "same B 1 ours; added offered ours; gone offered ours; before B 1 ours; group offered ours; its offered ours"
-        out.row == "same B 1 ours; added offered ours; gone offered ours; before B 1 ours; group offered ours; its offered ours"
+        out.entry == "same B 1 ours; added offered ours; gone offered ours; before offered ours; group offered ours; its offered ours; alone offered ours"
+        out.nested == "same B 1 ours; added B 1 ours; gone offered ours; before B 1 ours; group offered ours; its offered ours; alone offered ours"
+        out.list == "same B 1 ours; added offered ours; gone offered ours; before B 1 ours; group offered ours; its offered ours; alone offered ours"
+        out.row == "same B 1 ours; added offered ours; gone offered ours; before B 1 ours; group offered ours; its offered ours; alone offered ours"
     }
 })

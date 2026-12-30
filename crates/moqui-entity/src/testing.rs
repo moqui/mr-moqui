@@ -476,6 +476,11 @@ impl DbDriver for MemDriver {
 }
 
 impl DbConnection for MemConn {
+    /// Nothing to set: it is not held to it.
+    fn set_transaction_read_only(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
         self.wait()?;
         Ok(self.apply(sql, params)?.0)
@@ -1399,7 +1404,10 @@ fn told(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Result<Opt
             });
             let mut both: Row = named.collect();
             let mut any = false;
+            let own = format!("{}.", related.alias);
             for candidate in &related.rows {
+                // a row has no name of a column it has no value of: that of the one before is not its
+                both.retain(|name, _| !name.starts_with(&own));
                 for (column, value) in candidate {
                     both.insert(format!("{}.{column}", related.alias), value.clone());
                 }

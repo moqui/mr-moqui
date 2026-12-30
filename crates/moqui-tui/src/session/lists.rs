@@ -163,11 +163,7 @@ impl Session {
         list.row_selection.as_ref()?;
         // the show-total row is not a record
         let row = list.rows.get(at).filter(|row| !row.total)?;
-        Some(if row.select_id.is_empty() {
-            row.id.clone()
-        } else {
-            row.select_id.clone()
-        })
+        Some(row.mark().clone())
     }
 
     pub(super) fn first_list(&self, with_find: bool) -> Option<String> {
