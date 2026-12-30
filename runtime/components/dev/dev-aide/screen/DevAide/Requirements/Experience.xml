@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
                 .write('create#HempExperienceStory', {component, rootId, hash: hash || '', actor, title: title || ''})
             ]]></script></actions>
         <default-response url="."/>
-        <error-response url="."><parameter name="actor" value=""/></error-response>
+        <error-response url="."><parameter name="actor" from="null"/></error-response>
     </transition>
     <!-- hemp: dev-aide:outline/Experience#euves -->
     <transition name="saveParagraph" method="post">
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
                 .write('delete#HempExperienceStory', {component, rootId, hash: hash || '', actor})
             deleted = !ec.message.hasError()
             ]]></script></actions>
-        <conditional-response url="." condition="deleted"><parameter name="actor" value=""/></conditional-response>
+        <conditional-response url="." condition="deleted"><parameter name="actor" from="null"/></conditional-response>
         <default-response url="."/>
         <error-response url="."/>
     </transition>

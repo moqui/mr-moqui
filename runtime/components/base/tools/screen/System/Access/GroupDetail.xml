@@ -105,7 +105,11 @@ along with this software (see the LICENSE.md file). If not, see
                     : applied.reason, applied.applied ? 'success' : 'warning')</script>
             </if>
         </actions>
-        <default-response url="."><parameter name="userGroupId"/></default-response>
+        <!-- applied, the review is taken from the address; refused, it is shown again against the group as it is now -->
+        <default-response url="."><parameter name="userGroupId"/>
+            <parameter name="grantAction" from="applied?.applied ? null : grantAction"/>
+            <parameter name="grantBundleGroupId" from="applied?.applied ? null : grantBundleGroupId"/>
+            <parameter name="grantItem" from="applied?.applied ? null : grantItem"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="storePreference" method="post">
