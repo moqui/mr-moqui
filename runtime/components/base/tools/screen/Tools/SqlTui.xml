@@ -19,7 +19,8 @@ along with this software (see the LICENSE.md file). If not, see
     the terminal's form for it is ConfirmSignIn.xml's. -->
 <!-- hemp: tools:outline/SqlRunner -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="SQL" default-menu-include="false" begin-transaction="false">
+        default-menu-title="SQL" default-menu-include="false" begin-transaction="false" update-in-place="false">
+    <!-- not updated in place: a run's results are shown once: for them again the statements would have to run again -->
 
     <always-actions>
         <!-- the database: db, else the last choice, else the default group's -->

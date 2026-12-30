@@ -265,7 +265,8 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="ServicesConfirm" condition="servicesConfirm"><widgets>
             <container-box id="ServicesConfirmBox"><box-header title="Confirm the change"/><box-body>
                 <label text="${servicesConfirm.summary}" type="strong"/>
-                <label text="${servicesConfirm.message}" type="p" style="text-warning"/>
+                <!-- m-shown-once: an answer that the user did not ask for offers the refusal it takes away to be copied -->
+                <label text="${servicesConfirm.message}" type="p" style="m-shown-once text-warning"/>
                 <!-- hemp: tools:outline/Configuration#egzbj -->
                 <form-single name="ConfirmListenerChange" transition="setListener" map="servicesConfirm">
                     <field name="name"><default-field><hidden/></default-field></field>

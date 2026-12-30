@@ -198,7 +198,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="m-muted" condition="found.otherSubscriptionCount"
                                 text="${found.otherSubscriptionCount} ${found.otherSubscriptionCount === 1 ? 'setting is a person\'s own choice, or of a user' : 'settings are people\'s own choices, or of users'} outside what is listed here."/>
                         <!-- hemp: tools:outline/JobsAndTopics#efn2k -->
-                        <form-list name="TopicSubscriptions" list="subscriptions" transition="saveSubscription" paginate="false">
+                        <form-list name="TopicSubscriptions" list="subscriptions" transition="saveSubscription" key-fields="topic,username" paginate="false">
                                         <field name="topic"><default-field><hidden/></default-field></field>
                                         <field name="expectedRevision"><default-field><hidden/></default-field></field>
                                         <field name="username"><default-field><hidden/></default-field></field>

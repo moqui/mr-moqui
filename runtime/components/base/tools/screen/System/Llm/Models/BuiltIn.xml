@@ -147,7 +147,11 @@ along with this software (see the LICENSE.md file). If not, see
             featureOptions = Array.from(featureList || [])
             deviceOptions = Array.from(deviceList || [])
             const user = ec.user.userId ? String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) : ''
-            lastSpoken = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.wav').exists
+            // each Try writes the same file: with its time in the address the page plays the new one and not the one it has
+            const spoken = user ? ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.wav') : null
+            lastSpoken = !!spoken && !!spoken.exists
+            spokenUrl = lastSpoken ? sri.buildUrl('tryAudio').path + '?v=' + spoken.lastModified : ''
+            speakUrl = sri.buildUrl('speakStream').path
             lastMade = !!user && !!ec.resource.getLocationReference('runtime://tmp/ml-try/' + user + '.png').exists
         ]]></script>
     </actions>
@@ -239,7 +243,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" style="m-muted" condition="!installedRows.length" text="No model is installed yet. Download one from the catalog below, or add one from disk."/>
             <section name="SpokenSection" condition="lastSpoken"><widgets>
                 <render-mode>
-                    <text type="qvt"><![CDATA[<div class="q-mb-sm"><span class="m-muted q-mr-sm">${ec.l10n.localize('Last spoken')}</span><audio controls preload="none" src="tryAudio"></audio></div>]]></text>
+                    <text type="qvt"><![CDATA[<div class="q-mb-sm"><span class="m-muted q-mr-sm">${ec.l10n.localize('Last spoken')}</span><audio controls preload="none" src="${spokenUrl}"></audio></div>]]></text>
                     <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The last Try of a text to speech model plays in the browser")})}]]></text>
                 </render-mode>
             </widgets></section>
@@ -248,7 +252,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
             <section name="SpeakSection"><widgets>
                 <render-mode>
-                    <text type="qvt"><![CDATA[<form class="row items-center q-gutter-sm q-mb-sm" method="post" action="speakStream" target="_blank"><input type="hidden" name="moquiSessionToken" value="${ec.web.sessionToken || ''}"><span class="m-muted">${ec.l10n.localize('Hear the speak binding')}</span><input name="text" maxlength="500" size="40" class="q-pa-xs" placeholder="${ec.l10n.localize('A sentence to speak')}"><input name="voice" maxlength="64" size="10" class="q-pa-xs" placeholder="${ec.l10n.localize('Voice')}"><button type="submit" class="q-btn q-btn--flat q-px-sm">${ec.l10n.localize('Speak')}</button></form>]]></text>
+                    <text type="qvt"><![CDATA[<form class="row items-center q-gutter-sm q-mb-sm" method="post" action="${speakUrl}" target="_blank"><input type="hidden" name="moquiSessionToken" value="${ec.web.sessionToken || ''}"><span class="m-muted">${ec.l10n.localize('Hear the speak binding')}</span><input name="text" maxlength="500" size="40" class="q-pa-xs" placeholder="${ec.l10n.localize('A sentence to speak')}"><input name="voice" maxlength="64" size="10" class="q-pa-xs" placeholder="${ec.l10n.localize('Voice')}"><button type="submit" class="q-btn q-btn--flat q-px-sm">${ec.l10n.localize('Speak')}</button></form>]]></text>
                     <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: ec.l10n.localize("The speak binding plays in the browser")})}]]></text>
                 </render-mode>
             </widgets></section>

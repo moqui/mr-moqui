@@ -21,7 +21,9 @@ along with this software (see the LICENSE.md file). If not, see
     runtime/.env, brings the link up, and goes on to Discover. When the session lost the code, it is asked for here. -->
 <!-- hemp: tools:outline/EdgeNode -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Connect" default-menu-index="2" menu-image="sym_o_link" menu-image-type="icon">
+        default-menu-title="Connect" default-menu-index="2" menu-image="sym_o_link" menu-image-type="icon" update-in-place="false">
+    <!-- update-in-place="false": the save takes a one-use pairing code and needs two servers, so the page drawn in place after
+        it has not been tried; it is loaded after a save as before -->
 
     <parameter name="url"/>
 

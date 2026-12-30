@@ -451,7 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
             <!-- beside the list, which selects rows and adds them: the same rows as a tree, dragged to another place, an activity
                  with its alternate flow; and as lanes, a lane an actor (H35), whose arrows follow from the order of the rows -->
-            <form-list name="StoryRows" list="editRows" transition="saveActivity" paginate="false" views="list,tree,lanes">
+            <form-list name="StoryRows" list="editRows" transition="saveActivity" key-fields="key" paginate="false" views="list,tree,lanes">
                 <hidden-parameters parameter-map="editParams"/>
                 <row-selection id-field="key" parameter="keys" list-mode="true" condition="mayWrite">
                     <action><form-single name="CutRows" transition="cutRows">

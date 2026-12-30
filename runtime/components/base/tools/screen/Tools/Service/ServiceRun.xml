@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- hemp: tools:outline/ServicesAndApis -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Service Run" default-menu-index="2">
+        default-menu-title="Service Run" default-menu-index="2" update-in-place="false">
+    <!-- not updated in place: a run's results are shown once: for them again the service would have to run again -->
 
     <parameter name="serviceName"/>
 
@@ -88,7 +89,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="ServiceResultsSection" condition="serviceExists &amp;&amp; serviceResults != null">
             <widgets>
-                <label text="Results for Service: ${serviceName}" type="h3"/>
+                <label text="Results for Service: ${serviceName}" type="h3" style="m-shown-once"/>
                 <!-- hemp: tools:outline/ServicesAndApis#ek1io -->
                 <form-single name="ServiceResults" dynamic="true" map="serviceResults">
                     <auto-fields-service service-name="${serviceName}" field-type="display" include="out"/>

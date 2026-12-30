@@ -430,7 +430,8 @@ impl Session {
 
     /// The answer of a save on a screen with `update-in-place` that is the same record again: the screen is read again as F5
     /// reads it, keeping the other edits, the rows picked and the focus. False when it is another screen or record, by the
-    /// browser's rule (`moqui.inPlace.same`): another path, or a parameter with another value.
+    /// browser's rule (`moqui.inPlace.samePage`): another path that does not open this one by default, or a parameter with
+    /// another value. One the answer names with nothing in it is taken away.
     fn update_in_place(&mut self, submitted: Option<&Submitted>, outcome: &TransitionOutcome) -> bool {
         if !self.model().screen.update_in_place || outcome.screen_url.is_empty() {
             return false;
@@ -438,19 +439,23 @@ impl Session {
         let mut to = Location::of_url(&outcome.screen_url);
         to.parameters.extend(outcome.parameters.clone());
         let here = self.nav.location();
-        if to.path != here.path && super::shell::terminal_url(&to.path) != here.path {
+        let Some(conditional) = self.names_here(&to.path) else {
             return false;
-        }
-        let dialog = to.parameters.remove("_openDialog");
-        to.parameters.retain(|_, value| !value.is_empty());
+        };
+        let dialog = to.parameters.remove("_openDialog").filter(|name| !name.is_empty());
+        let (named, gone): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            to.parameters.into_iter().partition(|(_, value)| !value.is_empty());
         let mut parameters = here.parameters;
         parameters.remove("_openDialog");
         let other =
             |(name, value): (&String, &String)| parameters.get(name).is_some_and(|now| !now.is_empty() && now != value);
-        if to.parameters.iter().any(other) {
+        // a default that a condition chose may be another screen with other parameters than these
+        let given = parameters.iter().filter(|(_, value)| !value.is_empty());
+        if named.iter().any(other) || (conditional && !given.eq(named.iter())) {
             return false;
         }
-        parameters.extend(to.parameters);
+        parameters.retain(|name, _| !gone.contains_key(name));
+        parameters.extend(named);
         self.focus_after_submit(submitted, &here.path);
         self.dialog_after = dialog.map(|dialog| (here.path.clone(), dialog));
         // read from the root again, as what was saved may be in them
@@ -459,17 +464,37 @@ impl Session {
         true
     }
 
+    /// None when the path of an answer is not the screen shown: neither its own, nor one above it that opens it by default. Else
+    /// whether a condition had a part in that default.
+    fn names_here(&self, path: &str) -> Option<bool> {
+        let terminal = super::shell::terminal_url(path);
+        let is = |here: &str| path == here || terminal == here;
+        if is(self.path()) {
+            return Some(false);
+        }
+        let opened_from = &self.model().screen.opened_from;
+        opened_from
+            .iter()
+            .find(|from| is(&from.path))
+            .map(|from| from.conditional)
+    }
+
     /// Whether the screen an answer names is the one shown, or the one of the container or dialog the form is in.
     fn is_here(&self, outcome: &TransitionOutcome, form: &str) -> bool {
         let mut to = Location::of_url(&outcome.screen_url);
         to.parameters.extend(outcome.parameters.clone());
-        let is = |here: &Location| {
-            let same = |(name, value): (&String, &String)| here.parameters.get(name) == Some(value);
-            let path = to.path == here.path || super::shell::terminal_url(&to.path) == here.path;
-            path && to.parameters.iter().all(same)
+        // one named with nothing in it is as one that is not there
+        let same = |here: &Location| {
+            let is = |(name, value): (&String, &String)| {
+                here.parameters.get(name).map_or(value.is_empty(), |now| now == value)
+            };
+            to.parameters.iter().all(is)
         };
+        let body_is =
+            |body: &Location| (to.path == body.path || super::shell::terminal_url(&to.path) == body.path) && same(body);
         let body = self.form_body(form).and_then(|id| self.index.dynamic.get(&id));
-        is(&self.nav.location()) || body.is_some_and(|body| is(&Location::of_url(&body.url)))
+        (self.names_here(&to.path).is_some() && same(&self.nav.location()))
+            || body.is_some_and(|body| body_is(&Location::of_url(&body.url)))
     }
 
     /// A form submitted whose answer is `path`: when that is this screen and the form has a `focus-field`, the cursor

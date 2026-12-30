@@ -25,9 +25,11 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="plan" method="post" authz-action="all">
         <actions><script><![CDATA[
             const list = (value) => value == null || value === '' ? [] : [].concat(value).map(String).filter(Boolean)
+            // the list posts its ticked rows as one comma separated text
+            const entityNames = list(context.entityNames).flatMap((names) => names.split(',')).filter(Boolean)
             const out = ec.service.sync().name('org.moqui.dev.DatabaseServices.plan#SchemaChanges').parameters({db,
-                entityNames: list(context.entityNames), changes: list(context.changes), names: list(context.names),
-                description: list(context.entityNames).length == 1 ? 'Indexes and keys of ' + list(context.entityNames)[0] : 'Indexes and keys'}).call() || {}
+                entityNames, changes: list(context.changes), names: list(context.names),
+                description: entityNames.length == 1 ? 'Indexes and keys of ' + entityNames[0] : 'Indexes and keys'}).call() || {}
             planJobId = ec.message.hasError() ? null : out.jobId
             // no job: nothing to run, or not allowed to run it; the statements are still what would run
             if (!planJobId && !ec.message.hasError()) ec.message.addMessage(ec.resource.expand('Not planned as a job: ${reason} (${count} statements)', '',

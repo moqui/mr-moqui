@@ -246,7 +246,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-coedit` | `m-rich-text` on a shared Yjs document (see Collaborative editing below): `doc-key` (required, `WikiPage:100023`), `placeholder`, `rows`, `light`, `readonly`, `user-name` (the page's `userFullName`), `user-color` (`#rrggbb`, else one of the user id); other attributes go to the editor. Emits `status`, `saved` and `fallback`; `html()` is the editor's HTML |
 | `m-scan-input` | the `scan-input` element (see Scan input below): `resolve-url` (the screen's `scanResolve`), `resolve-parameters`, `depends-on`, `allowed-types`, `scan-id-field`, `auto-submit`, `confirm`, `placeholder`; in an `m-form` it fills `name`, `name_type`, `name_scanText` and the scan id field; emits `update:modelValue` and `resolved` (`{match, parsed, scanId, scanText}`) |
 | `m-drop-down` | `options`, `options-url`, `options-parameters`, `options-method` (`get` for a transition declared `method="get"`, which the renderers pass: the parameters then go in the query; else a POST), `depends-on`, `server-search` (from `server-min-length` letters, 0 unset; its answer chooses nothing on its own, but the one row for no term), `multiple`, `allow-empty`, `combo`, `submit-on-select`, `options-load-init` |
-| `m-date-time`, `m-date-period` | `QDate` and `QTime` in a popup; period and from-thru. In period mode the field is the base date (`_pdate`) and the period and offset selects (`_period`, `_poffset`) are in the menu of the `event_repeat` button in its append slot, which reads the choice as the range it names ("Last Month", "Last 90 Days" for 30 Days at -3; `moqui.periodLabel`, the rules of `ec.user.getPeriodLabel`) once made, with its dates in the tooltip (`moqui.periodRange`, `period.rs` in JavaScript); each offset option reads as the range it gives with the chosen period; `allow-empty` makes both selects clearable; the `date_range` button switches to from-thru (`_from`, `_thru`) |
+| `m-date-time`, `m-date-period` | `QDate` and `QTime` in a popup (an emptied one is `""`, not its mask); period and from-thru. In period mode the field is the base date (`_pdate`) and the period and offset selects (`_period`, `_poffset`) are in the menu of the `event_repeat` button in its append slot, which reads the choice as the range it names ("Last Month", "Last 90 Days" for 30 Days at -3; `moqui.periodLabel`, the rules of `ec.user.getPeriodLabel`) once made, with its dates in the tooltip (`moqui.periodRange`, `period.rs` in JavaScript); each offset option reads as the range it gives with the chosen period; `allow-empty` makes both selects clearable; the `date_range` button switches to from-thru (`_from`, `_thru`) |
 | `m-time-range` | the `time-range` element: a range of time as two date math texts (`now-7d`, `now/d`, `2026-11-01`, `2026-11-01 08:30`; `crates/moqui-core/src/search/time.rs`), for a report query or a telemetry search. One field named by its quick range ("Last 7 days", `moqui.timeRangeName`) or showing the two texts; its menu has the quick ranges (`moqui.timeRanges` in MoquiLib.js, the list the dashboard's time picker shows) and From and Through texts to type, each with a `QDate`, and Apply. It sets `fields[fromName]` and `fields[thruName]` (`from-name`, default `from`, and `thru-name`, default `thru`) and posts them in hidden inputs; `default-from` (`now-7d`) and `default-thru` (`now`) are the texts with no parameter. In html mode two text inputs share a `datalist` of common times; in the terminal F4 lists the quick ranges |
 | `m-display` | text or a read-only field (`label-wrapper`), `display`, `value-url` |
 | `m-check`, `m-radio`, `m-file`, `m-field`, `m-text-find`, `m-range-find` | the other widgets |
@@ -303,15 +303,28 @@ beside them: give an `id` to the container, `container-row` or `row-col` around 
 save adds or removes something before it.
 
 - **When**: the answer of an `m-form`, an `m-link-form` or an `m-editable` names the page shown (`inPlace.same`): the same path, and no
-  parameter with another value than the address has. `_openDialog` is not compared; that dialog opens once the page is drawn. Any other
-  answer loads as before, and so does one while the page's list shows a board, a calendar or lanes, or while moves in a list or tree
+  parameter with another value than the address has. A parameter that
+  the answer takes away (an empty one in the response, which its `screenParameters` name) goes from the address and the page; one it does not
+  name stays. A parameter that the answer adds is written into the address, and the dialogs and menus opened meanwhile stay open with what
+  is typed in them (`writeParameters`: the route Quasar watches keeps its `fullPath`), as they do when a list's view or its Peek pane is
+  written there. `_openDialog` is not compared; that dialog opens once the page is drawn. An answer that names a screen over the page which opens
+  it by its default subscreens (a record's own screen, where its first tab is shown) is the page too (`inPlace.samePage`): the menu data
+  names each level's `defaultSubscreen` as the user has it. Where a `conditional-default` had a part in it (`defaultConditional`) the
+  answer must have the address's own parameters, as with others it may be another tab; from another tab the answer is gone to. Any other
+  answer loads as before, and so does one while the page's list shows lanes, or while moves in a tree or in lanes
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
-  key is the new one; what was typed in other forms stays, in a list by the row's record. Every form, one without a transition too,
-  holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
-  list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
+  key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
+  same record (`moqui.watch.rowKey`), else it is offered to be copied. The row is known by the key fields of its view, or by those the list
+  has (`data-key-fields`: the form-list's `key-fields`, else the key of the entity its rows are values of) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
+  `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
+  are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
+  key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
+  list that is one form, and what was typed in such a row is offered to be copied. What no form can take any more is offered at once, with
+  what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.
 - **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
   for at the same time as the page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps
   (`componentCache`), is not asked for; with any other the page loads as before.
@@ -319,10 +332,27 @@ save adds or removes something before it.
   (`inPlace.panels`, at the same time as the page; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container`
   loads its screen again, in place when that screen has the attribute too, or the new one when the page gives it another address.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
-  the Peek pane stays, and shows its record again in place.
+  the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
+  wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
+  `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
+  asked for again when that was saved meanwhile (`inPlace.saves`). A move in a tree that waits for its list's rows goes on from the page's. The open card of an event follows its event.
+- **What is given once** (a link just made, a code, a draft in a form's fields) has the class `m-shown-once` on the element with it. The page is
+  always drawn as it is now, so the next answer takes it away, as a page load does. An answer that has such an element is drawn though another
+  save crossed it, and then the page is asked for again. An answer the user did not ask for (that one, `moqui.inPlace.reload`, a panel's
+  or a list's own reload, changes of others) offers what it takes away to be copied (`moqui.watch.offer`), also with Entity Watch off: the
+  element's text and the values of its fields (`inPlace.shownOnce`), so the class is on the value and not on a label beside it.
+- **A `.qvue` page** (the page's own screen) with a `shellRefresh()` method reads its data again by that, called once for a save that is
+  answered with the page; the levels above it are drawn in place, and the containers in it load again. The method takes new data as after the page's own saves: an
+  `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
+- **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the
+  page in place when it can be, with the dialog around the component closed, else loaded as before. Its own `shellRefresh()` must not call it.
 - **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches
-  `mInPlace.count`, as `m-editable` does, or watches the property.
+  `mInPlace.count`, as `m-editable` does, or watches the property. One that loads what it shows reads it again then: a tree of nodes
+  (`m-tree-top`; what is open stays open), an `m-form-list`, an `m-map` (it stays where the user moved it) and an `m-record-card`, whose
+  card is asked for again after any save. An `m-drop-down` with an `options-url` starts again with the options the page gives it, also
+  when that is none; the option of a value the user chose and did not save stays. Columns the user arranged and did not save stay. `mInPlace` is null in a container, a dialog
+  or a page level that loads its own screen, unless that one is drawn in place itself.
 - **Not for** a server-static screen, whose template does not have the values.
 
 **Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
@@ -1672,7 +1702,8 @@ their line and wraps the rest, `m-clip` too (it has no script to show a cut text
 adds it to its own (from `columnPriorities` and `columnNames`, or the columns it lays out); the shell registers the directive
 (`qvt.columnsDirective`). As the list narrows, the column of the largest priority number goes first, of one priority the
 rightmost first, until the rest fit; as it widens they come back, a column only with 24 px more room than it needs (so a page
-scroll bar that comes and goes with the rows' height does not flip it). A column the list is filtered by (a find parameter of
+scroll bar that comes and goes with the rows' height does not flip it; other rows or another text choose the columns as for a
+list just drawn, without it). A column the list is filtered by (a find parameter of
 one of its fields, its `_from`, `_thru`, `_period` or `_pdate`, in the page's address or the list's in-place query) is never
 left out. A column's priority:
 

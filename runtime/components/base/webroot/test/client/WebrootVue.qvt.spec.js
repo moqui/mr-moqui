@@ -161,8 +161,8 @@ feature("find and compact checkbox controls name their field and preserve keyboa
         page.locator('#date-find_thru').fill('2026-11-04')
         page.locator('button[aria-label="Clear filter: Date"]').press('Enter')
         assert.deepEqual(page.evaluate(() => ['_pdate','_poffset','_period','_from','_thru'].map(suffix=>vm.fields['changedDate'+suffix])),
-            // Quasar retains the empty date mask; m-form-link omits unfilled masks from the query.
-            [null,null,null,'____-__-__','____-__-__'])
+            // Quasar gives the empty date mask, which is no value
+            [null,null,null,'',''])
         assert.deepEqual(page.evaluate(() => [vm.fields.entity,vm.fields.user,vm.fields.createdDate_pdate]),
             ['Order','john.doe','2026-11-01'])
         page.locator('button[aria-label="Use a period for Date"]').press('Enter')

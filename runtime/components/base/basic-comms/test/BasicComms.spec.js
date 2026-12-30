@@ -517,6 +517,8 @@ feature("the System Voice screens render in qvt and tui through the System app, 
                 const shown = render(systemRoot, "Voice/" + path, mode, {})
                 if (shown.status != 200 || shown.broken || !shown.output.includes(text))
                     problems.push(mode + " " + path + ": " + shown.status + " " + shown.errors + " " + shown.output.slice(0, 200))
+                // the service takes a limit as plain digits: with a comma in it the form is refused as it was shown
+                if (path === "Fraud" && !(shown.output.includes("3600") && !shown.output.includes("3,600"))) problems.push(mode + " Fraud: the block of 3600 seconds is not shown as the service takes it")
             }
         }
         // Reuse these renders with inherited filter context: reset links must really remove it in both modes.
@@ -799,10 +801,17 @@ feature("the JMP account screen says when federation cannot ask JMP, and the Tru
         })
         const account = render(root, "Settings/JmpCommands", "html", {chatBridgeId: bridge})
         const trunks = render("component://tools/screen/System.xml", "Voice/Trunks", "html", {presetProfile: "VppJmp"})
+        // the trunk that is saved from it, not in use: the page drawn in place no longer opens the dialog with JMP's settings
+        const stored = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("tui").render("Voice/Trunks/storeTrunk",
+            {name: "Preset trunk", host: "sip.preset.test", providerProfileEnumId: "VppJmp", disabled: "Y"}, "post")
+        ec.message.clearErrors()
         sys(() => ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", bridge).deleteAll())
-        return {account, trunks}
+        const saved = sys(() => ec.entity.find("moqui.call.VoiceTrunk").condition("name", "Preset trunk").deleteAll())
+        return {account, trunks, stored, saved}
     },
-    then({account, trunks}) {
+    then({account, trunks, stored, saved}) {
+        stored.errorMessages.length == 0 && saved == 1
+        JSON.parse(stored.output).screenParameters.presetProfile === ""
         account.status == 200 && !account.broken
         account.output.includes("JMP account") && account.output.includes("could not be listed")
         trunks.status == 200 && !trunks.broken

@@ -19834,7 +19834,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "b7d29d82", make: function (Vue) {
+        "m-watch-layer": { hash: "444380c1", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -19926,7 +19926,7 @@
                   modelValue: _ctx.s.conflictShow,
                   "onUpdate:modelValue": $event => ((_ctx.s.conflictShow) = $event),
                   id: "m-watch-conflicts",
-                  title: _ctx.t('Changed by you and someone else'),
+                  title: _ctx.s.conflicts.length ? _ctx.t('Changed while you typed') : _ctx.t('No longer on the page'),
                   width: "720",
                   onOnHide: _ctx.closed
                 }, {
@@ -20025,6 +20025,21 @@
                                 _createElementVNode("span", { class: "text-weight-medium" }, _toDisplayString(item.label) + ":", 1),
                                 _createTextVNode(" " + _toDisplayString(item.text), 1)
                               ]))
+                            }), 128))
+                          ]))
+                        : _createCommentVNode("", true),
+                      (_ctx.s.once.length)
+                        ? (_openBlock(), _createElementBlock("div", { key: 2 }, [
+                            _createElementVNode("div", {
+                              textContent: _toDisplayString(_ctx.t('This is shown only this once. The page has changed and shows it no more. Copy what you need:'))
+                            }, null, 8, ["textContent"]),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.s.once, (text, index) => {
+                              return (_openBlock(), _createElementBlock("div", {
+                                key: index,
+                                class: "m-watch-text",
+                                "data-watch": "once",
+                                textContent: _toDisplayString(text)
+                              }, null, 8, ["textContent"]))
                             }), 128))
                           ]))
                         : _createCommentVNode("", true),
