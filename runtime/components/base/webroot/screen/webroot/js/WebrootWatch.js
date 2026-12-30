@@ -1591,6 +1591,23 @@
             };
             look(form.$.subTree);
         },
+        // the open menus of rows in what vm shows, but for the drop-downs and calendars of fields
+        rowMenus(vm) {
+            const menus = [];
+            const look = (node) => {
+                if (!node) return;
+                if (node.component) {
+                    const { proxy, type, subTree } = node.component;
+                    if (type.name === "QSelect" || type.name === "QPopupProxy") return;
+                    if (type.name === "QMenu" && proxy.contentEl && watch.rowOf(proxy)) menus.push(proxy);
+                    look(subTree);
+                } else if (Array.isArray(node.children)) node.children.forEach(look);
+            };
+            if (root.document.querySelector(".q-menu")) look(vm.$.subTree);
+            return menus;
+        },
+        // the row of a list that a component is in; a menu has no more than its place there
+        rowOf(vm) { const el = vm.$el && (vm.$el.closest ? vm.$el : vm.$el.parentElement); return el ? el.closest(".tbody .tr") : null; },
         // the open menu that a form is in (a link that posts, of a row or the page), or null
         menuOf(form) {
             for (let at = form.$parent; at; at = at.$parent) {
@@ -1622,7 +1639,13 @@
                 const keys = inRow(dialog.id) ? keyNames(dialog) : [];
                 return { one: dialog, forms, keys, names: () => forms().map(nameOf), is: inRow(dialog.id) ? (by) => isOf(dialog, watch.sends(forms(), keys), by) : () => ({}), versions, there: () => dialog.isShown };
             });
-            new Set(all.map(watch.menuOf).filter((menu) => menu)).forEach((menu) => {
+            const menus = new Set(all.map(watch.menuOf).filter((menu) => menu));
+            // a menu of a row in which nothing posts, by where its links go and what the row is of
+            watch.rowMenus(vm).filter((menu) => !menus.has(menu)).forEach((menu) => {
+                const links = () => watch.linksTo(Array.from(menu.contentEl.querySelectorAll("a[href]")));
+                open.push({ one: menu, forms: () => [], is: () => Object.assign({ menu: links() }, watch.rowRecord(watch.formsByRow(), watch.rowOf(menu), [])), versions: [], there: () => !!menu.contentEl && !!watch.rowOf(menu) });
+            });
+            menus.forEach((menu) => {
                 const forms = inIt(menu, watch.menuOf);
                 open.push({ one: menu, forms, is: () => watch.tells(watch.sends(forms(), [], true), []) || {}, versions: [], there: () => forms().length > 0 });
             });

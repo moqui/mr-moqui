@@ -154,9 +154,9 @@ feature("a dialog open over a row closes when another of the same party is there
 })
 
 // a list with no forms in it, whose rows are told by their links alone: the user, and the entry that the dialog shows
-const ENTRIES = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];")
-    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="tbody">'+rows.map(([user,entry],at)=>'<div class="tr"><a href="/apps/User?userId='+user+'">'+user+'</a> <a href="/apps/Entry?id='+entry+'">'+entry+'</a><m-container-dialog id="Text_'+at+'" button-text="Text"><p>'+entry+'</p></m-container-dialog></div>').join('')+'</div><m-dynamic-container id="Panel"`)
-feature("a dialog open over a row that has only links closes when another entry of the same user is there, and the focus on a link goes with its entry, also when a save changed another link of it", {
+const ENTRIES = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.version=1;window.linked=true;")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="tbody">'+rows.map(([user,entry],at)=>'<div class="tr">'+(user?'<a href="/apps/User?userId='+user+'">'+user+'</a> <a href="/apps/Entry?id='+entry+'">'+entry+'</a>':'')+'<m-container-dialog id="Text_'+at+'" button-text="Text"><p>'+entry+'</p></m-container-dialog><q-btn-dropdown label="More '+at+'">'+(linked?'<a href="/apps/Edit?id='+entry+'&amp;version='+version+'">Edit '+entry+'</a>':'<a>Look</a>')+'</q-btn-dropdown></div>').join('')+'</div><m-dynamic-container id="Panel"`)
+feature("a dialog or a menu with links open over a row that has only links closes when another entry of the same user is there, and the focus on a link goes with its entry, also when a save changed another link of it", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
         page.setContent(ENTRIES)
@@ -176,6 +176,18 @@ feature("a dialog open over a row that has only links closes when another entry 
                 await wait(5)
                 return stays
             }
+            // the links of the first row's menu after, where it is open still
+            const menu = async (was, now) => {
+                await drawn(was)
+                named("More 0").click()
+                while (!document.querySelector(".q-menu a")) await wait(5)
+                version++
+                await drawn(now)
+                const left = Array.from(document.querySelectorAll('.q-menu:not([class*="-leave-"]) a'), (one) => one.textContent).join()
+                if (left) named("More 0").click()
+                while (document.querySelector(".q-menu")) await wait(5)
+                return left
+            }
             // the link that has the focus after, as "row: text", of the second one in the first row
             const focus = async (was, now) => {
                 await drawn(was)
@@ -185,12 +197,19 @@ feature("a dialog open over a row that has only links closes when another entry 
                 return row ? Array.from(row.parentElement.children).indexOf(row) + ": " + el.textContent : "none"
             }
             const [first, second, other] = [["U1", "E1"], ["U1", "E2"], ["U2", "E3"]]
-            return { moved: await open([first, second], [second, first]), added: await open([first, other], [second, first, other]), same: await open([first, second], [first, second, other]),
+            const menus = [await menu([first, second], [second, first]), await menu([first, second], [first, second, other])]
+            // a row that has its links in the menu alone
+            menus.push(await menu([["", "E1"], ["", "E2"]], [["", "E2"], ["", "E1"]]))
+            linked = false
+            menus.push(await menu([first, second], [second, first]), await menu([first, second], [first, second, other]))
+            return { menus, moved: await open([first, second], [second, first]), added: await open([first, other], [second, first, other]), same: await open([first, second], [first, second, other]),
                 goes: await focus([first, second], [second, first]), changed: await focus([first, other], [other, ["U1", "E1b"]]), gone: await focus([first, second], [other, second]) }
         })
     },
-    then({ moved, added, same, goes, changed, gone }) {
+    then({ moved, added, same, menus, goes, changed, gone }) {
         [moved, added, same] == [false, false, true]
+        // the version in a link is not of the record
+        menus == ["", "Edit E1", "", "", "Look"]
         goes == "1: E1"
         // the user tells the rows from each other, before and after
         changed == "1: E1b"
