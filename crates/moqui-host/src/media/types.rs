@@ -128,6 +128,21 @@ pub struct MediaSource {
     /// How long the caller waits in the queue for a helper, seconds (held to the job time limit); 30 when none. A
     /// long job is run asynchronously by its caller rather than waited for.
     pub queue_wait_seconds: Option<u64>,
+    /// What the caller knows the content by; what is made of it is kept by that and not by the location.
+    pub content: Option<KnownContent>,
+}
+
+/// A content as a caller that checked its access knows it: only a caller with authorization disabled says it, as what
+/// is kept of a content is answered by its name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KnownContent {
+    /// A name that no other content has, wherever it is.
+    pub name: String,
+    /// The source's tag (`ec.resource.getContentAddress`) while it has that content; with another tag the name is
+    /// passed over.
+    pub tag: String,
+    /// Its [`moqui_core::resource::source::quick_tag`], read again of what a job reads, where a tag may not tell.
+    pub quick_tag: Option<String>,
 }
 
 /// The queue wait when a caller names none.

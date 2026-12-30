@@ -55,16 +55,17 @@ fn kind_of(kind: FileType) -> Kind {
 /// Whether the file system keeps the time a file's status changed, the same at every look. A FUSE one answers what its
 /// program says, which may be made up anew at each look or when its cache is dropped, and an SMB client its own time
 /// until it asks the server again: a tag with it would name another content each time. FAT keeps none, and Linux answers
-/// the modification time there, which says nothing more and harms nothing.
+/// the modification time there: a tag without a mark says that it does not tell two such files apart.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn keeps_change_time(fd: &OwnedFd) -> bool {
     const FUSE: u32 = 0x6573_5546;
     const SMB: [u32; 3] = [0x517b, 0xff53_4d42, 0xfe53_4d42];
+    const FAT: [u32; 2] = [0x4d44, 0x2011_bab0];
     #[allow(clippy::unnecessary_cast, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     // another integer on each system
     rustix::fs::fstatfs(fd).is_ok_and(|stat| {
         let kind = stat.f_type as u32;
-        kind != FUSE && !SMB.contains(&kind)
+        kind != FUSE && !SMB.contains(&kind) && !FAT.contains(&kind)
     })
 }
 #[cfg(not(any(target_os = "linux", target_os = "android")))]

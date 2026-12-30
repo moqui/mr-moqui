@@ -256,6 +256,14 @@ fn id_of(meta: &Meta) -> String {
     id
 }
 
+/// Whether the tag of a file of this storage has a mark, by which two files of one size and time are told apart.
+pub fn is_marked(tag: &str) -> bool {
+    // a time before 1970 begins with a -
+    tag.strip_prefix(TAG)
+        .and_then(|id| id.split_once('-'))
+        .is_some_and(|(_, rest)| rest.trim_start_matches('-').contains('-'))
+}
+
 /// The strong tag of a file. It is for the server's own records; a response and an address have [`public_tag`] of it.
 fn tag_of(meta: &Meta) -> String {
     format!("{TAG}{}", id_of(meta))

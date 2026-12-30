@@ -21,6 +21,7 @@
 use std::path::Path;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::resource::source::quick_tag;
 
 use super::jobs::SourceInput;
 use super::pool::JobError;
@@ -43,12 +44,24 @@ fn opened_at(source: &MediaSource) -> String {
     }
 }
 
-/// What `source` is, for its variants' names: its version name, size and time.
+/// What `source` is, for its variants' names: its content's name where the caller knows it and the source has that content
+/// still, else its version name, size and time.
 pub(crate) fn source_version(
     factory: &ExecutionContextFactory,
     source: &MediaSource,
 ) -> Result<SourceVersion, JobError> {
     let resource = factory.resource();
+    if let Some(known) = &source.content {
+        let address = resource.content_address(&opened_at(source)).map_err(failed)?;
+        if let Some(address) = address.filter(|address| address.tag == known.tag) {
+            return Ok(SourceVersion {
+                location: String::new(),
+                version: Some(known.name.clone()),
+                size: Some(address.size),
+                modified: None,
+            });
+        }
+    }
     if let Some(version) = source.version_name.as_deref().filter(|version| !version.is_empty()) {
         let opened = resource
             .open(&opened_at(source))
@@ -96,7 +109,12 @@ pub(crate) fn source_of_version(
     version: &SourceVersion,
 ) -> Result<SourceInput, JobError> {
     let input = source_input(factory, source)?;
-    if source_version(factory, source)? != *version {
+    let known = source.content.as_ref().filter(|_| version.is_by_content());
+    let is_other = match known.and_then(|known| known.quick_tag.as_deref()) {
+        Some(quick) => quick_tag(&*input.source).map_err(failed)? != quick,
+        None => false,
+    };
+    if is_other || source_version(factory, source)? != *version {
         return Err(JobError::Failed(
             "the media source changed before the job read it".to_string(),
         ));

@@ -479,6 +479,8 @@ fn files_of_one_size_and_time_that_swap_names_have_other_tags() {
     let before = tags();
     // the same at every look
     assert_eq!(tags(), before);
+    assert!(before.iter().all(|tag| is_marked(tag)));
+    assert!(is_marked("disk-3--5-7") && !is_marked("disk-3-5") && !is_marked("disk-3--5"));
     let opened = resources.open("disk://box/1.tif").unwrap().unwrap();
     // past the tick that the files were made in
     std::thread::sleep(Duration::from_millis(50));

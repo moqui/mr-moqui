@@ -224,7 +224,7 @@ and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
   `tag` `disk-<bytes>-<nanoseconds>-<mark>`. The mark is the time the file's status changed, on Windows its number on the volume, so
   files of one size and time that swap names have other tags. A rename, new rights, another owner or a hard link (some backups make
   them) change the tag of the same content too: who keeps a tag compares the content then. FAT, and FUSE and SMB on Linux, have
-  no mark to rely on. An open file is checked against its size and time at each window read, so a file that changes while it is sent
+  no mark to rely on, and a tag without one (`disk-<bytes>-<nanoseconds>`) says so. An open file is checked against its size and time at each window read, so a file that changes while it is sent
   ends the response, and `ec.web.sendPinnedResourceResponse` answers 409 for a changed one, of the same size too. A
   program that writes other content of the same size and puts the old time back is not noticed.
 - **Not available here.** A root this server's conf does not have, or whose folder is not there (a disk that is not mounted),
