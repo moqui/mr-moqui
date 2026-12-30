@@ -122,6 +122,37 @@ const issue = (workEffortId) => has("mantle.smithy.SmithyIssue", {workEffortId})
 
 const community = (siteId) => has("mantle.forum.ForumCategory", {siteId})
 
+// ===== the public sites' Support pages =====
+const SUPPORT = "mantle.request.support."
+const SOURCE = SUPPORT + "ServiceKnowledgeSource"
+const PAGE = "moqui.resource.wiki.WikiPage"
+const known = (entityName) => ec.entity.getEntityDefinition(entityName) != null
+const inForce = (row) => !row.thruDate || Number(row.thruDate) > Number(ec.user.nowTimestamp)
+// the knowledge sources of a wiki space whose articles customers or anyone read
+const shownSources = (wikiSpaceId) => wikiSpaceId && known(SOURCE)
+    ? list(SOURCE, "wikiSpaceId", wikiSpaceId).filter((row) => row.audienceEnumId !== "RecInternal" && inForce(row)) : []
+// A source for customers, or any source of a space that has one: an internal source keeps its part of the space from it.
+const sourcePublic = (row) => !!row && ((!!row.audienceEnumId && row.audienceEnumId !== "RecInternal") || shownSources(row.wikiSpaceId).length > 0)
+// a page (or a place for one) under a source for customers, or in a site's space of articles, published or not
+function pagePublic(row) {
+    if (!row?.wikiSpaceId) return false
+    const path = String(row.pagePath || "")
+    if (shownSources(row.wikiSpaceId).some((source) => {
+        const prefix = String(source.pagePathPrefix || "").replace(/^\/+|\/+$/g, "")
+        return !prefix || path === prefix || path.startsWith(prefix + "/")
+    })) return true
+    return known("mantle.public.PublicSite") && has("mantle.public.PublicSite", {publishingWikiSpaceId: row.wikiSpaceId})
+}
+const pageOf = (wikiPageId) => wikiPageId ? list(PAGE, "wikiPageId", wikiPageId)[0] : null
+// the queues a customer chooses from, by name
+const queuePublic = (requestCategoryId) => has(SUPPORT + "SupportAppQueue", {requestCategoryId}) ||
+    has(SUPPORT + "ServicePolicy", {defaultCategoryId: requestCategoryId})
+// a question of a case template that the customer answers
+const questionPublic = (row, audienceEnumId) => audienceEnumId === "RecExternal" && has("moqui.screen.form.DbForm",
+    {formId: row.formId, purposeEnumId: "DbfpCaseTemplate"})
+const optionPublic = (row) => list("moqui.screen.form.DbFormField", "formId", row.formId)
+    .some((field) => field.fieldName === row.fieldName && questionPublic(row, field.audienceEnumId))
+
 // by entity: the fields that show (none: every write is refused) when a row is updated, or created too with `create`, whether
 // the row's record is public, and `generated` where a generated text may be put in them
 const guarded = {
@@ -139,6 +170,9 @@ const guarded = {
     // not its generation, which a change anywhere in the store advances
     "mantle.public.PublicSite": {fields: ["name", "theme", "statusId", "subscriptionUrl"], isPublic: () => true},
     "mantle.public.PublicSiteHost": {isPublic: () => true},
+    // a site's page: what its visitors and a search engine read of it, its address, and the text it shows
+    "mantle.public.PublicSitePage": {fields: ["title", "seoTitle", "seoDescription", "socialImageUrl", "routePath", "wikiPageId", "versionName"],
+        create: true, isPublic: () => true},
     // a forum's post, whatever writes its row (a message's REST path, a note, a split topic's title), a category's name, and
     // whom the posts are by
     "mantle.party.communication.CommunicationEvent": {fields: ["subject", "body"], generated: true,
@@ -147,6 +181,25 @@ const guarded = {
         isPublic: (row) => has("mantle.forum.ForumCategory", {contactListId: row.contactListId})},
     "mantle.public.PublicSiteProfile": {fields: ["handle", "displayName", "avatarId", "bio"], create: true, isPublic: (row) => community(row.siteId)},
     "mantle.work.effort.WorkEffort": {fields: ["workEffortName"], isPublic: (row) => issue(row.workEffortId)},
+    // the articles of a Support page, a source of them and what an unsaved one would show; what only staff read is free
+    [SOURCE]: {isPublic: (row, original) => sourcePublic(row) || sourcePublic(original)},
+    [PAGE]: {fields: ["publishedVersionName", "pagePath", "wikiSpaceId"], create: true,
+        isPublic: (row, original) => pagePublic(row) || pagePublic(original)},
+    "moqui.resource.wiki.WikiPageHistory": {isPublic: (row) => pagePublic(pageOf(row.wikiPageId))},
+    // what a customer chooses from there: the queues offered, their names, the questions asked, and a case's status in words
+    [SUPPORT + "SupportAppSetting"]: {isPublic: () => true},
+    [SUPPORT + "SupportAppQueue"]: {isPublic: () => true},
+    [SUPPORT + "ServicePolicy"]: {fields: ["defaultCategoryId"], create: true, isPublic: (row) => !!row.defaultCategoryId &&
+        !has(SUPPORT + "ServicePolicy", {organizationPartyId: row.organizationPartyId, defaultCategoryId: row.defaultCategoryId})},
+    "mantle.request.RequestCategory": {fields: ["description"], isPublic: (row) => queuePublic(row.requestCategoryId)},
+    "moqui.screen.form.DbFormField": {fields: ["title", "tooltip", "audienceEnumId"], create: true,
+        isPublic: (row) => questionPublic(row, row.audienceEnumId)},
+    "moqui.screen.form.DbFormFieldOption": {fields: ["text"], create: true, isPublic: optionPublic},
+    [SUPPORT + "CaseStatusMapping"]: {fields: ["customerLabel"], create: true, isPublic: (row) => !!row.customerLabel &&
+        !has(SUPPORT + "CaseStatusMapping", {statusId: row.statusId, customerLabel: row.customerLabel})},
+    // the name of the organization a site is of
+    "mantle.party.Organization": {fields: ["organizationName"], isPublic: (row) => has("mantle.public.PublicSite", {ownerPartyId: row.partyId}) ||
+        has("mantle.public.PublicSiteApp", {targetId: row.partyId})},
 }
 // An entity rule's refusal of a visitor's write (thrown, so that nothing is written whoever makes the write).
 function guard(entityName, operation, value, original) {
@@ -160,7 +213,7 @@ function guard(entityName, operation, value, original) {
         if (rule.fields.every(same)) return
     }
     const row = new Proxy({}, {get: (_, name) => get(String(name))})
-    if (rule.isPublic(row)) throw Object.assign(new Error(REFUSED), {moquiRefusal: true})
+    if (rule.isPublic(row, original)) throw Object.assign(new Error(REFUSED), {moquiRefusal: true})
 }
 
 const repositoryPublic = (repositoryId) => !!repositoryId && !!ec.entity.getEntityDefinition("mantle.smithy.SmithyRepository") &&
@@ -173,4 +226,15 @@ function refuseRepository(repositoryId, mergeRequestId) {
     if (repositoryPublic(id)) ec.message.addError(REFUSED)
 }
 
-;({post, shown, generated, seedOf, newSeed, generate, refuse, guard, guarded, refuseRepository, REFUSED})
+// save#ServiceKnowledgeSource with the source it is of, and a save of a page: refused before anything is written.
+function refuseSource(p) {
+    const saved = p.serviceKnowledgeSourceId ? list(SOURCE, "serviceKnowledgeSourceId", p.serviceKnowledgeSourceId)[0] : null
+    if (sourcePublic(saved) || sourcePublic({audienceEnumId: p.audienceEnumId, wikiSpaceId: p.wikiSpaceId})) refuse()
+}
+function refuseArticle(p) {
+    const page = pageOf(p.wikiPageId), wikiSpaceId = page?.wikiSpaceId || p.wikiSpaceId
+    const paths = [page?.pagePath, p.pagePath, p.pageName && [p.parentPath, p.pageName].filter(Boolean).join("/")]
+    if (paths.filter(Boolean).some((pagePath) => pagePublic({wikiSpaceId, pagePath}))) refuse()
+}
+
+;({post, shown, generated, seedOf, newSeed, generate, refuse, guard, guarded, refuseRepository, refuseSource, refuseArticle, REFUSED})

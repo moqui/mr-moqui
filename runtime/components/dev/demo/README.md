@@ -55,9 +55,12 @@ no text a visitor types reaches them:
   a product review, is a fixed sentence with three random words to know it by. The form (a case's "Reply publicly in
   forum") shows it and submits `demo-post:<seed>`, of which the server makes the same text; anything else submitted
   gives a text of a new seed. Attachments, tags and polls are dropped.
-- **Refused.** Site and theme publishing and previews; store publication, and the text, content and categories of a
-  product a store publishes; review decisions; forum categories, tags, imports and topic titles; community profiles;
-  and commits, merge requests, releases and settings of a repository the community shows.
+- **Refused.** Site and theme publishing and previews; a site's pages, their titles and search texts included, drafts
+  too; store publication, and the text, content and categories of a product a store publishes; review decisions; what
+  the Support pages show (a knowledge source for customers and its wiki pages, drafts too, the queues offered with their
+  names, questions and status words, and the link of a queue's public form); the name of a site's organization; forum
+  categories, tags, imports and topic titles; community profiles; and commits, merge requests, releases and settings of
+  a repository the community shows. Internal knowledge sources and their pages stay a visitor's to write.
 - **Whatever writes the row.** The entity rules hold for a REST call, a note or an import as for the forms: a forum
   post's row takes a generated text alone.
 

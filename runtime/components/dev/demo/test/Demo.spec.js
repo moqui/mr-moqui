@@ -440,6 +440,62 @@ feature("a public post is generated from its seed, never from what was typed", {
     },
 })
 
+// The help of a Support page (SEC-DEV-220): the articles customers read are the demo's own, and what only staff read is written as
+// ever. The rows are the spec's own.
+feature("a visitor writes the knowledge staff read, and not the articles, names and questions a Support page shows", {
+    when() {
+        const { REFUSED } = ec.resource.script("component://demo/service/demo/PublicText.js")
+        const W = "org.moqui.resource.WikiServices.", SOURCE = "mantle.request.support.ServiceKnowledgeSource"
+        if (ec.service.getServiceDefinition("mantle.request.KnowledgeServices.save#ServiceKnowledgeSource") == null) return { absent: true }
+        ec.artifactExecution.disableAuthz()
+        const row = (entityName, fields) => ec.entity.makeValue(entityName).setAll(fields)
+        // as the demo data has them: made with no visitor at work
+        const made = (values) => {
+            const { username } = ec.user
+            ec.user.logoutUser()
+            try { for (const value of values) value.create() } finally { ec.user.internalLoginUser(username) }
+        }
+        try {
+            made([
+                row("moqui.resource.wiki.WikiSpace", { wikiSpaceId: "DEMOHELP", description: "Demo spec" }),
+                row("moqui.resource.wiki.WikiSpace", { wikiSpaceId: "DEMONOTE", description: "Demo spec" }),
+                row("mantle.party.Party", { partyId: "DEMO_SPEC_ORG", partyTypeEnumId: "PtyOrganization" }),
+                row("mantle.party.Organization", { partyId: "DEMO_SPEC_ORG", organizationName: "Demo spec" }),
+                row("mantle.public.PublicSite", { siteId: "DEMO_SPEC_SITE", ownerPartyId: "DEMO_SPEC_ORG", name: "Demo spec", statusId: "PsiDisabled" }),
+                row("mantle.request.RequestCategory", { requestCategoryId: "DEMO_SPEC_QUEUE", description: "Demo spec" }),
+                row("mantle.request.RequestCategory", { requestCategoryId: "DEMO_SPEC_STAFF", description: "Demo spec" }),
+                row("mantle.request.support.SupportAppSetting", { supportAppSettingId: "DEMO_SPEC", organizationPartyId: "DEMO_SPEC_ORG" }),
+                row("mantle.request.support.SupportAppQueue", { supportAppSettingId: "DEMO_SPEC", requestCategoryId: "DEMO_SPEC_QUEUE" }),
+                row(SOURCE, { serviceKnowledgeSourceId: "DEMO_SPEC", organizationPartyId: "DEMO_SPEC_ORG", wikiSpaceId: "DEMOHELP",
+                    pagePathPrefix: "help", audienceEnumId: "RecExternal", localeLanguage: "en", fromDate: ec.user.nowTimestamp }),
+            ])
+            // the space has no place for files, which a page gets to once it is not refused; its row is written as any
+            const page = (name, parentPath) => errorsOf(W + name, { wikiSpaceId: "DEMOHELP", parentPath, pagePath: parentPath + "/Page",
+                pageName: "Page", pageText: "Demo spec" })
+            const pageRow = (pagePath) => errorsOf("create#moqui.resource.wiki.WikiPage", { wikiSpaceId: "DEMOHELP", pagePath })
+            const source = (serviceKnowledgeSourceId, wikiSpaceId) => errorsOf("create#" + SOURCE, { serviceKnowledgeSourceId, wikiSpaceId,
+                organizationPartyId: "DEMO_SPEC_ORG", audienceEnumId: "RecInternal", localeLanguage: "en", fromDate: ec.user.nowTimestamp })
+            const named = (requestCategoryId) => errorsOf("update#mantle.request.RequestCategory", { requestCategoryId, description: "Another name" })
+            return {
+                REFUSED,
+                asked: page("update#WikiPage", "internal"),
+                written: { page: pageRow("internal/Page"),
+                    source: source("DEMO_SPEC_2", "DEMONOTE"), queue: named("DEMO_SPEC_STAFF") },
+                refused: { article: page("update#WikiPage", "help"), deleted: page("delete#WikiPage", "help"), row: pageRow("help/Page"),
+                    source: source("DEMO_SPEC_3", "DEMOHELP"), queue: named("DEMO_SPEC_QUEUE"),
+                    organization: errorsOf("update#mantle.party.Organization", { partyId: "DEMO_SPEC_ORG", organizationName: "Another name" }) },
+            }
+        } finally {
+            ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({ absent, REFUSED, asked, written, refused }) {
+        absent || !asked.includes(REFUSED)
+        absent || Object.entries(written).filter(([, errors]) => errors).map(([name, errors]) => `${name}: ${errors}`).join("; ") == ""
+        absent || Object.entries(refused).filter(([, errors]) => !errors.includes(REFUSED)).map(([name, errors]) => `${name}: ${errors}`).join("; ") == ""
+    },
+})
+
 // The rules on the add-ons' services and records, for those loaded here.
 feature("a visitor changes nothing the public sites show", {
     when() {
@@ -447,6 +503,7 @@ feature("a visitor changes nothing the public sites show", {
         const loaded = (name) => ec.service.getServiceDefinition(name) != null
         const refused = [
             ["mantle.public.SiteServices.publish#SitePage", {}],
+            ["mantle.public.ThemeServices.store#SitePage", { siteId: "X", title: "Demo spec" }],
             ["mantle.public.ThemeServices.publish#Theme",
                 { themeId: "X", siteId: "X", validationHash: "X", expectedActiveRevision: 1, operationKey: "X" }],
             ["mantle.public.ThemeServices.create#ThemePreview", { themeId: "X", siteId: "X" }],
@@ -454,6 +511,10 @@ feature("a visitor changes nothing the public sites show", {
             ["mantle.product.StoreMerchandisingServices.publish#StoreProduct", { productStoreId: "X", productId: "X", action: "publish" }],
             ["mantle.product.StoreMerchandisingServices.decide#Review", { productReviewId: "X", statusId: "PrApproved" }],
             ["mantle.forum.ForumServices.store#Category", { input: {} }],
+            ["mantle.request.KnowledgeServices.save#ServiceKnowledgeSource",
+                { organizationPartyId: "X", wikiSpaceId: "X", audienceEnumId: "RecPublic", localeLanguage: "en" }],
+            ["mantle.request.SupportCaseServices.save#SupportAppSetting", { organizationPartyId: "X" }],
+            ["mantle.request.RequestServices.create#IntakeToken", { requestCategoryId: "X" }],
             ["mantle.smithy.SmithyIssueServices.ensure#Issue", { workEffortId: "X" }],
             ["mantle.smithy.SmithyServices.create#Repository", { input: {} }],
         ].filter(([name]) => loaded(name))

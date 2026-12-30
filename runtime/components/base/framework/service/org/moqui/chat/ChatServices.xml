@@ -2339,7 +2339,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="remove" noun="Member">
         <description>Leave a room (userId empty or the current user), or take another member out (a moderator or owner;
-            an owner only by an owner; an external actor of a bridge by its chatActorId). Leaving a direct room hides it until
+            an owner only by an owner; an external actor of a bridge by its chatActorId), which ends the personal invites to the
+            room that they have not answered. Leaving a direct room hides it until
             its next message, with no event. When the last
             owner leaves a room that still has members, the longest-standing moderator, else member, becomes its owner, in a
             role event with automatic true and no byUserId (its sender is the owner who left). A membership event; the user's
@@ -2369,6 +2370,8 @@ along with this software (see the LICENSE.md file). If not, see
                 if (row.roleEnumId === 'CmrOwner' && !access.isOwner) { ec.message.addError(ec.l10n.localize('Only an owner may take an owner out')); return }
             }
             const now = ec.user.nowTimestamp
+            // an invite from before the removal lets nobody back in; first, as accept#RoomInvite holds the invite before the member's row
+            if (!self && userId) ec.resource.script('component://framework/service/org/moqui/chat/RoomMembers.js').endInvites({chatRoomId, userId})
             row.set('leftDate', now)
             // who took them out: such a person comes back by an invite link only through a request (ChatInvites.js)
             row.set('removedByUserId', self ? null : me)

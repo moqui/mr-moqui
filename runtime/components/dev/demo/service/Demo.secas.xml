@@ -98,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
     </seca>
     <!-- a site, its pages, menus and themes, and a theme's preview, which anyone with its link opens on the Shop's host, -->
     <!-- hemp: demo:process/KeepPublicSites -->
-    <seca id="DemoRefusedSite" service="mantle\.public\.SiteServices\.(create#Site|update#Site|store#Profile|store#Mounts|create#Invitation|publish#SitePage)|mantle\.public\.ThemeServices\.(publish#Theme|restore#ThemeRelease|import#Theme|assign#ThemeTemplate|publish#SiteNavigation|create#ThemePreview)"
+    <seca id="DemoRefusedSite" service="mantle\.public\.SiteServices\.(create#Site|update#Site|store#Profile|store#Mounts|create#Invitation|publish#SitePage)|mantle\.public\.ThemeServices\.(store#SitePage|publish#Theme|restore#ThemeRelease|import#Theme|assign#ThemeTemplate|publish#SiteNavigation|create#ThemePreview)"
             name-is-pattern="true" when="pre-service">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
     </seca>
@@ -106,6 +106,26 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: demo:process/KeepPublicSites -->
     <seca id="DemoRefusedShop" service="mantle\.product\.StoreMerchandisingServices\.(publish#StoreProducts?|store#StoreCategory|move#StoreCategory|decide#Review|moderate#Review)|mantle\.product\.ContentServices\.(store|upload|restore)#Catalog[A-Za-z]+"
             name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- a source of the articles its Support pages show, and those articles; what only staff read stays a visitor's to write, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedKnowledgeSource" service="mantle\.request\.KnowledgeServices\.save#ServiceKnowledgeSource" name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuseSource(parameters)</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedArticle" service="org\.moqui\.resource\.WikiServices\.(update#WikiPage|delete#WikiPage|restore#WikiPageVersion|(upload|delete)#WikiPageAttachment)"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuseArticle(parameters)</script></actions>
+    </seca>
+    <!-- what they offer a customer, and a service queue's public form, which anyone with its link opens on the Shop's host, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedSupport" service="mantle\.request\.SupportCaseServices\.save#SupportAppSetting" name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedQueueForm" service="mantle\.request\.RequestServices\.create#IntakeToken" name-is-pattern="true" when="pre-service">
+        <condition><expression>requestCategoryId</expression></condition>
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
     </seca>
     <!-- and the community's groups, repositories, releases, issues made of a task and merge requests. The ones the framework
