@@ -171,6 +171,23 @@ impl LineEditor {
         self.cursor = self.line.len();
     }
 
+    /// [`Self::feed`] up to the first thing the caller must do (a bracketed paste whole), and how many of `bytes` that
+    /// took: what was typed ahead of a program that the line starts is the program's.
+    pub fn feed_one(&mut self, bytes: &[u8], out: &mut Vec<u8>) -> (Vec<Edit>, usize) {
+        let mut edits = Vec::new();
+        for (at, byte) in bytes.iter().enumerate() {
+            edits.extend(self.feed(std::slice::from_ref(byte), out));
+            if !edits.is_empty() && !self.pasting {
+                // the LF of a CR LF is of the same line end
+                let used = at + 1;
+                let ended = self.after_cr && bytes.get(used) == Some(&b'\n');
+                self.after_cr &= !ended;
+                return (edits, used + usize::from(ended));
+            }
+        }
+        (edits, bytes.len())
+    }
+
     /// Read `bytes` of input; write to `out` what the terminal shows, and answer what the caller must do.
     pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<u8>) -> Vec<Edit> {
         let mut edits = Vec::new();
