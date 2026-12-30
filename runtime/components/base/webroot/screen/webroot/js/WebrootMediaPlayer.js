@@ -116,8 +116,9 @@
             on("waiting", onWaiting);
             on("ended", () => advance());
             on("error", onError);
-            // the Android app, another tab's call or the picture in picture paused it, not this script, whose state is ahead of its events
-            on("pause", () => { if (el.paused && state.isPlaying && !el.ended && !state.status && !el.error) halt("outside"); });
+            // Headphones that were pulled out, another app that took the sound, the Android app or the picture in picture paused it, not this script, whose state
+            // is ahead of its events: it is paused also while it waits for more of its file, or it would go on by itself when that comes
+            on("pause", () => { if (el.paused && state.isPlaying && !el.ended && !el.error) halt("outside"); });
             on("play", () => { if (!el.paused && !state.isPlaying && !el.ended && !go()) el.pause(); });
             el.addEventListener("loadedmetadata", () => { if (standby && standby.el === el && standby.at) el.currentTime = standby.at; });
             el.addEventListener("canplay", () => { if (standby && standby.el === el) standby.isReady = true; });
@@ -718,7 +719,14 @@
         if (now.el && !now.el.paused) now.el.pause();
         if (now.el) now.el.volume = state.volume;
     };
+    // A pause always pauses, from whatever side, and each comes here:
+    //   - a button of a headset, a lock screen or a keyboard: the Media Session's pause or stop, or that of moquiDesktop.media (ACTIONS), as the bar's (media.pause);
+    //   - headphones that are pulled out, and another app that takes the sound: a browser, and the Android app, pause the element, whose own event comes here;
+    //     the app says pause and audio-output-lost too, and whichever comes first pauses;
+    //   - a call, a ring, a voice message, a film of a page and another tab: the claim on the sound (onTaken), and the message of the tab.
+    // None of them is taken for a wish for more time alone. In the last minute of the sleep timer it is that as well: its five minutes wait until it plays again
     const halt = (by) => {
+        if (isLastMinute()) { media.sleepMore(); state.sleep = Object.assign({}, state.sleep, { held: media.sleepLeft() }); }
         if (["preparing", "waiting", "signin", "failed"].includes(state.status)) { settle(); now.key = 0; }
         stopHere();
         state.status = "";
@@ -734,7 +742,9 @@
         const entry = state.current;
         if (!entry) return false;
         if (!isClaimed && !take()) return false;
-        if (state.sleep && state.sleep.at === "time" && state.sleep.until <= Date.now()) state.sleep = null;
+        const { sleep } = state;
+        if (sleep && sleep.held != null) state.sleep = Object.assign({}, sleep, { until: Date.now() + sleep.held * 1000, held: null });
+        else if (sleep && sleep.at === "time" && sleep.until <= Date.now()) state.sleep = null;
         const wasOver = state.status === "ended", status = state.status;
         state.isPlaying = true;
         state.pausedBy = "";
@@ -811,7 +821,7 @@
     media.sleepLeft = () => {
         const { sleep, position } = state;
         if (!sleep) return null;
-        if (sleep.at === "time") return Math.max(0, (sleep.until - Date.now()) / 1000);
+        if (sleep.at === "time") return sleep.held != null ? sleep.held : Math.max(0, (sleep.until - Date.now()) / 1000);
         const { end } = sleep, isHere = !!end && end.part === partHere();
         if (isHere || endsWithFile(sleep)) return Math.max(0, ((isHere ? end.at : state.length) - position) / state.speed);
         const other = end && state.items[unitAt(state.index)[0] + end.part];
@@ -836,9 +846,11 @@
         el.volume = volumeNow();
         return false;
     };
-    // the last minute of the timer, in which a button of a headset or a phone that is moved asks for more
+    // the last minute of the timer, in which any button of the page, a headset or a lock screen, and a phone that is moved, ask for more
     const LAST = 60, MOVED = 3;
-    const isLastMinute = () => !!state.sleep && state.sleep.at === "time" && media.sleepLeft() <= LAST;
+    const isLastMinute = () => state.isPlaying && !!state.sleep && state.sleep.at === "time" && media.sleepLeft() <= LAST;
+    // by a button that does not pause; those that do: halt
+    const pressed = () => { if (isLastMinute()) media.sleepMore(); };
     let felt = null;
     // by how much gravity comes from another side than at first, in m/s²
     const onMotion = ({ accelerationIncludingGravity: by }) => {
@@ -873,12 +885,6 @@
         seekbackward: (event) => media.skip(-((event && event.seekOffset) || media.skipSeconds())), seekforward: (event) => media.skip((event && event.seekOffset) || media.skipSeconds()),
         seekto: (event) => { const at = event && (event.seekTime != null ? event.seekTime : event.position); if (at != null) media.seek(Number(at)); }
     };
-    // Pause in the last minute of the sleep timer is a hand that looks for more of it, and pauses with the second press
-    const act = (name, event) => {
-        const isMore = isLastMinute();
-        if (isMore) media.sleepMore();
-        if (!isMore || name !== "pause") ACTIONS[name](event);
-    };
     let isHosted = false, shown = null;
     const toSystem = () => {
         const entry = state.current, app = host(), controls = session();
@@ -905,7 +911,7 @@
         }
         const text = JSON.stringify([titleOf(entry), lineOf(entry), entry.artwork]);
         if (text !== shown && root.MediaMetadata) {
-            if (!shown) Object.keys(ACTIONS).forEach((name) => { try { controls.setActionHandler(name, (event) => act(name, event)); } catch (err) { /* not one of this browser's */ } });
+            if (!shown) Object.keys(ACTIONS).forEach((name) => { try { controls.setActionHandler(name, ACTIONS[name]); } catch (err) { /* not one of this browser's */ } });
             shown = text;
             controls.metadata = new root.MediaMetadata({ title: titleOf(entry), artist: lineOf(entry), artwork: entry.artwork ? [{ src: new URL(entry.artwork, root.location.href).href }] : [] });
         }
@@ -1131,7 +1137,7 @@
             changed();
             return items.length;
         },
-        resume: () => go(),
+        resume() { pressed(); return go(); },
         pause() { if (state.isPlaying) halt("person"); else if (claim) { dropClaim(); state.pausedBy = ""; state.message = ""; } },
         toggle() { if (state.isPlaying) media.pause(); else media.resume(); },
         /** Play a group of the queue, by the place of its first entry: from the part that was the last to play here */
@@ -1149,6 +1155,7 @@
         },
         next() {
             if (!state.current) return;
+            pressed();
             if (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) { media.toChapter(state.chapter + 1); return; }
             const next = nextIndex(false);
             if (next < 0) return;
@@ -1156,6 +1163,7 @@
         },
         previous() {
             if (!state.current) return;
+            pressed();
             const chapter = isSpeech(state.current) ? state.chapters[state.chapter] : null, isHere = !!chapter && chapter.part === partHere();
             if ((isHere ? state.position - chapter.at : chapter ? Math.max(state.position, state.wholePosition - chapter.start) : state.position) > TIMES.previous) {
                 if (chapter) media.toChapter(state.chapter); else seekIn(state.index, 0);
@@ -1177,7 +1185,7 @@
             open(landing(before), { by: { isWhole: true } });
         },
         /** To the beginning of a chapter, by its place in state.chapters */
-        toChapter(number) { const chapter = state.chapters[number]; if (chapter) seekIn(unitAt(state.index)[0] + chapter.part, chapter.at); },
+        toChapter(number) { const chapter = state.chapters[number]; if (!chapter) return; pressed(); seekIn(unitAt(state.index)[0] + chapter.part, chapter.at); },
         /** Keep a bookmark at this place, by the path that the entry has for it; sent later when there is no connection. False for one without it */
         bookmark() {
             const entry = state.current;
@@ -1191,7 +1199,7 @@
             return true;
         },
         /** To a place in what plays, of a group in all of it */
-        seek(seconds) { if (state.current) seekIn(...placeInWhole(seconds)); },
+        seek(seconds) { if (!state.current) return; pressed(); seekIn(...placeInWhole(seconds)); },
         /** To a place in the file of an entry of the queue, as an event or a bookmark has it. False when it is not in the queue */
         seekEntry(id, position, moved = true) {
             // of two copies that which plays
@@ -1224,6 +1232,7 @@
             keepList();
         },
         setVolume(volume, isMuted = false) {
+            pressed();
             state.volume = clamp(Number(volume) || 0, 0, 1);
             state.isMuted = !!isMuted;
             if (els) els.audio.concat(els.video).forEach((el) => { el.volume = volumeNow(); el.muted = state.isMuted; });
@@ -1277,7 +1286,7 @@
             if (now.el) now.el.volume = volumeNow();
         },
         /** Minutes more on a sleep timer that counts them */
-        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { state.sleep = Object.assign({}, state.sleep, { until: Math.max(Date.now(), state.sleep.until) + minutes * 60000 }); if (now.el) now.el.volume = volumeNow(); } },
+        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { const left = media.sleepLeft() + minutes * 60; state.sleep = Object.assign({}, state.sleep, state.sleep.held != null ? { held: left } : { until: Date.now() + left * 1000 }); if (now.el) now.el.volume = volumeNow(); } },
         /** Go on after the sleep timer stopped it, with the same timer once more */
         sleepAgain() { const { slept } = state; if (slept && go()) media.setSleep(slept.minutes ? { minutes: slept.minutes } : { at: slept.at }); },
         /** Play that one of the versions of the film (state.versions), from where it is; it is made for this browser when it does not play here. */
@@ -1438,7 +1447,7 @@
         const KEYS = { MediaPlayPause: "toggle", MediaTrackNext: "next", MediaTrackPrevious: "previous", MediaStop: "pause" };
         if (!root.navigator.mediaSession && !host()) root.addEventListener("keydown", (event) => { if (state.on && KEYS[event.key]) { event.preventDefault(); media[KEYS[event.key]](); } });
     }
-    if (host() && host().on) host().on((event) => { if (!state.on) return; if (ACTIONS[event.action]) act(event.action, event); else if (event.action === "audio-output-lost") media.pause(); });
+    if (host() && host().on) host().on((event) => { if (!state.on) return; if (ACTIONS[event.action]) ACTIONS[event.action](event); else if (event.action === "audio-output-lost") media.pause(); });
     try { const volume = root.localStorage.getItem(VOLUME_KEY); if (volume !== null) state.volume = clamp(Number(volume) || 0, 0, 1); } catch (err) { /* no storage */ }
     // a sign-out, in this tab or another: moqui.media of every page removes what is kept
     const signOut = () => { leave(); places.flush(); isSignedOut = true; never("keep"); clearAll(); };

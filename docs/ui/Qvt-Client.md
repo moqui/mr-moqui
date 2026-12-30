@@ -1169,8 +1169,8 @@ moqui.media.add(item, { next: true, source })          // after what plays, or w
 itself. A film that a page shows (`showVideo`) is over there until the page gives it back. `state.aside` is `music`, `book` or empty. There is one at the most: a film over a book that was over music brings the book back, and the music is gone. Another book or film in the place of the one that plays changes nothing below; music that is
 played takes the place of both, and music that is added goes to the queue that is set aside.
 
-**The sleep timer** lets the sound fade for ten seconds, stops, and goes 30 seconds back in a book or a film. A chapter ends where the next one begins, also in another part. After it the bar offers the same timer once more (`sleepAgain`). In the last minute five more are to be had by the bar's button, by any button of a headset or a lock screen,
-where the first press of pause does not pause, and by moving the phone, where the browser tells the page of that.
+**The sleep timer** lets the sound fade for ten seconds, stops, and goes 30 seconds back in a book or a film. A chapter ends where the next one begins, also in another part. After it the bar offers the same timer once more (`sleepAgain`). In the last minute five more are added by the bar's button for it, by play, skip, a chapter, a place and the volume, on the page, a headset or a lock screen, and
+by moving the phone, where the browser tells the page of that. A pause always pauses, whoever makes it (a button, headphones that are pulled out, another app, a call); in the last minute it adds the five minutes too, and they begin when it plays again (`sleep.held`, in seconds).
 
 **A bookmark.** An item with a `bookmark` path (as `progress`) has a button for it. `bookmark()` posts `{id, kind, groupId, position, fraction, chapter, clientRef}` with what goes with a place ([A place that is kept](#a-place-that-is-kept)), also later when there is no connection; one that comes twice has the same `clientRef`.
 
