@@ -87,6 +87,10 @@
         }
     };
     moqui.beforeLogoutHooks.add(() => moqui.shellIndicators.clear());
+    // What the book reader noted of the chapters at which the browser stopped (js/WebrootBookReader.js, which this page may not have loaded)
+    moqui.beforeLogoutHooks.add(() => {
+        try { moqui.storageKeys(root.localStorage, "moqui.book.open." + String((moqui.config && moqui.config.userId) || "") + "/").forEach((key) => root.localStorage.removeItem(key)); } catch (err) { /* no storage */ }
+    });
 
     moqui.getQuasarColor = (bootstrapColor) => {
         // Quasar colors: primary, secondary, accent, dark, positive, negative, info, warning
@@ -7671,6 +7675,13 @@
         places.ready().then(() => places.restore()).catch((err) => console.warn("What was kept of a place was not sent", err));
     };
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-media-ask", root.Vue.defineAsyncComponent(() => places.ready().then(() => { moqui.loadStylesheet("/css/WebrootMediaPlayer.css"); return places.components["m-media-ask"]; })));
+
+    // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
+    if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
+        loader: () => moqui.loadScript("/js/WebrootBookReader.js", null, () => !!(moqui.bookReader && moqui.bookReader.components)).then(() => moqui.bookReader.ready())
+            .then((reader) => reader.components["m-book-reader"]),
+        errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The book could not be shown here. Load the page again.")) }
+    }));
 
     // The player (docs/ui/Qvt-Client.md, The player): js/WebrootMediaPlayer.js is loaded when something is first played, or for the queue
     // that this account had here before a reload. Until then its state has only `on`. A sign-out takes what is kept of any account.

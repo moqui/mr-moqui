@@ -48,6 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <subscreens-item name="NavCards" menu-title="Nav cards" menu-index="20" location="component://example/screen/Gallery/NavCards.xml"/>
         <!-- the grid of photos and covers, and the viewer, over made-up pictures -->
         <subscreens-item name="Media" menu-include="false" location="component://example/screen/Gallery/Media.xml"/>
+        <!-- the e-book reader over books made on the server -->
+        <subscreens-item name="Book" menu-include="false" location="component://example/screen/Gallery/Book.xml"/>
         <subscreens-item name="QuickNote" menu-include="false" location="component://example/screen/Gallery/QuickNote.xml"/>
         <subscreens-item name="QuickTask" menu-include="false" location="component://example/screen/Gallery/QuickTask.xml"/>
         <!-- an edit form whose save is refused with validation errors: what Assist's Edit in screen hands to the user -->

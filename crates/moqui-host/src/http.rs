@@ -337,7 +337,9 @@ pub(crate) async fn listen(
     // Text responses are compressed when the client accepts gzip (`Compressible`).
     let app = Router::new()
         .route("/health", get(health))
-        .route("/metrics", get(metrics));
+        .route("/metrics", get(metrics))
+        // the document that holds the frames of an e-book's pages
+        .route("/bookFrame", get(crate::book_frame::frame));
     // The notification socket and a call guest's socket (the /call/<token> page; notws/rtc.rs, the rtc feature), while
     // the webapp's `/notws` endpoint is on; the html and qvt clients connect while the property `carried` sets is.
     let app = app.merge(carried::gated(

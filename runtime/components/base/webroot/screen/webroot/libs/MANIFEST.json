@@ -2,7 +2,7 @@
   "generatedBy": "build/libs/refresh.mjs",
   "notices": {
     "path": "NOTICES.md",
-    "sha256": "b98436a56d9f770ad04a4a3d6c3d14ccdf3555e1bdfb00b18457965b8ac51245"
+    "sha256": "8c51065a0dc20abec3f343370429f3514bb3b80ebaa6f828b5e5bb8d5473b525"
   },
   "libraries": [
     {
@@ -1358,6 +1358,23 @@
           "from": "wasm/jbig2.wasm",
           "size": 103671,
           "sha256": "466f45c2a61a698152fb5400c27e56ff2ceb73dcb71fde3fc366a502308eaab0"
+        }
+      ]
+    },
+    {
+      "id": "foliate",
+      "name": "foliate-js (positions)",
+      "version": "78914aef4466",
+      "license": "MIT",
+      "source": "https://github.com/johnfactotum/foliate-js/tree/78914aef4466eb960965702401634c2cb348e9b1",
+      "commit": "78914aef4466eb960965702401634c2cb348e9b1",
+      "build": "esbuild --bundle --minify --format=iife --global-name=Foliate --platform=browser --target=es2022 --legal-comments=none of an entry that exports parse, collapse, compare, joinIndir, fromRange and toRange of epubcfi.js, as committed in build/libs/assets/foliate-js.",
+      "files": [
+        {
+          "path": "foliate/foliate.min.js",
+          "from": "build",
+          "size": 5498,
+          "sha256": "652c4c476e90be83722d9abfa3bb9ac3dbd9f19746edb25ab42d2e33d7d476c5"
         }
       ]
     },

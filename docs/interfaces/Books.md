@@ -47,7 +47,7 @@ element is taken out or added, and no text of one that stays changes:
 | In the book | In the clean page |
 | --- | --- |
 | `script`, `iframe`, `frame`, `object`, `embed`, `applet`, `template`, `input`, `button`, `select`, `textarea`, `base`, a `meta` other than the page's size, a `link` other than a style sheet | An empty `x-removed` |
-| In SVG: `script`, `animate`, `set`, `metadata` and all that is not on the list; in MathML `annotation-xml` and `mglyph` | An empty `g`; an empty `mrow` |
+| In SVG: `script`, `animate`, `set`, `metadata`, `feMorphology`, `feConvolveMatrix` and all that is not on the list; in MathML `annotation-xml` and `mglyph` | An empty `g`; an empty `mrow` |
 | `form`, `noscript`, `video`, `audio`, `canvas`, and an element that HTML does not know | `x-part` (`mrow` in MathML) with all that is in it |
 | A comment, a processing instruction, the document type | Nothing: a CFI does not count them |
 | The text of a `style` | Clean CSS, as one text |
@@ -58,20 +58,76 @@ own attributes never begin with `data-moqui`. `lists.rs` has the elements and at
 every event's too.
 
 **Addresses.** An `href` or `src` is a member's, a place in the page or gone. An address out of the book (`http`, `https`, `mailto`,
-`tel`) is in `data-moqui-href` with no `href`: the reader shows it and asks. A small picture in the address itself (`data:`,
+`tel`) is in `data-moqui-href` with no `href`: the reader shows one of the web and asks, and takes the others for no link. A small picture in the address itself (`data:`,
 base64) stays when its bytes are a JPEG, PNG, GIF or WebP.
 
-**CSS** is written anew from its tokens. `url()` names a picture of the package, `@font-face` a font, `@import` a style sheet; any
-other `url()` is `none`. A function that is not on the list goes with its declaration (`image-set()`, `expression()`), and so do
-`behavior`, `-moz-binding`, at-rules that are not known, and what a browser would drop as broken. `position` stays, as the frame
-holds the page. A style sheet is UTF-8 and has no `@charset`, so a blob of it says `text/css;charset=UTF-8`. Sheets may
-import each other in a circle: whoever puts them together stops at one it has seen.
+**CSS** is written anew from its tokens, and what may be is named: the properties, functions and words of `bounds.rs` and the selectors of
+`selectors.rs`; the rest goes, a declaration or a rule at a time ([Limits](#limits)). `url()` names a picture of the package, `@font-face` a
+font, `@import` a style sheet; any other `url()` is `none`. At-rules that are not known go, and what a browser would drop as broken.
+`position` stays, as the frame holds the page. A style sheet is UTF-8 and has no `@charset`, so a blob of it says `text/css;charset=UTF-8`. A
+page or a sheet takes in each sheet once, however often it names it. What the sheets of a book import is read with its package, and an
+import is left out that would close a circle or by which a sheet or a page came to more than 64 sheets or 4 MB, each counted as often as it
+is in there: put together as they are written they stay within that.
+
+## Limits
+
+A browser lays a page out and draws it on one thread, in Firefox the one of the whole application, and nothing stops it once it has begun. So
+a page may have what books use, which is named, within limits at least twice as high as the books that were measured come to (15 elements deep,
+three boxes in each other). The server holds what it cleans to them (`bounds.rs`, `selectors.rs`, `looks.rs`), and the reader's page
+does the same steps for whatever it is given (`WebrootBookBounds.js`); each is to be enough without the other, and a test compares their lists.
+What is allowed newly needs its limit here if it can grow.
+
+**What this promises.** A book as they are made is shown as it is. One made to be slow meets the limits, and what they miss is held by the
+net below; it may still make a browser slow for a while, or stop the tab once.
+
+| What | May be | Else |
+| --- | --- | --- |
+| Elements, and how deep they go | 25,000; 60 | The page is refused |
+| `display` | `block`, `inline`, `inline-block`, `list-item`, `none` and the kinds of a table | The declaration goes |
+| Boxes that are neither block nor inline, in each other: tables, `inline-block`, what floats, is placed or scrolls | 8 | A block in the text |
+| Text that is turned about, in each other: `dir`, `bdi`, `bdo`, `direction`; its marks in a text | 20; 20 | It goes as the text around it; the page is refused |
+| `::first-line`, `::first-letter` | On an element that is in none with one | The element has none (`data-moqui-within`) |
+| Heights in percent | On pictures, and in a page of a fixed layout | The declaration goes |
+| Lengths, margins, positions, sizes of letters, borders, shadows, blurs, transforms, attributes of drawings and formulas | A range for each kind; lengths up to 4000 px, in a fixed layout 100,000 | The nearest number in it; for a filter, none |
+| The size of a ground | From 4 px on, in no unit of the letters | 4 px; the declaration goes |
+| Gradients | `linear-gradient()`, `radial-gradient()`, 4 in a value | The declaration goes |
+| Selectors | 8 parts of elements, classes, ids, within, under or after each other; the pseudo-classes of the list; two attributes, `[x]` or `[x=y]`, and `[epub\|type~=y]` | The selector goes |
+| Rules times elements | 40 million, an attribute or a pseudo-class as five rules | The page is refused |
+| Lists in a value: shadows, grounds, shapes | 8 shadows, 64 others | The declaration goes |
+| Reckoning, generated text, counters | One product; 200 characters; 4 lists of counters | The declaration goes |
+| Variables, columns, grids, flexible boxes, animation, blending, layers of their own, effects on the ground behind | None | The declaration goes |
+| Parts of drawings that name each other: `use`, `symbol`, patterns, gradients, markers, masks, clip paths, filters | Each time counts for all that is in the part, 30,000 elements in a page, a step of a filter as 1500; 16 one in another; none in itself | The name is taken away, the element stays |
+| The points of the lines in drawings: the commands of a path or its pairs of numbers, the lists of a `polygon`, a transform or the places of letters, a letter as five, each time that a part is drawn again | 100,000 in a drawing, 150,000 in a page. A map of the world has some 85,000 | The drawing is not shown |
+| Long lines (over 300 points) in a page with over 20,000 points; dashes | Thin: 1 px; 2000 points | As thin as that, however wide they were; no dashes in the page |
+| Drawings as pictures | As a page; 25,000 elements shown in a page, 1000 in one that a style names | Not shown |
+| `colspan`, `rowspan`, `span`, and what a style makes a table | 100; 1000 columns, 400,000 places in a table | The spans go; then the page is refused |
+| Text: all of it, that of drawings, lines, one word, marks of direction, accents on a letter | 3 million characters; 20,000; 100,000; 20,000; 2000; 200 | The page is refused |
+| Style sheets of a book | 2000, together as much text as a page may unpack to | One is not given |
+
+Two things only a layout tells, so the reader's page alone finds them, before it shows anything: how tall the page is, and how much of it lies
+one on another. It tries the page out unseen, as one long text and a large one in growing parts, and gives up when the next part would take
+too long.
+
+- A page that is refused is `tooComplicated`. The reader says so and offers the next one.
+- **What is ahead is cheap.** A page is laid out before it is read only when its cost is low: each element as often as it is deep, with the
+  tables, the drawings, the text and the rules, up to 15,000. A chapter mostly comes to some 2500, and a large one waits until it is read.
+- **A net.** Before a chapter is laid out, and before it is first shown, the reader notes the book (`structureTag`), the chapter's number and the
+  time in this browser's storage, under the account, and takes the note away when the chapter was drawn, or answers where it is not shown. A
+  browser draws beside its scripts, which answer long before a large drawing is there; so the page changes a dot in two frames, and the browser
+  gives the third only when the first was drawn. A note of a page that has ended means that the browser stopped there: the reader then does not
+  lay that chapter out by itself, and offers to show it anyway or to go on to the next one. So it is too when somebody closes the tab after
+  waiting some five seconds for the chapter. A tab that is open beside it answers for its own notes. A note has no title, and goes at a
+  sign-out or after 30 days.
+- **A watchdog.** The reader asks each page for a sign of life every second. When one gives none for some eight seconds in which the application's own
+  thread ran, the outer frame is replaced, the page that said last that it goes to work counts as too complicated, and what was read is shown anew. It helps where frames
+  have a process of their own (Chrome); in Firefox the limits and the net do.
 
 ## What a reader does
 
 1. `read#BookPackage`, and keep `structureTag`: with it `get#BookMember` answers `changed` rather than a page of another
    version. It is the hash of the spine's pages by path, size and checksum, so a saved place is good while it is the same.
 2. `get#BookMember` for a page, then for each `book:` address in it and in its styles, and put a `blob:` address in its place.
+   `tooComplicated` is for good: go on with the next page.
 3. Show it in a frame of its own origin whose policy lets it load only `blob:` and `data:`. The cleaning is one of
    three guards, and none is to rest on the others.
 4. An `id` of the book may be the name of anything in the page's window, so the frame's own script uses no global by its bare
@@ -82,6 +138,32 @@ import each other in a circle: whoever puts them together stops at one it has se
    answer ends at its `limit` or at some 2 MB, and `after` says where the next goes on.
 
 A cover for a grid: write the bytes of `coverMemberId` to a file and ask `get#DerivedPicture` of it, or show them as they are.
+
+## The frames
+
+`m-book-reader` ([Qvt-Client](../ui/Qvt-Client.md#book-reader)) shows a book in two frames, so that a page the cleaning had let
+something through in would still reach nothing:
+
+| | Where it comes from | What it may |
+| --- | --- | --- |
+| The reader (`WebrootBookReader.js`) | the application's page | asks the host page's functions for members, three at a time |
+| The outer frame (`WebrootBookFrame.js`) | `GET /bookFrame` (`crates/moqui-host/src/book_frame.rs`), of this site's origin | has the policy, and makes and places the inner frames; it sees nothing of the book |
+| An inner frame for each page of the spine (`WebrootBookPage.js`) | `srcdoc`, `sandbox="allow-scripts"` | shows the page. Its origin is opaque: no cookie, no storage, no window above it. It inherits the policy |
+
+- **The policy** is a header, with a nonce of its own for each answer: `script-src` that nonce alone, `style-src 'unsafe-inline'`,
+  pictures and fonts from `blob:` and `data:`, and every other directive `'none'` (`connect-src`, `frame-src`, `form-action`, `base-uri`, ...). It names no
+  host, so it is the same in the Android and desktop apps, whose pages have an origin of their own.
+- **Everything comes as bytes** over a `MessageChannel` that the reader gives each inner frame. What a frame says back is taken as text and
+  numbers of limited size, and what a person does counts only from a page that is shown.
+- **The page's own guard** goes over each page while it is in the document that it was parsed in, which loads nothing: `link`, `meta`, `base`, frames,
+  objects, `template`, films and the like are put empty in their places, HTML or SVG and however deep, and an address stays only where it is a member's, a picture in itself or a place in the page. A policy does not stop all that a page can
+  lead to (a connection made ahead, for one), so nothing of that kind gets as far as the frame's own document.
+- **Limits in the browser**, whatever the server let through: a page takes in each style sheet once, at most 64 and 4 MB of them, 300 of the files they name and 5000 pictures; the styles are read once from start to end.
+  A frame may say 120 things for each second, those of ten seconds at once, and ask for 6000 members, else it is closed. What a page may come to is under [Limits](#limits).
+- A page that leads its frame elsewhere is stopped by `frame-src 'none'`, and its frame is closed.
+- The page takes the whole document of its frame, `html` element and all, so the steps of a CFI are those of the book. The reader's styles are
+  `adoptedStyleSheets` and marks the CSS Custom Highlight API: neither adds an element to the text.
+- Of [foliate-js](https://github.com/johnfactotum/foliate-js) only `epubcfi.js` is used (`build/libs/assets/foliate-js`, pinned by commit).
 
 ## What is not read
 
@@ -95,7 +177,7 @@ On 24 books of several makers (0.2 to 147 MB, 8 to 152 pages), a release build:
 
 | | Time |
 | --- | --- |
-| The first `read#BookPackage`, two to four processes included | 11 to 20 ms; 15 ms for the book of 147 MB |
+| The first `read#BookPackage`, two to five processes included | 11 to 20 ms; 15 ms for the book of 147 MB |
 | Another | up to 3 ms |
 | A page, a process included | 4 to 7 ms on average, at most 12 (a page of 250 KB) |
 | A cover | 1 to 4 ms, one 11 |
@@ -107,6 +189,8 @@ every element had its steps and every text its length.
 ## Code and tests
 
 `archive.rs` the zip, `package.rs` the book as it is kept, `away.rs` what goes to the process, `opf.rs` and `contents.rs` the lists of the
-package, `tree.rs` markup as a tree and written, `clean.rs` with `lists.rs`, `css.rs`, `refs.rs` the addresses, `search.rs`,
+package, `tree.rs` markup as a tree and written, `clean.rs` with `lists.rs`, `css.rs`, `bounds.rs` the limits with `selectors.rs` and
+`looks.rs`, `sheets.rs` the imports, `refs.rs` the addresses, `search.rs`,
 `limits.rs`. Tests on fragments and books made there: `cargo test -p moqui-core --lib service::book`; the access of the services:
-`./moq test framework --spec BookReading`.
+`./moq test framework --spec BookReading`. The reader's page alone: `moqui test-client webroot --spec WebrootBookPage`; the whole reader:
+`./moq test-client example --spec BookReader`.
