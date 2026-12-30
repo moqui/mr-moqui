@@ -29,6 +29,8 @@ module.exports = {
     },
     computed: { isPdf() { return this.kind === 'pdf'; } },
     methods: {
+        // the page again after a save: the places and marks are the page's own, so there is nothing to read, and the reader stays as it is
+        shellRefresh() {},
         open(kind) { this.marks = []; this.bookmarks = []; this.kind = kind; },
         address(name, more) { return '/apps/gallery/Book/' + name + '?' + new URLSearchParams(Object.assign({kind: this.kind}, more)); },
         loadPackage() { return fetch(this.address('book')); },

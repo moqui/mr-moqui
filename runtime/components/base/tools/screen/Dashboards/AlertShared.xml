@@ -55,8 +55,9 @@
     <transition name="copy" method="post" authz-action="create">
         <actions><script><![CDATA[
             ec.resource.script('component://tools/template/ReportAlerts.js').requireSet()
-            const saved=ec.service.sync().name('org.moqui.report.ReportServices.copy#Definition').parameters({definitionId,newDefinitionId:copyId,title:copyTitle || undefined}).call().definition
-            definitionId=saved.id
+            const saved=ec.service.sync().name('org.moqui.report.ReportServices.copy#Definition').parameters({definitionId,newDefinitionId:copyId,title:copyTitle || undefined}).call()?.definition
+            // refused, it gives none: the message says why, and the page stays the item it was
+            if (saved) definitionId=saved.id
         ]]></script></actions><default-response url="."><parameter name="definitionId"/></default-response>
     </transition>
     <actions><script><![CDATA[
