@@ -330,7 +330,7 @@ fn a_put_back_removes_the_element_a_set_made() {
 /// back it goes, and one that a file has stays.
 #[test]
 fn a_put_back_removes_a_keyed_element_the_sets_made() {
-    let factory = factory(RUNNING);
+    let factory = factory(&RUNNING.replace("<entity-facade>", "<resource-facade/><entity-facade>"));
     let before = MNode::parse_text("before", &factory.conf_text())
         .unwrap()
         .write_string();
@@ -353,10 +353,7 @@ fn a_put_back_removes_a_keyed_element_the_sets_made() {
     super::set_value(&factory, in_file, Some("other"), false).unwrap();
     super::set_value(&factory, in_file, None, false).unwrap();
     let after = MNode::parse_text("after", &factory.conf_text()).unwrap().write_string();
-    assert_eq!(
-        after.replace("<resource-facade/>", ""),
-        before.replace("<resource-facade/>", "")
-    );
+    assert_eq!(after, before);
 }
 
 /// A runtime directory of its own for a test that keeps settings in `.env`. Writing it also writes the process's loaded
