@@ -517,6 +517,8 @@ feature("the System Voice screens render in qvt and tui through the System app, 
                 const shown = render(systemRoot, "Voice/" + path, mode, {})
                 if (shown.status != 200 || shown.broken || !shown.output.includes(text))
                     problems.push(mode + " " + path + ": " + shown.status + " " + shown.errors + " " + shown.output.slice(0, 200))
+                // the service takes a limit as plain digits: with a comma in it the form is refused as it was shown
+                if (path === "Fraud" && !(shown.output.includes("3600") && !shown.output.includes("3,600"))) problems.push(mode + " Fraud: the block of 3600 seconds is not shown as the service takes it")
             }
         }
         // Reuse these renders with inherited filter context: reset links must really remove it in both modes.
