@@ -220,7 +220,7 @@ fn key_of(expression: &str) -> Option<String> {
 /// Add `value`, or `None` for one that holds an object, which equals no other.
 fn add_value(value: &Value, add: &mut dyn FnMut(&str)) -> Option<()> {
     match value {
-        Value::Object(_) => return None,
+        Value::Object(_) => add(moqui_lib::object::WrapMark::name_of(value)?),
         Value::List(items) => {
             add(&format!("list {}", items.len()));
             for item in items {

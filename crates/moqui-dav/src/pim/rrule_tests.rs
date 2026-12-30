@@ -389,6 +389,37 @@ fn sets_add_rdates_and_remove_exdates() {
     .is_err());
 }
 
+/// A daily series of thirteen years with an exception for every day but Sundays shows its Sundays: by the day, or by the
+/// moment.
+#[test]
+fn a_long_series_with_many_exceptions_shows_the_days_left() {
+    let zone = tz("America/Chicago");
+    let start = at(&zone, "20260104T090000");
+    let resolve = |name: &str| TimeZone::get(name).ok();
+    let days: Vec<_> = (0..4_900)
+        .map(|day| super::add_days(start.to_zoned_datetime(zone.clone()).date(), day).unwrap())
+        .collect();
+    for format in ["%Y%m%d", "%Y%m%dT090000"] {
+        let weekdays = days.iter().filter(|day| day.weekday() != Weekday::Sunday);
+        let exceptions: Vec<String> = weekdays.map(|day| day.strftime(format).to_string()).collect();
+        let out = expand_set(
+            Some("FREQ=DAILY;COUNT=4900"),
+            start,
+            &zone,
+            &[exceptions.join(",")],
+            &[],
+            None,
+            None,
+            &resolve,
+        )
+        .unwrap();
+        assert_eq!(out.len(), 700, "{format}");
+        assert!(out
+            .iter()
+            .all(|at| at.to_zoned_datetime(zone.clone()).weekday() == Weekday::Sunday));
+    }
+}
+
 #[test]
 fn rules_parse_and_refuse() {
     let rule = Rule::parse("RRULE:freq=monthly;byday=+1MO,-2fr;interval=2;wkst=su;x-name=1").unwrap();

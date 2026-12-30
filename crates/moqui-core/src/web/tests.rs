@@ -169,6 +169,11 @@ fn a_json_body_is_its_fields_a_list_or_a_parse_error_and_always_the_body_text() 
         object.parameters.get("_requestBodyText"),
         Some(&Value::string(r#"{"a": 1}"#))
     );
+    let nested = body(r#"{"a": {"b": [{"c": 1, "_d": "x"}], "e": null}}"#);
+    assert_eq!(
+        nested.parameters.get("a").map(moqui_lib::json::to_json),
+        Some(serde_json::json!({"b": [{"c": 1, "_d": "x"}], "e": null}))
+    );
     let list = body("[1, 2]");
     assert!(matches!(list.parameters.get("_requestBodyJsonList"), Some(Value::List(items)) if items.len() == 2));
     assert!(list.json_list.is_none());

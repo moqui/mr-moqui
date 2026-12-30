@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::ingest::Signal;
+use super::ingest::{field, field_mut, Signal};
 use super::private_path::PrivatePaths;
 use crate::entity::document::Document;
 
@@ -47,21 +47,21 @@ fn reserved_record_attribute(key: &str) -> bool {
         || key.starts_with("service.")
 }
 
-fn kind_allowed(kind: Option<&Json>) -> bool {
+fn kind_allowed(kind: &Json) -> bool {
     match kind {
-        None | Some(Json::Null) => true,
-        Some(Json::Number(number)) => matches!(number.as_u64(), Some(0 | 1 | 3)),
-        Some(Json::String(text)) => matches!(
+        Json::Null => true,
+        Json::Number(number) => matches!(number.as_u64(), Some(0 | 1 | 3)),
+        Json::String(text) => matches!(
             text.as_str(),
             "0" | "1" | "3" | "SPAN_KIND_UNSPECIFIED" | "SPAN_KIND_INTERNAL" | "SPAN_KIND_CLIENT"
         ),
-        Some(_) => false,
+        _ => false,
     }
 }
 
 fn keep_attributes(record: &mut Json, keep: impl Fn(&str) -> bool) {
-    if let Some(Json::Array(items)) = record.get_mut("attributes") {
-        items.retain(|item| item.get("key").and_then(Json::as_str).is_some_and(&keep));
+    if let Some(Json::Array(items)) = field_mut(record, "attributes") {
+        items.retain(|item| field(item, "key").as_str().is_some_and(&keep));
     }
 }
 
@@ -70,7 +70,8 @@ fn string_attribute(key: &str, value: &str) -> Json {
 }
 
 /// Make a page's OTLP/JSON export request one the server can index as its own: answers the records refused (spans of
-/// another kind; at most `max_records` are kept). The request is changed in place.
+/// another kind; at most `max_records` are kept). The request is changed in place. Each part is found by the names the
+/// decoder reads it by ([`field`]), so what is cleaned is what is kept.
 pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>, max_records: usize) -> u64 {
     let (resources, scopes, records) = match signal {
         Signal::Traces => ("resourceSpans", "scopeSpans", "spans"),
@@ -79,30 +80,14 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
     };
     let mut refused = 0_u64;
     let mut kept = 0_usize;
-    let Some(Json::Array(resource_list)) = request.get_mut(resources) else {
+    let Some(Json::Array(resource_list)) = field_mut(request, resources) else {
         return 0;
     };
+    // an element that is no message is left out at each level, as the decoder has nothing to read in it
+    resource_list.retain(Json::is_object);
     for resource in resource_list.iter_mut() {
-        let mut attributes: Vec<Json> = resource
-            .pointer("/resource/attributes")
-            .and_then(Json::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter(|item| {
-                        let key = item.get("key").and_then(Json::as_str).unwrap_or_default();
-                        page_resource_attribute(key)
-                            && (key != super::client::DELETION_ID
-                                || item
-                                    .pointer("/value/stringValue")
-                                    .and_then(Json::as_str)
-                                    .is_some_and(super::client::valid_token))
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        attributes.push(string_attribute("service.name", identity.service_name));
+        // the server's come first: a record keeps a limited number of attributes
+        let mut attributes = vec![string_attribute("service.name", identity.service_name)];
         if !identity.service_version.is_empty() {
             attributes.push(string_attribute("service.version", identity.service_version));
         }
@@ -113,17 +98,38 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
         if !identity.visit_id.is_empty() {
             attributes.push(string_attribute("moqui.visit.id", identity.visit_id));
         }
+        let page: Vec<Json> = field(field(resource, "resource"), "attributes")
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| {
+                        let key = field(item, "key").as_str().unwrap_or_default();
+                        page_resource_attribute(key)
+                            && (key != super::client::DELETION_ID
+                                || field(field(item, "value"), "stringValue")
+                                    .as_str()
+                                    .is_some_and(super::client::valid_token))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        attributes.extend(page);
         resource["resource"] = json!({"attributes": attributes});
-        let Some(Json::Array(scope_list)) = resource.get_mut(scopes) else {
+        let Some(Json::Array(scope_list)) = field_mut(resource, scopes) else {
             continue;
         };
+        scope_list.retain(Json::is_object);
         for scope in scope_list.iter_mut() {
-            let Some(Json::Array(record_list)) = scope.get_mut(records) else {
+            let Some(Json::Array(record_list)) = field_mut(scope, records) else {
                 continue;
             };
             let before = record_list.len();
-            record_list
-                .retain(|record| matches!(signal, Signal::Logs | Signal::Metrics) || kind_allowed(record.get("kind")));
+            record_list.retain(|record| {
+                record.is_object()
+                    && (matches!(signal, Signal::Logs | Signal::Metrics) || kind_allowed(field(record, "kind")))
+            });
             refused += (before - record_list.len()) as u64;
             if kept + record_list.len() > max_records {
                 let room = max_records.saturating_sub(kept);
@@ -133,7 +139,7 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
             kept += record_list.len();
             for record in record_list.iter_mut() {
                 keep_attributes(record, |key| !reserved_record_attribute(key));
-                if let Some(Json::Array(events)) = record.get_mut("events") {
+                if let Some(Json::Array(events)) = field_mut(record, "events") {
                     for event in events.iter_mut() {
                         keep_attributes(event, |key| !reserved_record_attribute(key));
                     }

@@ -83,6 +83,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSiteHost', eecaOperation, entityValue, originalValue)</script></actions>
     </eeca>
     <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicPublicSitePage" entity="mantle.public.PublicSitePage" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSitePage', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
     <eeca id="DemoPublicWorkEffort" entity="mantle.work.effort.WorkEffort" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.work.effort.WorkEffort', eecaOperation, entityValue, originalValue)</script></actions>
     </eeca>
@@ -97,5 +101,101 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: demo:process/KeepPublicSites -->
     <eeca id="DemoPublicPublicSiteProfile" entity="mantle.public.PublicSiteProfile" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSiteProfile', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicServiceKnowledgeSource" entity="mantle.request.support.ServiceKnowledgeSource" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.ServiceKnowledgeSource', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicWikiPage" entity="moqui.resource.wiki.WikiPage" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.resource.wiki.WikiPage', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicWikiPageHistory" entity="moqui.resource.wiki.WikiPageHistory" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.resource.wiki.WikiPageHistory', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicSupportAppSetting" entity="mantle.request.support.SupportAppSetting" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.SupportAppSetting', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicSupportAppQueue" entity="mantle.request.support.SupportAppQueue" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.SupportAppQueue', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicServicePolicy" entity="mantle.request.support.ServicePolicy" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.ServicePolicy', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicRequestCategory" entity="mantle.request.RequestCategory" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.RequestCategory', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicDbFormField" entity="moqui.screen.form.DbFormField" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.screen.form.DbFormField', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicDbFormFieldOption" entity="moqui.screen.form.DbFormFieldOption" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.screen.form.DbFormFieldOption', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicCaseStatusMapping" entity="mantle.request.support.CaseStatusMapping" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.request.support.CaseStatusMapping', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicOrganization" entity="mantle.party.Organization" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.party.Organization', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicProductAssoc" entity="mantle.product.ProductAssoc" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.product.ProductAssoc', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicProductStorePromotion" entity="mantle.product.store.ProductStorePromotion" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.product.store.ProductStorePromotion', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicStoreRecurringOffer" entity="mantle.product.subscription.StoreRecurringOffer" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.product.subscription.StoreRecurringOffer', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicProductStoreShipOption" entity="mantle.product.store.ProductStoreShipOption" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.product.store.ProductStoreShipOption', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicCarrierShipmentMethod" entity="mantle.shipment.carrier.CarrierShipmentMethod" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.shipment.carrier.CarrierShipmentMethod', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicSiteApp" entity="mantle.public.PublicSiteApp" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.public.PublicSiteApp', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicDbForm" entity="moqui.screen.form.DbForm" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('moqui.screen.form.DbForm', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicFormPublication" entity="mantle.party.FormPublication" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.party.FormPublication', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicMarketingLeadRule" entity="mantle.marketing.lead.MarketingLeadRule" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.marketing.lead.MarketingLeadRule', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicEventRegistrationOffer" entity="mantle.work.registration.EventRegistrationOffer" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.work.registration.EventRegistrationOffer', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicEventTicketType" entity="mantle.work.registration.EventTicketType" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.work.registration.EventTicketType', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicContactListPolicy" entity="mantle.marketing.contact.ContactListPolicy" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.marketing.contact.ContactListPolicy', eecaOperation, entityValue, originalValue)</script></actions>
+    </eeca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <eeca id="DemoPublicTrackingCode" entity="mantle.marketing.tracking.TrackingCode" on-create="true" on-update="true" on-delete="true" run-before="true" get-original-value="true">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').guard('mantle.marketing.tracking.TrackingCode', eecaOperation, entityValue, originalValue)</script></actions>
     </eeca>
 </eecas>

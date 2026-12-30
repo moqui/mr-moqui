@@ -851,7 +851,7 @@ fn any(value: &Value) -> Json {
         Value::F64(value) => json!({"doubleValue":value}),
         Value::List(values) => json!({"arrayValue":{"values":values.iter().map(any).collect::<Vec<_>>()}}),
         Value::Map(values) => {
-            json!({"kvlistValue":{"values":values.iter().map(|(key,value)|kv(key,value)).collect::<Vec<_>>()}})
+            json!({"kvlistValue":{"values":moqui_lib::object::data_entries(values).map(|(key,value)|kv(key,value)).collect::<Vec<_>>()}})
         }
         _ => json!({"stringValue":moqui_lib::object::to_plain_string(value)}),
     }

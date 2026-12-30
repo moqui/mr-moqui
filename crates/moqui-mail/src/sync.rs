@@ -719,24 +719,14 @@ pub(super) fn uid_set(uids: &[u32]) -> String {
     parts.join(",")
 }
 
-/// The UIDs of an IMAP set (`1:3,7`), up to a million; `*` is not expanded.
-pub(super) fn expand_set(set: &str) -> Vec<u32> {
-    let mut out = Vec::new();
-    for part in set.split(',') {
-        if let Some((low, high)) = part.split_once(':') {
-            let (Ok(low), Ok(high)) = (low.trim().parse::<u32>(), high.trim().parse::<u32>()) else {
-                continue;
-            };
-            let (low, high) = if low <= high { (low, high) } else { (high, low) };
-            if high - low > 1_000_000 {
-                continue;
-            }
-            out.extend(low..=high);
-        } else if let Ok(uid) = part.trim().parse::<u32>() {
-            out.push(uid);
-        }
-    }
-    out
+/// The ranges of an IMAP set (`1:3,7`), each from its lowest UID to its highest; `*` is left out. They are not listed: a
+/// server may name any number of UIDs in a few characters.
+pub(super) fn uid_ranges(set: &str) -> impl Iterator<Item = std::ops::RangeInclusive<u32>> + '_ {
+    set.split(',').filter_map(|part| {
+        let (first, last) = part.split_once(':').unwrap_or((part, part));
+        let (first, last) = (first.trim().parse::<u32>().ok()?, last.trim().parse::<u32>().ok()?);
+        Some(first.min(last)..=first.max(last))
+    })
 }
 
 /// A quoted IMAP string.
@@ -3942,8 +3932,8 @@ pub(super) fn sync_due_accounts(
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_mutf7, encode_mutf7, expand_set, fetch_batches, header_message_id, imap_date, label_keyword,
-        remote_kind, uid_chunks, uid_set, work_due, DueAccount, DueAccounts, FLAG_CHUNK, UNKNOWN_SIZE,
+        decode_mutf7, encode_mutf7, fetch_batches, header_message_id, imap_date, label_keyword, remote_kind,
+        uid_chunks, uid_ranges, uid_set, work_due, DueAccount, DueAccounts, FLAG_CHUNK, UNKNOWN_SIZE,
     };
 
     fn due(account: &str, owner: &str) -> DueAccount {
@@ -4059,7 +4049,7 @@ mod tests {
     #[test]
     fn uid_sets_compress_and_expand() {
         assert_eq!(uid_set(&[5, 1, 2, 3, 9, 10]), "1:3,5,9:10");
-        assert_eq!(expand_set("1:3,5,10:9"), vec![1, 2, 3, 5, 9, 10]);
+        assert_eq!(uid_ranges("1:3,5,10:9,*").collect::<Vec<_>>(), [1..=3, 5..=5, 9..=10]);
     }
 
     #[test]

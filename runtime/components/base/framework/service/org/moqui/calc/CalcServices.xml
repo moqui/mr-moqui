@@ -27,7 +27,9 @@
             a new document over it, its formulas reading the data sheet filled as the caller: under a profile only for an
             author under it. Over a source it may not have a sheet named as the data sheet, nor a table or a name of the
             data sheet's table name, and without its data it is at most 8 MB. A workbookLocation is the Tools app's access
-            alone. Of a workbook file it is answered what the room does not have of it (asValues, leftOut, lost).</description>
+            alone. Of a workbook file it is answered what the room does not have of it (asValues, leftOut, lost). A caller
+            who may change the document is told, in a warning message, what it had past what one holds (charts, a chart's
+            series, merged cells, conditional formats): its next save is without it.</description>
         <in-parameters>
             <parameter name="profileId"><description>The access profile to read under; without it the Tools app's own access.</description></parameter>
             <parameter name="definitionId"/>

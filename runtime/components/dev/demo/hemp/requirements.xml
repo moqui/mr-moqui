@@ -53,8 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
         <link type="requires" ref="story/TryDemo#avxfm"/>
     </requirement>
     <requirement id="ridzg">
-        <text>What the public sites show of products, stores, themes, forum places and repositories is not changed
-            by a visitor, whichever way the change is made.</text>
+        <text>What the public sites show of products, stores, themes, help articles, Support offers, forms, events, forum
+            places and repositories is not changed by a visitor, whichever way the change is made.</text>
         <link type="requires" ref="story/TryDemo#awc2s"/>
     </requirement>
     <requirement id="r4kos">
