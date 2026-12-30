@@ -214,6 +214,50 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="define" noun="Prepared" type="interface">
+        <description>What a player is answered of what it waits for (docs/interfaces/Media-Helper.md, "What a player waits for").
+            It never waits: where it is kept, else reasonCode preparing while this server makes it, which start begins and all who
+            ask share, with isWaiting while other conversions go before it and fraction once it is known how far it is; notReady without
+            start; busy when too many are being made; or why there is none: notAvailable, badInput, unsupported, noSpace, failed. Ask again
+            every few seconds: it is broken off when nobody asked for media@conversion-idle-minutes. Kept as a variant is.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <implements service="org.moqui.media.MediaServices.define#KnownContent"/>
+        <in-parameters>
+            <parameter name="start" type="Boolean" default="true"><description>Have it made when it is not there</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="contentType"/>
+            <parameter name="fraction" type="Double"><description>0 to 1</description></parameter>
+            <parameter name="isWaiting" type="Boolean"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="prepare" noun="WebVideo" type="rust" location="moqui_host::media::services::prepare_web_video" transaction="ignore">
+        <description>A film as one that a browser plays, for who waits to play it: the web-video of get#MediaVariant, or with
+            keepVideo or keepAudio one whose picture or sound is as the file has it, in MP4 or WebM, for a player that can play that part and
+            not the other, or not the file they are in. A part that no such container holds is converted. At most media@conversions films
+            are converted at once. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#Prepared"/>
+        <in-parameters>
+            <parameter name="keepVideo" type="Boolean"/>
+            <parameter name="keepAudio" type="Boolean"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="videoLocation"/>
+        </out-parameters>
+    </service>
+
+    <service verb="prepare" noun="Subtitles" type="rust" location="moqui_host::media::services::prepare_subtitles" transaction="ignore">
+        <description>The subtitles inside a film that are text, all tracks in one file, which read#Subtitles reads one track of. All of
+            the film is read once for it. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#Prepared"/>
+        <out-parameters>
+            <parameter name="subtitlesLocation"/>
+        </out-parameters>
+    </service>
+
     <service verb="get" noun="MediaPeaks" type="rust" location="moqui_host::media::services::get_media_peaks" transaction="ignore">
         <description>A waveform of the source's audio for a player: count peaks (16 to 2000, 200 by default; held to
             that range), each 0 to 255, evenly over the file, and durationMs. Made once for the source's version and its
@@ -237,7 +281,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
             name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, whether it
-            puts tags into a file (tags) and copies a film or a sound without its metadata (strips), the workers
+            puts tags into a file (tags), copies a film or a sound without its metadata (strips) and takes the subtitles out of a film
+            (subtitles), the workers
             (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
             failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
             waited for a few seconds.</description>
@@ -451,6 +496,32 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chapters" type="List"><description>{startMs, endMs, title}, at most 2,000, in their order: of ID3, of the comments of an
                 Ogg, and of an MP4 by Nero's list or QuickTime's track</description></parameter>
             <parameter name="coverArt" type="Boolean"><description>Whether there is a picture in the file</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <!-- Subtitles, in moqui-core (crates/moqui-core/src/service/subtitle.rs), with no media helper. The source and the refusals are
+        as above. -->
+    <service verb="read" noun="Subtitles" type="rust" location="moqui_core::service::subtitle::read_subtitles" transaction="ignore">
+        <description>A file of subtitles as WebVTT, which a browser shows over a video (docs/interfaces/Media-Helper.md, "Subtitles"): SubRip
+            or WebVTT, or with streamIndex that track of what prepare#Subtitles took out of a film. It is written anew: times, text with
+            bold, slanted and underlined, and a cue's place; other tags of subtitles are left out, and everything else is text. At most
+            8 MB and 50,000 cues of 2,000 characters. A file that is not read answers reasonCode and message with no error:
+            badInput (nothing in it is a subtitle), tooLarge, failed.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"><description>Only from a caller with authorization disabled</description></parameter>
+            <parameter name="versionName"/>
+            <parameter name="languageTag"><description>Of what is said, as el: a file that is not UTF-8 or UTF-16 is read as the systems of
+                that language wrote it, else as Windows-1252</description></parameter>
+            <parameter name="streamIndex" type="Integer"><description>The index of a stream of the film</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="vttText"/>
+            <parameter name="cueCount" type="Integer"/>
+            <parameter name="encoding"/>
             <parameter name="reasonCode"/>
             <parameter name="message"/>
         </out-parameters>
