@@ -61,14 +61,31 @@
     // The name of a value that is another after a save of the same record: a version of it, what a save expects it to be still, when it
     // was changed last.
     const VERSION = /(?:stamp|version|revision|hash)$|operationKey|^expected|^last\w*(?:date|time)$/i;
-    // A dialog, as it is known in the page made again: by its id. A row's dialog that loads a screen goes by its address, but for what a
-    // change makes new in it.
-    const dialogKey = (vm) => {
-        if (vm.$options.name !== "mDynamicDialog" || !inRow(vm.id) || !vm.url) return vm.id;
-        const [path, search] = vm.url.split("?");
-        const params = Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name));
-        return rowless(vm.id) + " " + path + "?" + params.map((pair) => pair.join("=")).sort().join("&");
+    // The names of the key fields of the list that a component is in a row of: those of its view, else those the server names.
+    const keyNames = (vm) => {
+        for (let at = vm; at; at = at.$parent) {
+            const table = at.$el && at.$el.closest && at.$el.closest("[data-key-fields]");
+            if (table) return table.getAttribute("data-key-fields").split(" ");
+            const { tree, lanes } = (at.$options.name === "mListViews" && at.conf) || {};
+            const names = moqui.listViews ? moqui.listViews.list((tree || lanes || {}).keyFields) : [];
+            if (names.length) return names;
+        }
+        return [];
     };
+    // A dialog, as it is known in the page made again: by its id. A row's dialog that loads a screen goes by its address, and by that without
+    // the versions in it, which a change makes new, only where the key fields of its list are all in it: else it may be of another record.
+    const isRowDialog = (vm) => vm.$options.name === "mDynamicDialog" && inRow(vm.id) && !!vm.url;
+    const dialogKey = (vm) => {
+        if (!isRowDialog(vm)) return vm.id;
+        const [path, search] = vm.url.split("?");
+        const params = Array.from(new URLSearchParams(search || ""));
+        const keys = keyNames(vm);
+        const known = keys.length > 0 && keys.every((name) => params.some(([one, value]) => one === name && value));
+        return rowless(vm.id) + " " + path + "?" + params.filter(([name]) => !known || keys.includes(name) || !VERSION.test(name)).map((pair) => pair.join("=")).sort().join("&");
+    };
+    // Whether another row of the page has a dialog like it, so that which one it was cannot be told; and of the dialogs a form is in.
+    const hasTwin = (vm) => isRowDialog(vm) && Array.from(watch.dialogs).some((one) => one !== vm && isRowDialog(one) && dialogKey(one) === dialogKey(vm));
+    const inTwin = (form) => { for (let at = form; at; at = at.$parent) if (at.$options && hasTwin(at)) return true; return false; };
     // Where a form is: the level of the page, or the container or the dialog that loaded its screen. Two screens of a page may each have
     // a form of one name. A list's own containers are numbered as it is made, so they go by the list's id.
     const boxOf = (form) => {
@@ -123,6 +140,8 @@
         titles: new Map(),
         // the documents the user wrote in lately, each with the timer that ends it
         written: new Map(),
+        // the dialogs on the page that load a screen
+        dialogs: new Set(),
         // the documents edited together that were closed here, each with when
         leftAt: new Map(),
         // what was typed in forms that are being made again (keep); the load of the client's own that makes them again (keepWhile), what
@@ -1053,7 +1072,7 @@
             const saved = form.watchSaved_ || {};
             const names = watch.typedNames(form);
             if (names.length) {
-                const [box, shown] = [boxOf(form), shownIn(form)];
+                const [box, shown, twin] = [boxOf(form), shownIn(form), inTwin(form)];
                 const multi = form.fields._isMulti === "true";
                 const row = !multi && inRow(nameOf(form));
                 const formName = row ? rowless(nameOf(form)) : nameOf(form);
@@ -1063,7 +1082,7 @@
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
                     const bare = at ? name.slice(0, -at[0].length) : name;
-                    out.push({ form, box, shown, field: name, formName, row, key: at ? alone(watch.rowKey(form, at[0]), (key) => watch.rowsWith(form, bare, key).length > 1) : rowKey,
+                    out.push({ form, box, shown, twin, field: name, formName, row, key: at ? alone(watch.rowKey(form, at[0]), (key) => watch.rowsWith(form, bare, key).length > 1) : rowKey,
                         inRow: !!at, name: bare, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
@@ -1085,7 +1104,7 @@
         },
         // What Apply cannot keep: text outside the forms, and what was typed in a row that cannot be told from another.
         cannotKeep(parts, kept) {
-            const out = kept.filter((item) => !keepable(item)).map((item) => item.mineText);
+            const out = kept.filter((item) => !keepable(item) || item.twin).map((item) => item.mineText);
             Array.from(watch.loose).forEach((el) => {
                 if (!el.isConnected) { watch.loose.delete(el); return; }
                 const text = looseText(el);
@@ -1156,7 +1175,7 @@
         // Whether all that was typed in what vm shows (null: the page) can be put in the forms made in place of those there. When
         // not, what loads waits.
         canKeep(vm) {
-            if (watch.forms().some((form) => (!vm || watch.within(form, vm)) && watch.typedIn(form).some((item) => !keepable(item)))) return false;
+            if (watch.forms().some((form) => (!vm || watch.within(form, vm)) && watch.typedIn(form).some((item) => !keepable(item) || item.twin))) return false;
             return !Array.from(watch.loose).some((el) => el.isConnected && looseText(el) && (!vm || !!(vm.$el && vm.$el.contains && vm.$el.contains(el))));
         },
         // A load that makes forms again: still() while it is on its way, here() while the place it is for is shown, and the ids of the open
@@ -1223,8 +1242,9 @@
             wait();
         },
         // A dialog is made: whether it was open in the page it was made anew with.
-        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.delete(dialogKey(vm)); },
-        dialogKey,
+        reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.has(dialogKey(vm)) && !hasTwin(vm) && watch.reopen.delete(dialogKey(vm)); },
+        // none for one of two that are alike
+        dialogKey: (vm) => (hasTwin(vm) ? null : dialogKey(vm)),
         // An m-form is made (or given other first values, now): what was typed in the one before it is put in.
         carry(form, now) {
             const went = watch.went && watch.now() <= watch.went.until ? watch.went : null;
@@ -1243,11 +1263,12 @@
             if (!watch.kept.length) return;
             const name = nameOf(form);
             const values = form.fieldsOriginal;
+            const twin = !now && inTwin(form);
             // what was typed in a row waits until all of them are there: which one it is of is seen then
             if (inRow(name) && watch.kept.some((item) => item.row)) watch.rowsCome(form);
             watch.kept = watch.kept.filter((item) => {
                 if (item.row) return true;
-                if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
+                if (now ? item.form !== form : !keepable(item) || twin || (item.twin && item.form !== form) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
                 if (name !== item.formName) return true;
                 let at = item.name;
                 if (item.inRow) {
@@ -1276,8 +1297,8 @@
                 const { came } = watch;
                 watch.came = new Set();
                 watch.kept = watch.kept.filter((item) => {
-                    if (!item.row || !keepable(item) || item.out || (item.here && !item.here())) return true;
-                    const rows = watch.rowForms(item.formName, item.box, item.key).filter((one) => sameShown(item.shown, shownIn(one)));
+                    if (!item.row || !keepable(item) || item.out || (item.twin && !watch.forms().includes(item.form)) || (item.here && !item.here())) return true;
+                    const rows = watch.rowForms(item.formName, item.box, item.key).filter((one) => sameShown(item.shown, shownIn(one)) && (one === item.form || !inTwin(one)));
                     const [row] = rows;
                     if (rows.length === 1 && came.has(row) && (own(row.fields, item.name) || !!watch.control(row, item.name))) { watch.put(row, item.name, item); return false; }
                     // the row it was typed in is another now, or gone

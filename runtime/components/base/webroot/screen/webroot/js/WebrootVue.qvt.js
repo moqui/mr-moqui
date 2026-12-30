@@ -3366,7 +3366,7 @@
                 if (!newShown) keepOpen.close(this);
             }
         },
-        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; this.load_ = null; },
+        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; this.load_ = null; if (moqui.watch) moqui.watch.dialogs.add(this); },
         mounted() {
             this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
@@ -3379,7 +3379,9 @@
             // taken away open by the screen loading again (not closed by the user): the dialog made anew opens again
             if (this.isShown) moqui.openedDialogs.forget(this);
             this.$root.removeContainer(this.id, this);
-        }
+        },
+        // not before: what was typed in it leaves with all the others still there
+        unmounted() { if (moqui.watch) moqui.watch.dialogs.delete(this); }
     });
 
     component("m-tree-top", {

@@ -8,7 +8,7 @@
 // are the one view of that list, which loads with the page alone. begin("levels") is a page of two levels, a frame and a record in it, and
 // begin("dialog") a dialog with the form and the list in it; both load at once. begin("beside") has the form on the page and the list in a
 // container of it. vm.drawn has the steps in the order the page was drawn
-// with, a dialog of its own for each, named by the row's number. begin("alone") is a dialog with the lanes as its only view.
+// with, a dialog of its own for each, named by the row's number, in a list that names its key field. begin("alone") is a dialog with the lanes as its only view.
 // written(more) is a page as the server writes it: made anew at each load with the rows of that moment, each with a form and a dialog named by
 // its number, and a menu with a dialog that loads a screen. It has a tree (up is a row's parent) for each of vm.lists, or lanes with view: "lanes"; with deep the children of a row are
 // asked for as it opens, under(id).
@@ -23,7 +23,7 @@ const list=(attributes)=>'<m-list-views id="Steps_views" form-name="Steps" form-
 const views=':views="[&quot;lanes&quot;,&quot;list&quot;]" ';
 const templates={
     written:'<component :is="made" :key="page"></component>',alone:'<m-dynamic-dialog id="Dialog" url="/x/Alone" open-dialog></m-dynamic-dialog>','':'<div :key="page">'+note+'<m-dynamic-container v-if="merged" id="Box" url="/x/Box"></m-dynamic-container>'+
-        '<p class="drawn"><m-dynamic-dialog v-for="(step,at) in drawn" :key="step" :id="&quot;Edit_&quot;+at" :url="&quot;/x/Edit?version=&quot;+version+&quot;&amp;id=&quot;+step" button-text="Edit"></m-dynamic-dialog></p>'+
+        '<p class="drawn" data-key-fields="id"><m-dynamic-dialog v-for="(step,at) in drawn" :key="step" :id="&quot;Edit_&quot;+at" :url="&quot;/x/Edit?version=&quot;+version+&quot;&amp;id=&quot;+step" button-text="Edit"></m-dynamic-dialog></p>'+
         list(':views="only?[&quot;lanes&quot;]:[&quot;lanes&quot;,&quot;list&quot;]" :rows-url="merged&&!only?&quot;/x/Items&quot;:undefined" :reload="merged?null:reload"')+'</div>',
     levels:'<m-subscreens-active></m-subscreens-active>',dialog:'<m-dynamic-dialog id="Dialog" url="/x/Dialog" open-dialog></m-dynamic-dialog>',
     beside:'<div :key="page">'+note+'<m-dynamic-container id="Side" url="/x/Side"></m-dynamic-container></div>'};

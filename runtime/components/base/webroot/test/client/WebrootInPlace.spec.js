@@ -575,6 +575,61 @@ feature("what is typed in a row goes back by itself only into the one row that i
     }
 })
 
+// rows with a dialog that loads a screen, at the addresses given
+const DIALOGS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.keyed='';")
+    .replace("'<div class=\"tbody\">'+order.lines", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map((one,at)=>'<m-dynamic-dialog id="EditRow_'+at+'" url="/apps/Row?'+one.replace(/&/g,'&amp;')+'" button-text="Edit"></m-dynamic-dialog>').join('')+'</div>'+
+            '<div class="tbody">'+order.lines`)
+    .replace("const pages={", `const pages={'/apps/Row.qvt':()=>'<m-form id="RowEdit" name="RowEdit" action="/note" :fields-initial="{note:\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form>',`)
+    .replace("'m-dynamic-container','m-subscreens-active'", "'m-dynamic-container','m-dynamic-dialog','m-subscreens-active'")
+// the rows that were, with text typed in the dialog of one, and the rows of the page that takes its place: the row whose dialog is open with it, or none
+const DIALOG_CASES = {
+    "the same address at another place": [["postId=P1&revision=5", "postId=P2&revision=5"], 0, ["postId=P0&revision=5", "postId=P1&revision=5"], 1],
+    "another revision, which may be another record": [["postId=P1&revision=5"], 0, ["postId=P1&revision=6"], "none"],
+    "another hash of a row whose key fields are in it": [["postId=P1&hash=a"], 0, ["postId=P2&hash=b", "postId=P1&hash=b"], 1, "postId"],
+    "a key field that is not in it": [["postId=P1&hash=a"], 0, ["postId=P1&hash=b"], "none", "postId lineId"],
+    "a revision that is a key field": [["postId=P1&revision=5"], 0, ["postId=P1&revision=6"], "none", "postId revision"],
+    "two alike in the page that comes": [["postId=P1&hash=a"], 0, ["postId=P1&hash=b", "postId=P1&hash=c"], "none", "postId"],
+    "two alike in the page that goes": [["postId=P1", "postId=P1"], 1, ["postId=P1"], "none"]
+}
+feature("what is typed in a dialog of a row goes back by itself, in the dialog open again, only where that is known to be of the same record; else it is offered to be copied", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(DIALOGS)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async (cases) => {
+            const wrong = []
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            const until = async (fn) => { for (let turn = 0; turn < 300 && !fn(); turn++) await wait(5); return fn() }
+            const level = vm.activeSubscreens[0]
+            const note = () => document.querySelector('form#RowEdit input[name="note"], #RowEdit input[name="note"]')
+            // the page made anew, not in place
+            const load = async (of, key) => { Object.assign(window, { rows: of, keyed: key || "" }); level.searchUsed = null; const was = level.useKey; level.loadActive(); await until(() => level.useKey !== was && idle()); await wait(30) }
+            window.inPlace = false
+            for (const [name, [was, at, now, into, key]] of Object.entries(cases)) {
+                await load(was, key)
+                moqui.watch.kept = []
+                const dialog = vm.activeContainers["EditRow_" + at]
+                dialog.isShown = true
+                if (!await until(note)) { wrong.push(name + ": no dialog"); continue }
+                note().focus(); note().value = "typed"; note().dispatchEvent(new Event("input", { bubbles: true }))
+                await wait(10)
+                let loads = true
+                moqui.watch.keepWhile(() => loads, () => true, [moqui.watch.dialogKey(dialog)])
+                await load(now, key)
+                await wait(60)
+                loads = false
+                const open = now.map((row, one) => one).filter((one) => vm.activeContainers["EditRow_" + one].isShown).map((one) => one + (note() && note().value === "typed" ? "" : " without the text")).join() || "none"
+                const offered = moqui.watch.kept.map((item) => item.mineText).join()
+                if (open !== String(into) || offered !== (into === "none" ? "typed" : "")) wrong.push(name + ": in " + open + ", offered " + offered)
+            }
+            return { wrong }
+        }, DIALOG_CASES)
+    },
+    then({ wrong }) {
+        wrong == []
+    }
+})
+
 // the record layout: an alert that comes before its body as a hint after it goes, none with an id
 const RECORD = PAGE.replace(`'<m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container>'`, `(order.held?'<div class="alert">Held</div>':'')+'<div class="row m-record-body"><div class="m-record-main"><p contenteditable="true"></p><m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container></div></div>'+(order.held?'':'<i>Not held</i>')`)
 feature("the body of a record stays, with what is typed in it, when a save puts an alert before it", {
