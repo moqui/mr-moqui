@@ -83,6 +83,8 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
     let Some(Json::Array(resource_list)) = field_mut(request, resources) else {
         return 0;
     };
+    // an element that is no message is left out at each level, as the decoder has nothing to read in it
+    resource_list.retain(Json::is_object);
     for resource in resource_list.iter_mut() {
         // the server's come first: a record keeps a limited number of attributes
         let mut attributes = vec![string_attribute("service.name", identity.service_name)];
@@ -118,13 +120,15 @@ pub fn scrub(signal: Signal, request: &mut Json, identity: &BrowserIdentity<'_>,
         let Some(Json::Array(scope_list)) = field_mut(resource, scopes) else {
             continue;
         };
+        scope_list.retain(Json::is_object);
         for scope in scope_list.iter_mut() {
             let Some(Json::Array(record_list)) = field_mut(scope, records) else {
                 continue;
             };
             let before = record_list.len();
             record_list.retain(|record| {
-                matches!(signal, Signal::Logs | Signal::Metrics) || kind_allowed(field(record, "kind"))
+                record.is_object()
+                    && (matches!(signal, Signal::Logs | Signal::Metrics) || kind_allowed(field(record, "kind")))
             });
             refused += (before - record_list.len()) as u64;
             if kept + record_list.len() > max_records {

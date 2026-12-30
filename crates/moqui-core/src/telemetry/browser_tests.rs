@@ -48,6 +48,34 @@ fn a_page_cannot_pose_as_a_server_another_user_or_another_service() {
     assert!(!resource.contains("billing"), "{resource}");
 }
 
+/// The messages of a request are kept beside an element that is none, at each level: a list with a gap in it.
+#[test]
+fn what_is_well_formed_is_kept_beside_what_is_no_message() {
+    let log = |body: &str| json!({"timeUnixNano":"1000000000","severityNumber":17,"body":{"stringValue":body}});
+    let mut request = json!({"resourceLogs":[
+        null,
+        {"scopeLogs":["none", {"logRecords":[log("a"), 7, log("b")]}]},
+        [],
+        {"scopeLogs":[{"logRecords":[log("c")]}]}
+    ]});
+    assert_eq!(
+        scrub(Signal::Logs, &mut request, &identity(), 100),
+        1,
+        "one record is none"
+    );
+    let decoded = Decoder::default().decode_value(Signal::Logs, &request, "browser", "browser");
+    let bodies: Vec<_> = decoded.documents.iter().map(|document| document.get("body")).collect();
+    assert_eq!(
+        bodies,
+        ["a", "b", "c"].map(Value::string).iter().map(Some).collect::<Vec<_>>()
+    );
+    let user = Value::string("EX_JOHN_DOE");
+    assert!(decoded
+        .documents
+        .iter()
+        .all(|document| document.get("user.id") == Some(&user)));
+}
+
 /// A request in OTLP's other spelling is kept as the same records.
 #[test]
 fn a_request_in_either_spelling_is_kept_with_the_servers_attributes() {
