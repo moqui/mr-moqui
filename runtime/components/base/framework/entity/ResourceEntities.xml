@@ -674,7 +674,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="storageKind" type="text-short"><description>disk: the file lfs/objects/aa/bb/(oid) in the
             repository's directory; empty: the ContentBlob of the oid</description></field>
         <field name="uploadedByUserId" type="id"/>
-        <field name="uploadedDate" type="date-time"/>
+        <field name="uploadedDate" type="date-time"><description>When it was uploaded, or a writer last asked whether it is
+            there: gc#GitRepositories lets go only of an object that is older</description></field>
         <!-- GitRepository is in the transactional group, on another database: no foreign key, read separately. -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <!-- no foreign key: an object on disk has no blob (a database made before has the key, which the git provider

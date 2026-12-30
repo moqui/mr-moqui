@@ -193,6 +193,7 @@ impl GitProvider {
                     fork.path.display()
                 )));
             }
+            self.root_is_there(&fork)?;
             fs::FsStore::init(&fork.path, &fork.branch)?;
             // the parent's objects, read where they are; the fork's new ones go in its own directory
             let objects = std::fs::canonicalize(source.definition.path.join("objects")).map_err(|err| {
@@ -259,16 +260,25 @@ impl GitProvider {
             let copied = (|| -> Result<(), Error> {
                 let recorded = Recorded::of(row);
                 let oid = text(row.get("oid")).unwrap_or_default();
-                if recorded.on_disk
+                let mut on_disk = recorded.on_disk;
+                if on_disk
                     && !ours
                         .take_from(&theirs, &oid, recorded.size)
                         .map_err(|err| Error::new(words(&err)))?
                 {
-                    return Err(Error::new("its content is missing on the server's disk"));
+                    // the database's copy while it has one
+                    if self.lfs_blob(&oid, recorded.size)?.is_none() {
+                        return Err(Error::new("its content is missing on the server's disk"));
+                    }
+                    BlobStore::new(entity.clone()).freshen(&oid)?;
+                    on_disk = false;
                 }
                 let mut copy = EntityValue::make(&entity, GIT_LFS_OBJECT)?;
                 for field in ["oid", "objectSize", "storageKind", "uploadedByUserId", "uploadedDate"] {
                     copy.set(field, row.get(field).cloned().unwrap_or(Value::Null));
+                }
+                if !on_disk {
+                    copy.set("storageKind", Value::Null);
                 }
                 copy.set("repositoryId", Value::string(&to.id));
                 copy.create(&entity)?;
@@ -340,17 +350,34 @@ impl GitProvider {
             let Some(recorded) = self.lfs_recorded(from, &oid)? else {
                 continue;
             };
-            let incoming = if recorded.on_disk {
+            let readable = recorded.on_disk
+                && Self::lfs_files(&source)
+                    .stat(&oid)
+                    .is_ok_and(|file| file.is_some_and(|file| file.size == recorded.size));
+            let incoming = if readable {
                 Incoming::Of(Self::lfs_files(&source), oid, recorded.size)
             } else {
                 // in the database already, for a repository on disk too: its row is all, and a move takes it later
-                match BlobStore::new(entity.clone()).stat(&oid)? {
+                match self.lfs_blob(&oid, recorded.size)? {
                     Some(info) => Incoming::Database(info),
-                    None => continue,
+                    // the others still come: this one reads as its pointer until who has it pushes it again
+                    None => {
+                        tracing::error!(repository = %to, "the content of the large file {oid} of {from} is missing on \
+                            the server, and was not brought with a merge request");
+                        continue;
+                    }
                 }
             };
-            if self.link_lfs(&target.definition, incoming)? {
-                linked += 1;
+            let (oid, size) = (incoming.id().to_string(), incoming.size());
+            match self.link_lfs(&target.definition, incoming) {
+                Ok(true) => linked += 1,
+                Ok(false) => {}
+                // the disk could not give or take it: the others still come; a refusal, or no room, is the answer
+                Err(err) if err.status == 500 => {
+                    tracing::error!(repository = %to, "the large file {oid} of {from} ({size} bytes) was not brought with a \
+                        merge request: {}", err.error.message());
+                }
+                Err(err) => return Err(err.into()),
             }
         }
         Ok(linked)
@@ -468,14 +495,23 @@ impl GitProvider {
             if member == repository_id {
                 continue;
             }
-            // a member that does not open stops the run: its refs are not known, and what they reach must stay
-            let repo = self.repo(&member).map_err(|err| {
+            // a member that does not open, or is not whole, stops the run: its refs are not known, and what they reach
+            // must stay
+            let opened = self.definition(&member).and_then(|definition| {
+                if self.whole(&definition)? {
+                    self.repo(&member).map(Some)
+                } else {
+                    Ok(None)
+                }
+            });
+            let repo = opened.map_err(|err| {
                 Error::new(format!(
                     "git repository {member} of the fork network {network} cannot be opened, so the network is not \
                      collected: {}",
                     err.message()
                 ))
             })?;
+            let Some(repo) = repo else { continue };
             let found = self.gc_roots(&entity, &member, repo.store.as_ref(), options)?;
             roots.push((repo, found));
         }

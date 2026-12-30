@@ -72,6 +72,28 @@ impl FsStore {
         Self::open(path)
     }
 
+    /// How many refs there are, each read.
+    ///
+    /// # Errors
+    ///
+    /// One cannot be read: [`GitStore::list_refs`] passes it over, which a collection may not.
+    pub(crate) fn readable_refs(&self) -> Result<usize, Error> {
+        let what = "cannot read the refs of";
+        let repo = self.local();
+        let platform = repo.references().map_err(|err| git_error(what, &self.path, err))?;
+        let mut count = 0;
+        for reference in platform.all().map_err(|err| git_error(what, &self.path, err))? {
+            if let Err(err) = reference {
+                return Err(Error::new(format!(
+                    "a ref in {} cannot be read: {err}",
+                    self.path.display()
+                )));
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
+
     fn local(&self) -> gix::Repository {
         self.repo.to_thread_local()
     }

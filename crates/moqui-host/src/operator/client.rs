@@ -753,6 +753,7 @@ pub(super) fn git_lfs_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
         for (name, text, wrong) in [
             ("missing", "missing", true),
             ("damaged", "damaged", true),
+            ("unreadable", "not read, see the log", true),
             ("failed", "not moved, see the log", true),
             (
                 "notRecorded",

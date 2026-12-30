@@ -28,7 +28,7 @@ use crate::server::tests::{
     url_with, write_file, Fixture, PASSWORD, READER, WRITER,
 };
 use crate::service::commit::tests::internal;
-use moqui_core::resource::blob::{blob_id, CONTENT_BLOB};
+use moqui_core::resource::blob::{blob_id, BlobInfo, CONTENT_BLOB};
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -254,7 +254,7 @@ fn large_files_nothing_names_are_collected_after_the_grace_time() {
 
 #[test]
 fn what_the_database_has_moves_to_the_disk_and_is_read_all_the_while() {
-    let fixture = fixture("lfs-disk-move");
+    let fixture = with_room("lfs-disk-move");
     let _entered = fixture.context.enter();
     let _authz = fixture.context.disable_authz();
     with_lfs(&fixture, "disk", "local");
@@ -309,9 +309,110 @@ fn what_the_database_has_moves_to_the_disk_and_is_read_all_the_while() {
             .as_millis(),
     )
     .unwrap();
-    assert_eq!(blobs.collect(now - 60_000, false).unwrap().blobs, 0);
-    assert_eq!(blobs.collect(now + 1000, false).unwrap().blobs, 2);
+    let collect = |cutoff: i64| {
+        let whole = |info: &BlobInfo| provider.lfs_files_are_whole(info);
+        blobs.collect_with(cutoff, false, Some(&whole)).unwrap().blobs
+    };
+    assert_eq!(collect(now - 60_000), 0);
+    // while it is there, a file that is gone or damaged is read from it
+    std::fs::remove_file(file_of(&fixture, "disk", &blob_id(&one))).unwrap();
+    std::fs::write(file_of(&fixture, "disk", &blob_id(&two)), &two[..1000]).unwrap();
     read();
+    // and is made anew from it, which stays for another round; nor does it go with nobody to read the files
+    assert_eq!(blobs.collect(now + 60_000, false).unwrap().blobs, 0);
+    assert_eq!(collect(now + 60_000), 0);
+    for content in [&one, &two] {
+        assert!(std::fs::read(file_of(&fixture, "disk", &blob_id(content))).unwrap() == *content);
+    }
+    assert_eq!(collect(now + 60_000), 2);
+    read();
+}
+
+/// A server whose move out of the database takes the disk as it is.
+fn with_room(name: &str) -> Fixture {
+    fixture_with(name, PathBuf::from("."), r#"<git-server lfs-move-reserve-bytes="0"/>"#)
+}
+
+#[test]
+fn a_move_leaves_room_on_the_disk_and_says_so() {
+    let (gb, reserve) = (1_000_000_000, 1 << 30);
+    assert_eq!(move_reserve(500 * gb, false, reserve), 50 * gb);
+    assert_eq!(move_reserve(500 * gb, true, reserve), 100 * gb);
+    assert_eq!(move_reserve(16_000 * gb, false, reserve), 100 * gb);
+    assert_eq!(move_reserve(5 * gb, false, reserve), 2 * reserve);
+
+    let fixture = fixture_with(
+        "lfs-disk-reserve",
+        PathBuf::from("."),
+        r#"<git-server lfs-move-reserve-bytes="9000000000000000000"/>"#,
+    );
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    with_lfs(&fixture, "disk", "local");
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let definition = provider.definition("disk").unwrap();
+    let info = BlobStore::new(fixture.entity.clone()).put_bytes(&film(17)).unwrap();
+    provider
+        .link_lfs(&definition, Incoming::Database(info.clone()))
+        .unwrap();
+    let report = provider.move_lfs(None, false, soon()).unwrap().remove(0).1.unwrap();
+    assert_eq!((report.moved.count, report.failed.count), (0, 0));
+    assert!(report.stopped.unwrap().contains("whole in the database"));
+    assert!(!recorded(&fixture, "disk", &info.id).unwrap().on_disk);
+}
+
+#[test]
+fn content_that_comes_to_the_database_is_read_there_when_the_file_is_gone() {
+    let fixture = fixture("lfs-back-to-db");
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    with_lfs(&fixture, "disk", "local");
+    let resources = fixture.context.factory().resource();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let definition = provider.definition("disk").unwrap();
+    let (gone, kept) = (film(3), film(5));
+    for (name, content) in [("gone", &gone), ("kept", &kept)] {
+        resources
+            .write_bytes(&format!("git://disk/{name}.mp4"), content)
+            .unwrap();
+    }
+    std::fs::remove_file(file_of(&fixture, "disk", &blob_id(&gone))).unwrap();
+    // sent again to a server that keeps large files in the database
+    let blobs = BlobStore::new(fixture.entity.clone());
+    for content in [&gone, &kept] {
+        let info = blobs.put_bytes(content).unwrap();
+        assert!(!provider.link_lfs(&definition, Incoming::Database(info)).unwrap());
+    }
+    assert!(!recorded(&fixture, "disk", &blob_id(&gone)).unwrap().on_disk);
+    assert!(recorded(&fixture, "disk", &blob_id(&kept)).unwrap().on_disk);
+    assert!(resources.location_bytes("git://disk/gone.mp4").unwrap().unwrap() == gone);
+}
+
+#[test]
+fn links_are_for_the_address_the_request_was_made_to_and_ssh_needs_the_conf() {
+    let fixture = fixture("lfs-address");
+    let _lfs_key = lfs_key("the key of the lfs address test");
+    with_lfs_entered(&fixture, "art");
+    let base = http_server(fixture.context.factory());
+    let answer = batch(&base, "art", "upload", &film(7));
+    for action in ["upload", "verify"] {
+        let href = answer["actions"][action]["href"].as_str().unwrap();
+        assert!(href.starts_with(&format!("{base}/git/art.git/")), "{href}");
+    }
+    let context = fixture.context.factory().new_context();
+    let _entered = context.enter();
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let status = crate::server::serve_ssh(
+        WRITER,
+        "git-lfs-authenticate 'art.git' upload",
+        None,
+        &mut &b""[..],
+        &mut output,
+        &mut errors,
+    );
+    let errors = String::from_utf8_lossy(&errors);
+    assert!(status != 0 && output.is_empty(), "no token for a guess");
+    assert!(errors.contains("git-server public-url"), "{errors}");
 }
 
 fn basic(user: &str) -> String {

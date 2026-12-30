@@ -32,15 +32,15 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use moqui_core::context::{Error, ErrorKind};
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::resource::blob::{BlobInfo, BlobStore, BlobWriter, Expected};
 use moqui_core::resource::disk::objects::{is_full, words, Arrived, ObjectFiles, ObjectWriter};
 use moqui_core::resource::source::ByteSource;
 use moqui_core::transaction::TransactionAttribute;
-use moqui_lib::object::Value;
+use moqui_lib::object::{basic_convert, Value};
 
 use super::server::lfs::{check_upload, Asked, GIT_LFS_OBJECT};
-use super::{lease, long, rows_guard, text, Definition, GitProvider, RepositoryKind};
+use super::{lease, long, millis, rows_guard, text, Definition, GitProvider, RepositoryKind};
 
 /// `GitLfsObject.storageKind` of an object whose content is a file of the repository's directory.
 const ON_DISK: &str = "disk";
@@ -56,11 +56,11 @@ pub(crate) struct NotStored {
 }
 
 impl NotStored {
-    fn new(status: u16, error: Error) -> Self {
+    pub(crate) fn new(status: u16, error: Error) -> Self {
         Self { status, error }
     }
 
-    fn fault(err: impl Into<Error>) -> Self {
+    pub(crate) fn fault(err: impl Into<Error>) -> Self {
         Self::new(500, err.into())
     }
 
@@ -242,18 +242,34 @@ impl GitProvider {
         }))
     }
 
-    /// The content of an object, by range.
+    /// The database's copy of an object of `size` bytes, where it has one: until `gc#ContentBlobs` lets it go, content
+    /// that was moved to the disk is in both places.
+    pub(crate) fn lfs_blob(&self, oid: &str, size: u64) -> Result<Option<BlobInfo>, Error> {
+        let _rows = rows_guard();
+        Ok(BlobStore::new(self.entity()?)
+            .stat(oid)?
+            .filter(|info| info.size == size))
+    }
+
+    /// The content of an object, by range. For a file that is not there, has another size or cannot be read, the
+    /// database's copy where it still has one.
     ///
     /// # Errors
     ///
-    /// Its file is not there, has another size, or cannot be read.
+    /// Neither can be read.
     pub(crate) fn lfs_source(&self, object: &LfsObject) -> Result<Arc<dyn ByteSource>, Error> {
         let (files, repository_id) = match &object.content {
             Content::Database(info) => return Ok(BlobStore::new(self.entity()?).source(info)),
             Content::Disk(files, repository_id) => (files, repository_id),
         };
         let why = match files.open(&object.id, object.size) {
-            Ok(Some(source)) => return Ok(source),
+            Ok(Some(source)) => {
+                return Ok(Arc::new(WithCopy {
+                    source,
+                    provider: self.clone(),
+                    oid: object.id.clone(),
+                }));
+            }
             Ok(None) => "is missing on the server's disk".to_string(),
             Err(err) if err.kind() == io::ErrorKind::InvalidData => "is damaged on the server's disk".to_string(),
             Err(err) => format!("could not be read: {}", words(&err)),
@@ -263,6 +279,10 @@ impl GitProvider {
             "the large file {} {why} (moqui operator git-lfs check)",
             files.path(&object.id).display()
         );
+        if let Some(info) = self.lfs_blob(&object.id, object.size)? {
+            tracing::warn!(repository = %repository_id, "the large file {} is read from the database's copy", object.id);
+            return Ok(BlobStore::new(self.entity()?).source(&info));
+        }
         Err(Error::of_kind(
             ErrorKind::Unavailable,
             format!("the content of this large file {why}: {}", object.id),
@@ -292,6 +312,57 @@ impl GitProvider {
                     false
                 }
             }
+            || self.lfs_blob(oid, recorded.size).is_ok_and(|blob| blob.is_some())
+    }
+
+    /// What is recorded of the object `oid`, and whether a writer need not send it again: then both its file and its row
+    /// say that it was just asked for, so that a collection keeps it for a while. In the repository's turn
+    /// ([`GitProvider::lfs_turn`]), which a collection takes to remove it.
+    pub(crate) fn lfs_asked_for(
+        &self,
+        definition: &Definition,
+        oid: &str,
+    ) -> Result<(Option<Recorded>, bool), NotStored> {
+        let Some(recorded) = self.lfs_recorded_now(&definition.id, oid).map_err(NotStored::fault)? else {
+            return Ok((None, false));
+        };
+        if !self.lfs_is_there(definition, oid, recorded) {
+            return Ok((Some(recorded), false));
+        }
+        let _rows = rows_guard();
+        let entity = self.entity().map_err(NotStored::fault)?;
+        Self::lfs_own_tx(&entity, || match self.lfs_row(&definition.id, oid)? {
+            Some(mut row) => lfs_row_asked_for(&mut row, &entity),
+            None => Ok(()),
+        })
+        .map_err(NotStored::fault)?;
+        Ok((Some(recorded), true))
+    }
+
+    /// Delete the row of an object that nothing needs, for good; false when it was asked for since `cutoff`.
+    pub(crate) fn lfs_let_go(
+        entity: &EntityFacade,
+        repository_id: &str,
+        oid: &str,
+        cutoff: i64,
+    ) -> Result<bool, Error> {
+        Self::lfs_own_tx(entity, || {
+            let row = || {
+                Ok::<_, Error>(
+                    entity
+                        .find(GIT_LFS_OBJECT)?
+                        .eq("repositoryId", Value::string(repository_id))
+                        .eq("oid", Value::string(oid)),
+                )
+            };
+            // in one statement, so that a writer who asks for it now either finds it gone or keeps it
+            let old = Condition::or(vec![
+                Condition::is_null("uploadedDate"),
+                Condition::less("uploadedDate", basic_convert(&Value::I64(cutoff), "Timestamp").value),
+            ]);
+            let gone = row()?.condition(old).delete_all()?;
+            Ok(gone > 0 || row()?.one()?.is_none())
+        })
     }
 
     /// Begin to take content of at most `max` bytes, of `size` where that is known.
@@ -328,6 +399,19 @@ impl GitProvider {
             .room_for(size, Self::lfs_reserve())
             .and_then(|()| files.receive(input, id, Some(size)))
             .map_err(|err| NotStored::disk(&definition.id, &files, &err))
+    }
+
+    /// The bytes a move out of the database leaves free on the disk of `files`: more than an upload does, since it runs by
+    /// itself and what it moves is safe where it is. `git-server` `lfs-move-reserve-bytes`, else a tenth of the disk, at
+    /// most 100 GB, twice that when the server's own database folder (`runtime/db`) is on the disk too, and at least
+    /// twice what an upload leaves.
+    pub(crate) fn lfs_move_reserve(&self, files: &ObjectFiles) -> u64 {
+        if let Ok(bytes) = super::setting("lfs-move-reserve-bytes").trim().parse() {
+            return bytes;
+        }
+        let total = files.space().map_or(0, |(total, _)| total);
+        let with_database = files.is_on_the_disk_of(&self.inner.runtime_dir.join("db"));
+        move_reserve(total, with_database, Self::lfs_reserve())
     }
 
     /// The bytes an LFS object leaves free on its disk: `git-server` `lfs-disk-reserve-bytes`.
@@ -402,11 +486,29 @@ impl GitProvider {
             .map_err(NotStored::fault)
         };
         let made = recording(&|| {
-            if let Some(mut row) = self.lfs_row(id, &oid)? {
-                // content that was in the database until now: its blob goes with gc#ContentBlobs
-                if on_disk && !Recorded::of(&row).on_disk {
-                    row.set("storageKind", Value::string(ON_DISK));
-                    row.update(&entity)?;
+            if self.lfs_row(id, &oid)?.is_some() {
+                let had = || -> Result<(), Error> {
+                    // none when the caller's transaction made it, just now
+                    let Some(mut row) = self.lfs_row(id, &oid)? else {
+                        return Ok(());
+                    };
+                    let recorded = Recorded::of(&row);
+                    if on_disk && !recorded.on_disk {
+                        // content that was in the database until now: its blob goes with gc#ContentBlobs, days from now
+                        BlobStore::new(entity.clone()).freshen(&oid)?;
+                        Self::lfs_now_on_disk(&mut row, &entity)?;
+                    } else if !on_disk && recorded.on_disk && !self.lfs_is_there(definition, &oid, recorded) {
+                        // its file is gone, and large files are kept in the database now: the content that came is its
+                        row.set("storageKind", Value::Null);
+                        row.update(&entity)?;
+                    }
+                    lfs_row_asked_for(&mut row, &entity)
+                };
+                // a row that is there is never held by the caller's transaction, for the same reason
+                if on_disk {
+                    had()?;
+                } else {
+                    Self::lfs_own_tx(&entity, had)?;
                 }
                 return Ok(None);
             }
@@ -543,6 +645,56 @@ impl GitProvider {
     pub(crate) fn lfs_now_on_disk(row: &mut EntityValue, entity: &EntityFacade) -> Result<(), Error> {
         row.set("storageKind", Value::string(ON_DISK));
         Ok(row.update(entity)?)
+    }
+}
+
+fn move_reserve(total: u64, with_database: bool, upload_reserve: u64) -> u64 {
+    let share = (total / 10).min(100_000_000_000);
+    let share = if with_database { share * 2 } else { share };
+    share.max(upload_reserve.saturating_mul(2))
+}
+
+/// Note on its row that a writer needs an object again: `uploadedDate`, which a collection goes by, moves to now when it is
+/// over an hour old.
+fn lfs_row_asked_for(row: &mut EntityValue, entity: &EntityFacade) -> Result<(), Error> {
+    let now = jiff::Timestamp::now().as_millisecond();
+    if millis(row.get("uploadedDate")).is_none_or(|date| date < now - 60 * 60 * 1000) {
+        row.set("uploadedDate", moqui_core::user::now_value());
+        row.update(entity)?;
+    }
+    Ok(())
+}
+
+/// An object's file, and the database's copy of it for a part the disk does not give.
+struct WithCopy {
+    source: Arc<dyn ByteSource>,
+    provider: GitProvider,
+    oid: String,
+}
+
+impl ByteSource for WithCopy {
+    fn len(&self) -> u64 {
+        self.source.len()
+    }
+
+    fn tag(&self) -> Option<String> {
+        self.source.tag()
+    }
+
+    fn read_at(&self, offset: u64, max: usize) -> Result<Vec<u8>, moqui_lib::error::Error> {
+        self.source.read_at(offset, max).or_else(|err| {
+            let copy = self.provider.lfs_blob(&self.oid, self.source.len()).ok().flatten();
+            let (Some(info), Ok(entity)) = (copy, self.provider.entity()) else {
+                return Err(err);
+            };
+            tracing::error!(
+                "the large file {} is read from the database's copy: {}",
+                self.oid,
+                err.message()
+            );
+            let _rows = rows_guard();
+            BlobStore::new(entity).source(&info).read_at(offset, max)
+        })
     }
 }
 

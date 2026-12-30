@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
-use moqui_core::resource::blob::{BlobStore, RunningHash};
+use moqui_core::resource::blob::{BlobInfo, BlobStore, RunningHash};
 use moqui_core::resource::disk::objects::{words, Condition as FileCondition};
 use moqui_core::resource::source::{SourceReader, READ_WINDOW};
 use moqui_lib::object::Value;
@@ -65,6 +65,8 @@ pub struct LfsCheck {
     pub missing: Found,
     /// The content has another size, or is not what the oid says.
     pub damaged: Found,
+    /// The disk or the database did not give it, each named with why in the log.
+    pub unreadable: Found,
     /// A file in the repository names it, and the repository has no record of it: never uploaded, or lost with the
     /// database's rows. A push of all large files (`git lfs push --all`) brings it.
     pub not_recorded: Found,
@@ -79,7 +81,7 @@ pub struct LfsCheck {
 impl LfsCheck {
     /// No object is missing or damaged, and all were looked at.
     pub fn is_good(&self) -> bool {
-        self.missing.count == 0 && self.damaged.count == 0 && self.stopped.is_none()
+        self.missing.count + self.damaged.count + self.unreadable.count == 0 && self.stopped.is_none()
     }
 }
 
@@ -189,9 +191,19 @@ impl GitProvider {
                             Some(_) => FileCondition::Damaged,
                         })
                     }
-                    .map_err(|err| Error::new(format!("the large file {oid}: {}", words(&err))))?
+                    .map_err(|err| err.to_string())
                 } else {
-                    blob_condition(&BlobStore::new(entity.clone()), &oid, recorded.size, read)?
+                    blob_condition(&BlobStore::new(entity.clone()), &oid, recorded.size, read)
+                        .map_err(|err| err.message().to_string())
+                };
+                let condition = match condition {
+                    Ok(condition) => condition,
+                    // the others are still looked at
+                    Err(why) => {
+                        tracing::error!(repository = %repository_id, "the large file {oid} was not read: {why}");
+                        check.unreadable.add(&oid, recorded.size);
+                        continue;
+                    }
                 };
                 match condition {
                     FileCondition::Good => {}
@@ -249,10 +261,15 @@ impl GitProvider {
         if !dry_run {
             self.free_lfs_rows()?;
         }
+        let gone = self.roots_not_collected()?;
         Ok(ids
             .into_iter()
             .map(|id| {
-                let moved = self.move_lfs_of(&id, dry_run, deadline);
+                // nothing is written where a disk is not there
+                let moved = self
+                    .definition(&id)
+                    .and_then(|definition| self.under_a_root_gone(&definition, &gone))
+                    .and_then(|()| self.move_lfs_of(&id, dry_run, deadline));
                 (id, moved)
             })
             .collect())
@@ -275,6 +292,9 @@ impl GitProvider {
             });
             return Ok(report);
         }
+        let files = Self::lfs_files(&definition);
+        let reserve = self.lfs_move_reserve(&files);
+        let mut looked = false;
         let mut after = String::new();
         loop {
             let page = rows_after(&entity, repository_id, &after)?;
@@ -292,9 +312,27 @@ impl GitProvider {
                     report.stopped = Some(OUT_OF_TIME.to_string());
                     return Ok(report);
                 }
+                if !looked && !self.directory_is_there(&definition)? {
+                    return Ok(report);
+                }
+                looked = true;
                 if dry_run {
                     report.moved.add(&oid, recorded.size);
                     continue;
+                }
+                let free = files.space().map(|(_, free)| free);
+                if free.is_some_and(|free| free < recorded.size.saturating_add(reserve)) {
+                    let gigabytes = |bytes: u64| bytes.div_ceil(100_000_000) as f64 / 10.0;
+                    let notice = format!(
+                        "the move stops here, since it leaves {:.1} GB of the disk free and {:.1} GB are: the large files \
+                         that were not moved are whole in the database and are read from there. Give the disk more room, and \
+                         the next run goes on",
+                        gigabytes(reserve),
+                        gigabytes(free.unwrap_or(0))
+                    );
+                    tracing::warn!(repository = %repository_id, "{notice}");
+                    report.stopped = Some(notice);
+                    return Ok(report);
                 }
                 match self.move_one(&entity, &definition, &oid, recorded.size) {
                     Ok(true) => report.moved.add(&oid, recorded.size),
@@ -355,14 +393,104 @@ impl GitProvider {
             let Some(mut row) = row.filter(|row| !Recorded::of(row).on_disk) else {
                 return Ok(false);
             };
+            // the days the database's copy has left count from now: before the row lets go of it, so that it is there for
+            // them whatever becomes of the file
+            if !blobs.freshen(oid).map_err(|err| fault(err.into()))? {
+                return Err(fault(Error::new("its content is missing in the database")));
+            }
             arrived.place().map_err(|err| fault(Error::new(words(&err))))?;
             Self::lfs_own_tx(entity, || Self::lfs_now_on_disk(&mut row, entity)).map_err(fault)?;
-            // the days it has left count from now, for who reads it at this moment
-            if let Err(err) = blobs.freshen(oid) {
-                tracing::warn!("the content blob {oid} was not freshened: {}", err.message());
-            }
             Ok(true)
         })
+    }
+
+    /// Whether the database's copy of an object may go: each repository that has the object on the disk has it whole, read
+    /// now. A file that is missing or damaged is made anew from the copy, which then stays for another round, as it does
+    /// when a file cannot be told or written. Asked by `gc#ContentBlobs` for each blob that only such repositories name.
+    pub(crate) fn lfs_files_are_whole(&self, blob: &BlobInfo) -> bool {
+        let rows = (|| {
+            let _rows = rows_guard();
+            Ok::<_, Error>(
+                self.entity()?
+                    .find(GIT_LFS_OBJECT)?
+                    .eq("oid", Value::string(&blob.id))
+                    .order_by("repositoryId", false)
+                    .list()?,
+            )
+        })();
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::error!(
+                    "the database's copy of the large file {} stays: {}",
+                    blob.id,
+                    err.message()
+                );
+                return false;
+            }
+        };
+        let mut whole = true;
+        // each of them, so that one run restores all
+        for row in rows.iter() {
+            let id = text(row.get("repositoryId")).unwrap_or_default();
+            match self.file_is_whole(&id, blob, Recorded::of(row)) {
+                Ok(good) => whole &= good,
+                Err(err) => {
+                    whole = false;
+                    tracing::error!(
+                        repository = %id,
+                        "the database's copy of the large file {} stays, as the file on the disk was not found good: {}",
+                        blob.id,
+                        err.message()
+                    );
+                }
+            }
+        }
+        whole
+    }
+
+    /// Whether the file of an object is whole; it is made anew from the database's copy when it is not.
+    fn file_is_whole(&self, repository_id: &str, blob: &BlobInfo, recorded: Recorded) -> Result<bool, Error> {
+        if !recorded.on_disk {
+            return Ok(false);
+        }
+        let definition = self.definition(repository_id)?;
+        if !self.directory_is_there(&definition)? {
+            return Ok(false);
+        }
+        let how = match Self::lfs_files(&definition).check(&blob.id, recorded.size) {
+            Ok(FileCondition::Good) => return Ok(true),
+            Ok(FileCondition::Missing) => "missing".to_string(),
+            Ok(FileCondition::Damaged) => "damaged".to_string(),
+            Err(err) => format!("not readable ({err})"),
+        };
+        let blobs = BlobStore::new(self.entity()?);
+        // checked against its oid on the way
+        let arrived = self.lfs_to_file(
+            &definition,
+            &mut SourceReader::new(blobs.source(blob)),
+            Some(&blob.id),
+            blob.size,
+        )?;
+        self.lfs_turn_of_care(&definition, || {
+            let still = self
+                .lfs_recorded_now(repository_id, &blob.id)
+                .map_err(NotStored::fault)?;
+            if still.is_some_and(|recorded| recorded.on_disk) {
+                arrived
+                    .place()
+                    .map_err(|err| NotStored::fault(Error::new(words(&err))))?;
+            }
+            Ok::<_, NotStored>(())
+        })?;
+        blobs.freshen(&blob.id)?;
+        tracing::error!(
+            repository = %repository_id,
+            "the large file {} was {how} on the disk: it was restored from the database's copy, which stays for now. Look at \
+             the disk (moqui operator git-lfs check)",
+            blob.id
+        );
+        Ok(false)
     }
 }
 

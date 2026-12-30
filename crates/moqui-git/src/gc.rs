@@ -106,6 +106,8 @@ pub struct GcReport {
     pub stored_bytes: u64,
     /// Why the run stopped before it was through (its time ran out).
     pub stopped: Option<String>,
+    /// Its directory is another cluster member's: what is stored is not known here.
+    pub elsewhere: bool,
 }
 
 impl GcReport {
@@ -256,16 +258,27 @@ impl GitProvider {
         if !options.dry_run {
             super::leftovers::sweep_tmp(&self.inner.runtime_dir);
         }
+        // a root whose disk is not there: what is under it says nothing of what is needed (there.rs)
+        let gone = self.roots_not_collected()?;
         let mut outcomes = Vec::with_capacity(ids.len());
         for id in ids {
-            let outcome = self.gc_one(&entity, &id, options);
+            let there = if gone.is_empty() {
+                Ok(())
+            } else {
+                self.definition(&id)
+                    .and_then(|definition| self.under_a_root_gone(&definition, &gone))
+            };
+            let outcome = there.and_then(|()| self.gc_one(&entity, &id, options));
             match &outcome {
                 Ok(report) => tracing::info!(repository = %id, "git gc: {}", report.summary()),
                 Err(err) => tracing::error!(repository = %id, "git gc failed: {}", err.message()),
             }
             if !options.dry_run {
                 let (result, report) = match &outcome {
-                    Ok(report) => (report.summary(), Some(report.clone())),
+                    Ok(report) => (
+                        report.summary(),
+                        Some(report.clone()).filter(|report| !report.elsewhere),
+                    ),
                     Err(err) => (format!("failed: {}", err.message()), None),
                 };
                 self.write_row(&id, |row| {
@@ -303,6 +316,29 @@ impl GitProvider {
             return Err(Error::new(format!(
                 "git repository {repository_id} is a mirror, which fetch#GitRepository keeps; it is not collected"
             )));
+        }
+        if definition.kind == RepositoryKind::Local {
+            if !definition.path.join("HEAD").is_file() && self.may_make_on_disk(repository_id).is_err() {
+                return Ok(GcReport {
+                    stopped: Some("its directory is on the disk of another cluster member".to_string()),
+                    elsewhere: true,
+                    ..GcReport::default()
+                });
+            }
+            // before anything opens it, which could make an empty one, and before its refs say what is needed
+            let whole = self.whole(&definition).inspect_err(|err| {
+                if !options.dry_run {
+                    super::there::alert(&format!(
+                        "nothing of git repository {repository_id} is collected: {err}"
+                    ));
+                }
+            })?;
+            if !whole {
+                return Ok(GcReport {
+                    stopped: Some("nothing was put in it yet".to_string()),
+                    ..GcReport::default()
+                });
+            }
         }
         if !options.dry_run {
             // first the heads of merge requests closed long ago, so what only they reach can go: a fork's too, whose
@@ -512,6 +548,12 @@ impl GitProvider {
     }
 }
 
+/// Whether there is a pack or a loose object under `objects`.
+pub(crate) fn has_objects(objects: &std::path::Path) -> Result<bool, Error> {
+    let (packs, loose) = local::list_files(objects)?;
+    Ok(!packs.is_empty() || !loose.is_empty())
+}
+
 fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -697,9 +739,14 @@ fn sweep_lfs(
             continue;
         }
         if !dry_run {
-            if let Err(err) = row.delete(entity) {
-                tracing::error!(repository = %store.repository_id(), "LFS object {oid} was not let go: {}", err.message());
-                continue;
+            match GitProvider::lfs_let_go(entity, store.repository_id(), &oid, cutoff) {
+                Ok(true) => {}
+                // asked for since
+                Ok(false) => continue,
+                Err(err) => {
+                    tracing::error!(repository = %store.repository_id(), "LFS object {oid} was not let go: {}", err.message());
+                    continue;
+                }
             }
         }
         report.lfs_deleted += 1;

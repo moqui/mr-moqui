@@ -1614,6 +1614,12 @@ one commit) can so live in a `db` repository, with their history, in the databas
 
 ### Where large files are
 
+**Have the directories of the repositories on disk in your backup before you upgrade a server to a version with this.** From
+its first start on, new large files of a `local` repository go to the disk, into `runtime/git` or a directory of `git-server`
+`repository-roots`, and no backup of the database holds them. Those that are in the database move to the disk each night, and leave
+the database from 14 days after their move. A server that is taken back to the older version answers 404 for the new files, and
+for the moved ones once they left the database.
+
 | Repository | The content of an LFS object | Stored once for |
 |---|---|---|
 | `db` | The [content blob](#content-blobs) of its SHA-256 | the server |
@@ -1630,9 +1636,10 @@ read there.
 - **Room.** An object that would leave the disk fewer than `git-server` `lfs-disk-reserve-bytes` (1 GiB; 0: no such limit) free
   is refused before it is written. git-lfs is answered 507, and a write through Moqui, in Files too, fails with the words of
   the disk's error; the files before it are kept, and those that fit go on.
-- **Missing or damaged.** A file that is gone, or has another size, is an error that says so when it is read (404 for it in
-  a batch); lists still show it, and other files are read. The next upload of the same content puts it there again:
-  git-lfs is asked for it by the batch. One damaged without a change of its size is found by the check below; remove that
+- **Missing or damaged.** A file that is gone, or has another size, is read from the database's copy while there is one, and the log
+  says so. With none it is an error that says so when it is read (404 for it in
+  a batch); lists still show it, and other files are read. The next upload of the same content puts it there again, or with
+  `lfs-local-storage="db"` into the database: git-lfs is asked for it by the batch. One damaged without a change of its size is found by the check below; remove that
   file, and `git lfs push --all` from a clone that has it brings it back.
 - **Collection.** `gc#GitRepositories` removes the objects of a repository on disk as it does for one in the database: those
   that no pointer names in what the refs reach (branches, tags, merge requests, forks) or in what the collection of git objects
@@ -1642,7 +1649,9 @@ read there.
   `lfsDeletedBytes` of what would go. A file deleted from a drive in git stays in the history of its branch, and so does its
   large file.
 - **Check.** `moqui operator git-lfs check [REPOSITORY]` (`check#GitLfsObjects`) reads each object of either kind and names those
-  that are missing or damaged, those that a file names and nobody uploaded, and counts what the next collection removes.
+  that are missing, damaged or could not be read, those that a file names and nobody uploaded, and counts what the next
+  collection removes. The service names them to who has the delete right on the repository; others with the update right get
+  the numbers.
   `--sizes` does not read the content. Run it after a restore.
 - **Backup.** The database's backup has the rows and no file of a repository on disk, neither its git objects nor its large
   files. Back up `runtime/git` (and each of `git-server` `repository-roots`) by your own means, after the database each
@@ -1652,9 +1661,35 @@ read there.
   reading them there. The job `move_GitLfsObjects_daily` (05:15) moves them, or `moqui operator git-lfs move` does at once
   (`--dry-run` counts them): one object at a time, written, checked, forced onto the disk and read back before its row says
   `disk`, so it may be broken off and run again. The database's copy is deleted by `gc#ContentBlobs` when nothing refers to
-  it, `resource-facade` `blob-gc-prune-days` (14) days later at the earliest. It runs by default, so that one backup of a
+  it, `resource-facade` `blob-gc-prune-days` (14) days later at the earliest, and only after each file that took its place was
+  read whole that night and is what its oid says. One that is missing or damaged is made anew from the copy, which then stays
+  another 14 days, and the log says so. It runs by default, so that one backup of a
   repository's directory has all of the repository; pause the job, or set `lfs-local-storage="db"`, to leave them.
+- **Room for the move.** It needs as much room on the repositories' disk as the large files in the database have bytes
+  (`moqui operator git-lfs move --dry-run` counts them), beside what it leaves free: a tenth of the disk, at most 100 GB, and twice
+  that when `runtime/db` is on the same disk, as the database needs room of its own and is not smaller until weeks later; never less
+  than twice `lfs-disk-reserve-bytes`. `git-server` `lfs-move-reserve-bytes` sets another number of bytes. Where that is
+  reached the move stops with a notice in the log and in its result. What was not moved is whole in the database, is read from
+  there, and moves when there is room.
 - **In a cluster** the directory is on [shared storage](#shared-storage-in-a-cluster), and so are its large files.
+
+### When a disk is not there
+
+A server may start before the disk of its repositories is mounted, or on a restore that is not through. What the database has of a
+repository on disk (its head, its stored bytes, its updates, its large files, that it is a fork) says that it had content:
+
+- It is refused (503 to git) while its directory is missing or empty. None is made in its place, and none that was moved
+  away is written to. A repository of which nothing is recorded is empty, and its directory is made at its first use.
+- `gc#GitRepositories` collects nothing of it, neither git objects nor large files, and nothing of the repositories in its fork
+  network. The same holds for one whose head's commit is not there, whose refs cannot be read, or that is empty in the place
+  of one that was not.
+- When two or more repositories under `runtime/git`, or under one of `git-server` `repository-roots`, are missing at once, the
+  directory itself is taken to be missing: nothing in it is collected, no large file is moved to it, and no new repository
+  is made in it.
+
+The log has a line that begins with `Alert:`, and the nightly job fails, which the notice `ServiceJobError` tells its
+subscribers. Mount the disk, or restore the directory from the backup; nothing else is to be done. For a repository whose
+content is lost for good, delete it, or make an empty one in its place with `git init --bare` and push to it.
 
 ## Behind a front or edge node, and in a pool
 
@@ -1677,8 +1712,11 @@ cluster members an edge node balances, and an edge cluster.
   tunnel. The local node's web protection, its anonymous limits, the push log and the access checks see the client,
   not the edge node. Credentials are taken as over HTTPS when the edge node took the request over TLS.
 - **The URLs.** `git-server` `public-url` (`git-server@public-url`) names the public URL clients use, the host on the edge
-  node (`https://code.example.com`), not the local node's own address; with it empty, the request's own host is used,
-  which is the same behind a terminate host. Leave `ssh-server@public-host` and `ssh-server@public-port` empty behind an edge node:
+  node (`https://code.example.com`), not the local node's own address; with it empty, the request's own host is used (a
+  proxy's `X-Forwarded-Host`, `-Port` and `-Proto` only from a proxy that `client-ip-header` and `trusted-proxies` believe),
+  which is the same behind a terminate host. Git LFS over
+  SSH needs `public-url`: an SSH session says nothing of the web address, so `git-lfs-authenticate` is refused with a sentence
+  that names the setting while it is empty. Leave `ssh-server@public-host` and `ssh-server@public-port` empty behind an edge node:
   the clone URLs then name the edge node's SSH tunnel to this node, as its offer says (its public name, and the
   pairing's own SSH port, an `EdgePort` row, else `edge@ssh-tunnel-port` while it is the one active pairing). With a
   front pairing and an edge pairing (edge members behind a front, which bind no tunnel ports) they name the front's.

@@ -1681,7 +1681,9 @@ screen does not edit this seed job's schedule.
   repositories on disk (kind `local` and `remote`, in `runtime/git` or a directory of `git-server` `repository-roots`), with
   their large files (`lfs/objects` in each): back up these directories by your own means, after the database each time, and
   restore both. Then `moqui operator git-lfs check` names each large file that is missing or damaged
-  ([Git-Hosting, Where large files are](interfaces/Git-Hosting.md#where-large-files-are)).
+  ([Git-Hosting, Where large files are](interfaces/Git-Hosting.md#where-large-files-are)). A server that starts without the disk
+  of its repositories refuses them, collects nothing of them, and logs an alert
+  ([When a disk is not there](interfaces/Git-Hosting.md#when-a-disk-is-not-there)).
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
 external database. `org.moqui.admin.BackupServices` reads the job's runs and the archive directory for an application's
@@ -2697,6 +2699,7 @@ load brings, and what people notice, is in the upgrade notes of the components:
 
 | What | Why | More |
 |---|---|---|
+| Git repositories on disk (kind `local`): is `runtime/git`, and each directory of `git-server` `repository-roots`, in the backup? | **Have them there before the upgrade.** New large files (Git LFS) go into these directories from the first start on, and no backup of the database holds them. Those in the database move there each night, and leave the database from 14 days after their move. Going back to the older version gives 404 for the new files | [Where large files are](interfaces/Git-Hosting.md#where-large-files-are), and how much room the disk needs |
 | An embedded database of an earlier build | The new version does not start on it and changes nothing in it. Save it with the old build's `moqui save-db` before the binary is replaced | [Embedded Postgres](#embedded-postgres) |
 | Records without an organization: badges, tracking codes, message templates, campaigns, contact lists, segments, sales opportunities, groups of stores | Users limited to their organizations no longer find them. Give each its organization | mr-mantle: [settings and marketing](../runtime/components/addon/mr-mantle/docs/Upgrading.md#organization-filters-settings-marketing-messages-plans-and-facilities-december-2026), [sales, messages and stores](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-organization-filters-cover-the-parts-of-sales-marketing-message-and-store-records-december-2026) |
 | Customer service settings without an organization: policies, request types, routes, rules, knowledge sources | The same, and the services use none that names no organization | mr-mantle: [requests and customer service](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-organization-filters-cover-the-parts-of-a-request-and-customer-services-settings-december-2026) |

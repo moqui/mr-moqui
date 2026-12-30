@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use moqui_lib::object::Value;
 
-use super::hosting::{allowed, none, Out, Parameters};
+use super::hosting::{allowed, may_unrecorded, none, Out, Parameters};
 use super::{add_caught, add_error, flag, internal_call, number, out, provider_and_id, text};
 use crate::lfs_care::Found;
 use crate::values::{map, opt_text};
@@ -66,6 +66,9 @@ fn check_lfs_objects(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some((provider, id)) = asked(parameters, "update") else {
         return none();
     };
+    // which objects are there is told to who administers the repository: some are of merge requests that others do not see
+    let named = internal_call() || id.as_deref().is_some_and(|id| may_unrecorded(id, "delete"));
+    let oids = |found: &Found| if named { oids(found) } else { Value::Null };
     let read = text(parameters, "readContent").is_none() || flag(parameters, "readContent");
     let checks = match provider.check_lfs(id.as_deref(), read, deadline(parameters)) {
         Ok(checks) => checks,
@@ -79,10 +82,10 @@ fn check_lfs_objects(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         let mut entries = vec![("repositoryId", Value::string(&repository_id))];
         match check {
             Ok(check) => {
-                if check.missing.count + check.damaged.count > 0 {
+                if check.missing.count + check.damaged.count + check.unreadable.count > 0 {
                     add_error(format!(
-                        "git repository {repository_id}: {} large files are missing and {} are damaged",
-                        check.missing.count, check.damaged.count
+                        "git repository {repository_id}: {} large files are missing, {} are damaged and {} could not be read",
+                        check.missing.count, check.damaged.count, check.unreadable.count
                     ));
                 }
                 entries.extend([
@@ -94,6 +97,9 @@ fn check_lfs_objects(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                     ("damagedCount", long(check.damaged.count)),
                     ("damagedBytes", long(check.damaged.bytes)),
                     ("damagedOidList", oids(&check.damaged)),
+                    ("unreadableCount", long(check.unreadable.count)),
+                    ("unreadableBytes", long(check.unreadable.bytes)),
+                    ("unreadableOidList", oids(&check.unreadable)),
                     ("notRecordedCount", long(check.not_recorded.count)),
                     ("notRecordedBytes", long(check.not_recorded.bytes)),
                     ("notRecordedOidList", oids(&check.not_recorded)),

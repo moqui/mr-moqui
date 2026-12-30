@@ -355,6 +355,28 @@ fn secure(state: &HttpState, over_tls: bool, parts: &axum::http::request::Parts,
         || state.factory.conf_flag("git-server", "allow-http", false)
 }
 
+/// The address a request was made to, `https://host:port`: by its `Host` and the listener, and by a proxy's forwarding
+/// headers only where the conf believes the peer (`crate::http::forwarded`), as the sockets' origin check has it.
+fn asked_at(
+    parts: &axum::http::request::Parts,
+    over_tls: bool,
+    peer: std::net::IpAddr,
+    addressing: &moqui_core::web::address::ClientAddressing,
+) -> Option<String> {
+    let forwarded = |name: &str| crate::http::forwarded(&parts.headers, peer, addressing, name);
+    let https = over_tls
+        || parts.extensions.get::<crate::http::HttpsRequest>().is_some()
+        || crate::http::forwarded_https(&parts.headers, peer, addressing);
+    moqui_core::web::origin::request_site(
+        https,
+        addressing.believes(peer),
+        parts.headers.get("host").and_then(|host| host.to_str().ok()),
+        forwarded("x-forwarded-host").as_deref(),
+        forwarded("x-forwarded-port").as_deref(),
+    )
+    .map(|site| site.url())
+}
+
 async fn handle_lfs(
     state: Arc<HttpState>,
     from: Origin,
@@ -401,6 +423,7 @@ async fn handle_lfs(
         content_length,
         secure,
         client_ip: client.to_string(),
+        origin: asked_at(&parts, over_tls, peer.ip(), state.guard.conf().addressing()),
     };
     let idle = idle_timeout(&state);
     let (body_tx, body_rx) = mpsc::channel(QUEUED);

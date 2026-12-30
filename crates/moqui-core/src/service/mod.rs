@@ -46,7 +46,7 @@ mod chat_tests;
 pub mod client_lan;
 pub mod clock_sync;
 mod contacts;
-mod content;
+pub mod content;
 pub mod coverage;
 pub mod define;
 mod derived;

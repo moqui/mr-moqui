@@ -24,7 +24,7 @@ use std::sync::Arc;
 use gix::objs::Kind;
 use gix::ObjectId;
 
-use super::lfs_store::{Incoming, LfsObject, NotStored};
+use super::lfs_store::{Incoming, LfsObject, NotStored, Recorded};
 use super::server::lfs::{check_upload, pointer, pointer_text, Asked, MAX_POINTER};
 use super::{attributes, ops, Definition, GitProvider, Repo};
 use moqui_core::context::{ContentAddress, ContentKind, Error, ResourceStat};
@@ -108,11 +108,14 @@ impl GitProvider {
                 // the tag of a source that is stored by its hash says it
                 let tag = source.tag().unwrap_or_default();
                 if let Some(oid) = tag.strip_prefix("sha256-").filter(|oid| is_blob_id(oid)) {
-                    let recorded = self.lfs_recorded_now(&definition.id, oid)?;
-                    if recorded.is_some_and(|recorded| {
-                        recorded.on_disk && recorded.size == size && self.lfs_is_there(definition, oid, recorded)
-                    }) {
-                        return Ok((oid.to_string(), size));
+                    let has = |recorded: Option<Recorded>| {
+                        recorded.is_some_and(|recorded| recorded.on_disk && recorded.size == size)
+                    };
+                    if has(self.lfs_recorded_now(&definition.id, oid)?) {
+                        let (recorded, there) = self.lfs_turn(definition, || self.lfs_asked_for(definition, oid))?;
+                        if there && has(recorded) {
+                            return Ok((oid.to_string(), size));
+                        }
                     }
                 }
                 self.lfs_to_file(definition, &mut SourceReader::new(source), None, size)?
@@ -125,25 +128,23 @@ impl GitProvider {
 
     /// Make whole content an LFS object of the repository, when it is not one yet (whether it was not): the
     /// application's upload check is asked as for an upload by git-lfs, before and after, and its refusal is the error.
-    pub(super) fn link_lfs(&self, definition: &Definition, incoming: Incoming) -> Result<bool, Error> {
+    pub(super) fn link_lfs(&self, definition: &Definition, incoming: Incoming) -> Result<bool, NotStored> {
         let object = [(incoming.id().to_string(), incoming.size())];
         let in_database = matches!(incoming, Incoming::Database(_));
         let recorded = if in_database {
-            self.lfs_recorded(&definition.id, &object[0].0)?
+            self.lfs_recorded(&definition.id, &object[0].0)
         } else {
-            self.lfs_recorded_now(&definition.id, &object[0].0)?
+            self.lfs_recorded_now(&definition.id, &object[0].0)
         };
-        if recorded.is_none() {
-            check_upload(&definition.id, &object, Asked::Before).map_err(Error::new)?;
-        } else if in_database {
-            return Ok(false);
+        if recorded.map_err(NotStored::fault)?.is_none() {
+            check_upload(&definition.id, &object, Asked::Before)
+                .map_err(|refusal| NotStored::new(403, Error::new(refusal)))?;
         }
-        let kept: Result<bool, NotStored> = if in_database {
+        if in_database {
             self.keep_lfs(definition, incoming)
         } else {
             self.lfs_turn(definition, || self.keep_lfs(definition, incoming))
-        };
-        Ok(kept?)
+        }
     }
 
     /// The LFS content the git object `blob` names, when it is a pointer whose content the repository has.

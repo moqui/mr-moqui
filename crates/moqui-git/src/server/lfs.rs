@@ -36,8 +36,8 @@ use serde_json::{json, Value as Json};
 use sha2::Sha256;
 
 use super::{
-    anonymous_slot, authenticate_with, current_user, may_push, open_path, path, provider, public_base_url,
-    AnonymousSlot, GitService, HttpResponder, Refusal,
+    anonymous_slot, authenticate_with, configured_base_url, current_user, may_push, open_path, path, provider,
+    public_base_url, AnonymousSlot, GitService, HttpResponder, Refusal,
 };
 use crate::lfs_store::{Incoming, NotStored, Recorded};
 use crate::{Definition, GitProvider, Repo, RepositoryKind};
@@ -74,6 +74,10 @@ pub struct LfsHttpRequest {
     /// Credentials may be taken: as for [`super::GitHttpRequest::secure`].
     pub secure: bool,
     pub client_ip: String,
+    /// The address the client asked at, `https://host:port`, by its `Host` or what a believed proxy says of it: the
+    /// links of the answer begin with it where the conf names no `public-url`. The answer goes to nobody else (it is
+    /// not stored), so a client that names another host misleads itself alone.
+    pub origin: Option<String>,
 }
 
 /// The conf's `git-server` `lfs-upload-check-service`: the service asked before an upload is accepted, none when
@@ -384,6 +388,7 @@ pub(super) fn refuse(out: &mut dyn HttpResponder, refusal: &Refusal) {
     let text = json!({ "message": refusal.message() }).to_string();
     let mut headers = vec![
         ("Content-Type", LFS_TYPE.to_string()),
+        ("Cache-Control", "no-store".to_string()),
         ("Content-Length", text.len().to_string()),
     ];
     if status == 401 {
@@ -480,6 +485,9 @@ pub fn serve_lfs(request: &LfsHttpRequest, body: &mut dyn Read, out: &mut dyn Ht
         archived: repo.definition.archived,
         token,
         provider,
+        base: configured_base_url()
+            .or_else(|| request.origin.clone())
+            .unwrap_or_else(public_base_url),
     };
     let path = request.path.trim_matches('/');
     let outcome = match (request.method.as_str(), path) {
@@ -525,6 +533,8 @@ struct Lfs {
     /// The operation of the token the user came with; `None` for credentials.
     token: Option<Operation>,
     provider: GitProvider,
+    /// The address the links of the answer begin with.
+    base: String,
 }
 
 type Reply = Result<(u16, Json), (u16, Json)>;
@@ -579,11 +589,7 @@ impl Lfs {
     }
 
     fn base(&self) -> String {
-        format!(
-            "{}/git/{}.git/info/lfs",
-            public_base_url(),
-            path::path_of(&self.repository)
-        )
+        format!("{}/git/{}.git/info/lfs", self.base, path::path_of(&self.repository))
     }
 
     fn entity(&self) -> Result<moqui_core::entity::EntityFacade, (u16, Json)> {
@@ -641,12 +647,19 @@ impl Lfs {
                 Some(_) => self.stored(&oid)?,
                 None => None,
             };
-            // a file that is gone from the disk, or damaged in its size, is sent again by who has it
-            let there = stored.is_none_or(|stored| match operation {
-                Operation::Upload => self.provider.lfs_is_there(&self.definition, &oid, stored),
-                Operation::Download => self.provider.lfs_is_readable(&self.definition, &oid, stored),
-            });
+            let there = operation == Operation::Download
+                && stored.is_some_and(|stored| self.provider.lfs_is_readable(&self.definition, &oid, stored));
             known.push((oid, size, stored, there));
+        }
+        if operation == Operation::Upload && known.iter().any(|(_, _, stored, _)| stored.is_some()) {
+            // a file that is gone from the disk, or damaged in its size, is sent again by who has it. One that is said to be
+            // there is kept for the push to come, so this and a collection take turns
+            self.writing(|| {
+                for (oid, _, stored, there) in known.iter_mut().filter(|(_, _, stored, _)| stored.is_some()) {
+                    (*stored, *there) = self.provider.lfs_asked_for(&self.definition, oid)?;
+                }
+                Ok(())
+            })?;
         }
         if operation == Operation::Upload {
             // what the batch would add: the objects the repository lacks, each once
@@ -1135,9 +1148,17 @@ pub(crate) fn ssh_authenticate(username: &str, command: &str) -> Result<String, 
     if matches!(operation, Operation::Upload) && !may_push(id) {
         return Err(Error::new(format!("you may not push to repository {id}")));
     }
+    // an SSH session says nothing of the address the web server is reached at, and a guess would send the token there
+    let Some(base) = configured_base_url() else {
+        return Err(Error::new(
+            "Git LFS over SSH needs the address of this server's web pages, which it is not told: its administrator sets \
+             git-server public-url in the conf (moqui_conf__git_server__public_url), such as https://git.example.org. Until \
+             then use the repository's https address",
+        ));
+    };
     let header = issue(username, id, operation, SSH_TOKEN_SECONDS)?;
     Ok(json!({
-        "href": format!("{}/git/{}.git/info/lfs", public_base_url(), path::path_of(id)),
+        "href": format!("{}/git/{}.git/info/lfs", base, path::path_of(id)),
         "header": { "Authorization": header },
         "expires_in": SSH_TOKEN_SECONDS,
     })

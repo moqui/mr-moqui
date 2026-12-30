@@ -52,6 +52,10 @@ const STORAGE_KIND: &str = "storageKind";
 /// Its value where the content is a file on disk, and no blob (`moqui.resource.GitLfsObject`).
 const ELSEWHERE: &str = "disk";
 
+/// Whether the content of a blob, whose rows all say that it is elsewhere, is whole in each of those places: asked before
+/// the blob goes ([`BlobStore::collect_with`]).
+pub type IsElsewhere = dyn Fn(&BlobInfo) -> bool + Send + Sync;
+
 /// A blob referenced again is freshened when its stamp is older than this.
 const FRESHEN_AFTER_MILLIS: i64 = 60 * 60 * 1000;
 
@@ -544,8 +548,20 @@ impl BlobStore {
     }
 
     /// `gc#ContentBlobs`: delete the blobs no row refers to that were not written or referenced since `cutoff`
-    /// (milliseconds), and the chunks of uploads abandoned for a day.
+    /// (milliseconds), and the chunks of uploads abandoned for a day. A blob whose rows say that the content is elsewhere
+    /// now ([`ELSEWHERE`]) stays: [`BlobStore::collect_with`] asks who has it there.
     pub fn collect(&self, cutoff: i64, dry_run: bool) -> Result<BlobGc, Error> {
+        self.collect_with(cutoff, dry_run, None)
+    }
+
+    /// [`BlobStore::collect`], with who answers for the content that rows say is elsewhere: such a blob may be the only
+    /// good copy there is, so it goes only when `is_there` has read each of the others. A dry run counts it unread.
+    pub fn collect_with(
+        &self,
+        cutoff: i64,
+        dry_run: bool,
+        is_there: Option<&(dyn Fn(&BlobInfo) -> bool + Send + Sync)>,
+    ) -> Result<BlobGc, Error> {
         if !dry_run {
             crate::entity::fence::check_write(CONTENT_BLOB, "delete")?;
         }
@@ -571,6 +587,7 @@ impl BlobStore {
             after = infos.last().map(|info| info.id.clone());
             let ids: Vec<Value> = infos.iter().map(|info| Value::string(&info.id)).collect();
             let mut used: HashSet<String> = HashSet::new();
+            let mut elsewhere: HashSet<String> = HashSet::new();
             for (entity, field, kinds) in &references {
                 if !self.entity.table_ready(entity) {
                     continue;
@@ -585,12 +602,16 @@ impl BlobStore {
                 }
                 for row in find.list()?.iter() {
                     if *kinds && text(row.get(STORAGE_KIND)).as_deref() == Some(ELSEWHERE) {
+                        elsewhere.extend(text(row.get(field)));
                         continue;
                     }
                     used.extend(text(row.get(field)));
                 }
             }
             for info in infos.into_iter().filter(|info| !used.contains(&info.id)) {
+                if elsewhere.contains(&info.id) && !is_there.is_some_and(|is_there| dry_run || is_there(&info)) {
+                    continue;
+                }
                 if dry_run {
                     gc.blobs += 1;
                     gc.bytes += info.size;

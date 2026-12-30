@@ -117,6 +117,7 @@ impl Named {
 
     /// Read the refs again, in the repository's turn: what one that moved reaches is kept too.
     fn again(&mut self, repository_id: &str) -> Result<(), Error> {
+        self.store.readable_refs()?;
         let moved: Vec<ObjectId> = self
             .store
             .list_refs("refs/")?
@@ -215,6 +216,8 @@ pub(super) fn collect(
         return Ok(());
     }
     let mut named = Named::of(provider, entity, definition, options)?;
+    // read while its disk went away, it would say too little
+    provider.whole(definition)?;
     candidates.retain(|oid, _| !named.oids.contains(oid));
     let candidates: Vec<(String, Candidate)> = candidates.into_iter().collect();
     for some in candidates.chunks(IN_ONE_TURN) {
@@ -277,21 +280,7 @@ fn let_go(
     if !goes(files, oid, candidate, cutoff)? {
         return Ok(false);
     }
-    let old = GitProvider::lfs_own_tx(entity, || {
-        let row = entity
-            .find(GIT_LFS_OBJECT)?
-            .eq("repositoryId", Value::string(&definition.id))
-            .eq("oid", Value::string(oid))
-            .one()?;
-        let Some(row) = row else {
-            return Ok(true);
-        };
-        if millis(row.get("uploadedDate")).is_some_and(|uploaded| uploaded >= cutoff) {
-            return Ok(false);
-        }
-        row.delete(entity)?;
-        Ok(true)
-    })?;
+    let old = GitProvider::lfs_let_go(entity, &definition.id, oid, cutoff)?;
     if old {
         files.remove(oid).map_err(|err| Error::new(words(&err)))?;
     }

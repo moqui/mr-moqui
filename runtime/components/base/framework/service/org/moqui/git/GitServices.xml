@@ -532,8 +532,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Check the Git LFS objects of a repository, or of every db and local one: that each has its content,
             on disk or in the database, with its size and SHA-256. It changes nothing. After a restore it shows what the
             database and the disk do not have of each other. Needs the update right on the repository; for all of them,
-            authorization off (moqui operator git-lfs check). An error names a repository with missing or damaged
-            objects.</description>
+            authorization off (moqui operator git-lfs check). An error names a repository with missing, damaged or
+            unreadable objects.</description>
         <in-parameters>
             <parameter name="repositoryId"><description>Every db and local repository when empty</description></parameter>
             <parameter name="readContent" type="Boolean" default-value="true"><description>Read each object whole and
@@ -541,10 +541,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="timeoutMinutes" type="Integer" default-value="60"/>
         </in-parameters>
         <out-parameters><parameter name="results" type="List"><description>A Map per repository: repositoryId, and for
-            each of checked, missing, damaged, notRecorded (a file names it, the repository has no such object),
-            notNeeded (what the next gc#GitRepositories lets go) and inDatabase (of a repository on disk) its Count,
-            Bytes and, but for checked and notNeeded, the first 100 as OidList; stopped (why it is not all), or
-            error</description></parameter></out-parameters>
+            each of checked, missing, damaged, unreadable (the log says why), notRecorded (a file names it, the
+            repository has no such object), notNeeded (what the next gc#GitRepositories lets go) and inDatabase (of a repository on disk) its Count,
+            Bytes and, but for checked and notNeeded, the first 100 as OidList (null for a user without the delete right
+            on the repository, who gets the counts); stopped (why it is not all), or error</description></parameter></out-parameters>
     </service>
     <service verb="move" noun="GitLfsObjects" type="rust" location="moqui_git::service::lfs::move_lfs_objects"
             transaction="ignore" outside-effect="resource">
@@ -553,7 +553,8 @@ along with this software (see the LICENSE.md file). If not, see
             a time: written, checked by SHA-256 and size, forced onto the disk and read back before its record says disk.
             It may be broken off and run again. The database's copy is left to gc#ContentBlobs, which deletes it when
             nothing refers to it any more, at the earliest resource-facade blob-gc-prune-days days after. Nothing is
-            moved with git-server lfs-local-storage="db", nor onto a disk with no room. Needs the delete right on the
+            moved with git-server lfs-local-storage="db". It leaves a tenth of the disk free, at most 100 GB (twice that
+            when runtime/db is on the disk too, and at least twice lfs-disk-reserve-bytes), and stops there. Needs the delete right on the
             repository; for all of them, authorization off.</description>
         <in-parameters>
             <parameter name="repositoryId"><description>Every local repository when empty</description></parameter>

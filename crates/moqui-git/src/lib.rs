@@ -67,6 +67,7 @@ pub(crate) mod storage;
 pub(crate) mod store;
 #[cfg(test)]
 mod tests;
+mod there;
 pub(crate) mod values;
 mod walk;
 pub(crate) mod watched;
@@ -115,6 +116,9 @@ fn construct(factory: &Arc<ExecutionContextFactory>) -> Result<Arc<dyn moqui_cor
         .0
         .set(provider.clone())
         .map_err(|_| Error::new("the git resource scheme is installed twice"))?;
+    // the database's copy of a large file that is on the disk now goes once the file was read (lfs_care.rs)
+    let reader = provider.clone();
+    moqui_core::service::content::set_blobs_on_disk(factory, Box::new(move |blob| reader.lfs_files_are_whole(blob)));
     // a CI run's artifacts and reports as locations, so every transport that sends a file sends one (ci/location.rs)
     resources.install_provider(ci::location::SCHEME, Arc::new(ci::location::ArtifactLocations))?;
     Ok(Arc::new(provider))
@@ -783,9 +787,8 @@ impl GitProvider {
                 Box::new(fs::FsStore::open(&definition.path)?)
             }
             RepositoryKind::Local => {
-                if !definition.path.join("HEAD").is_file() {
-                    self.may_make_on_disk(&definition.id)?;
-                }
+                // made with the first use of it, never in the place of one that had content
+                self.directory_is_there(&definition)?;
                 Box::new(fs::FsStore::init(&definition.path, &definition.branch)?)
             }
             RepositoryKind::Db => Box::new(db::DbStore::of(self.entity()?, &definition, self.objects())),
@@ -1672,10 +1675,7 @@ impl GitProvider {
         let definition = self.definition(repository_id)?;
         let done = match definition.kind {
             RepositoryKind::Local => {
-                let existed = definition.path.join("HEAD").is_file();
-                if !existed {
-                    self.may_make_on_disk(repository_id)?;
-                }
+                let existed = self.directory_is_there(&definition)?;
                 fs::FsStore::init(&definition.path, &definition.branch)?;
                 if existed {
                     format!(

@@ -274,6 +274,19 @@ impl ObjectFiles {
         crate::context::resources::space_of(&self.root).map(|(_, available)| available)
     }
 
+    /// The bytes the disk of the folder has in all, and those it has left; `None` where the system does not say.
+    #[must_use]
+    pub fn space(&self) -> Option<(u64, u64)> {
+        crate::context::resources::space_of(&self.root)
+    }
+
+    /// Whether the folder `other` is on the same disk.
+    #[must_use]
+    pub fn is_on_the_disk_of(&self, other: &std::path::Path) -> bool {
+        let both = [(String::new(), self.root.clone()), (String::new(), other.to_path_buf())];
+        other.is_dir() && crate::context::resources::filesystems(&both).len() == 1
+    }
+
     /// An error of the kind of a full disk when `size` more bytes would leave the disk fewer than `reserve`.
     pub fn room_for(&self, size: u64, reserve: u64) -> io::Result<()> {
         if reserve > 0

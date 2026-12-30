@@ -102,3 +102,37 @@ fn every_other_request_is_the_sites_page() {
     });
     assert_eq!(other, None);
 }
+
+#[test]
+fn a_request_is_answered_at_the_address_it_was_made_to() {
+    use moqui_core::web::address::{parse_cidrs, ClientAddressing};
+    let parts = |headers: &[(&str, &str)]| {
+        let mut request = axum::http::Request::builder().uri("/git/art.git/info/lfs/objects/batch");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.body(()).unwrap().into_parts().0
+    };
+    let peer = "10.1.2.3".parse().unwrap();
+    let direct = ClientAddressing::new("", Vec::new());
+    let behind = ClientAddressing::new("x-forwarded-for", parse_cidrs("10.0.0.0/8", "test"));
+    let asked = |headers: &[(&str, &str)], over_tls: bool, addressing: &ClientAddressing| {
+        super::asked_at(&parts(headers), over_tls, peer, addressing).unwrap_or_default()
+    };
+    assert_eq!(
+        asked(&[("host", "git.test:8443")], true, &direct),
+        "https://git.test:8443"
+    );
+    assert_eq!(asked(&[("host", "git.test:443")], true, &direct), "https://git.test");
+    assert_eq!(asked(&[("host", "[::1]:8080")], false, &direct), "http://[::1]:8080");
+    let proxied = [
+        ("host", "app:8080"),
+        ("x-forwarded-for", "198.51.100.4"),
+        ("x-forwarded-proto", "https"),
+        ("x-forwarded-host", "git.test"),
+    ];
+    assert_eq!(asked(&proxied, false, &behind), "https://git.test");
+    // a peer that is no proxy of this server's is not believed
+    assert_eq!(asked(&proxied, false, &direct), "http://app:8080");
+    assert_eq!(asked(&[], true, &direct), "");
+}
