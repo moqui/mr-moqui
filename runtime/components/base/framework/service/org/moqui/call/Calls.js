@@ -194,12 +194,12 @@ function participantOf(callSessionId, userId) {
   return userId ? one(PARTICIPANT, { callSessionId, userId }) : null
 }
 
-/** Whether the user is a current member of the room (a group call's room members may join it). */
+/** Whether the user is a current member of the room and may post in it (a group call's room members may join it). */
 function roomMember(chatRoomId, userId) {
   if (!chatRoomId) return false
   const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
     .parameters({ chatRoomId, userId }).disableAuthz().call()
-  return !!access?.isMember && !access?.isArchived
+  return !!access?.isMember && !!access?.canPost
 }
 
 /**
