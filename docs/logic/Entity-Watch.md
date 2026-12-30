@@ -220,6 +220,8 @@ user's own change in another tab, or only "Changed". Where there is little room 
 record open and who types: **Also here: Ana, Ben (editing)**. What others changed is not loaded before the user presses F5 (or clicks the
 notice), but for the text of a Knowledge page or a note.
 
+- A list that the server can tell nothing of is [looked at by the clock](#looks-by-the-clock) here too: what came into it is told
+  as "Changed" up to two minutes later, without by whom. What is another in a form alone is left to its own news.
 - F5 reads the dialog that is open too, also a quick create and the tray.
 - **The cursor of a list** goes with its record when rows come, go or move, as does the highlight of a board, a calendar, a tree and lanes. When
   the record is gone it stays at the place. Selected rows stay selected, and one that is gone from the list is selected no more. Another
@@ -479,7 +481,7 @@ as it is in the end. It is told as any other change: that the page may have chan
   (`not-followed`, [below](#limits-of-lists)).
 - **A list that a service reads without the user's own authorization** (`disableAuthz()`, `runAsSystem`, `find` and `rows` of the
   [script library](../dev/JS-Globals.md#the-script-library)): its rows are told when they change or go, as records of the page. A *new* row is not,
-  until the page is read again: only the service knows who may see it. Read the list with `checkedFind` or `checkedRows`, where the user has the
+  until the page is read again or [looks by the clock](#looks-by-the-clock): only the service knows who may see it. Read the list with `checkedFind` or `checkedRows`, where the user has the
   right to the entity, and it is followed as any other. How many such lists pages had is in the system status (`EntityWatch`, `ListsWithoutAuthz`, and by
   entity `ListsWithoutAuthzBy`), apart from those that a limit left out.
 - **In a cluster** lists are told of what every server wrote, on whichever server the page was rendered ([how](#in-a-cluster)).
@@ -491,7 +493,7 @@ no message and no log.
 
 ### Limits of lists
 
-A list past a limit, or of a kind that is not followed, is not watched by its condition: the page is told of the records it shows, and of no row that comes. Each is counted
+A list past a limit, or of a kind that is not followed, is not watched by its condition: the page is told of the records it shows, and of no row that comes, but [looks by the clock](#looks-by-the-clock). Each is counted
 under the name of its limit in the system status (`EntityWatch`, `ListsLeftOutBy`) and in the gauge `moqui.entity.watch.lists.left_out`. In the log
 at `debug` is the same with the name of the entity, and why the map of a filter is not followed.
 
@@ -513,6 +515,27 @@ installation where some hundred people have the tracker open needs `max-records`
 Questions to the database are limited too (`max-turn-asks`, `max-tab-asks`), with 2,000 waiting at most, 1,000 rows for one list, a second
 for one question and two for a turn. A list that several users have takes the turn of the one who has the fewest questions waiting, and a turn
 begins with those who had none in the turn before. A row past these limits is told to nobody, and counted (`Silent`).
+
+### Looks by the clock
+
+A page with a list that is not held (read without the user's own authorization, not followed, or past a limit) looks at it by itself, so
+what comes into such a list is told **up to two minutes** later (`unheld-look-seconds`), and not at once. The look is the user's own
+request for the page: it finds what they may see and nothing else.
+
+It does not go by the write, though that would be sooner. Nobody but the service knows whether the user may see the row, so a look a
+moment after each write to the entity would say that something was written which the page does not show, and when. So the time of a
+look goes by the part's own last load and by chance alone, between three quarters of the period and all of it, and no write, no
+condition and no count of rows moves it. The chance keeps the tabs of a server from looking all at once, also after it was started again.
+
+- The answer to what a tab says it shows names these parts with their seconds (`look`). Lists of what is not watched at all (configuration, logs) are
+  not among them.
+- Only a page in view that was used in the last five minutes looks, and another as soon as it is used again.
+- When nothing is another nothing happens: what was typed, the focus, the scroll and an open dialog stay. What is another is looked at a second
+  time, as some pages are another each time; then the page is said to have changed as for news of a list, without by whom, and is not loaded without the user.
+- It leaves the waits after news as they are, and is no hit for the tarpit, nor is the second look. One that another server of a cluster answers than the
+  one with the tab's socket counts as a request, as for news. A look sooner than three quarters of the period is the user's own request.
+- How many there were is in the system status (`EntityWatch`, `ClockLooks`). Each costs what the page costs: to have a row told at once and no
+  looks, read the list with `checkedFind`.
 
 ### The rights of now
 
@@ -571,9 +594,10 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 | `max-entity-lists` | `1000` | The different conditions of one entity that are judged whole. Up to as many more are judged by one equality and the user's filter, so their tabs look more often than they need to; any after those are not watched |
 | `max-turn-asks` | `100` | How many times in a turn (at most two a second) the database is asked whether users may see rows that came into their lists, up to 50 rows of one list together. Users take turns, and what is left waits for the next one: as many questions for each user, and 1,000 rows for one. Past that they are not told |
 | `max-tab-asks` | `10` | The most of them for one tab |
+| `unheld-look-seconds` | `120` | How often at most a page in use [looks by itself](#looks-by-the-clock) at a part with a list that is not held. `0` for never; any other below 30 counts as 30 |
 | `co-edit` | `true` | Whether forms may be edited together. Pages, whiteboards and sheets are, whatever it says |
 
 At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
 and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)). The status counts the lists too: how many are held, were
-left out and at which limit ([Limits of lists](#limits-of-lists)) or are judged by one equality, how often the database was asked, for how many rows
+left out and at which limit ([Limits of lists](#limits-of-lists)) or are judged by one equality, how often pages looked by the clock, how often the database was asked, for how many rows
 nobody could be told, how many news waited longer than five seconds for the finds of a filter, and how many parts of pages were to be read again for rights or a filter.

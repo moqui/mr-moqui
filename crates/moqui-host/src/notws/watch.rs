@@ -17,8 +17,11 @@
 //!
 //! ```text
 //! -> {"watch": "live", "tab", "visible", "editing", "scopes": [[scope, load], ..], "upTo", "heard"}
-//! <- {"watch": "hold", "tab", "member", "expire", "missing": [scope, ..]}     or {"watch": "off"}
+//! <- {"watch": "hold", "tab", "member", "expire", "missing": [scope, ..], "look": {scope: seconds, ..}}     or {"watch": "off"}
 //! ```
+//!
+//! where `look`, left out when there is none, has the parts with a list that nobody can be told of: a tab in use looks at each by
+//! itself, that many seconds after it did last at the most.
 //!
 //! and then told of each part something was changed in, without what:
 //!
@@ -106,14 +109,23 @@ pub(super) fn take_message(
         user: Arc::from(user_id),
         tab: Arc::clone(&tab),
     };
-    let missing = watches.show(key, credential(), id, live);
-    let answer = json!({
+    let missing = watches.show(key.clone(), credential(), id, live);
+    let settings = watches.settings();
+    let mut answer = json!({
         "watch": "hold",
         "tab": &*tab,
         "member": moqui_core::cluster::member_id(&facade).unwrap_or_default(),
-        "expire": watches.settings().expire_minutes,
+        "expire": settings.expire_minutes,
         "missing": missing.iter().map(|scope| &**scope).collect::<Vec<&str>>(),
     });
+    let unheld = watches.unheld(&key);
+    if !unheld.is_empty() {
+        let seconds = Json::from(settings.unheld_look_seconds);
+        answer["look"] = unheld
+            .iter()
+            .map(|scope| (scope.to_string(), seconds.clone()))
+            .collect();
+    }
     push_to_socket(id, answer.to_string());
 }
 

@@ -83,11 +83,50 @@ pub struct Watched {
 /// its times of day apart, as one may be the time it was made at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Look {
+    all: Shown,
+    /// Without the forms of one record.
+    beside_forms: Shown,
+    /// The minute of the hour it was made in.
+    made: u8,
+}
+
+/// The hashes of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shown {
     rest: u64,
     /// Each time of day in it: the hash of its text, and its minute.
     times: Box<[(u64, u8)]>,
-    /// The minute of the hour it was made in.
-    made: u8,
+}
+
+impl Shown {
+    /// Of `text`, with `ago` the words of a time ago in another language.
+    fn of(text: &str, ago: Option<&Regex>) -> Self {
+        let shown = LOOSE.replace_all(text, "~");
+        let shown = match ago {
+            Some(words) => Cow::Owned(words.replace_all(&shown, "~").into_owned()),
+            None => shown,
+        };
+        let mut times = Vec::new();
+        let rest = CLOCK.replace_all(&shown, |found: &regex::Captures<'_>| {
+            times.push((hash_of(&found[0]), found[1].parse().unwrap_or(0)));
+            "~"
+        });
+        Self {
+            rest: hash_of(rest.as_ref()),
+            times: times.into_boxed_slice(),
+        }
+    }
+
+    fn alike(&self, made: u8, other: &Self, other_made: u8) -> bool {
+        let near = |minute: u8, made: u8| matches!(minute.abs_diff(made) % 30, 0 | 1 | 29);
+        self.rest == other.rest
+            && self.times.len() == other.times.len()
+            && self
+                .times
+                .iter()
+                .zip(&other.times)
+                .all(|(one, two)| one.0 == two.0 || (near(one.1, made) && near(two.1, other_made)))
+    }
 }
 
 /// Object keys whose values the user does not see, or that say where the document came from.
@@ -126,20 +165,12 @@ impl Look {
         let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
         let ago = value.as_object_mut().and_then(|document| document.remove("ago"));
         leave_unseen(&mut value);
-        let shown = value.to_string();
-        let shown = LOOSE.replace_all(&shown, "~");
-        let shown = match ago.as_ref().and_then(ago_words) {
-            Some(words) => Cow::Owned(words.replace_all(&shown, "~").into_owned()),
-            None => shown,
-        };
-        let mut times = Vec::new();
-        let rest = CLOCK.replace_all(&shown, |found: &regex::Captures<'_>| {
-            times.push((hash_of(&found[0]), found[1].parse().unwrap_or(0)));
-            "~"
-        });
+        let ago = ago.as_ref().and_then(ago_words);
+        let all = Shown::of(&value.to_string(), ago.as_ref());
+        leave_forms(&mut value);
         Some(Self {
-            rest: hash_of(rest.as_ref()),
-            times: times.into_boxed_slice(),
+            all,
+            beside_forms: Shown::of(&value.to_string(), ago.as_ref()),
             made,
         })
     }
@@ -147,14 +178,13 @@ impl Look {
     /// Whether `self` and `other` show the same but for the time each was made at ("as of 7:04"). By the minutes alone, as
     /// the server's clock and the user's may be hours, or half an hour, apart.
     pub fn alike(&self, other: &Self) -> bool {
-        let near = |minute: u8, made: u8| matches!(minute.abs_diff(made) % 30, 0 | 1 | 29);
-        self.rest == other.rest
-            && self.times.len() == other.times.len()
-            && self
-                .times
-                .iter()
-                .zip(&other.times)
-                .all(|(one, two)| one.0 == two.0 || (near(one.1, self.made) && near(two.1, other.made)))
+        self.all.alike(self.made, &other.all, other.made)
+    }
+
+    /// So of all that is in no form of one record: lists of any kind, and the numbers and texts beside them. The records of
+    /// a form are watched whoever read them, so what is another in one is told by itself.
+    pub fn alike_beside_forms(&self, other: &Self) -> bool {
+        self.beside_forms.alike(self.made, &other.beside_forms, other.made)
     }
 }
 
@@ -175,6 +205,20 @@ fn hash_of(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Take out of `value` the forms of one record. The one for a new row of a list is a part of that.
+fn leave_forms(value: &mut serde_json::Value) {
+    let text =
+        |value: &serde_json::Value, name: &str| value.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
+    match value {
+        serde_json::Value::Object(map) => map.values_mut().for_each(leave_forms),
+        serde_json::Value::Array(list) => {
+            list.retain(|one| text(one, "t").as_deref() != Some("form") || text(one, "kind").as_deref() == Some("row"));
+            list.iter_mut().for_each(leave_forms);
+        }
+        _ => {}
+    }
 }
 
 /// Take out of `value` what the user does not see.
@@ -242,6 +286,30 @@ mod tests {
         );
         assert!(!one.alike(&named));
         assert!(Look::of("no document").is_none());
+    }
+
+    /// What a look by the clock goes by: a row that came or a number beside a list, and not a field of a record's form.
+    #[test]
+    fn a_form_is_beside_what_the_clock_looks_for() {
+        let screen = |row: &str, field: &str, add: &str| {
+            look(
+                &format!(
+                    r#"{{"c":[{{"t":"box","c":[{{"t":"list","rows":[["{row}"]]}},
+                    {{"t":"form","id":"L_first","kind":"row","c":[{{"t":"text","text":"{add}"}}]}},
+                    {{"t":"form","id":"F","kind":"single","c":[{{"t":"text","text":"{field}"}}]}}]}}]}}"#
+                ),
+                4,
+            )
+        };
+        let one = screen("a", "b", "c");
+        for (other, alike) in [
+            (screen("a", "x", "c"), true),
+            (screen("x", "b", "c"), false),
+            (screen("a", "b", "x"), false),
+        ] {
+            assert!(!one.alike(&other));
+            assert_eq!(one.alike_beside_forms(&other), alike);
+        }
     }
 
     /// The time a screen was made at is another each time; a time in it that is no such one is not.

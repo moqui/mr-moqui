@@ -2709,6 +2709,11 @@ along with this software (see the LICENSE.md file). If not, see
                         Past it they are not told of the rows.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-tab-asks" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
                         The most of them for one tab.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="unheld-look-seconds" type="non-neg-int-expandable" default="120"><xs:annotation><xs:documentation>
+                        How often a page in use looks by itself at a part with a list that is not watched by its condition:
+                        one read without the user's own authorization, of a kind that is not followed, or past a limit.
+                        Each look is a request, at most this many seconds after the one before. 0 for never; any other value
+                        below 30 counts as 30.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="co-edit" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
                         False turns off editing one form together. Pages, whiteboards and sheets are edited together all the same.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>

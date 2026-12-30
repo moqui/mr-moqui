@@ -235,6 +235,8 @@ pub struct ListCounters {
     pub late: u64,
     /// Parts of pages told to be read again, as the rights of their user or what their filters were made of changed.
     pub ended: u64,
+    /// Looks by the clock at parts of pages with a list that is not held ([`super::Watches::unheld`]).
+    pub clock_looks: u64,
 }
 
 /// The grounds that the database is to be asked about, each once. A writer may put as many in doubt as there are users, so each
@@ -347,6 +349,7 @@ struct Counts {
     silent: [AtomicU64; Silent::ALL.len()],
     late: AtomicU64,
     ended: AtomicU64,
+    clock_looks: AtomicU64,
     /// Of pages, by the full names of their entities ([`Lists::not_own`]).
     not_own: Mutex<HashMap<Arc<str>, u64>>,
 }
@@ -530,6 +533,7 @@ impl Lists {
             silent_by,
             late: of(&self.counts.late),
             ended: of(&self.counts.ended),
+            clock_looks: of(&self.counts.clock_looks),
         }
     }
 
@@ -551,6 +555,10 @@ impl Lists {
         let mut counts: Vec<(Arc<str>, u64)> = counts.iter().map(|(name, count)| (Arc::clone(name), *count)).collect();
         counts.sort_unstable_by(|(name, count), (other, more)| more.cmp(count).then_with(|| name.cmp(other)));
         counts
+    }
+
+    pub(super) fn count_clock_look(&self) {
+        self.counts.clock_looks.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(super) fn count_late(&self, more: usize) {

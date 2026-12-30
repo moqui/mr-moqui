@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use moqui_tui::{
     Choice, ConfirmKind, Key, KeyPress, LinkCall, LinkError, Look, Mark, Overlay, Push, Reply, ScreenLink, ScreenModel,
-    Session, ShellInfo, TabAsk, TransitionOutcome, Watched, WATCH_TOPIC,
+    Session, ShellInfo, TabAsk, TransitionOutcome, Watched, Window, WATCH_TOPIC,
 };
 use serde_json::{json, Value};
 
@@ -358,6 +358,138 @@ fn what_is_no_news_to_the_user_is_not_told() {
     tell(&mut session, &once, json!({}));
     assert_eq!(once.looks(), 0);
     assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
+/// The server says that it cannot tell what comes into a list of the screen, which is to be looked at each two minutes.
+fn hold(session: &mut Session, server: &Server) {
+    let (tab, scope, _) = part(server);
+    push(
+        session,
+        json!({ "watch": "hold", "tab": tab, "member": "", "expire": 15, "missing": [], "look": { scope: 120 } }),
+    );
+}
+
+fn at(session: &mut Session, server: &Server, seconds: u64) {
+    session.on_time(Instant::now() + Duration::from_secs(seconds));
+    session.run_now(server);
+}
+
+/// A server whose screen has the name in no form, as a list has its rows.
+fn lists() -> Server {
+    let server = Server::new();
+    *server.reads_only.lock().unwrap() = true;
+    server
+}
+
+/// A list that nobody can tell of is looked at by the clock while the session is in use. Nothing is said when nothing is
+/// another, and else that the screen changed, without who or what; it is not shown before the user asks for it.
+#[test]
+fn a_list_that_nobody_tells_of_is_looked_at_by_the_clock() {
+    let server = lists();
+    let mut session = open(&server);
+    at(&mut session, &server, 121);
+    assert_eq!(server.looks(), 0, "the server named no such part");
+    hold(&mut session, &server);
+    at(&mut session, &server, 88);
+    assert_eq!(server.looks(), 0);
+    for looks in 1..=10 {
+        at(&mut session, &server, 121);
+        assert_eq!((server.looks(), changed(&session)), (looks, String::new()));
+    }
+    // news are looked at as soon as if it had not been looked at at all
+    let (_, _, load) = part(&server);
+    hears(&mut session, &server, load, json!({ "changed": true }), 1_750);
+    assert_eq!(server.looks(), 11);
+
+    *server.name.lock().unwrap() = "Wall".to_string();
+    at(&mut session, &server, 121);
+    assert_eq!((server.looks(), changed(&session)), (12, String::new()));
+    at(&mut session, &server, 1);
+    assert_eq!(server.looks(), 13, "seen twice before it counts");
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+    assert!(shown(&session).contains("Fence") && !shown(&session).contains("Wall"));
+    assert!(server.people_asked().is_empty());
+    press(&mut session, &server, Key::F(5));
+    assert!(shown(&session).contains("Wall") && changed(&session).is_empty());
+}
+
+/// Who does not use the terminal, or does not see it, asks for nothing; nor is a screen asked for that is another each time, or
+/// that writes as it is made.
+#[test]
+fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
+    let server = lists();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    session.set_window(Window::Hidden);
+    at(&mut session, &server, 121);
+    assert_eq!(server.looks(), 0, "out of view");
+    session.set_window(Window::Shown);
+    at(&mut session, &server, 121);
+    assert_eq!(server.looks(), 1);
+    at(&mut session, &server, 301);
+    assert_eq!(server.looks(), 1, "nobody used it for five minutes");
+
+    let restless = Server::new();
+    *restless.restless.lock().unwrap() = Some(0);
+    let mut session = open(&restless);
+    hold(&mut session, &restless);
+    for seconds in [121, 1, 121, 121] {
+        at(&mut session, &restless, seconds);
+    }
+    assert_eq!((restless.looks(), changed(&session)), (2, String::new()));
+
+    let refuses = lists();
+    let mut session = open(&refuses);
+    hold(&mut session, &refuses);
+    *refuses.mark.lock().unwrap() = Mark::Refused;
+    for _ in 0..3 {
+        at(&mut session, &refuses, 121);
+    }
+    assert_eq!((refuses.looks(), changed(&session)), (1, String::new()));
+}
+
+/// The record of a form is told of by itself: a look by the clock says nothing of it, and does not take it for seen.
+#[test]
+fn a_look_by_the_clock_leaves_a_form_to_its_news() {
+    let server = Server::new();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    *server.name.lock().unwrap() = "Wall".to_string();
+    at(&mut session, &server, 121);
+    at(&mut session, &server, 1);
+    assert_eq!((server.looks(), changed(&session)), (1, String::new()));
+    // of the load before the look: what is shown is still that one
+    let (_, _, load) = part(&server);
+    let mut news = by_ana();
+    news["load"] = json!(load - 1);
+    tell(&mut session, &server, news);
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
+/// The time of a screen that writes as it is made runs out, as it cannot be registered again: the server is told no more that
+/// it is shown, else it would ask for it as for one it knows nothing of, and the user would read of a change nobody made.
+#[test]
+fn a_screen_that_cannot_be_registered_again_is_named_no_more() {
+    let server = lists();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    *server.mark.lock().unwrap() = Mark::Refused;
+    at(&mut session, &server, 121);
+    session.take_frames();
+    let named = |session: &mut Session| {
+        push(session, json!({ "watch": "open" }));
+        let said = session.take_frames();
+        said[0]["scopes"].as_array().unwrap().len()
+    };
+    assert_eq!((server.looks(), named(&mut session)), (1, 1));
+    // three minutes, of which the last two are for registering it again
+    push(
+        &mut session,
+        json!({ "watch": "hold", "tab": part(&server).0, "member": "", "expire": 3, "missing": [] }),
+    );
+    at(&mut session, &server, 61);
+    assert_eq!((server.looks(), named(&mut session)), (2, 0));
+    assert_eq!(changed(&session), "");
 }
 
 /// News of load `load` of the screen, `at` that many milliseconds from now.

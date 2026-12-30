@@ -536,6 +536,7 @@ impl Watches {
             },
             lag: Some(MEMBER_LAG),
             lists: Vec::new(),
+            unheld: false,
             basis: None,
             _interest: None,
         }
