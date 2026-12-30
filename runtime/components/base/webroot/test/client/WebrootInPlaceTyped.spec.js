@@ -5,6 +5,7 @@
 spec({ server: false, timeout: 60 })
 
 const PAGE = files.read("test/client/pages/WebrootInPlace.html")
+const pause = (page, ms) => page.evaluate((ms) => new Promise((done) => setTimeout(() => done(true), ms)), ms)
 const pressed = (page, label, count) => {
     page.evaluate((label) => { named(label).click(); return true }, label)
     page.waitFor((count) => asked.length >= count && idle(), { arg: count })
@@ -182,7 +183,7 @@ feature("a dialog opened while a save is on its way stays open with what is type
             page.waitFor(() => !!document.querySelector("#Because input") && !!text("ShellMenu"))
             page.evaluate((name) => { type("Because", "because of " + name); release(); return true }, name)
             page.waitFor((name) => text("Title") === name && idle(), { arg: name })
-            page.waitFor(250)
+            pause(page, 250)
         }
         page.evaluate(() => { type("Chat", "a note"); return true })
         saves("Second", "&pageIndex=0")
@@ -227,7 +228,7 @@ feature("a form in an open dialog of the page keeps the version it was opened wi
         const sends = (count, answer) => {
             page.evaluate((answer) => { window.wrong = answer; named("Hold it").click(); return true }, answer)
             page.waitFor((count) => posted.length === count && !moqui.formsSending.size, { arg: count })
-            page.waitFor(100)
+            pause(page, 100)
         }
         // refused for what was typed alone: with the same version again
         sends(1, { validationErrors: [{ field: "reason", message: "Reason is too short" }] })
@@ -248,7 +249,7 @@ feature("a form in an open dialog of the page keeps the version it was opened wi
             moqui.watch.parts.delete("Page")
             return true
         })
-        page.waitFor(100)
+        pause(page, 100)
         sends(4, null)
         return { posted: page.evaluate(() => posted), told, took: page.evaluate(() => took) }
     },
@@ -256,6 +257,52 @@ feature("a form in an open dialog of the page keeps the version it was opened wi
         posted == ["1,p9,late", "1,p9,late", "9,p9,late", "20,p20,"]
         took == true
         told == "This page was changed after you opened the dialog. Look at it before you send again."
+    }
+})
+
+// each row has a dialog, known by the number of the row, with a form that has the row's record and one of a link that posts it as an input
+const TURNING = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];")
+    .replace("'<m-dynamic-container id=\"Panel\"", `rows.map(([id,name],at)=>'<div class="tr"><m-container-dialog id="RowDialog_'+at+'" button-text="Edit '+id+'"><m-form id="RowForm_'+at+'" name="RowForm_'+at+'" action="/row" :fields-initial="{rowId:\\''+id+'\\',version:\\''+version+'\\',note:\\'\\'}" v-slot="f">'+line('note','Note')+'<q-btn type="submit" label="Save row"></q-btn></m-form></m-container-dialog></div>').join('')+
+            '<m-container-dialog id="PlaceDialog" button-text="Place"><m-form id="Place" name="Place" action="/place"><input type="hidden" name="orderRevision" value="'+version+'"><q-btn type="submit" label="Place it"></q-btn></m-form></m-container-dialog>'+'<m-dynamic-container id="Panel"`)
+    .replace("'/hold':()=>{", "'/row':()=>{posted.push('row '+window.body.get('rowId')+' '+window.body.get('note'));return '/apps/Order?orderId=O1';},'/place':()=>{posted.push('place '+window.body.get('orderRevision'));return window.body.get('orderRevision')===String(version)?'/apps/Order?orderId=O1':{errors:['Someone saved a change']};},'/hold':()=>{")
+    .replace("JSON.stringify(to?{screenUrl:to}", "JSON.stringify(to&&!to.big?to:to?{screenUrl:to}")
+feature("an open dialog of a row never becomes another record's when the page is drawn in place and the rows moved: it is closed and what was typed is offered; it stays when its record is there, and a link that posts keeps its version in a dialog", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.allowProblems(/Someone saved a change/)
+        page.setContent(TURNING)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        const opens = (label) => { page.evaluate((label) => { named(label).click(); return true }, label); page.waitFor(() => !!document.querySelector(".q-dialog form")) }
+        const drawn = (change) => {
+            page.evaluate(change)
+            page.evaluate(() => { asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
+            page.waitFor(() => asked.some((one) => one.startsWith("Order")) && idle())
+            pause(page, 400)
+            return page.evaluate(() => [document.querySelectorAll(".q-dialog form").length, (document.querySelector(".q-dialog input[name=note]") || {}).value, moqui.watch.state.lost.map((one) => one.text).join(), moqui.watch.state.conflicts.length].join())
+        }
+        opens("Edit R1")
+        page.evaluate(() => { const el = document.querySelector(".q-dialog input[name=note]"); el.focus(); el.value = "of one"; el.dispatchEvent(new Event("input", { bubbles: true })); return true })
+        const stays = drawn(() => { version = 2; rows[0][1] = "One, renamed"; return true })
+        const moved = drawn(() => { rows.unshift(["R0", "New"]); return true })
+        page.evaluate(() => { moqui.watch.state.lost = []; moqui.watch.state.conflictShow = false; return true })
+        page.waitFor(() => !document.querySelector(".q-dialog"))
+        // with nothing typed it is closed too, as its button would save the other one
+        opens("Edit R1")
+        const untyped = drawn(() => { rows.shift(); return true })
+        const posted = page.evaluate(() => posted.join())
+        opens("Place")
+        drawn(() => { version = 3; return true })
+        const place = (count) => { page.evaluate(() => { named("Place it").click(); return true }); page.waitFor((count) => posted.length === count && !moqui.formsSending.size, { arg: count }); pause(page, 100) }
+        place(1)
+        place(2)
+        return { stays, moved, untyped, posted, placed: page.evaluate(() => posted.join()) }
+    },
+    then({ stays, moved, untyped, posted, placed }) {
+        stays == "1,of one,,0"
+        moved == "0,,of one,0"
+        untyped == "0,,,0"
+        posted == ""
+        placed == "place 2,place 3"
     }
 })
 

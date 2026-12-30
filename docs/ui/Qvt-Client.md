@@ -1902,6 +1902,9 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   The server refuses it once, what was typed stays, the user is told to look at the page, and it is sent again with the version of now. It has
   that at once after a save from the same dialog, and when the user takes the changes with **Refresh** (`moqui.watch.unseen`). So a dialog
   opened between a save of one's own and its answer is refused once too: the client cannot tell whose version came with the page.
+- An open dialog of a list's row is known by the number of the row, which another record may have once the page is drawn. When what its forms
+  send of the record (the key fields of the list where they are known, else all hidden values but versions) is not what it was, it is closed,
+  and what was typed in it is offered to be copied (`moqui.watch.dialogsStay`). Give the dialog the record's key in its `id`.
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
   has the present one.
