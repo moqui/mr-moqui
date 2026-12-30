@@ -29,10 +29,13 @@ use std::collections::HashSet;
 use gix::ObjectId;
 
 use super::diff::WalkLimits;
+use super::lfs_store::{Incoming, Recorded};
 use super::store::{RefEdit, RefOutcome};
-use super::{fs, rows_guard, text, GitProvider, RepositoryKind, GIT_REPOSITORY};
+use super::{fs, rows_guard, text, Definition, GitProvider, RepositoryKind, GIT_REPOSITORY};
 use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityValue};
+use moqui_core::resource::blob::BlobStore;
+use moqui_core::resource::disk::objects::words;
 use moqui_lib::object::Value;
 
 use crate::server::lfs::GIT_LFS_OBJECT;
@@ -91,7 +94,7 @@ impl GitProvider {
 
     /// Make `repository_id` a fork of `source_id`: a repository of the same kind in the source's fork network (the
     /// source becomes a network's root when it is in none), with the source's branches and tags as its own refs, its
-    /// default branch, and the rows of its LFS objects (the content is stored once). A `local` fork's directory is
+    /// default branch, and its LFS objects ([`GitProvider::copy_lfs_rows`]). A `local` fork's directory is
     /// `local_path` (as `GitRepository.localPath`), else `runtime/git/<repositoryId>`. How many refs it has.
     ///
     /// # Errors
@@ -232,13 +235,15 @@ impl GitProvider {
             .store
             .read_ref(&super::ops::branch_ref(&opened.definition.branch))?;
         self.remember_head(repository_id, head);
-        self.copy_lfs_rows(source_id, repository_id)?;
+        self.copy_lfs_rows(&source.definition, &opened.definition)?;
         self.refresh(repository_id);
         Ok(refs.len())
     }
 
-    /// Give `to` the LFS objects of `from`: rows only, as the content is a content blob stored once.
-    fn copy_lfs_rows(&self, from: &str, to: &str) -> Result<(), Error> {
+    /// Give the new repository `to` the LFS objects of `from`. Content in the database is stored once, so its row is all;
+    /// a file is given a second name in the directory of `to`, or copied where the two are on different disks, so that
+    /// neither repository's collection or delete takes the other's.
+    fn copy_lfs_rows(&self, from: &Definition, to: &Definition) -> Result<(), Error> {
         let _rows = rows_guard();
         let entity = self.entity()?;
         if !entity.table_ready(GIT_LFS_OBJECT) {
@@ -246,24 +251,35 @@ impl GitProvider {
         }
         let rows = entity
             .find(GIT_LFS_OBJECT)?
-            .eq("repositoryId", Value::string(from))
+            .eq("repositoryId", Value::string(&from.id))
             .list()?;
+        let (theirs, ours) = (Self::lfs_files(from), Self::lfs_files(to));
         for row in rows.iter() {
-            // one row that is not written is logged and the others still are: its file reads as its pointer
+            // one that is not given is logged and the others still are: its file reads as its pointer
             let copied = (|| -> Result<(), Error> {
+                let recorded = Recorded::of(row);
+                let oid = text(row.get("oid")).unwrap_or_default();
+                if recorded.on_disk
+                    && !ours
+                        .take_from(&theirs, &oid, recorded.size)
+                        .map_err(|err| Error::new(words(&err)))?
+                {
+                    return Err(Error::new("its content is missing on the server's disk"));
+                }
                 let mut copy = EntityValue::make(&entity, GIT_LFS_OBJECT)?;
-                for field in ["oid", "objectSize", "uploadedByUserId", "uploadedDate"] {
+                for field in ["oid", "objectSize", "storageKind", "uploadedByUserId", "uploadedDate"] {
                     copy.set(field, row.get(field).cloned().unwrap_or(Value::Null));
                 }
-                copy.set("repositoryId", Value::string(to));
+                copy.set("repositoryId", Value::string(&to.id));
                 copy.create(&entity)?;
                 Ok(())
             })();
             if let Err(err) = copied {
                 tracing::error!(
-                    repository = to,
-                    "the LFS object {} of {from} was not given to its fork: {err}",
-                    text(row.get("oid")).unwrap_or_default()
+                    repository = %to.id,
+                    "the LFS object {} of {} was not given to its fork: {err}",
+                    text(row.get("oid")).unwrap_or_default(),
+                    from.id
                 );
             }
         }
@@ -301,6 +317,7 @@ impl GitProvider {
         if !has_any {
             return Ok(0);
         }
+        let source = self.definition(from)?;
         let target = self.repo(to)?;
         let store = target.store.as_ref();
         let from_tree = match base {
@@ -319,17 +336,20 @@ impl GitProvider {
                 continue;
             }
             let Some((_, data)) = store.find(&blob)? else { continue };
-            let Some((oid, size)) = pointer(&data) else { continue };
-            let held = {
-                let _rows = rows_guard();
-                entity
-                    .find(GIT_LFS_OBJECT)?
-                    .eq("repositoryId", Value::string(from))
-                    .eq("oid", Value::string(&oid))
-                    .one()?
-                    .is_some()
+            let Some((oid, _)) = pointer(&data) else { continue };
+            let Some(recorded) = self.lfs_recorded(from, &oid)? else {
+                continue;
             };
-            if held && self.link_lfs(to, &oid, size)? {
+            let incoming = if recorded.on_disk {
+                Incoming::Of(Self::lfs_files(&source), oid, recorded.size)
+            } else {
+                // in the database already, for a repository on disk too: its row is all, and a move takes it later
+                match BlobStore::new(entity.clone()).stat(&oid)? {
+                    Some(info) => Incoming::Database(info),
+                    None => continue,
+                }
+            };
+            if self.link_lfs(&target.definition, incoming)? {
                 linked += 1;
             }
         }

@@ -106,7 +106,7 @@ Built (P0–P4, O1, O2, and the leftovers on November 26, 2026); plan archived 2
 [Maps-Overture](archive/Maps-Overture.md); guide [Maps](../docs/tools/Maps.md). Offline packages and shared live location
 built November 27, 2026: plans archived as [Maps-Offline](archive/Maps-Offline.md) and [Location-Sharing](archive/Location-Sharing.md). HOME's mount,
 adapters and visibility walks are mr-home's H1c ([its §3.9](../runtime/components/addon/mr-home/plan/initial-design.md#39-maps-places-and-geographic-information)).
-A disk-backed archive in filesystem git waits on the [LFS placement item](#git-and-git-hosting).
+An archive in a git repository on disk is a file of that repository ([Git-Hosting](../docs/interfaces/Git-Hosting.md#where-large-files-are)).
 
 | Area | Item | Source |
 |---|---|---|
@@ -202,8 +202,8 @@ Guides [Git-Hosting](../docs/interfaces/Git-Hosting.md), [Revision-Management](.
 | Storage | A `db` delta chain is read a level of bases per query; on Postgres a recursive CTE could read a cold chain in one | `resource/git/db.rs` |
 | Storage | Content blobs are in the database only (`ContentBlob.storageKind` `db`, in the content database, [Run-Deploy](../docs/Run-Deploy.md#content-database)); a file system or S3-like backend behind the same store for the chunks (CI artifacts and caches need it: [Dogfood](Dogfood.md#12-framework-changes) F11) | `resource/blob.rs` |
 | Storage | A `local` repository's object written through `git://` over 8 MiB is a loose object of its size (only a `db` repository keeps large objects as content blobs); keep large files in LFS | `resource/git/fs.rs` |
-| LFS storage placement | LFS payloads currently stay in Postgres content blobs even when git metadata is on the filesystem. Add filesystem-backed LFS payloads through ResourceFacade and the shared blob/provider storage; default payload placement to the repository's backend (`local` on disk, `db` in Postgres), with any override explicit. Reads, range streaming, authorization, garbage collection and backups must follow the actual payload store. No pre-release data migration is required. | [Git LFS](../docs/interfaces/Git-Hosting.md#large-files-git-lfs); [HOME Media design](../runtime/components/addon/mr-home/plan/initial-design.md#32-media-photos-music-videos-ebooks-and-audiobooks); `resource/blob.rs`, `resource/git/server/lfs.rs` |
-| LFS | gc of a `local` repository does not let go of LFS objects no kept file points to (only `db` gc sweeps LFS); a `remote` mirror does not fetch LFS objects; no transfer adapters other than basic (`git-lfs-transfer` over SSH, multipart) | `resource/git/server/lfs.rs` |
+| LFS storage placement | Built for repositories on disk: files in `lfs/objects`, collected, checked and moved out of the database ([Git-Hosting](../docs/interfaces/Git-Hosting.md#where-large-files-are)). Left: a run against the git-lfs program (`a_push_and_a_clone_with_git_lfs` is skipped where it is not installed); a backup that takes the directories of repositories on disk along; `export#GitRepository` and `import#GitRepository` without the LFS objects; the foreign key of a database made before is dropped at start (`free_lfs_rows`), which can go once no such database is left | `crates/moqui-git/src/lfs_store.rs`, `gc/lfs.rs`, `lfs_care.rs` |
+| LFS | A `remote` mirror does not fetch LFS objects; no transfer adapters other than basic (`git-lfs-transfer` over SSH, multipart) | `crates/moqui-git/src/server/lfs.rs` |
 
 ## Dev AIDE
 

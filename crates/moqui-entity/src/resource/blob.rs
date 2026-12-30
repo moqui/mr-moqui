@@ -13,15 +13,17 @@
  */
 
 //! Large content in the database: a `moqui.resource.ContentBlob` per content, by its SHA-256 (so the same bytes are
-//! stored once), its bytes `ContentBlobChunk` rows of `resource-facade` `blob-chunk-size` (1 MiB). Git LFS objects, the large objects
-//! of `db` git repositories and the binary files of `dbresource://` are blobs; a row refers to one by its `blobId`.
+//! stored once), its bytes `ContentBlobChunk` rows of `resource-facade` `blob-chunk-size` (1 MiB). Git LFS objects (but
+//! for those a repository on disk keeps in its directory), the large objects of `db` git repositories and the binary
+//! files of `dbresource://` are blobs; a row refers to one by its `blobId`.
 //! No Java counterpart. Guide: `docs/interfaces/Git-Hosting.md`, Storage.
 //!
 //! A blob is written as a stream, each chunk in a transaction of its own (so a large file is not one transaction),
 //! under an upload's own `storageKey` (`ContentBlobUpload`): inserting the `ContentBlob` row publishes it. Two
 //! uploads of the same bytes at once, or of bytes already stored, end with one blob: the later one drops its chunks.
 //! An upload a crash cut short is cleaned up by `gc#ContentBlobs`, which also deletes the blobs no row refers to (by a
-//! relationship to `ContentBlob`) and that were not written or referenced again since its cutoff.
+//! relationship to `ContentBlob`; one whose `storageKind` is `disk` does not) and that were not written or referenced
+//! again since its cutoff.
 //!
 //! A file that arrives in parts ([`BlobStore::append`]) is chunks under a key of its own too, which its owner's row names
 //! (`moqui.resource.ResourceUpload`, `moqui_core::resource::upload`) and takes away; [`BlobStore::publish`] makes them the
@@ -43,6 +45,12 @@ use crate::transaction::TransactionAttribute;
 pub const CONTENT_BLOB: &str = "moqui.resource.ContentBlob";
 pub const CONTENT_BLOB_CHUNK: &str = "moqui.resource.ContentBlobChunk";
 pub const CONTENT_BLOB_UPLOAD: &str = "moqui.resource.ContentBlobUpload";
+
+/// The field of a row that names content by its SHA-256, and says where the content is.
+const STORAGE_KIND: &str = "storageKind";
+
+/// Its value where the content is a file on disk, and no blob (`moqui.resource.GitLfsObject`).
+const ELSEWHERE: &str = "disk";
 
 /// A blob referenced again is freshened when its stamp is older than this.
 const FRESHEN_AFTER_MILLIS: i64 = 60 * 60 * 1000;
@@ -516,15 +524,17 @@ impl BlobStore {
         })
     }
 
-    /// The fields that refer to a blob: every relationship of an entity to `ContentBlob`.
-    fn references(&self) -> Vec<(String, String)> {
+    /// The fields that refer to a blob: every relationship of an entity to `ContentBlob`, and whether the entity has a
+    /// `storageKind`, where a row that says `disk` ([`ELSEWHERE`]) names content that is no blob.
+    fn references(&self) -> Vec<(String, String, bool)> {
         self.entity.with_model(|model| {
             let mut found = Vec::new();
             for entity in model.entities() {
                 for relationship in &entity.relationships {
                     if relationship.related_entity_name == CONTENT_BLOB || relationship.related == CONTENT_BLOB {
                         if let Some((field, _)) = relationship.key_pairs.first() {
-                            found.push((entity.full_name.clone(), field.clone()));
+                            let kinds = entity.fields.iter().any(|field| field.name == STORAGE_KIND);
+                            found.push((entity.full_name.clone(), field.clone(), kinds));
                         }
                     }
                 }
@@ -561,18 +571,22 @@ impl BlobStore {
             after = infos.last().map(|info| info.id.clone());
             let ids: Vec<Value> = infos.iter().map(|info| Value::string(&info.id)).collect();
             let mut used: HashSet<String> = HashSet::new();
-            for (entity, field) in &references {
+            for (entity, field, kinds) in &references {
                 if !self.entity.table_ready(entity) {
                     continue;
                 }
-                for row in self
+                let mut find = self
                     .entity
                     .find(entity)?
                     .condition(Condition::is_in(field.as_str(), ids.clone()))
-                    .select_field(field)
-                    .list()?
-                    .iter()
-                {
+                    .select_field(field);
+                if *kinds {
+                    find = find.select_field(STORAGE_KIND);
+                }
+                for row in find.list()?.iter() {
+                    if *kinds && text(row.get(STORAGE_KIND)).as_deref() == Some(ELSEWHERE) {
+                        continue;
+                    }
                     used.extend(text(row.get(field)));
                 }
             }

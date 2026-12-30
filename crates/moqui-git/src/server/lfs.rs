@@ -14,10 +14,10 @@
 
 //! Git LFS at `/git/<repositoryId>.git/info/lfs/`: the batch API (`objects/batch`, the basic transfer), the objects
 //! themselves (`PUT` and `GET objects/<oid>`, streamed, with a byte range), `verify`, and the locks API (`locks`,
-//! `locks/verify`, `locks/<id>/unlock`). An object's content is the content blob of its SHA-256
-//! (`moqui_core::resource::blob`), so the same file in many repositories is stored once; a repository has an object
-//! (`moqui.resource.GitLfsObject`) only once the content was uploaded to it, so knowing an oid does not reach another
-//! repository's file. Over SSH, `git-lfs-authenticate` gives git-lfs the HTTPS endpoint and a token for it.
+//! `locks/verify`, `locks/<id>/unlock`). Where an object's content is, a content blob of the database or a file of a
+//! repository on disk, is `lfs_store.rs`'s; a repository has an object (`moqui.resource.GitLfsObject`) only once the
+//! content was uploaded to it, so knowing an oid does not reach another repository's file. Over SSH,
+//! `git-lfs-authenticate` gives git-lfs the HTTPS endpoint and a token for it.
 //!
 //! The actions a batch answers carry a `MoquiLfs` token in their `Authorization` header: the user, repository,
 //! operation and expiry, signed with `git-server@lfs-token-key` (or `git-server@lfs-token-key-previous`, while a key is rotated).
@@ -39,10 +39,11 @@ use super::{
     anonymous_slot, authenticate_with, current_user, may_push, open_path, path, provider, public_base_url,
     AnonymousSlot, GitService, HttpResponder, Refusal,
 };
-use crate::{GitProvider, Repo, RepositoryKind};
+use crate::lfs_store::{Incoming, NotStored, Recorded};
+use crate::{Definition, GitProvider, Repo, RepositoryKind};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::EntityValue;
-use moqui_core::resource::blob::{is_blob_id, BlobStore, Expected};
+use moqui_core::resource::blob::{is_blob_id, BlobStore};
 use moqui_core::resource::malware;
 use moqui_core::resource::source::{SourceReader, READ_WINDOW};
 
@@ -474,6 +475,7 @@ pub fn serve_lfs(request: &LfsHttpRequest, body: &mut dyn Read, out: &mut dyn Ht
     };
     let lfs = Lfs {
         repository: repo.definition.id.clone(),
+        definition: repo.definition.clone(),
         mirror: repo.definition.kind == RepositoryKind::Remote,
         archived: repo.definition.archived,
         token,
@@ -516,6 +518,7 @@ pub fn serve_lfs(request: &LfsHttpRequest, body: &mut dyn Read, out: &mut dyn Ht
 struct Lfs {
     /// The repository's id.
     repository: String,
+    definition: Definition,
     mirror: bool,
     /// Archived (read only), or being deleted, when the request came in.
     archived: bool,
@@ -525,6 +528,12 @@ struct Lfs {
 }
 
 type Reply = Result<(u16, Json), (u16, Json)>;
+
+impl From<NotStored> for (u16, Json) {
+    fn from(not_stored: NotStored) -> Self {
+        message(not_stored.status, not_stored.error.message())
+    }
+}
 
 impl Lfs {
     /// A user is logged in: what names users (locks) and every write is for one, whatever anyone may view.
@@ -566,12 +575,7 @@ impl Lfs {
     /// its objects: a repository archived or deleted since the request came in takes nothing, and
     /// `delete#GitRepository`, which marks the repository going under the same lock, finds no row made after it.
     fn writing<T>(&self, write: impl FnOnce() -> Result<T, (u16, Json)>) -> Result<T, (u16, Json)> {
-        let lock = self.provider.lock_of(&self.repository);
-        let _writer = moqui_lib::sync::lock(&lock);
-        self.provider
-            .still_writable(&self.repository)
-            .map_err(|err| message(403, err.message()))?;
-        write()
+        self.provider.lfs_turn(&self.definition, write)
     }
 
     fn base(&self) -> String {
@@ -588,23 +592,11 @@ impl Lfs {
             .ok_or_else(|| message(503, "the database is not available"))
     }
 
-    fn stored(&self, oid: &str) -> Result<Option<u64>, (u16, Json)> {
-        let entity = self.entity()?;
-        let _rows = crate::rows_guard();
-        let row = entity
-            .find(GIT_LFS_OBJECT)
-            .and_then(|find| {
-                find.eq("repositoryId", Value::string(&self.repository))
-                    .eq("oid", Value::string(oid))
-                    .one()
-            })
-            .map_err(|err| message(500, err.message()))?;
-        Ok(row.map(
-            |row| match basic_convert(row.get("objectSize").unwrap_or(&Value::Null), "Long").value {
-                Value::I64(size) => u64::try_from(size).unwrap_or(0),
-                _ => 0,
-            },
-        ))
+    /// What the repository has of the object `oid`, by its record.
+    fn stored(&self, oid: &str) -> Result<Option<Recorded>, (u16, Json)> {
+        self.provider
+            .lfs_recorded(&self.repository, oid)
+            .map_err(|err| message(500, err.message()))
     }
 
     /// [`check_upload`] for this request's repository: a refusal is 403 with the service's words.
@@ -649,14 +641,19 @@ impl Lfs {
                 Some(_) => self.stored(&oid)?,
                 None => None,
             };
-            known.push((oid, size, stored));
+            // a file that is gone from the disk, or damaged in its size, is sent again by who has it
+            let there = stored.is_none_or(|stored| match operation {
+                Operation::Upload => self.provider.lfs_is_there(&self.definition, &oid, stored),
+                Operation::Download => self.provider.lfs_is_readable(&self.definition, &oid, stored),
+            });
+            known.push((oid, size, stored, there));
         }
         if operation == Operation::Upload {
             // what the batch would add: the objects the repository lacks, each once
             let mut seen = std::collections::HashSet::new();
             let adding: Vec<(String, u64)> = known
                 .iter()
-                .filter_map(|(oid, size, stored)| match (size, stored) {
+                .filter_map(|(oid, size, stored, _)| match (size, stored) {
                     (Some(size), None) if *size <= max && seen.insert(oid.as_str()) => Some((oid.clone(), *size)),
                     _ => None,
                 })
@@ -664,7 +661,7 @@ impl Lfs {
             self.check_upload(&adding, Asked::Before)?;
         }
         let mut answered = Vec::with_capacity(objects.len());
-        for (object, (oid, size, stored)) in objects.iter().zip(known) {
+        for (object, (oid, size, stored, there)) in objects.iter().zip(known) {
             let Some(size) = size else {
                 answered.push(json!({ "oid": oid, "size": object["size"],
                     "error": { "code": 422, "message": "an object needs a SHA-256 oid and a size" } }));
@@ -677,6 +674,8 @@ impl Lfs {
                 None => json!({ "href": href }),
             };
             answered.push(match (operation, stored) {
+                (Operation::Download, Some(_)) if !there => json!({ "oid": oid, "size": size,
+                    "error": { "code": 404, "message": "the object's content is missing on the server" } }),
                 (Operation::Download, Some(_)) => json!({ "oid": oid, "size": size, "authenticated": true,
                     "actions": { "download": action(format!("{base}/objects/{oid}")) } }),
                 (Operation::Download, None) => json!({ "oid": oid, "size": size,
@@ -684,8 +683,8 @@ impl Lfs {
                 (Operation::Upload, _) if size > max => json!({ "oid": oid, "size": size,
                     "error": { "code": 422, "message": format!("the object is over {max} bytes") } }),
                 // there already: nothing to send
-                (Operation::Upload, Some(_)) => json!({ "oid": oid, "size": size }),
-                (Operation::Upload, None) => json!({ "oid": oid, "size": size, "authenticated": true,
+                (Operation::Upload, Some(_)) if there => json!({ "oid": oid, "size": size }),
+                (Operation::Upload, _) => json!({ "oid": oid, "size": size, "authenticated": true,
                     "actions": { "upload": action(format!("{base}/objects/{oid}")),
                         "verify": action(format!("{base}/verify")) } }),
             });
@@ -705,13 +704,14 @@ impl Lfs {
             if self.stored(oid)?.is_none() {
                 return Err(message(404, "the object is not in this repository"));
             }
-            let blobs = BlobStore::new(self.entity()?);
-            let _rows = crate::rows_guard();
-            let info = blobs
-                .stat(oid)
+            let object = self
+                .provider
+                .lfs_object(&self.definition, oid)
                 .map_err(|err| message(500, err.message()))?
                 .ok_or_else(|| message(404, "the object's content is missing"))?;
-            Ok(blobs.source(&info))
+            self.provider
+                .lfs_source(&object)
+                .map_err(|err| message(500, err.message()))
         })();
         let source = match found {
             Ok(source) => source,
@@ -788,9 +788,9 @@ impl Lfs {
             };
             self.check_upload(&[(oid.to_string(), length)], Asked::Before)?;
         }
-        let entity = self.entity()?;
-        let blobs = BlobStore::new(entity.clone());
-        let mut writer = blobs.begin().map_err(|err| message(500, err.message()))?.limit(max);
+        let mut writer = self
+            .provider
+            .receive_lfs(&self.definition, request.content_length, max)?;
         let mut buf = vec![0u8; 256 * 1024];
         loop {
             let count = body
@@ -799,15 +799,11 @@ impl Lfs {
             if count == 0 {
                 break;
             }
-            writer.write(&buf[..count]).map_err(|err| message(413, err.message()))?;
+            writer.write(&buf[..count])?;
         }
-        let expected = Expected {
-            id: Some(oid.to_string()),
-            size: request.content_length,
-        };
-        let info = writer.finish(&expected).map_err(|err| message(422, err.message()))?;
-        // the content is in its blob, which nobody can read until a repository's row names it: one the malware scan
-        // refuses gets none, and gc#ContentBlobs lets the blob go
+        let incoming = writer.finish(oid, request.content_length)?;
+        // the content is in its blob, or in a file with no name yet, which nobody can read until a repository's row
+        // names it: one the malware scan refuses gets none; gc#ContentBlobs lets the blob go, and the file goes now
         if malware::is_on() {
             let place = format!("git LFS {}", self.repository);
             let file = malware::Incoming {
@@ -815,40 +811,20 @@ impl Lfs {
                 place: &place,
                 giver: malware::Giver::Caller,
             };
-            malware::take(&file, info.size, &mut SourceReader::new(blobs.source(&info)))
+            let source = match &incoming {
+                Incoming::Database(info) => BlobStore::new(self.entity()?).source(info),
+                Incoming::Disk(arrived) => arrived
+                    .source()
+                    .map_err(|err| message(500, &format!("the upload could not be scanned: {err}")))?,
+                Incoming::Of(..) => return Err(message(500, "the upload could not be scanned")),
+            };
+            malware::take(&file, incoming.size(), &mut SourceReader::new(source))
                 .map_err(|err| message(if err.retry_after().is_some() { 503 } else { 422 }, err.message()))?;
         }
-        self.writing(|| self.keep_object(oid, info.size))
-    }
-
-    /// The `GitLfsObject` row of an uploaded object, unless the repository has it already.
-    fn keep_object(&self, oid: &str, size: u64) -> Reply {
-        let entity = self.entity()?;
-        let _rows = crate::rows_guard();
-        if self.stored(oid)?.is_none() {
-            let mut row = EntityValue::make(&entity, GIT_LFS_OBJECT).map_err(|err| message(500, err.message()))?;
-            row.set("repositoryId", Value::string(&self.repository));
-            row.set("oid", Value::string(oid));
-            row.set("objectSize", Value::I64(i64::try_from(size).unwrap_or(i64::MAX)));
-            if let Some(user) = moqui_core::user::current_user_id().ok().flatten() {
-                row.set("uploadedByUserId", Value::string(user));
-            }
-            row.set("uploadedDate", moqui_core::user::now_effective_value());
-            // another upload of the same object at the same time made it first: as good
-            if let Err(err) = row.create(&entity) {
-                if self.stored(oid)?.is_none() {
-                    return Err(message(500, err.message()));
-                }
-            } else if let Err(refusal) = self.check_upload(&[(oid.to_string(), size)], Asked::After) {
-                // within the limit when it asked, past it now with the uploads that ran beside it: taken back (its
-                // content is no repository's, and gc#ContentBlobs lets it go)
-                if let Err(err) = row.delete(&entity) {
-                    tracing::error!(repository = %self.repository, "the refused LFS object {oid} was not taken back: {}", err.message());
-                }
-                return Err(refusal);
-            }
-        }
-        Ok((200, json!({})))
+        self.writing(|| {
+            self.provider.keep_lfs(&self.definition, incoming)?;
+            Ok((200, json!({})))
+        })
     }
 
     fn verify(&self, body: &mut dyn Read) -> Reply {
@@ -856,7 +832,13 @@ impl Lfs {
         let request = read_json(body)?;
         let oid = request["oid"].as_str().unwrap_or_default();
         match (self.stored(oid)?, request["size"].as_u64()) {
-            (Some(stored), Some(size)) if stored == size => Ok((200, json!({ "message": "ok" }))),
+            (Some(stored), Some(size)) if stored.size == size => {
+                if self.provider.lfs_is_there(&self.definition, oid, stored) {
+                    Ok((200, json!({ "message": "ok" })))
+                } else {
+                    Err(message(404, "the object's content is missing on the server"))
+                }
+            }
             (Some(_), _) => Err(message(422, "the object has another size")),
             (None, _) => Err(message(404, "the object is not in this repository")),
         }

@@ -80,6 +80,9 @@ impl Folder {
     ) -> io::Result<()> {
         match *self {}
     }
+    pub(in super::super) fn link(&self, _name: &str, _to: &Self, _new_name: &str) -> io::Result<()> {
+        match *self {}
+    }
     pub(in super::super) fn sync(&self) {
         match *self {}
     }

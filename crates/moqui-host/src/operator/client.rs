@@ -459,6 +459,18 @@ pub fn dispatch(args: &[String]) -> Result<(), Error> {
             }
             Ok(())
         }
+        ["git-lfs", action, options @ ..] => {
+            let answer = to.call(git_lfs_request(action, options)?)?;
+            let (lines, failed) = git_lfs_lines(&answer);
+            for line in lines {
+                println!("{line}");
+            }
+            if failed.is_empty() {
+                Ok(())
+            } else {
+                Err(Error::new(format!("Not all is well, or done: {}", failed.join(", "))))
+            }
+        }
         ["end-links", options @ ..] => {
             let answer = to.call(end_links_request(options)?)?;
             let (lines, failed) = end_links_lines(&answer);
@@ -683,6 +695,108 @@ fn end_links_request(options: &[&str]) -> Result<Value, Error> {
         ));
     }
     Ok(json!({"command": "end-links", "kinds": kinds, "dry_run": dry_run, "reason": reason}))
+}
+
+/// The request of `git-lfs check [ID] [--sizes]` and `git-lfs move [ID] [--dry-run]`.
+pub(super) fn git_lfs_request(action: &str, options: &[&str]) -> Result<Value, Error> {
+    let usage = || crate::usage::command_usage("operator");
+    if !matches!(action, "check" | "move") {
+        return Err(usage());
+    }
+    let (mut repository, mut dry_run, mut sizes) = ("", false, false);
+    for option in options {
+        match *option {
+            "--dry-run" if action == "move" => dry_run = true,
+            "--sizes" if action == "check" => sizes = true,
+            id if !id.starts_with('-') && repository.is_empty() => repository = id,
+            _ => return Err(usage()),
+        }
+    }
+    Ok(json!({"command": "git-lfs", "action": action, "repository": repository, "dry_run": dry_run, "sizes": sizes}))
+}
+
+/// The answer of `git-lfs` as it is printed, a repository after the other with what a check or a move found; and the
+/// repositories with something missing, damaged or not done.
+pub(super) fn git_lfs_lines(answer: &Value) -> (Vec<String>, Vec<String>) {
+    let (mut lines, mut failed) = (Vec::new(), Vec::new());
+    let moved = answer["moved"] == Value::Bool(true);
+    let bytes = |value: &Value| match value.as_u64().unwrap_or(0) {
+        size if size < 1000 => format!("{size} bytes"),
+        size => {
+            // the units of a disk's label, one digit after the point
+            let (mut tenths, mut unit) = (size / 100, 0);
+            while tenths >= 10_000 && unit < 3 {
+                (tenths, unit) = (tenths / 1000, unit + 1);
+            }
+            format!("{}.{} {}", tenths / 10, tenths % 10, ["KB", "MB", "GB", "TB"][unit])
+        }
+    };
+    for result in answer["results"].as_array().into_iter().flatten() {
+        let id = text_of(&result["repositoryId"]);
+        if !result["error"].is_null() {
+            lines.push(format!("{id}: {}", text_of(&result["error"])));
+            failed.push(id);
+            continue;
+        }
+        let (what, done) = match (moved, answer["dryRun"] == Value::Bool(true)) {
+            (false, _) => ("checked", "checked"),
+            (true, false) => ("moved", "moved to the disk"),
+            (true, true) => ("moved", "to move to the disk"),
+        };
+        let count = |name: &str| result[format!("{name}Count")].as_u64().unwrap_or(0);
+        lines.push(format!(
+            "{id}: {} large files {done}, {}",
+            count(what),
+            bytes(&result[format!("{what}Bytes")])
+        ));
+        let mut bad = !result["stopped"].is_null() && !moved;
+        for (name, text, wrong) in [
+            ("missing", "missing", true),
+            ("damaged", "damaged", true),
+            ("failed", "not moved, see the log", true),
+            (
+                "notRecorded",
+                "named by a file, and never uploaded here or lost (git lfs push --all brings them)",
+                false,
+            ),
+            ("notNeeded", "not needed, removed by the next gc#GitRepositories", false),
+            (
+                "inDatabase",
+                "still in the database (moqui operator git-lfs move)",
+                false,
+            ),
+        ] {
+            if count(name) == 0 {
+                continue;
+            }
+            bad |= wrong;
+            let size = if name == "notRecorded" {
+                String::new()
+            } else {
+                format!(", {}", bytes(&result[format!("{name}Bytes")]))
+            };
+            lines.push(format!("  {text}: {}{size}", count(name)));
+            if name != "inDatabase" {
+                let oids = result[format!("{name}OidList")].as_array();
+                lines.extend(oids.into_iter().flatten().map(|oid| format!("    {}", text_of(oid))));
+            }
+        }
+        if !result["stopped"].is_null() {
+            lines.push(format!("  not all: {}", text_of(&result["stopped"])));
+        }
+        if bad {
+            failed.push(id);
+        }
+    }
+    if lines.is_empty() {
+        lines.push("No git repository to look at".to_string());
+    }
+    lines.push(
+        "A backup of the database holds no file of a repository on disk: back up runtime/git (and git-server \
+         repository-roots) after the database, each time."
+            .to_string(),
+    );
+    (lines, failed)
 }
 
 /// The answer of `end-links` as it is printed: a line for each kind with how many ended (or would), the jobs that were

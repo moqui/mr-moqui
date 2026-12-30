@@ -825,9 +825,10 @@ one a walk of its directory.
   (what its pushes and writes stored first); what it shares counts to the network's root ([Forks](#forks)). It is current right after a push. It falls
   when `gc#GitRepositories` deletes and repacks, so a quota should allow for what a collection has not yet let go.
 - `local` and `remote`: `storedBytes` is the files of the repository's directory (packs and loose objects, with the
-  few files beside them), read when asked, so it is current after a push too; `objectCount` is empty.
-- `lfsBytes` is the sizes of the LFS objects uploaded to the repository. The same content in two repositories is
-  stored once and counted in each.
+  few files beside them, without the LFS objects in `lfs/`), read when asked, so it is current after a push too;
+  `objectCount` is empty.
+- `lfsBytes` is the sizes of the LFS objects uploaded to the repository, wherever they are kept. The same content in two
+  repositories is counted in each, also where it is stored once.
 - `GitRepository.storedBytes` and `objectCount` are not these: they are what `gc#GitRepositories` recorded at its last
   run of a `db` repository.
 
@@ -853,7 +854,7 @@ cannot be undone.
   repository (a `HEAD` file and an `objects` directory); and no other repository's row names it, a directory in
   it, or a directory it is in. Otherwise it stays and is named in `directoryKept`: a `localPath` can name anything,
   a developer's own clone too.
-- **Left**: the content blobs of its large and LFS objects (`gc#ContentBlobs` collects them when nothing else has
+- **Left**: the content blobs of its large and LFS objects in the database (`gc#ContentBlobs` collects them when nothing else has
   them), and webhook deliveries already queued.
 - **Refused**: a repository that holds a drive (delete the drive), one another component's row still refers to
   by a foreign key, and one other repositories were forked from (`GitHasForks`: [Forks](#forks)). The application
@@ -1472,7 +1473,8 @@ whose source is gone (`GitHasForks`).
 ## Storage of db repositories
 
 The `GitObject`, `GitRef` and `GitLfsObject` rows, and the content blobs, are in the content database
-([Run-Deploy](../Run-Deploy.md#content-database)). The `GitRepository` row and the rest of the hosting rows (updates,
+([Run-Deploy](../Run-Deploy.md#content-database)); a repository on disk has `GitLfsObject` rows too, and their
+content [in its directory](#where-large-files-are). The `GitRepository` row and the rest of the hosting rows (updates,
 merge requests, branch rules, LFS locks) are with the business rows, so a repository row and its objects are read with
 queries of their own.
 
@@ -1519,7 +1521,7 @@ no time for each packed object), so one that is kept is written loose with its p
 the lock again it deletes only the packs and loose objects it listed (an index before its pack; one that cannot be
 deleted is logged and the rest go on): a push or write since then stays, and a ref that moved onto an object it would
 delete stops the deletes. A pack with a `.keep` file is left alone. The open repository is then forgotten, so the next
-use opens the packs as they are.
+use opens the packs as they are. Its LFS objects are collected [by the same marks](#where-large-files-are).
 
 The tools screen of a `db` repository shows its storage and runs a collection (a dry run by default) and the check.
 
@@ -1538,8 +1540,8 @@ and sent at about 270 MiB/s, the process's peak memory rising about 180 MiB; a 6
 ## Content blobs
 
 Large content is a `moqui.resource.ContentBlob`, by the SHA-256 of its bytes, in `ContentBlobChunk` rows of
-`resource-facade` `blob-chunk-size` (1 MiB) written a chunk per transaction: Git LFS objects, the large objects of `db` repositories, and
-`dbresource://` files over 64 KiB. The same bytes are stored once; two uploads of them at once, or a crash halfway
+`resource-facade` `blob-chunk-size` (1 MiB) written a chunk per transaction: Git LFS objects of `db` repositories, their large objects, and
+`dbresource://` files over 64 KiB. (An LFS object of a repository on disk is [a file](#where-large-files-are).) The same bytes are stored once; two uploads of them at once, or a crash halfway
 (`ContentBlobUpload`), leave one blob and no stray chunks. A row refers to a blob by a relationship to `ContentBlob`,
 and `gc#ContentBlobs` (`org.moqui.resource.ResourceServices`, the `gc_ContentBlobs_daily` job, 04:30) deletes the blobs no
 row refers to and that were not written or referenced again in the last `resource-facade` `blob-gc-prune-days` (14) days.
@@ -1567,7 +1569,7 @@ ends it.
 git-lfs clients push and fetch large files at `/git/<path>.git/info/lfs` (the Batch API with the basic
 transfer, and the locks API): `git lfs install`, `git lfs track "*.psd"`, then push and clone as usual. Over SSH,
 git-lfs runs `git-lfs-authenticate`, which gives it that HTTPS endpoint and a token for an hour (`git-lfs-transfer` is
-refused, so it does). An object is the content blob of its SHA-256, so the same file in many repositories is stored once, but a
+refused, so it does). An object's content is in the database or on disk, [as the repository is](#where-large-files-are), but a
 repository has an object (`moqui.resource.GitLfsObject`) only once it was uploaded to it: knowing an oid does not reach
 another repository's file. Uploads need the push rights of the repository, downloads view (with no credentials, on a
 repository anyone may view: [No credentials](#no-credentials)); a lock needs push rights (and listing locks a
@@ -1599,16 +1601,60 @@ second time once an object is the repository's, with `stored` true and `uploadBy
 `get#GitRepositoryUsage` counts by then); a refusal then takes the object back and answers 403. What a repository
 keeps therefore never passes what the service allows, however many uploads run at once, and a service that adds
 `uploadBytes` to the usage needs no change for it. The bound while uploads are in flight: each may hold up to
-`lfs-max-object-size` of content not yet counted, and a refused upload's content stays, as no repository's, until
-`gc#ContentBlobs`.
+`lfs-max-object-size` of content not yet counted, and a refused upload's content in the database stays, as no
+repository's, until `gc#ContentBlobs`; a file on disk is removed at once.
 
 Moqui itself writes LFS files through `git://` locations: a file the `.gitattributes` of the branch head keep in LFS
-(`filter=lfs`) is stored as a content blob, linked to the repository, and committed as its pointer; a read gives the
+(`filter=lfs`) is stored as an LFS object of the repository, and committed as its pointer; a read gives the
 content, streamed for a response, and its size is the content's. `setup#GitLfs(repositoryId, patterns)` adds the
 patterns to `.gitattributes` (images, video, audio, PDFs, archives and PMTiles map archives when empty); a content repository gets them when
 it is made (`init#GitRepository` with `contentRepository`, the tools screen's Content option, and the Content option of
 a project's new repository). A web site's images and their variants (`convert#Image` writes an image and its sizes in
 one commit) can so live in a `db` repository, with their history, in the database.
+
+### Where large files are
+
+| Repository | The content of an LFS object | Stored once for |
+|---|---|---|
+| `db` | The [content blob](#content-blobs) of its SHA-256 | the server |
+| `local` | The file `lfs/objects/aa/bb/<oid>` in the repository's directory, the layout git-lfs has itself | the repository, and its forks on the same disk (a second name of one file) |
+
+`GitLfsObject.storageKind` says it for each object: `disk`, or empty for the database. The row says it and not the
+repository's kind, as a repository on disk may have objects of both while they are moved. `git-server`
+`lfs-local-storage="db"` writes new content of repositories on disk to the database as before; what is on disk is still
+read there.
+
+- **Written whole or not at all.** Content goes to a temporary name in `lfs/objects`, is checked against its oid and size,
+  forced onto the disk, and then renamed. An upload that fails, or is refused, takes its file away. A file that a stopped
+  server left is removed by the collection after a day.
+- **Room.** An object that would leave the disk fewer than `git-server` `lfs-disk-reserve-bytes` (1 GiB; 0: no such limit) free
+  is refused before it is written. git-lfs is answered 507, and a write through Moqui, in Files too, fails with the words of
+  the disk's error; the files before it are kept, and those that fit go on.
+- **Missing or damaged.** A file that is gone, or has another size, is an error that says so when it is read (404 for it in
+  a batch); lists still show it, and other files are read. The next upload of the same content puts it there again:
+  git-lfs is asked for it by the batch. One damaged without a change of its size is found by the check below; remove that
+  file, and `git lfs push --all` from a clone that has it brings it back.
+- **Collection.** `gc#GitRepositories` removes the objects of a repository on disk as it does for one in the database: those
+  that no pointer names in what the refs reach (branches, tags, merge requests, forks) or in what the collection of git objects
+  keeps (the reflog window, changes in progress, objects written lately, `.keep` packs), neither uploaded nor asked for by an
+  upload in the last `gc-prune-days` (14) days. Each few are removed in the repository's turn, which pushes, writes
+  and uploads take too, on every member of a cluster, after the refs are read again. A `dryRun` gives `lfsDeletedCount` and
+  `lfsDeletedBytes` of what would go. A file deleted from a drive in git stays in the history of its branch, and so does its
+  large file.
+- **Check.** `moqui operator git-lfs check [REPOSITORY]` (`check#GitLfsObjects`) reads each object of either kind and names those
+  that are missing or damaged, those that a file names and nobody uploaded, and counts what the next collection removes.
+  `--sizes` does not read the content. Run it after a restore.
+- **Backup.** The database's backup has the rows and no file of a repository on disk, neither its git objects nor its large
+  files. Back up `runtime/git` (and each of `git-server` `repository-roots`) by your own means, after the database each
+  time: a file with no row yet is no harm, a row with no file is a missing object. No `moqui` command copies the large files
+  of a repository: `export#GitRepository` and `import#GitRepository` carry git's objects only.
+- **What was in the database.** A repository on disk had its large files in the database until this was built, and goes on
+  reading them there. The job `move_GitLfsObjects_daily` (05:15) moves them, or `moqui operator git-lfs move` does at once
+  (`--dry-run` counts them): one object at a time, written, checked, forced onto the disk and read back before its row says
+  `disk`, so it may be broken off and run again. The database's copy is deleted by `gc#ContentBlobs` when nothing refers to
+  it, `resource-facade` `blob-gc-prune-days` (14) days later at the earliest. It runs by default, so that one backup of a
+  repository's directory has all of the repository; pause the job, or set `lfs-local-storage="db"`, to leave them.
+- **In a cluster** the directory is on [shared storage](#shared-storage-in-a-cluster), and so are its large files.
 
 ## Behind a front or edge node, and in a pool
 
@@ -1721,9 +1767,9 @@ cluster members an edge node balances, and an edge cluster.
 - A push made directly to a `local` repository's directory on the host runs no gitECA rules.
 - `gc#GitRepositories` repacks a `local` repository into one pack without delta compression of its own: deltas the
   pushes sent are kept, and objects written through Moqui are packed whole (run `git gc --aggressive` in the
-  directory for more). It does not let go of a `local` repository's LFS objects.
+  directory for more).
 - `local` and `remote` repositories are on one node's disk: in a cluster send `/git` and SSH to that node, or share
-  the directory. `db` repositories and content blobs are in the database, for every node.
+  the directory, which has their LFS objects too. `db` repositories and content blobs are in the database, for every node.
 - A `remote` mirror does not fetch the LFS objects of the repository it mirrors.
 - SHA-1 only; no partial clone, signed pushes (`push-cert`), `report-status-v2`, the dumb HTTP protocol, or LFS
   transfer adapters other than basic.

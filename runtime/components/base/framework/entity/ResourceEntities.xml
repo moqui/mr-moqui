@@ -663,18 +663,23 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Git LFS (crates/moqui-git/src/server/lfs.rs, docs/interfaces/Git-Hosting.md). No Java counterpart. -->
     <entity entity-name="GitLfsObject" package="moqui.resource" group="content" use="nontransactional" cache="never">
-        <description>A Git LFS object of a repository, its content the ContentBlob of the same SHA-256. A repository
-            has an object only once it was uploaded to it: the same content in another repository is stored once,
-            and knowing its oid does not reach it.</description>
+        <description>A Git LFS object of a repository. Its content is where storageKind says: a file of a repository on
+            disk, or the ContentBlob of the same SHA-256, which is stored once for all repositories that have it. A
+            repository has an object only once it was uploaded to it: knowing its oid does not reach the content
+            another repository has.</description>
         <field name="repositoryId" type="id" is-pk="true"/>
         <field name="oid" type="id-long" is-pk="true"><description>The SHA-256 of the content, the oid of the LFS
             pointer in the repository</description></field>
         <field name="objectSize" type="number-integer"/>
+        <field name="storageKind" type="text-short"><description>disk: the file lfs/objects/aa/bb/(oid) in the
+            repository's directory; empty: the ContentBlob of the oid</description></field>
         <field name="uploadedByUserId" type="id"/>
         <field name="uploadedDate" type="date-time"/>
         <!-- GitRepository is in the transactional group, on another database: no foreign key, read separately. -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
-        <relationship type="one" related="moqui.resource.ContentBlob" short-alias="blob">
+        <!-- no foreign key: an object on disk has no blob (a database made before has the key, which the git provider
+            drops at start). gc#ContentBlobs keeps the blob of a row by this relationship, but for storageKind disk. -->
+        <relationship type="one-nofk" related="moqui.resource.ContentBlob" short-alias="blob">
             <key-map field-name="oid" related="blobId"/></relationship>
         <relationship type="one-nofk" title="UploadedBy" related="moqui.security.UserAccount">
             <key-map field-name="uploadedByUserId" related="userId"/></relationship>

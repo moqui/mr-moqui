@@ -1493,7 +1493,8 @@ entity group:
 
 - `DbResource`, `DbResourceFile` and `DbResourceFileHistory`, behind `dbresource://`;
 - the content blobs (`ContentBlob*`), which hold every file over 64 KiB;
-- the objects, refs and LFS objects of `db` git repositories (`GitObject`, `GitRef`, `GitLfsObject`).
+- the objects, refs and LFS objects of `db` git repositories (`GitObject`, `GitRef`, `GitLfsObject`; a repository on disk
+  has rows of the last too, and the content in its directory).
 
 Mail attachments, chat files, call recordings, voicemail, drives, wiki pages and other content files are all
 `dbresource://` files, so they are all in it. The rows that point at a file keep only its location.
@@ -1676,7 +1677,11 @@ screen does not edit this seed job's schedule.
   or phone that was ended since the backup goes on working. The options cost people new keys, app passwords and phone
   registrations ([ending what was given out](#ending-what-was-given-out) says which). On a copy made for a test server
   add `--agents --jobs` too, which pauses both.
-- **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
+- **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup. Nor are git
+  repositories on disk (kind `local` and `remote`, in `runtime/git` or a directory of `git-server` `repository-roots`), with
+  their large files (`lfs/objects` in each): back up these directories by your own means, after the database each time, and
+  restore both. Then `moqui operator git-lfs check` names each large file that is missing or damaged
+  ([Git-Hosting, Where large files are](interfaces/Git-Hosting.md#where-large-files-are)).
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
 external database. `org.moqui.admin.BackupServices` reads the job's runs and the archive directory for an application's
@@ -2051,7 +2056,7 @@ the runtime is another user's (root at a runtime of `moqui`) to the system's log
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
 ...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
-the listeners) act on a running server and say that they need one, but `end-links`, `secret accept` and `keyring-reset`, which work on
+the listeners) act on a running server and say that they need one, but `end-links`, `git-lfs`, `secret accept` and `keyring-reset`, which work on
 the stopped server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
@@ -2095,6 +2100,8 @@ moqui operator surface                   # the role report: build, listeners, in
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
 moqui operator end-links --reason TEXT   # end every session, link, code and invitation (--dry-run counts them)
+moqui operator git-lfs check             # the large files of git repositories: missing, damaged, not needed (after a restore)
+moqui operator git-lfs move              # large files of repositories on disk out of the database (--dry-run counts them)
 ```
 
 **The role report** (`moqui operator surface`, Sealed-Secrets §3.9): for the serving node, the build's package and

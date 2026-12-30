@@ -41,8 +41,10 @@ use moqui_lib::object::{basic_convert, Value};
 use super::db::{DbStore, Rewrite, ScanRow};
 use super::store::{deflate, verify, GitStore, Storage};
 
+mod lfs;
 mod local;
 use super::{events, ops, text, GitProvider, RepositoryKind, GIT_REPOSITORY};
+pub(crate) use lfs::Named;
 use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityFacade};
 
@@ -94,9 +96,11 @@ pub struct GcReport {
     /// Rows rewritten, and the bytes that saved.
     pub repacked: usize,
     pub saved_bytes: i64,
-    /// LFS objects the repository no longer refers to, whose association was removed (their content goes with
-    /// `gc#ContentBlobs` when nothing else has it).
+    /// LFS objects the repository no longer refers to, whose association was removed (with a dry run: that would be):
+    /// content in the database goes with `gc#ContentBlobs` when nothing else has it, a file on disk is removed.
     pub lfs_deleted: u64,
+    /// The bytes of those objects.
+    pub lfs_deleted_bytes: u64,
     /// Rows and bytes stored after the run.
     pub objects: usize,
     pub stored_bytes: u64,
@@ -111,7 +115,10 @@ impl GcReport {
             self.objects, self.stored_bytes, self.deleted, self.deleted_bytes, self.repacked, self.saved_bytes
         );
         if self.lfs_deleted > 0 {
-            text.push_str(&format!("; {} LFS objects let go", self.lfs_deleted));
+            text.push_str(&format!(
+                "; {} LFS objects let go ({} bytes)",
+                self.lfs_deleted, self.lfs_deleted_bytes
+            ));
         }
         if let Some(stopped) = &self.stopped {
             text.push_str("; ");
@@ -284,7 +291,13 @@ impl GitProvider {
         Ok(outcomes)
     }
 
-    fn gc_one(&self, entity: &EntityFacade, repository_id: &str, options: &GcOptions) -> Result<GcReport, Error> {
+    /// What a collection of one repository did, or with a dry run would do.
+    pub(crate) fn gc_one(
+        &self,
+        entity: &EntityFacade,
+        repository_id: &str,
+        options: &GcOptions,
+    ) -> Result<GcReport, Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind == RepositoryKind::Remote {
             return Err(Error::new(format!(
@@ -309,7 +322,19 @@ impl GitProvider {
             });
         }
         let run = || match definition.kind {
-            RepositoryKind::Local => local::collect(self, entity, &definition, options),
+            RepositoryKind::Local => {
+                let mut report = local::collect(self, entity, &definition, options)?;
+                if let Err(err) = lfs::collect(self, entity, &definition, options, &mut report) {
+                    // what was repacked stays so, and is recorded with why the large files were not looked at
+                    tracing::error!(repository = %repository_id, "the large files were not collected: {}", err.message());
+                    let why = format!("the large files were not collected: {}", err.message());
+                    report.stopped = Some(match report.stopped.take() {
+                        Some(stopped) => format!("{stopped}; {why}"),
+                        None => why,
+                    });
+                }
+                Ok(report)
+            }
             _ => {
                 let store = DbStore::of(entity.clone(), &definition, self.objects());
                 let mut roots = self.gc_roots(entity, repository_id, &store, options)?;
@@ -678,6 +703,7 @@ fn sweep_lfs(
             }
         }
         report.lfs_deleted += 1;
+        report.lfs_deleted_bytes += crate::lfs_store::Recorded::of(row).size;
     }
     Ok(())
 }

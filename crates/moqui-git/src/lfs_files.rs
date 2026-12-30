@@ -13,9 +13,9 @@
  */
 
 //! LFS files through `git://` locations, as git-lfs's filters make them in a working copy: a file the
-//! `.gitattributes` of the branch head keep in LFS (`filter=lfs`) is written as a content blob of the database
-//! (`moqui_core::resource::blob`), linked to the repository as its LFS object, and committed as an LFS pointer; reading it
-//! gives the content (streamed for a response), and its size is the content's. A pointer whose content this
+//! `.gitattributes` of the branch head keep in LFS (`filter=lfs`) is written as an LFS object of the repository
+//! (`lfs_store.rs`: a content blob of the database, or a file of a repository on disk), and committed as an LFS pointer;
+//! reading it gives the content (streamed for a response), and its size is the content's. A pointer whose content this
 //! repository does not have (a mirror's, or one pushed with no upload) reads as the pointer.
 
 use std::io::Read;
@@ -23,13 +23,12 @@ use std::sync::Arc;
 
 use gix::objs::Kind;
 use gix::ObjectId;
-use moqui_lib::object::Value;
 
-use super::server::lfs::{pointer, pointer_text, Asked, GIT_LFS_OBJECT, MAX_POINTER};
-use super::{attributes, ops, GitProvider, Repo};
+use super::lfs_store::{Incoming, LfsObject, NotStored};
+use super::server::lfs::{check_upload, pointer, pointer_text, Asked, MAX_POINTER};
+use super::{attributes, ops, Definition, GitProvider, Repo};
 use moqui_core::context::{ContentAddress, ContentKind, Error, ResourceStat};
-use moqui_core::entity::EntityValue;
-use moqui_core::resource::blob::{BlobInfo, BlobStore, Expected};
+use moqui_core::resource::blob::{is_blob_id, BlobStore, Expected};
 use moqui_core::resource::source::{ByteSource, LazySource, SourceReader};
 
 /// A file's content to store.
@@ -50,8 +49,8 @@ impl GitProvider {
         attributes::is_lfs(repo.store.as_ref(), &self.inner.attributes, &head.tree, path)
     }
 
-    /// Store the content of the file at `path`: an LFS file's into a content blob of the repository, and its pointer
-    /// as the git object; any other's as the object. The object to commit.
+    /// Store the content of the file at `path`: an LFS file's as an LFS object of the repository, and its pointer as the
+    /// git object; any other's as the object. The object to commit.
     pub(super) fn store_file(&self, repo: &Repo, path: &[String], content: FileContent<'_>) -> Result<ObjectId, Error> {
         if !self.lfs_tracked(repo, path)? {
             return match content {
@@ -60,6 +59,20 @@ impl GitProvider {
                 FileContent::Source(source) => repo.store.write_source(Kind::Blob, source),
             };
         }
+        let definition = &repo.definition;
+        let (oid, size) = if self.lfs_to_disk(definition) {
+            self.store_large_on_disk(definition, content)?
+        } else {
+            let incoming = self.large_in_database(content)?;
+            let object = (incoming.id().to_string(), incoming.size());
+            self.link_lfs(definition, incoming)?;
+            object
+        };
+        repo.store.write(Kind::Blob, pointer_text(&oid, size).as_bytes())
+    }
+
+    /// The content as a content blob, taken as it is where it is one.
+    fn large_in_database(&self, content: FileContent<'_>) -> Result<Incoming, Error> {
         let blobs = BlobStore::new(self.entity()?);
         let put = |input: &mut dyn Read, size: u64| {
             let expected = Expected {
@@ -68,7 +81,7 @@ impl GitProvider {
             };
             blobs.put(input, &expected, u64::MAX)
         };
-        let info = match content {
+        Ok(Incoming::Database(match content {
             FileContent::Bytes(bytes) => blobs.put_bytes(bytes)?,
             FileContent::Stream(input, size) => put(input, size)?,
             FileContent::Source(source) => match source.stored_blob()? {
@@ -78,66 +91,71 @@ impl GitProvider {
                     put(&mut SourceReader::new(source), size)?
                 }
             },
-        };
-        self.link_lfs(&repo.definition.id, &info.id, info.size)?;
-        repo.store
-            .write(Kind::Blob, pointer_text(&info.id, info.size).as_bytes())
+        }))
     }
 
-    /// Make the content `oid`, of `size` bytes, an LFS object of the repository, when it is not one yet (whether it
-    /// was not): the application's upload check is asked as for an upload, and its refusal is the error.
-    pub(super) fn link_lfs(&self, repository_id: &str, oid: &str, size: u64) -> Result<bool, Error> {
-        let _rows = super::rows_guard();
-        let entity = self.entity()?;
-        let linked = entity
-            .find(GIT_LFS_OBJECT)?
-            .eq("repositoryId", Value::string(repository_id))
-            .eq("oid", Value::string(oid))
-            .one()?
-            .is_some();
-        if linked {
+    /// The content as a file of the repository's directory, its oid and size. What the repository has already (a file
+    /// copied in it) is not written again.
+    fn store_large_on_disk(&self, definition: &Definition, content: FileContent<'_>) -> Result<(String, u64), Error> {
+        let arrived = match content {
+            FileContent::Bytes(mut bytes) => {
+                let size = bytes.len() as u64;
+                self.lfs_to_file(definition, &mut bytes, None, size)?
+            }
+            FileContent::Stream(input, size) => self.lfs_to_file(definition, input, None, size)?,
+            FileContent::Source(source) => {
+                let size = source.len();
+                // the tag of a source that is stored by its hash says it
+                let tag = source.tag().unwrap_or_default();
+                if let Some(oid) = tag.strip_prefix("sha256-").filter(|oid| is_blob_id(oid)) {
+                    let recorded = self.lfs_recorded_now(&definition.id, oid)?;
+                    if recorded.is_some_and(|recorded| {
+                        recorded.on_disk && recorded.size == size && self.lfs_is_there(definition, oid, recorded)
+                    }) {
+                        return Ok((oid.to_string(), size));
+                    }
+                }
+                self.lfs_to_file(definition, &mut SourceReader::new(source), None, size)?
+            }
+        };
+        let object = (arrived.id.clone(), arrived.size);
+        self.link_lfs(definition, Incoming::Disk(arrived))?;
+        Ok(object)
+    }
+
+    /// Make whole content an LFS object of the repository, when it is not one yet (whether it was not): the
+    /// application's upload check is asked as for an upload by git-lfs, before and after, and its refusal is the error.
+    pub(super) fn link_lfs(&self, definition: &Definition, incoming: Incoming) -> Result<bool, Error> {
+        let object = [(incoming.id().to_string(), incoming.size())];
+        let in_database = matches!(incoming, Incoming::Database(_));
+        let recorded = if in_database {
+            self.lfs_recorded(&definition.id, &object[0].0)?
+        } else {
+            self.lfs_recorded_now(&definition.id, &object[0].0)?
+        };
+        if recorded.is_none() {
+            check_upload(&definition.id, &object, Asked::Before).map_err(Error::new)?;
+        } else if in_database {
             return Ok(false);
         }
-        // new to the repository: the application's check is asked as for an upload by git-lfs, before and after
-        let object = [(oid.to_string(), size)];
-        crate::server::lfs::check_upload(repository_id, &object, Asked::Before).map_err(Error::new)?;
-        let mut row = EntityValue::make(&entity, GIT_LFS_OBJECT)?;
-        row.set("repositoryId", Value::string(repository_id));
-        row.set("oid", Value::string(oid));
-        row.set("objectSize", Value::I64(i64::try_from(size).unwrap_or(i64::MAX)));
-        if let Some(user) = moqui_core::user::current_user_id().ok().flatten() {
-            row.set("uploadedByUserId", Value::string(user));
-        }
-        row.set("uploadedDate", moqui_core::user::now_effective_value());
-        row.create(&entity)?;
-        if let Err(refusal) = crate::server::lfs::check_upload(repository_id, &object, Asked::After) {
-            row.delete(&entity)?;
-            return Err(Error::new(refusal));
-        }
-        Ok(true)
+        let kept: Result<bool, NotStored> = if in_database {
+            self.keep_lfs(definition, incoming)
+        } else {
+            self.lfs_turn(definition, || self.keep_lfs(definition, incoming))
+        };
+        Ok(kept?)
     }
 
     /// The LFS content the git object `blob` names, when it is a pointer whose content the repository has.
-    pub(super) fn lfs_content(&self, repo: &Repo, blob: &ObjectId) -> Result<Option<BlobInfo>, Error> {
+    pub(super) fn lfs_content(&self, repo: &Repo, blob: &ObjectId) -> Result<Option<LfsObject>, Error> {
         if repo.store.object_size(blob)?.is_none_or(|size| size > MAX_POINTER) {
             return Ok(None);
         }
         let data = ops::object(repo.store.as_ref(), blob, Kind::Blob)?;
-        let Some((oid, _)) = pointer(&data) else {
-            return Ok(None);
-        };
-        let _rows = super::rows_guard();
-        let entity = self.entity()?;
-        let linked = entity
-            .find(GIT_LFS_OBJECT)?
-            .eq("repositoryId", Value::string(&repo.definition.id))
-            .eq("oid", Value::string(&oid))
-            .one()?
-            .is_some();
-        if !linked {
-            return Ok(None);
+        match pointer(&data) {
+            Some((oid, _)) => self.lfs_object(&repo.definition, &oid),
+            None => Ok(None),
         }
-        Ok(BlobStore::new(entity).stat(&oid)?)
     }
 
     /// The content of the file whose object is `blob`: an LFS pointer's content, when the repository has it.
@@ -158,7 +176,7 @@ impl GitProvider {
         }
     }
 
-    /// The file whose object is `blob` to read a window at a time, as it is in `repo`: an LFS object's content blob
+    /// The file whose object is `blob` to read a window at a time, as it is in `repo`: an LFS object's content
     /// or a `db` repository's large object by range, with its SHA-256 as the tag; any other object (a deflated object
     /// of the filesystem store, a small row) read whole on the first read, tagged by its blob id. `size` is the
     /// object's when the caller knows it. An object the store does not have is an error.
@@ -213,11 +231,6 @@ impl GitProvider {
             size,
             tag: tag.unwrap_or_else(|| format!("git-{blob}")),
         })
-    }
-
-    /// The source of the LFS content `info`.
-    pub(super) fn lfs_source(&self, info: &BlobInfo) -> Result<Arc<dyn ByteSource>, Error> {
-        Ok(BlobStore::new(self.entity()?).source(info))
     }
 
     /// `setup#GitLfs`: a commit of the repository's `.gitattributes` with `filter=lfs` for each of `patterns` it does

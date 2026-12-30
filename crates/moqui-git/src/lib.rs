@@ -51,7 +51,9 @@ pub(crate) mod hosting;
 pub(crate) mod index;
 pub(crate) mod lease;
 pub(crate) mod leftovers;
+pub mod lfs_care;
 pub(crate) mod lfs_files;
+mod lfs_store;
 pub(crate) mod merge;
 pub(crate) mod mirror;
 pub(crate) mod ops;
@@ -518,6 +520,9 @@ struct Inner {
     /// Set once this node was seen to be a cluster member: it stays one for refusing new on-disk repositories, even
     /// while every peer's heartbeat is down (shared.rs).
     was_clustered: std::sync::atomic::AtomicBool,
+    /// The database takes the row of an LFS object with no content blob, and when it was last asked (`lfs_store.rs`).
+    lfs_rows_free: std::sync::atomic::AtomicBool,
+    lfs_rows_asked: Mutex<Option<std::time::Instant>>,
     /// The factory this provider is its `git` scheme's, for what it reads with no context entered (a background
     /// thread): the conf's settings and the cluster's members. Weak, as the factory holds the provider.
     factory: std::sync::OnceLock<std::sync::Weak<ExecutionContextFactory>>,
@@ -618,6 +623,8 @@ impl GitProvider {
                 index_builds: index::Builds::new(INDEX_BUILDS),
                 clustered: Mutex::new(None),
                 was_clustered: std::sync::atomic::AtomicBool::new(false),
+                lfs_rows_free: std::sync::atomic::AtomicBool::new(false),
+                lfs_rows_asked: Mutex::new(None),
                 factory: std::sync::OnceLock::new(),
             }),
         }
@@ -1378,7 +1385,7 @@ impl GitProvider {
         let mut blobs = Vec::with_capacity(changes.len());
         for change in changes {
             blobs.push(match change {
-                // a file the attributes keep in LFS is its content blob behind a pointer, as for a single write
+                // a file the attributes keep in LFS is an LFS object behind a pointer, as for a single write
                 ResourceChange::Write { path, bytes } => {
                     Some(self.store_file(&repo, &full(path), lfs_files::FileContent::Bytes(bytes))?)
                 }

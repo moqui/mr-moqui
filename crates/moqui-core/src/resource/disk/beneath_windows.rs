@@ -242,6 +242,12 @@ impl Folder {
         std::fs::rename(self.at(name)?, to.at(new_name)?)
     }
 
+    /// Give the file that has `name` here the name `new_name` in `to` as well, which nothing may have. An error where the
+    /// file system has no such second names, or `to` is on another.
+    pub(in super::super) fn link(&self, name: &str, to: &Self, new_name: &str) -> io::Result<()> {
+        std::fs::hard_link(self.at(name)?, to.at(new_name)?)
+    }
+
     /// A folder cannot be written to the disk by itself here.
     pub(in super::super) fn sync(&self) {}
 

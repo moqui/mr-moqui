@@ -170,3 +170,87 @@ fn a_database_git_repository_is_written_through_resources_and_exported() {
         assert!(git(&["--git-dir", &target_dir, "fsck", "--strict"]).is_some());
     }
 }
+
+/// A database made before large files of a repository on disk were files has a foreign key from their rows to the content
+/// blobs. The move drops it, and brings the content to the repository's directory, where a write in a transaction of the
+/// caller's puts the next one.
+#[test]
+fn large_files_of_a_repository_on_disk_leave_an_older_database() {
+    use moqui_core::entity::EntityValue;
+    use moqui_core::resource::blob::BlobStore;
+    use moqui_core::transaction::TransactionAttribute;
+    use moqui_lib::object::Value;
+
+    if !crate::common::own_process() {
+        return;
+    }
+    let data = r#"<entity-facade-xml type="seed">
+        <moqui.resource.GitRepository repositoryId="gate-disk" repositoryKind="local" description="On disk"/>
+    </entity-facade-xml>"#;
+    let gate = start_with_data("git-lfs-move", data);
+    let factory = std::sync::Arc::clone(gate.server.factory());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    let resources = factory.resource();
+    let sync = |name: &str, parameters: &[(&str, &str)]| {
+        let parameters = parameters
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+            .collect();
+        let out = moqui_core::service::sync(&format!("org.moqui.git.GitServices.{name}"), &parameters).unwrap();
+        assert!(
+            context.message().errors().is_empty(),
+            "{name}: {:?}",
+            context.message().errors_text()
+        );
+        moqui_lib::json::to_json(out.get("results").unwrap_or(&Value::Null))
+    };
+    sync("setup#GitLfs", &[("repositoryId", "gate-disk"), ("patterns", "*.mp4")]);
+
+    // as such a database has it: the key, and an object in a content blob
+    let tx = facade.transactions_for("moqui.resource.GitLfsObject").unwrap();
+    let execute = |sql: &str| tx.with_reserve(|conn| conn.execute(sql, &[])).unwrap();
+    execute(
+        "ALTER TABLE git_lfs_object ADD CONSTRAINT old_lfs_blob FOREIGN KEY (oid) REFERENCES content_blob (blob_id)",
+    );
+    let first: Vec<u8> = (0..400_000u32).map(|n| (n * 17 % 251) as u8).collect();
+    let info = BlobStore::new(facade.clone()).put_bytes(&first).unwrap();
+    let mut row = EntityValue::make(&facade, "moqui.resource.GitLfsObject").unwrap();
+    row.set("repositoryId", Value::string("gate-disk"));
+    row.set("oid", Value::string(&info.id));
+    row.set("objectSize", Value::I64(400_000));
+    row.create(&facade).unwrap();
+
+    let moved = sync("move#GitLfsObjects", &[("repositoryId", "gate-disk")]);
+    assert_eq!(
+        (&moved[0]["movedCount"], &moved[0]["stopped"]),
+        (&1.into(), &serde_json::Value::Null),
+        "{moved}"
+    );
+    let objects = gate.runtime.join("git/gate-disk/lfs/objects");
+    let file = |oid: &str| objects.join(&oid[..2]).join(&oid[2..4]).join(oid);
+    assert!(std::fs::read(file(&info.id)).unwrap() == first);
+
+    let second: Vec<u8> = first.iter().rev().copied().collect();
+    let location = "git://gate-disk/film.mp4";
+    facade
+        .transactions_for("moqui.resource.GitRepository")
+        .unwrap()
+        .run(TransactionAttribute::Cache, None, || {
+            resources
+                .write_bytes(location, &second)
+                .map_err(|err| moqui_lib::error::Error::new(err.message()))?;
+            assert!(
+                resources.location_bytes(location).unwrap().unwrap() == second,
+                "read where it was written"
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert!(file(&moqui_core::resource::blob::blob_id(&second)).is_file());
+    let check = sync("check#GitLfsObjects", &[("repositoryId", "gate-disk")]);
+    assert_eq!(check[0]["checkedCount"], 2, "{check}");
+    assert_eq!(check[0]["inDatabaseCount"], 0, "{check}");
+}

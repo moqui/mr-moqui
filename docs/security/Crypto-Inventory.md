@@ -179,6 +179,7 @@ tokens, nonces), by directory.
 - `crates/moqui-collab/src/form`: `long.rs` hash
 - `crates/moqui-core/src/cluster`: `lock.rs` random
 - `crates/moqui-core/src/resource`: `locks.rs` hash
+- `crates/moqui-core/src/resource/disk`: `objects.rs` hash
 - `crates/moqui-core/src/resource/malware`: `mod.rs` hash; `services.rs` hash
 - `crates/moqui-core/src/screen`: `static_files.rs` hash
 - `crates/moqui-core/src/screen/statics`: `report.rs` random
