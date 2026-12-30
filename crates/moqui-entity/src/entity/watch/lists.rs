@@ -71,7 +71,7 @@ pub enum LeftOut {
     PageFinds,
     /// A find of such a map has more rows than are followed.
     FindRows,
-    /// Such a map reads in a way that is not followed, whatever the limits.
+    /// It is read in a way that is not followed, whatever the limits, or such a map reads so.
     NotFollowed,
 }
 
@@ -838,7 +838,7 @@ impl Lists {
     }
 
     /// Hold the list of `find` for a page, or say why it is not watched by its condition: none for one of entities that are not
-    /// watched, or of groups.
+    /// watched.
     pub(super) fn hold(
         self: &Arc<Self>,
         facade: &EntityFacade,
@@ -870,13 +870,9 @@ impl Lists {
                     .filters
                     .get(&number)
                     .map(|held| Arc::clone(&held.filter));
-                let made = || Filter::made(facade, key, (number, find.name, condition), is_ground).map(Arc::new);
+                let made = || Filter::made(facade, key, (number, find.name, condition)).map(Arc::new);
                 Some(held.map_or_else(made, Ok).map_err(fails).map_err(|()| None)?)
             }
-        };
-        let made_with = |own: Option<&Condition>| {
-            let made = made(facade, key, find, own, filter.as_deref());
-            made.map_err(fails).unwrap_or_default()
         };
         // of an entity whose records are not watched, its rows in a list are not either
         let numbered = |made: Vec<Made>| {
@@ -891,7 +887,12 @@ impl Lists {
             });
             of_watched.collect::<Vec<(u32, Made)>>()
         };
-        let mut facets = numbered(made_with(find.own.as_ref()));
+        let made_with = |own: Option<&Condition>| {
+            let made = made(facade, key, find, own, filter.as_deref());
+            let made = made.map_err(fails).map_err(|()| None)?;
+            made.map(numbered).ok_or(Some(LeftOut::NotFollowed))
+        };
+        let mut facets = made_with(find.own.as_ref())?;
         let (mut name, mut own, mut bytes) = (name, find.own.clone(), whole);
         if is_ground {
             if self.is_crowded(&facets, holder.most) {
@@ -905,7 +906,7 @@ impl Lists {
                 return hold.map_err(Some);
             }
             bytes = own.as_ref().map_or(0, bytes_of);
-            facets = numbered(made_with(own.as_ref()));
+            facets = made_with(own.as_ref())?;
             if let Some(why) = self.is_full(&facets, holder, 2) {
                 return Err(Some(why));
             }
@@ -1557,6 +1558,10 @@ fn list_key(key: HashKey, find: &ListFind<'_>, own: Option<&Condition>, filter: 
     let mut text = String::with_capacity(256);
     if let Some(own) = own {
         cache::write_condition(own, &mut text);
+    }
+    if let Some(members) = &find.members {
+        // the rows of the others are not told of
+        text.push_str(&format!("\u{1}members {members:?}"));
     }
     text.push('\u{1}');
     if let Some(filter) = filter {

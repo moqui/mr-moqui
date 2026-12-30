@@ -20,11 +20,12 @@
 //! ([`Stand::Ask`]).
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use jiff::Timestamp;
 use moqui_db::dialect::Dialect;
-use moqui_db::model::{AliasExpr, EntityDefinition, EntityModel, MemberEntity};
+use moqui_db::model::{AliasExpr, EntityDefinition, EntityModel, FieldAlias, MemberEntity};
 use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -38,8 +39,8 @@ use super::grounds::{Again, Ground, Readings};
 use super::key::HashKey;
 use super::times::{Times, Unsure, NOW_SPAN};
 
-/// How deep the members of views that are views themselves are looked into.
-const DEPTH: usize = 3;
+/// How deep the members of views that are views themselves are looked into: a list of a view that goes further is not watched.
+const DEPTH: usize = 4;
 
 /// The condition of a list, held once however many pages show it.
 pub(super) struct List {
@@ -94,8 +95,10 @@ pub(super) struct ListFind<'a> {
     pub(super) filter: Option<Condition>,
     /// The fields it is in the order of.
     pub(super) order: Vec<&'a str>,
-    /// For a distinct find, the fields it selects; with none of them all. A ground has its own.
-    pub(super) distinct: Option<Vec<&'a str>>,
+    /// For a distinct find or one of groups, the fields its rows show; with none of them all. A ground has its own.
+    pub(super) distinct: Option<Vec<String>>,
+    /// The members of its view that it reads; none where that is not known. The rows of another change nothing in it.
+    pub(super) members: Option<BTreeSet<String>>,
     pub(super) now: Timestamp,
     /// For one that a filter is made of ([`List::ground`]), and what it is asked with where that is more than one find.
     pub(super) ground: Option<Again>,
@@ -451,18 +454,22 @@ impl Leaf<'_> {
         place.join("/")
     }
 
+    /// Whether a find that reads `members` of its view reads it.
+    fn is_read(&self, members: Option<&BTreeSet<String>>) -> bool {
+        let first = self.path.first();
+        members.is_none_or(|read| first.is_none_or(|(_, member)| read.contains(&member.entity_alias)))
+    }
+
     /// Whether the find may have a row that has none of it.
     fn may_be_missing(&self) -> bool {
         self.path.iter().any(|(view, member)| view.may_be_missing(member))
     }
 }
 
-/// Add the leaves of `view` to `out`; false when there are more of them than are looked for. With `groups` those of a view
-/// whose rows are groups too.
+/// Add the leaves of `view` to `out`; false when there are more of them than are looked for.
 fn leaves<'a>(
     model: &'a EntityModel,
     view: &'a EntityDefinition,
-    groups: bool,
     path: &mut Vec<(&'a EntityDefinition, &'a MemberEntity)>,
     out: &mut Vec<Leaf<'a>>,
 ) -> bool {
@@ -478,8 +485,8 @@ fn leaves<'a>(
                 path: path.clone(),
                 entity,
             });
-        } else if path.len() < DEPTH && (groups || !aggregates(entity)) {
-            is_all &= leaves(model, entity, groups, path, out);
+        } else if path.len() < DEPTH {
+            is_all &= leaves(model, entity, path, out);
         } else {
             is_all = false;
         }
@@ -488,25 +495,30 @@ fn leaves<'a>(
     is_all
 }
 
-/// Whether the rows of `entity` are groups of others, which a list is not watched for.
-fn aggregates(entity: &EntityDefinition) -> bool {
+/// Whether the rows of `entity` stand for groups of others: a row that is there twice is shown once, as by a distinct find. The
+/// database groups them by the fields that are selected wherever the view has an aggregate, also when that is not selected.
+pub(crate) fn groups(entity: &EntityDefinition) -> bool {
     entity.is_view
-        && (entity.aliases.iter().any(moqui_db::model::FieldAlias::aggregates)
-            || entity
-                .entity_condition
-                .as_ref()
-                .is_some_and(|own| own.distinct || own.having.is_some()))
+        && (entity.aliases.iter().any(FieldAlias::aggregates)
+            || entity.entity_condition.as_ref().is_some_and(|own| own.distinct))
+}
+
+/// Whether `view` or a member of it leaves out groups by a condition of its own: asked for one row of a group, the database says
+/// nothing of the whole.
+fn leaves_out_groups(model: &EntityModel, view: &EntityDefinition, depth: usize) -> bool {
+    let of_member = |member: &MemberEntity| {
+        let entity = model.entity(&member.entity_name).ok().filter(|entity| entity.is_view);
+        entity.is_some_and(|entity| depth < DEPTH && leaves_out_groups(model, entity, depth + 1))
+    };
+    let own = view.entity_condition.as_ref();
+    own.is_some_and(|own| own.having.is_some()) || view.member_entities.iter().any(of_member)
 }
 
 /// The full name of `name` when a find of its rows makes a list that can be watched: of an entity whose records are watched, or of a
-/// view that has a member of which they are, and not of groups.
+/// view that has a member of which they are.
 pub(super) fn listed_name(facade: &EntityFacade, name: &str) -> Option<Arc<str>> {
     let found = facade.with_entity(name, |entity, _, model| {
-        let (leaves, _) = if aggregates(entity) {
-            Default::default()
-        } else {
-            leaves_of(model, entity, false)
-        };
+        let (leaves, _) = leaves_of(model, entity);
         let names: Vec<String> = leaves.iter().map(|leaf| leaf.entity.full_name.clone()).collect();
         Ok((Arc::<str>::from(&*entity.full_name), names))
     });
@@ -601,6 +613,20 @@ impl<'a> Fields<'a> {
         let (_, own) = self.equal[at].iter().find(|(other, _)| *other == wanted)?;
         let (field, column) = self.resolve(at + 1, &FieldRef::new(own.as_str()))?;
         Some((Field { joined: true, ..field }, column))
+    }
+
+    /// [`Self::resolve`] for a field that the rows show: of a sum or another function the field that it goes by is noted too.
+    fn shown(&self, at: usize, name: &str) -> Option<(Field, Column)> {
+        let of_member = self.leaf.path.get(at).and_then(|(view, member)| {
+            let of_it = |alias: &&FieldAlias| alias.entity_alias.as_ref() == Some(&member.entity_alias);
+            let alias = view.alias(name).filter(of_it)?;
+            matches!(alias.expr, AliasExpr::Column).then_some(alias)
+        });
+        let Some(alias) = of_member else {
+            return self.resolve(at, &FieldRef::new(name));
+        };
+        let field = self.shown(at + 1, alias.field_name());
+        field.filter(|_| alias.function.is_none())
     }
 
     /// `make`, and whether something in it is of this entity in a way that is not known.
@@ -778,9 +804,9 @@ const KEY_BYTES: usize = 130;
 /// What a facet takes in the tables and in small allocations, beside what [`Made::bytes`] counts.
 const FACET_BYTES: usize = 600;
 
-/// Each entity whose rows can change the list of `find`. None for a list that is not watched, one of groups, and for a ground
-/// of which some entity is not known. `own` is the condition it is judged by; the fields of the find's whole one count for
-/// an update. `filter` is the find's, made ready.
+/// Each entity whose rows can change the list of `find`; none where one of them is not known, as nobody would be told of its
+/// rows. `own` is the condition it is judged by; the fields of the find's whole one count for an update. `filter` is the
+/// find's, made ready.
 ///
 /// # Errors
 ///
@@ -791,24 +817,21 @@ pub(super) fn made(
     find: &ListFind<'_>,
     own: Option<&Condition>,
     filter: Option<&Filter>,
-) -> Result<Vec<Made>, Error> {
-    let ground = find.ground.is_some();
+) -> Result<Option<Vec<Made>>, Error> {
     facade.with_entity(find.name, |entity, dialect, model| {
-        if !ground && aggregates(entity) {
-            return Ok(Vec::new());
-        }
-        let (found, is_all) = leaves_of(model, entity, ground);
-        if !is_all && ground {
-            return Ok(Vec::new());
+        let (found, is_all) = leaves_of(model, entity);
+        // what a ground answers is asked for whole
+        if !is_all || (find.ground.is_none() && leaves_out_groups(model, entity, 1)) {
+            return Ok(None);
         }
         let mut out = Vec::new();
-        for leaf in &found {
+        for leaf in found.iter().filter(|leaf| leaf.is_read(find.members.as_ref())) {
             let part = match filter {
                 None => None,
                 Some(filter) => match filter.part(&leaf.place()) {
                     Some(part) => Some(part),
                     // its entities were defined anew since: a row is never judged without the filter
-                    None => return Ok(Vec::new()),
+                    None => return Ok(None),
                 },
             };
             out.extend(made_of(
@@ -819,15 +842,15 @@ pub(super) fn made(
                 part,
             )?);
         }
-        Ok(out)
+        Ok(Some(out))
     })
 }
 
 /// The entities whose rows make those of `entity`, and whether they are all.
-fn leaves_of<'a>(model: &'a EntityModel, entity: &'a EntityDefinition, groups: bool) -> (Vec<Leaf<'a>>, bool) {
+fn leaves_of<'a>(model: &'a EntityModel, entity: &'a EntityDefinition) -> (Vec<Leaf<'a>>, bool) {
     if entity.is_view {
         let mut found = Vec::new();
-        let is_all = leaves(model, entity, groups, &mut Vec::new(), &mut found);
+        let is_all = leaves(model, entity, &mut Vec::new(), &mut found);
         return (found, is_all);
     }
     let path = Vec::new();
@@ -844,10 +867,9 @@ impl Filter {
         facade: &EntityFacade,
         key: HashKey,
         (number, name, condition): (u64, &str, &Condition),
-        groups: bool,
     ) -> Result<Self, Error> {
         facade.with_entity(name, |entity, dialect, model| {
-            let (found, _) = leaves_of(model, entity, groups);
+            let (found, _) = leaves_of(model, entity);
             let parts: Vec<Arc<OfRows>> = found
                 .iter()
                 .map(|leaf| Arc::new(OfRows::made(&Fields::of(key, dialect, model, leaf), condition)))
@@ -910,22 +932,22 @@ fn all_of(mut nodes: Vec<Node>) -> Option<Node> {
     nodes.pop()
 }
 
-/// The fields of the entity that the rows of a distinct find show, when those do not have its key: with it a row names its record,
-/// and a change of that is told as of any record that is shown.
-fn shown_without_key(fields: &Fields<'_>, entity: &EntityDefinition, selected: &[&str]) -> Uses {
+/// The fields of the entity that the rows of a distinct find or of groups show, when those do not have its key: with it a row
+/// names its record, and a change of that is told as of any record that is shown.
+fn shown_without_key(fields: &Fields<'_>, entity: &EntityDefinition, selected: &[String]) -> Uses {
     let of_view = || {
         let view = fields.leaf.path.first().map(|(view, _)| &view.aliases);
         view.into_iter().flatten().map(|alias| alias.name.as_str()).collect()
     };
-    let selected = if selected.is_empty() {
+    let selected: Vec<&str> = if selected.is_empty() {
         of_view()
     } else {
-        selected.to_vec()
+        selected.iter().map(String::as_str).collect()
     };
     let before = fields.uses.take();
     let own: Vec<Field> = selected
         .iter()
-        .filter_map(|name| fields.resolve(0, &FieldRef::new(*name)))
+        .filter_map(|name| fields.shown(0, name))
         .map(|(field, _)| field)
         .filter(|field| !field.joined)
         .collect();

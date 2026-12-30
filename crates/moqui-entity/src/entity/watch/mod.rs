@@ -85,6 +85,7 @@ pub use wanted::Wanted;
 
 use answer::Judging;
 use ask::Asks;
+pub(crate) use facet::groups;
 use facet::List;
 use index::Index;
 use lists::{Basis, Lists, Validity, Waited};

@@ -469,11 +469,14 @@ as it is in the end. It is told as any other change: that the page may have chan
   rows they were. It is told to the lists with no entity filter, and to the pages that show a record of the entity, also when the filter of their
   user hides all the rows written: they learn that something of the entity changed. So a row that is made or deleted counts as a change of
   the record that owns it (an order and its lines) also for one who may not see the row.
-- **Distinct finds** are lists too. Where their rows do not have the key of a record, a change of a field that they show is told as a row that comes. A
-  row that only doubles one that is there costs a look that finds nothing.
-- **What is no list:** `one` and `count` finds, those of groups (a view with an aggregate, a `having` condition or `distinct` in its own condition), of a view made in a script,
-  nearest-vector finds, and any that is not made with the user's own authorization (next). Those of a request that is no page of a tab (REST,
-  an export) leave nothing behind, nor do those of a page that fails.
+- **Distinct finds and those of groups** (a view with a sum or a count, whether or not the find selects it, and a `having` condition) are lists too.
+  Where their rows do not have the key of a record, a change of a field that they show is told as a row that comes, and so is one of a field that is in
+  a sum. A user is told of a group only by a row in it that they may see. A row that only doubles one that is there costs a look that finds nothing.
+- **Of a view only the members count that the find reads**: those of the fields that it selects, of its conditions and its order, and the joins between
+  them. The rows of another one change nothing in the list.
+- **What is no list:** `one` and `count` finds, and any that is not made with the user's own authorization (next). Those of a request that is no
+  page of a tab (REST, an export) leave nothing behind, nor do those of a page that fails. Some lists are not followed, and counted as such
+  (`not-followed`, [below](#limits-of-lists)).
 - **A list that a service reads without the user's own authorization** (`disableAuthz()`, `runAsSystem`, `find` and `rows` of the
   [script library](../dev/JS-Globals.md#the-script-library)): its rows are told when they change or go, as records of the page. A *new* row is not,
   until the page is read again: only the service knows who may see it. Read the list with `checkedFind` or `checkedRows`, where the user has the
@@ -488,7 +491,7 @@ no message and no log.
 
 ### Limits of lists
 
-A list past a limit is not watched by its condition: the page is told of the records it shows, and of no row that comes. Each is counted
+A list past a limit, or of a kind that is not followed, is not watched by its condition: the page is told of the records it shows, and of no row that comes. Each is counted
 under the name of its limit in the system status (`EntityWatch`, `ListsLeftOutBy`) and in the gauge `moqui.entity.watch.lists.left_out`. In the log
 at `debug` is the same with the name of the entity, and why the map of a filter is not followed.
 
@@ -501,7 +504,7 @@ at `debug` is the same with the name of the entity, and why the map of a filter 
 | `length` | A condition of 128 KB with its filter, and one text of 4 KB in it |
 | `page-finds` | 60 different finds that the maps of the filters of one page make |
 | `find-rows` | 5,000 rows of one such find |
-| `not-followed` | No limit: such a map reads in a way that is not followed ([The rights of now](#the-rights-of-now)) |
+| `not-followed` | No limit: a nearest-vector find, one of a view that a script made, of a view that leaves out groups by a `having` condition of its own, or of views more than four deep in each other. Also a list with a filter whose map reads in a way that is not followed ([The rights of now](#the-rights-of-now)) |
 
 16 MB hold the lists of some 160 users who have a filter that names 50 projects and a page of 5 lists each, or 130 with 15 lists, and only about 20
 with a page of the issue tracker, whose filter reads much more. When they are used up a new list is not watched and the old ones stay. An

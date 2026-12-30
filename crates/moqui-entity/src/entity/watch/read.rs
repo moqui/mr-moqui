@@ -16,6 +16,7 @@
 //! framework reads for itself (entity filters, authorization, a render within the render) is left out with [`pause`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use moqui_db::sql::Condition;
@@ -335,6 +336,15 @@ pub(crate) fn wants_lists(facade: &EntityFacade, name: &str) -> bool {
     is_own
 }
 
+/// A list of `name` that a page is about to read in a way that no write is judged by: it is counted.
+pub(crate) fn not_followed(facade: &EntityFacade, name: &str) {
+    if wants_lists(facade, name) {
+        if let Some(full_name) = listed_name(facade, name) {
+            facade.watches().lists.leave_out(&full_name, LeftOut::NotFollowed);
+        }
+    }
+}
+
 /// The lists of the page made on this thread are not held while it lives; its records are.
 #[must_use = "lists are left out only while the guard lives"]
 pub(crate) struct ListsPaused(usize);
@@ -364,8 +374,10 @@ pub(crate) struct Listed<'a> {
     /// The entity filter of the user.
     pub(crate) filter: Option<Condition>,
     pub(crate) order: Vec<&'a str>,
-    /// For a distinct find, the fields it selects; with none of them all.
-    pub(crate) distinct: Option<Vec<&'a str>>,
+    /// For a distinct find or one of groups, the fields its rows show; with none of them all.
+    pub(crate) distinct: Option<Vec<String>>,
+    /// The members of its view that it reads; none where that is not known.
+    pub(crate) members: Option<BTreeSet<String>>,
     /// It may be read as it was a while ago: from a replica.
     pub(crate) behind: bool,
 }
@@ -424,6 +436,7 @@ fn find_of<'a>(facade: &EntityFacade, listed: Listed<'a>, again: Option<Again>) 
         filter,
         order: listed.order,
         distinct: listed.distinct.filter(|_| again.is_none()),
+        members: listed.members.filter(|_| again.is_none()),
         now,
         ground: again,
         readings,

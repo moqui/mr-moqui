@@ -472,6 +472,7 @@ fn rows_kept_for_a_replica_are_judged_within_a_limit_and_dropped_again() {
             filter: None,
             order: Vec::new(),
             distinct: None,
+            members: None,
             behind: true,
         };
         read::show_list(read::list(&facade, listed));
