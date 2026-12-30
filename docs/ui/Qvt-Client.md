@@ -326,7 +326,9 @@ save adds or removes something before it.
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A record more or less in the address** (a link of a container that adds a parameter, a save whose answer adds or takes away one): a form that
   is of another record by it takes nothing that was typed for the one before; that is offered to be copied. Such a form is told by a value that
-  no control shows: another ID there, or one that is or was the parameter's (`moqui.watch.formsOfOthers`). A page is drawn in place then too; a
+  no control shows: another ID there, or one that is or was the parameter's (`moqui.watch.formsOfOthers`). A value made anew each time the page is
+  drawn says nothing of the record, here, in a row and where the user is asked first: `moqui.isOneTime` knows it by the name of its field
+  (`...operationKey`, `operationId`, `createFormKey`, `bulkKey`), so give such a field one of these names. A page is drawn in place then too; a
   container is made anew, as it is for a parameter taken away or named with nothing in it (`rec=`).
 - **Another script**: a `<script>` (or `<m-script>`) in a screen's text runs once, as it is put in the page. When the answer has other scripts than the text shown
   (another text or `src`, one more or less, also in a closed dialog), what shows it (the level of the page or the container) is made anew, with what

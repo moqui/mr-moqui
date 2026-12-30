@@ -472,9 +472,9 @@ feature("a container that is sent to another record and on from there, or read a
 // a page and its panel, each with a form of the record that its address names, or of none, and one that is of no record
 const RECORDS = PAGE.replace("inPlace&&at.pathname==='/apps/Order.qvt'", "at.pathname!=='/none'")
     .replace("window.asked=[];", "window.asked=[];window.goes={};window.asks=(name)=>{const value=new URLSearchParams(asked[asked.length-1].split('?')[1]||'').get(name);return value?'\\''+value+'\\'':'null';};")
-    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+asked[asked.length-1]+'</i><input id="Box"><m-form id="Ask" name="Ask" action="/note" :fields-initial="{\\'part\\':'+asks('rec')+',\\'ask\\':\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form>'+
+    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+asked[asked.length-1]+'</i><input id="Box"><m-form id="Ask" name="Ask" action="/note" :fields-initial="{\\'part\\':'+asks('rec')+',\\'operationId\\':\\'o'+(order.key++)+'\\',\\'ask\\':\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form>'+
         '<m-form id="Find" name="Find" action="/note" :fields-initial="{\\'list\\':'+asks('list')+',\\'find\\':\\'\\'}" v-slot="f">'+line('find','Find')+line('list','List')+'</m-form>'`)
-    .replace(":fields-initial=\"{note:\\'\\'}\"", ":fields-initial=\"{\\'ownerId\\':'+asks('orderId')+',\\'note\\':\\'\\'}\"")
+    .replace(":fields-initial=\"{note:\\'\\'}\"", ":fields-initial=\"{\\'ownerId\\':'+asks('orderId')+',\\'operationId\\':\\'o'+(order.key++)+'\\',\\'note\\':\\'\\'}\"")
     .replace("JSON.stringify(to?{screenUrl:to}:{valueText:order.due})", "JSON.stringify(goes)")
 feature("a link or a save that adds a record to the address, or takes it away, puts nothing that was typed for the one in the form of the other: it is offered to be copied; with a filter added, what is typed stays", {
     when() {
@@ -483,9 +483,11 @@ feature("a link or a save that adds a record to the address, or takes it away, p
         page.waitFor(() => text("PanelText") === "Panel.qvt" && idle())
         return page.evaluate(() => {
             const wait = (left = 100) => new Promise((resolve) => setTimeout(resolve, 10)).then(() => (left && !idle() ? wait(left - 1) : new Promise((resolve) => setTimeout(resolve, 60))))
-            const { state, ASK } = moqui.watch
+            const { state } = moqui.watch
+            // offered sooner than a user is
+            moqui.watch.ASK = 20
             const form = (id) => moqui.watch.forms().find((one) => one.$attrs.id === id)
-            const offered = () => new Promise((resolve) => setTimeout(resolve, ASK + 60)).then(() => { const texts = state.lost.map((one) => one.text).join(); moqui.watch.state.lost = []; moqui.watch.state.conflictShow = false; return texts })
+            const offered = () => new Promise((resolve) => setTimeout(resolve, 60)).then(() => { const texts = state.lost.map((one) => one.text).join(); moqui.watch.state.lost = []; moqui.watch.state.conflictShow = false; return texts })
             const out = {}
             // name: what is typed for the record of before, what the forms are of and have then, whether it was drawn in place, and what is offered
             const link = (name, url, again) => () => {
@@ -506,7 +508,7 @@ feature("a link or a save that adds a record to the address, or takes it away, p
         })
     },
     then(found) {
-        // the filter's own form has it, which says nothing of a record
+        // the filter's own form has it, which says nothing of a record; nor does an operationId, which is made anew in each answer
         found.list == "|list|found|true|"
         found.one == "1||found|false|one"
         found.more == "1|more|found|true|"

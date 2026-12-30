@@ -179,6 +179,11 @@ test("a mask placeholder equals an empty value", () => {
     assert.ok(moqui.equalsOrPlaceholder("a", "a"));
 });
 
+test("isOneTime tells the values made anew at each draw by the name of their field", () => {
+    assert.deepEqual(["operationKey", "serviceOperationKey", "operationId", "operationId_2", "createFormKey", "bulkKey", "moveOperationId", "operationIds", "orderId", "lastUpdatedStamp"].filter(moqui.isOneTime),
+        ["operationKey", "serviceOperationKey", "operationId", "operationId_2", "createFormKey", "bulkKey"]);
+});
+
 test("fieldValuesDiff finds a changed value or list", () => {
     assert.ok(!moqui.fieldValuesDiff({ a: "1", b: ["x", "y"], c: "" }, { a: "1", b: ["y", "x"], c: null }));
     assert.ok(moqui.fieldValuesDiff({ a: "1", b: ["x"] }, { a: "1", b: ["x", "y"] }));

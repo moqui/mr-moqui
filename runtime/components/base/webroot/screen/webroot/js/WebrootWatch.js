@@ -64,7 +64,7 @@
     // was changed last.
     const VERSION = /(?:stamp|version|revision|hash|fingerprint)$|operationKey|^expected|^last\w*(?:date|time)$/i;
     // a version that a form is sent for, also of a row (version_2): not an operation key, which says nothing of what is stored
-    const isVersion = (name) => VERSION.test(String(name).replace(/_\d+$/, "")) && !/operationKey/i.test(name);
+    const isVersion = (name) => VERSION.test(String(name).replace(/_\d+$/, "")) && !moqui.isOneTime(name);
     // a value named as an ID, of the record or of what it belongs to: not the kind or the status it has
     const isId = (name) => /id$/i.test(name) && !/(?:status|type|enum)id$/i.test(name);
     // two names in what tells a record (tells) that no value has: where a form is sent, and whether it is known by its key fields
@@ -1042,11 +1042,11 @@
             return watch.timeless(even(values[name] === null || values[name] === undefined ? "" : String(values[name])));
         },
         // The names a row has, without its ending (all: those with it, when they are known): not the client's own, nor the text shown for a value
-        // it has too, nor an operation key, which is another each time the row is drawn.
-        rowNames(form, suffix, all) {
+        // it has too, nor an operation key and the like, which is another each time the row is drawn (moqui.isOneTime), but where it is a key field (keys).
+        rowNames(form, suffix, all, keys) {
             const values = form.fieldsOriginal;
             return (all || Object.keys(values).filter((name) => !suffix || name.endsWith(suffix))).map((name) => (suffix ? name.slice(0, -suffix.length) : name))
-                .filter((name) => !/^moqui|^pageIndex$|^orderByField$|^_|operationKey/i.test(name) && !(name.endsWith("_display") && own(values, name.replace(/_display$/, "") + suffix)));
+                .filter((name) => !(moqui.isOneTime(name) && !(keys || []).includes(name)) && !/^moqui|^pageIndex$|^orderByField$|^_/i.test(name) && !(name.endsWith("_display") && own(values, name.replace(/_display$/, "") + suffix)));
         },
         // What a row (or a form of one) is known by: {known, is: {name: value}, names}. known: the server names its key fields, those of
         // the view its list has (listKey) or of the entity it is of (data-key-fields); then is has these, and of the last what the row posts
@@ -1060,7 +1060,7 @@
             const table = el && el.closest && (el.closest("[data-key-fields]") || el.querySelector("[data-key-fields]"));
             const keyed = table ? table.getAttribute("data-key-fields").split(" ") : [];
             const known = keyed.length > 0 && keyed.every((name) => watch.stored(form, name + suffix) && !watch.control(form, name + suffix));
-            const names = watch.rowNames(form, suffix);
+            const names = watch.rowNames(form, suffix, null, keyed);
             const shown = (name) => own(form.fieldsOriginal, name + "_display" + suffix) || name.endsWith("_display") || !!watch.control(form, name + suffix);
             const of = known ? names.filter((name) => keyed.includes(name) || !(VERSION.test(name) || shown(name))) : names;
             const is = Object.fromEntries(of.map((name) => [name, watch.stored(form, name + suffix)]));
@@ -1088,7 +1088,7 @@
             return Object.keys(before).filter((form) => !inRow(form) && own(after, form) && Object.keys(Object.assign({}, before[form], after[form])).some((name) => {
                 if (VERSION.test(name) || /^_|_\d+$/.test(name)) return false;
                 const [was, is] = [of(before[form], name), of(after[form], name)];
-                return was !== is && (isId(name) || values.has(was) || values.has(is));
+                return was !== is && ((isId(name) && !moqui.isOneTime(name)) || values.has(was) || values.has(is));
             }));
         },
         // What was typed in those forms of vm is offered to be copied, and they go on with what is stored.
@@ -1389,9 +1389,9 @@
             return forms.reduce((sent, form) => {
                 // List_3, or List_actions_3_remove of a link that posts
                 const of = nameOf(form).replace(/_[tc]?\d+(?=_|$)/g, "_") + " ";
-                const put = (name, value) => { if (!/operationKey/i.test(name) && (all || keys.includes(name) || !isVersion(name))) sent.push({ of, name, value }); };
+                const put = (name, value) => { if (keys.includes(name) || (!moqui.isOneTime(name) && (all || !isVersion(name)))) sent.push({ of, name, value }); };
                 hiddenIn(form).forEach((el) => { if (!/^moqui|^pageIndex$|^orderByField$|^_/i.test(el.name)) put(el.name, el.value); });
-                watch.rowNames(form, "").forEach((name) => { if (!watch.isTyped(watch.control(form, name))) put(name, watch.stored(form, name)); });
+                watch.rowNames(form, "", null, keys).forEach((name) => { if (!watch.isTyped(watch.control(form, name))) put(name, watch.stored(form, name)); });
                 sent.push({ of, name: ACTION, value: String(form.action || "") });
                 return sent;
             }, []);
@@ -1444,7 +1444,7 @@
                 const shown = Array.from(row.querySelectorAll("[name]"));
                 const typed = shown.filter(watch.isTyped).map((one) => one.getAttribute("name"));
                 const end = shown.map((one) => (/_\d+$/.exec(one.getAttribute("name")) || [])[0]).find((one) => one);
-                if (end) watch.rowNames(list, end, by.endsOf(list).get(end) || []).forEach((name) => { if ((keys.includes(name) || !isVersion(name)) && !typed.includes(name + end)) sent.push({ of: "row ", name, value: watch.stored(list, name + end) }); });
+                if (end) watch.rowNames(list, end, by.endsOf(list).get(end) || [], keys).forEach((name) => { if ((keys.includes(name) || !isVersion(name)) && !typed.includes(name + end)) sent.push({ of: "row ", name, value: watch.stored(list, name + end) }); });
             }
             const link = row.querySelector("a[href]");
             if (link) {

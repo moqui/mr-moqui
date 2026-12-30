@@ -143,7 +143,7 @@
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
     // What the form of a button (or this form) sends, as text: hidden inputs of a link that posts, or the fields of a form; of a link outside
-    // of a form its address. Not its operation key, the session's token, nor what the page was opened with (moquiPageValues), which say nothing
+    // of a form its address. Not its operation key (moqui.isOneTime), the session's token, nor what the page was opened with (moquiPageValues), which say nothing
     // of the record.
     const postedBy = (control) => {
         // in a list the button may be outside the form it sends
@@ -152,7 +152,7 @@
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
         const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
-        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey|^moquiPageValues|^moquiSessionToken$/i.test(one[0])));
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !(moqui.isOneTime(one[0]) || /^moquiPageValues|^moquiSessionToken$/i.test(one[0]))));
     };
     // The page was drawn while the user was asked: the button or the form is of another record or version, or gone, which is not what they agreed to.
     const tellChanged = () => notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
