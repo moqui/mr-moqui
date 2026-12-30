@@ -312,7 +312,7 @@ feature("a dialog beside the list opened while a step is saved has the version f
     }
 })
 
-feature("a dialog of the page that is open keeps what it was opened with, though another person saved meanwhile: the page is drawn for a move once it is closed", {
+feature("a dialog of the page that is open keeps the version it was opened with, though the page is drawn under it for a move and has what another person saved meanwhile", {
     when() {
         const page = lanesPage("window.holding=true;")
         const hold = () => page.evaluate(() => { const form = moqui.screenForms.find((one) => one.$el.isConnected && one.$attrs.name === "Hold"); return form && form.fields.version })
@@ -322,15 +322,13 @@ feature("a dialog of the page that is open keeps what it was opened with, though
         // the move is saved, and then what somebody else did
         page.evaluate(() => { held[0](); return true })
         page.waitFor(() => moves.length === 1 && !list().laneQueue.changes.length)
-        page.evaluate(() => { version = 7; order.status = "Theirs"; return new Promise((done) => setTimeout(() => done(true), 700)) })
-        const open = [hold(), page.evaluate(() => text("Status") !== "Theirs")]
-        page.press("Escape")
+        page.evaluate(() => { version = 7; order.status = "Theirs"; return true })
         page.waitFor(() => text("Status") === "Theirs" && idle(), { timeout: 5 })
-        return { opened, open, steps: page.evaluate(() => steps()) }
+        return { opened, open: hold(), steps: page.evaluate(() => steps()) }
     },
     then({ opened, open, steps }) {
         opened == "1"
-        open == ["1", true]
+        open == "1"
         steps == "T2:todo T1:done"
     }
 })
