@@ -338,7 +338,7 @@ full or the server stops; and a call whose `tx-commit` rules read it, since they
 | `copyFrom(source)` | Copies from a location or another reference |
 | `move(newLocation)` | Moves the file; nothing when it is not there |
 | `delete()` | Deletes it |
-| `getDirectoryEntries()`, `directoryEntries` | The references of a directory's entries |
+| `getDirectoryEntries()`, `directoryEntries` | The references of a directory's entries; thrown for storage that is not there now, which is no empty directory |
 | `getChild(name)` | The reference of a name under the matching directory |
 | `getChildren()` | The files of the matching directory; null when there is none |
 | `findMatchingDirectory()` | The directory named as this file without its extensions (only the file name's), or this directory; for a reference with `matchingDirectoryLocation` set (a wiki folder page's `README.md`), that directory |

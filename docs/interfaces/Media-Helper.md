@@ -440,8 +440,9 @@ that shows the subtitles inside one. MediaServices.xml has each parameter and re
   is coded, for a player that can play it: a film in Matroska, or with a sound that the browser lacks, is ready in the time of reading
   it, in place of hours. The container is MP4 or WebM by the picture. What none holds is converted, and so is all of a film
   whose streams the helper could not keep after all.
-- **A few at a time.** `media@conversions` (1) films are made at once, always fewer than `media@workers` where those are 2 or more, so that
-  pictures and lengths go on. The others wait in their order. At most 16 wait or are made, and 4 for a user; the next is `busy`.
+- **A few at a time.** Of `media@conversions` (1) films the picture is made anew at once, always fewer than `media@workers` where those are 2 or
+  more, so that pictures and lengths go on. The others wait in their order, and a film that keeps its picture waits for none of them.
+  At most 16 wait or are made, and 4 for a user; the next is `busy`.
 - **Broken off** when nobody asked for `media@conversion-idle-minutes` (10). What was made of it goes, and the next ask begins anew. A conversion
   may take a day.
 - **Kept** as variants are, for `media@variant-days`; a failure is answered again for ten minutes, or six hours when it is the file's.
@@ -466,7 +467,7 @@ track [out of a film](#the-subtitles-of-a-film), into WebVTT, which a browser sh
   regions and notes. Everything else is text, with `&`, `<` and `>` written by their names.
 - **Letters**: by the mark at the file's start, as UTF-16 where every other byte is 0, as UTF-8 where the bytes are that; else as the systems of
   `languageTag`'s language wrote them (Windows-1251 of Russian, Shift JIS of Japanese), or Windows-1252.
-- **Limits**: 8 MB, 50,000 cues, 2,000 characters a cue, a hundred hours. Each line is read once. A file with no subtitle in it is `badInput`.
+- **Limits**: 8 MB, read and written, 50,000 cues, 2,000 characters a cue, a hundred hours. Each line is read once. A file with no subtitle in it is `badInput`.
 
 ## Derived pictures
 

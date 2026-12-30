@@ -362,7 +362,7 @@ impl Drop for BuildSlot<'_> {
 }
 
 impl GitProvider {
-    /// The content of a file entry to read, and its size: an LFS file's content and a large object's content blob a
+    /// The content of a file entry to read, and its size: an LFS file's content and a large object's content a
     /// window at a time, anything else whole.
     fn archive_content(&self, repo: &Repo, id: &ObjectId) -> Result<(u64, Box<dyn Read>), Error> {
         if let Some(info) = self.lfs_content(repo, id)? {

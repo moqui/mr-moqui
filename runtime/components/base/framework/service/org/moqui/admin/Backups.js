@@ -73,6 +73,11 @@ const notIncluded = [
         text: ec.l10n.localize("Files kept outside the database (the runtime directory's resources and components, an object store) are not in an archive.")
     },
     {
+        key: "gitRepositories",
+        title: ec.l10n.localize("Git repositories on disk"),
+        text: ec.l10n.localize("The repositories in the directory git of the runtime, or in another directory the conf names, are not in an archive, nor are their large files (Git LFS): new ones go there, and those the database still has move there. Back up those directories after the database, each time.")
+    },
+    {
         key: "externalStores",
         title: ec.l10n.localize("External databases and search servers"),
         text: ec.l10n.localize("A database or a search server this process does not run itself is backed up by its own provider, not here.")

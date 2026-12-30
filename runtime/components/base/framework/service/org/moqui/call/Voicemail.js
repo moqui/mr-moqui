@@ -733,11 +733,11 @@ function toTrash(voicemail) {
   voicemail.update()
 }
 
-/** Deletes a message for good: its audio, its transcripts and its row. */
+/** Deletes a message for good: its audio, its transcripts and its row, which stays when it cannot be told whether the audio is there. */
 function purge(voicemail) {
   if (voicemail.audioLocation) {
     const ref = ec.resource.getLocationReference(voicemail.audioLocation)
-    if (ref.getExists()) ref.delete()
+    if (ref.tryExists()) ref.delete()
   }
   find(TRANSCRIPT).condition('voicemailId', voicemail.voicemailId).deleteAll()
   voicemail.delete()
@@ -1076,7 +1076,7 @@ function conversionRefusal(p) {
 function deleteLocation(location) {
   if (blank(location)) return
   const ref = ec.resource.getLocationReference(location)
-  if (ref.getExists()) ref.delete()
+  if (ref.tryExists()) ref.delete()
 }
 
 /**

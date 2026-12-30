@@ -35,6 +35,7 @@
 //!   the middle of a write left is taken away a day later, by the next write in that folder.
 
 mod beneath;
+pub mod objects;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -155,7 +156,13 @@ fn not_here(name: &str) -> Error {
 /// An error of the file system about `location`. It never has a path of the disk in it. One that says the disk itself
 /// does not answer is [`ErrorKind::Unavailable`], as a root that is not here.
 fn failed(location: &str, err: &io::Error) -> Error {
-    let (kind, why) = match err.kind() {
+    let (kind, why) = said(err);
+    Error::of_kind(kind, format!("{location}: {why}"))
+}
+
+/// What an error of the file system says to people, and its kind.
+fn said(err: &io::Error) -> (ErrorKind, String) {
+    match err.kind() {
         io::ErrorKind::PermissionDenied => (ErrorKind::General, "the server may not do that there".to_string()),
         io::ErrorKind::ReadOnlyFilesystem => (ErrorKind::General, "that disk is read only".to_string()),
         io::ErrorKind::StorageFull => (ErrorKind::General, "that disk is full".to_string()),
@@ -170,8 +177,7 @@ fn failed(location: &str, err: &io::Error) -> Error {
         | io::ErrorKind::NetworkUnreachable
         | io::ErrorKind::TimedOut => (ErrorKind::Unavailable, "that disk does not answer".to_string()),
         _ => (ErrorKind::General, err.to_string()),
-    };
-    Error::of_kind(kind, format!("{location}: {why}"))
+    }
 }
 
 /// The error of a walk whose folder is another than the one it began in.

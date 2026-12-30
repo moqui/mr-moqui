@@ -238,7 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A film as one that a browser plays, for who waits to play it: the web-video of get#MediaVariant, or with
             keepVideo or keepAudio one whose picture or sound is as the file has it, in MP4 or WebM, for a player that can play that part and
             not the other, or not the file they are in. A part that no such container holds is converted. At most media@conversions films
-            are converted at once. No transaction.</description>
+            have their picture converted at once; one that keeps its picture waits for none of them. No transaction.</description>
         <implements service="org.moqui.media.MediaServices.define#Prepared"/>
         <in-parameters>
             <parameter name="keepVideo" type="Boolean"/>

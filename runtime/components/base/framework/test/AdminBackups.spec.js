@@ -190,7 +190,7 @@ feature("coverage says what the runs recorded: only a run that wrote its archive
         )
         assert(never.mirror.state === "none" && has(never.mirror.text, /No off-site mirror/))
         assert(has(never.warning, /\.env file/) && has(never.warning, /field-encryption key/), never.warning)
-        assert(never.notIncluded.map(item => item.key).join() === "env,encryptionKey,resourceFiles,externalStores")
+        assert(never.notIncluded.map(item => item.key).join() === "env,encryptionKey,resourceFiles,gitRepositories,externalStores")
         assert(has(never.verificationText, /No archive has been verified/))
         // the outcomes are each a state of their own, and only the first run is a success: with the job paused nothing
         // follows it, so the instance reads as not scheduled, not as covered (the job is not resumed here: a spec does

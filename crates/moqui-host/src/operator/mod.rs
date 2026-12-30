@@ -34,6 +34,8 @@ mod commands;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod end_links;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+mod git_lfs;
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 pub(crate) mod peer;
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod socket;

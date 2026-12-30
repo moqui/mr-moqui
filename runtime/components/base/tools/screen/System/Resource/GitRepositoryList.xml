@@ -64,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
         </container-dialog>
         <link url="." text="Show Mirror Sets' Repositories" condition="includeMirrorSets != 'Y'" parameter-map="{includeMirrorSets:'Y'}"/>
         <link url="." text="Hide Mirror Sets' Repositories" condition="includeMirrorSets == 'Y'" parameter-map="{includeMirrorSets:'N'}"/>
+        <label type="p" text="The repositories of the kind local, with their large files (Git LFS), are in the directory git of the runtime, or in another directory the conf names. A backup of the database does not have them: back up those directories too."/>
         <!-- hemp: tools:outline/GitRepositories#evttd -->
         <form-list name="GitRepositoryList" list="gitRepositoryList" skip-form="true" header-dialog="false">
             <field name="repositoryId">

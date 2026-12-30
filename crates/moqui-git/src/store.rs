@@ -257,6 +257,25 @@ pub(crate) type EachCommit<'a> = dyn FnMut(ObjectId, &[u8]) -> Result<bool, Erro
 
 /// Objects by id and refs by full name (`refs/heads/main`). Objects are immutable, so a store may cache them.
 pub(crate) trait GitStore: Send + Sync + std::fmt::Debug {
+    /// Whether the store is the one that was opened.
+    ///
+    /// # Errors
+    ///
+    /// It went away, as a disk does that is no longer mounted: nothing is known of what it has.
+    fn still_there(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Whether [`GitStore::list_refs`] gives every ref: it passes over one that cannot be read, which nobody may take
+    /// for a ref that was deleted.
+    ///
+    /// # Errors
+    ///
+    /// One cannot be read.
+    fn refs_are_readable(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// The kind and raw content (no git header) of an object, or `None` when the store does not have it.
     fn find(&self, id: &ObjectId) -> Result<Option<(Kind, Vec<u8>)>, Error>;
 
