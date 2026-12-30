@@ -50,6 +50,9 @@ retired. On GitHub the renamed repositories redirect from their old names. The f
 - **Test dependencies**: a spec that needed `mantle-usl` and `SimpleScreens` selected together now needs `mr-mantle` and
   `mr-marble`. One component, `mr-mantle`, now covers what took two selections before.
 - **Vendor screens**: Marble no longer has the Simple Screens `Vendor` screens; keep internal organizations in Party.
+- **A null in a `parameter-map`** takes the parameter off a link. Moqui Java ignores it, so there the link has what the page has under
+  that name. A screen that relies on this names the page's own: `asset?.facilityId ?? facilityId`
+  ([What a link carries](JS-Screen-Scripts.md#widget-expressions)).
 
 ### What stays the same
 

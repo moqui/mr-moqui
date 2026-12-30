@@ -99,7 +99,9 @@ Each line is checked after it is read and refused as a field error when it break
 
 A source is not copied for a job: the helper asks for the parts of it that FFmpeg reads, and the server reads those from
 its `ByteSource`. A probe of a film of 3 GB reads 1 to 2 MB of it, its index and first frames, in some 20 ms where a copy
-took 2 to 3 s; a transcode takes as long as from a copy, or less, and needs no disk for one.
+took 2 to 3 s. A sound whose file does not say how long it is (an MP3 without a count of its frames, or
+with one of fewer bytes than it has, as two files put together) is the exception: it is read, for two seconds at the most, and its frames are counted, once for its version. Where that is
+not enough `durationMs` is a guess, and the audio stream has none. A transcode takes as long as from a copy, or less, and needs no disk for one.
 
 - **A job says so** with `dirs.windowed`: `input`, the path the command names as its input, at which there is no file;
   `bytes`, the size of the whole; and `file`, the job's window file, which lies in its input directory and is there before
@@ -479,8 +481,8 @@ fits 320, 960 or 2048 pixels, with its width and height, a `placeholder` to pain
 MediaServices.xml has each parameter and reason code. The other two are `make#DerivedPictures` (one file ahead, for a job) and
 `remove#DerivedPictures` (a file that is deleted for good).
 
-- **What it is made of**: a picture of a kind the image module reads, a cover's image file, the cover in a [sound file](#sound-files), or a video's poster by
-  `make#Thumbnail`. It is upright, in sRGB, with none of the file's metadata, and never larger than the file's own. The
+- **What it is made of**: a picture of a kind the image module reads, a cover's image file, the cover in a [sound file](#sound-files) or in an EPUB, a PDF's first page by the
+  browser that makes PDFs ([Books](Books.md#what-the-server-says-of-a-pdf)), or a video's poster by `make#Thumbnail`. It is upright, in sRGB, with none of the file's metadata, and never larger than the file's own. The
   process that decodes the photo scales it too, so the server holds the file and the small pictures, and never the whole canvas.
 - **Its name** is the content's SHA-256, under a keyed hash. So a file that moves keeps its pictures, and equal files have them
   once. The tag that a storage gives a content (`dbresource://`, `git://`) leads there without the file being read. The size

@@ -62,11 +62,11 @@
     progress.knows = (key) => revisions.has(key);
     progress.revisionOf = (key) => revisions.get(key);
     progress.unknown = (key) => { revisions.delete(key); };
-    /** Send a place: {key, path, parameters (page parameters), params, isEnd, isLeaving, onAnswer(json, params)}. params.moved: the person went there on purpose */
-    progress.send = ({ key, path, parameters, params, isEnd, isLeaving, onAnswer }) => {
+    /** Send a place: {key, path, parameters (page parameters), params, isEnd, isLeaving, onAnswer(json, params), onRefused(error)}. params.moved: the person went there on purpose */
+    progress.send = ({ key, path, parameters, params, isEnd, isLeaving, onAnswer, onRefused }) => {
         if (isOver()) return;
         // those of the page as it is now, also when it is sent from another
-        const one = { key, path, parameters: parameters || moqui.pageParametersFor(path), params: Object.assign({}, params, progress.device()), isEnd: !!isEnd, revision: revisions.get(key), onAnswer };
+        const one = { key, path, parameters: parameters || moqui.pageParametersFor(path), params: Object.assign({}, params, progress.device()), isEnd: !!isEnd, revision: revisions.get(key), onAnswer, onRefused };
         const old = waiting.findIndex((other) => other.key === key && !other.isEnd);
         if (old >= 0) { one.params.moved = !!(one.params.moved || waiting[old].params.moved); waiting.splice(old, 1); }
         waiting = waiting.concat(one).slice(-MOST);
@@ -103,7 +103,7 @@
         if (!waiting.length) { keep(); return; }
         const one = sending = waiting.shift();
         let isBack = false;
-        try { await post(one); } catch (err) { isBack = isLater(err); }
+        try { await post(one); } catch (err) { isBack = isLater(err); if (!isBack && one.onRefused) one.onRefused(err); }
         if (sending !== one) return;
         sending = null;
         if (isBack) putBack(one);

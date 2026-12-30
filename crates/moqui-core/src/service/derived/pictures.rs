@@ -24,6 +24,7 @@ use super::store::{Entry, Picture, Store};
 use super::turns::{Busy, Turns, Who};
 use super::{with_store, Asked, Out, Why, SIZES};
 use crate::context::{split_version, Opened, ResourceFacade};
+use crate::service::book;
 use crate::service::images::{self, scaled};
 use crate::service::photo::values;
 use crate::service::sound;
@@ -202,6 +203,18 @@ impl Work<'_> {
                 })?;
                 let cover = cover.ok_or_else(|| Why::new("unsupported", "There is no picture in the sound file"))?;
                 return self.at_work(|| self.keep(&cover, sides, named));
+            }
+            scaled::Kind::Other if self.is_of("application/epub+zip") => {
+                let cover = self.turns.outside(self.who, || book::cover(&self.asked.location))??;
+                // it opened the file again
+                named = named && Name::of(&self.asked.location, self.resources, self.store)?.key == self.name.key;
+                return self.at_work(|| self.keep(&cover, sides, named));
+            }
+            scaled::Kind::Other if self.is_of("application/pdf") => {
+                let page = self
+                    .turns
+                    .outside(self.who, || book::first_page(&*opened.source, POSTER_SIDE.unsigned_abs()))??;
+                return self.at_work(|| self.keep(&page, sides, named));
             }
             scaled::Kind::Other => return Err(unsupported()),
         };
