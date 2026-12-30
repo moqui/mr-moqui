@@ -14050,7 +14050,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-qapps-root": { hash: "7b5e8a28", make: function (Vue) {
+        "m-qapps-root": { hash: "5041b057", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, withKeys: _withKeys, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow } = Vue
 
             return function render(_ctx, _cache) {
@@ -14454,6 +14454,30 @@
                                   }, 8, ["aria-label", "onClick"])
                                 ]))
                               : _createCommentVNode("", true),
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.screenIndicatorList, (indicator) => {
+                              return (_openBlock(), _createBlock(_component_q_btn, {
+                                key: indicator.key,
+                                id: 'm-indicator-' + indicator.key,
+                                flat: "",
+                                round: "",
+                                dense: "",
+                                class: "m-screen-indicator",
+                                "data-no-analytics": "",
+                                icon: indicator.icon,
+                                "aria-label": indicator.text,
+                                onClick: $event => (_ctx.indicatorClick(indicator))
+                              }, {
+                                default: _withCtx(() => [
+                                  _createVNode(_component_q_tooltip, null, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(indicator.title || indicator.text), 1)
+                                    ]),
+                                    _: 2
+                                  }, 1024)
+                                ]),
+                                _: 2
+                              }, 1032, ["id", "icon", "aria-label", "onClick"]))
+                            }), 128)),
                             _createVNode(_component_q_space),
                             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.shellIndicatorList, (indicator) => {
                               return (_openBlock(), _createBlock(_component_q_chip, {

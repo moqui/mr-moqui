@@ -1163,6 +1163,13 @@ test("shell indicators: set, update, a note, remove, plain text only, and every 
     assert.deepEqual(went, ["/qapps/maps/Browse?panel=live"]);
     assert.equal(clicked, 1);
     assert.deepEqual(vm.shellIndicatorList.map((one) => one.key), ["callback", "spec"]);
+    // one of the screen's own place is a button after its path, and no chip
+    indicators.set("leave", { label: "Leave", place: "screen", action: () => { clicked++; } });
+    indicators.set("elsewhere", { label: "Elsewhere", place: "footer" });
+    assert.deepEqual(vm.screenIndicatorList.map((one) => one.key), ["leave"]);
+    assert.deepEqual(vm.shellIndicatorList.map((one) => one.key), ["callback", "elsewhere", "spec"]);
+    vm.indicatorClick({ key: "leave" });
+    assert.equal(clicked, 2);
     // a sign-out (logoutClick runs moqui.beforeLogoutHooks) clears every one, and their notes
     Array.from(moqui.beforeLogoutHooks).forEach((hook) => hook());
     assert.deepEqual(indicators.list(), []);
