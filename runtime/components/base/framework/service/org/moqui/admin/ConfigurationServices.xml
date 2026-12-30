@@ -193,7 +193,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Identity providers (ConfigurationProviders.js; impl-admin P10) ========== -->
     <!-- The sign-in providers (moqui.security.sso.AuthFlow with its OpenID Connect, OAuth and SAML row, AuthFlowFieldMap and
         AuthFlowRoleMap). Reading needs ADMIN_CONNECTION_VIEW or ADMIN_ACCESS_VIEW; the configuration ADMIN_CONNECTION_MANAGE;
-        the role mappings, the default group, the link rule and enabling ADMIN_ACCESS_MANAGE, each group by the grant
+        the role mappings, the default group, the link rule, what an enabled provider must say of a sign-in
+        (requiredAcr, requiredAmr, maxSignInMinutes) and enabling ADMIN_ACCESS_MANAGE, each group by the grant
         proposal's rules for the actor and never a privileged group or one granting a sealed permission. A secret is
         write-only. -->
 
@@ -231,7 +232,8 @@ along with this software (see the LICENSE.md file). If not, see
             changes of one at the revision read (expectedRevision as find#IdentityProviders gives it); only what is given
             changes. The configuration (name, icon, order, the type's fields, a secret, the identity mappings: a claim name
             onto the full name, email address, locale or time zone, never an expression) needs ADMIN_CONNECTION_MANAGE; the
-            role mappings, the default group, the link rule and enabling need ADMIN_ACCESS_MANAGE. Refused, with the reason
+            role mappings, the default group, the link rule, what an enabled provider must say of a sign-in (requiredAcr,
+            requiredAmr, maxSignInMinutes) and enabling need ADMIN_ACCESS_MANAGE. Refused, with the reason
             and nothing written: a stale revision (STALE_REVISION); a mapped or default group the actor may not assign, a
             privileged group or one granting a sealed permission (UNREGISTERED_BUNDLE, NOT_DELEGABLE, PRIVILEGED_GROUP,
             SEALED_PERMISSION; roleMapList names each); enabling without a passing test of the configuration as it is now

@@ -251,7 +251,14 @@ feature(
             out.stale = as(users.config, () =>
                 invoke(C + "store#IdentityProvider", {authFlowId: liveFlowId, expectedRevision: "stale", scope: "openid"})
             )
-            // a field no secret depends on leaves the provider as it is
+            // a field no secret depends on leaves the provider as it is; the scope asks for a recent sign-in
+            out.scopeStale = as(users.config, () =>
+                invoke(C + "store#IdentityProvider", {
+                    authFlowId: liveFlowId,
+                    expectedRevision: provider(liveFlowId).revision,
+                    scope: "openid profile"
+                })
+            )
             out.scope = store(users.config, {scope: "openid profile"})
             // the token endpoint moves and the secret is not entered again
             out.moved = store(users.config, {tokenUrl: "https://elsewhere.example.net/token"})
@@ -330,6 +337,7 @@ feature(
             out.before.provider.configuration.secretSet == true
             out.before.provider.configuration.secret === undefined
             out.stale.reasonCode == "STALE_REVISION"
+            out.scopeStale.reasonCode == "reauthRequired"
             out.scope.applied == true
             out.scope.enabled == true
             out.moved.applied == true
@@ -413,25 +421,28 @@ feature("a provider's sign-in parts change only after a recent sign-in, and a re
 
 // ASVS 6.8.4: how strong and how recent the sign-in at an OpenID provider must be, which crates/moqui-core/src/service/sso.rs
 // check_assurance holds an ID token to
-feature("what an OpenID provider must say of a sign-in is set after a recent sign-in, the provider left as it is", {
+feature("what an enabled OpenID provider must say of a sign-in is set by an access administrator after a recent sign-in, the provider left as it is", {
     when() {
         ec.artifactExecution.disableAuthz()
         make(FLOW, {authFlowId: openIdFlowId, authFlowTypeEnumId: "AftOidc", description: "Spec OpenID", disabled: "N"})
         make("moqui.security.sso.OidcFlow", {authFlowId: openIdFlowId, clientTypeEnumId: "OctOther", clientId: "spec-client",
             discoveryUri: "https://idp.example.com/.well-known/openid-configuration"})
         ec.artifactExecution.enableAuthz()
-        const store = (parameters, recent) =>
-            as(users.config, () => invoke(C + "store#IdentityProvider",
+        const store = (parameters, recent, userId = users.access) =>
+            as(userId, () => invoke(C + "store#IdentityProvider",
                 Object.assign({authFlowId: openIdFlowId, expectedRevision: provider(openIdFlowId).revision}, parameters)), recent)
         const required = {requiredAcr: "urn:example:gold", requiredAmr: "mfa hwk", maxSignInMinutes: "30"}
         return {
             stale: store(required, false),
             none: store({maxSignInMinutes: "0"}, true),
+            // SEC-ADM-213: an enabled provider's is the access administrator's, as its default group is
+            byConfigure: store(required, true, users.config),
             stored: store(required, true),
             shown: as(users.config, () => provider(openIdFlowId)).configuration
         }
     },
-    then({stale, none, stored, shown}) {
+    then({stale, none, byConfigure, stored, shown}) {
+        byConfigure.error.includes("ADMIN_ACCESS_MANAGE is required")
         stale.reasonCode == "reauthRequired"
         none.error.includes("whole number of minutes")
         stored.applied == true

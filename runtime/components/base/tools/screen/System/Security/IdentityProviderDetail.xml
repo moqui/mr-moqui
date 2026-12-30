@@ -22,8 +22,9 @@ along with this software (see the LICENSE.md file). If not, see
     administrator may assign, never a privileged group or one granting a sealed permission; a refused row is named with its
     reason. ProviderCheck tests the provider as configured (test#IdentityProvider: no account is made, nobody is signed in)
     and shows what a test identity's roles would give. The configuration needs ADMIN_CONNECTION_MANAGE; the role mappings,
-    the link rule, the default group and enabling ADMIN_ACCESS_MANAGE; the service checks each, and every refusal comes
-    back as a reason shown here. No part of it is the instance administrator's alone, so an app shows it by location. -->
+    the link rule, the default group, what an enabled provider must say of a sign-in and enabling ADMIN_ACCESS_MANAGE; the
+    service checks each, and every refusal comes back as a reason shown here. No part of it is the instance administrator's
+    alone, so an app shows it by location. -->
 <!-- hemp: tools:outline/SignInRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Identity provider" default-menu-include="false">
@@ -146,6 +147,8 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="editable" from="!provider.inbound &amp;&amp; ['AftOidc', 'AftOauth', 'AftSaml'].includes(kind)"/>
             <set field="canConfigure" from="editable &amp;&amp; !!found.canConfigure"/>
             <set field="canGrant" from="editable &amp;&amp; !!found.canMap"/>
+            <!-- what an enabled provider must say of a sign-in is the access administrator's to change -->
+            <set field="assuranceEditable" from="canGrant || !provider.enabled"/>
             <set field="canTest" from="editable &amp;&amp; (!!found.canConfigure || !!found.canMap)"/>
             <set field="enableOffered" from="canGrant &amp;&amp; !provider.enabled &amp;&amp; provider.readiness === 'tested'"/>
             <set field="discoveryText" from="configuration.discoveryUri || configuration.baseUri || 'the one of its provider type'"/>
@@ -264,6 +267,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 <label type="p" style="text-caption m-muted" condition="editable" text="An integration administrator changes the configuration."/>
                             </widgets>
                         </section>
+                        <label type="p" style="text-caption m-muted" condition="canConfigure &amp;&amp; kind === 'AftOidc' &amp;&amp; !assuranceEditable"
+                                text="An access administrator changes how strong and how recent a sign-in at an enabled provider must be."/>
                         <section name="OidcConfigurationSection" condition="canConfigure &amp;&amp; kind === 'AftOidc'">
                             <widgets>
                                 <!-- hemp: tools:outline/SignInRules#e1e49 -->
@@ -291,9 +296,9 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="useNonce">
                                         <default-field title="Nonce"><drop-down><option key="N" text="Not used"/><option key="Y" text="Used"/></drop-down></default-field>
                                     </field>
-                                    <field name="requiredAcr"><default-field title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></default-field></field>
-                                    <field name="requiredAmr"><default-field title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></default-field></field>
-                                    <field name="maxSignInMinutes"><default-field title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></default-field></field>
+                                    <field name="requiredAcr"><conditional-field condition="assuranceEditable" title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></conditional-field></field>
+                                    <field name="requiredAmr"><conditional-field condition="assuranceEditable" title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></conditional-field></field>
+                                    <field name="maxSignInMinutes"><conditional-field condition="assuranceEditable" title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></conditional-field></field>
                                     <field name="appleTeamId"><default-field title="Apple team ID"><text-line size="20"/></default-field></field>
                                     <field name="appleKeyId"><default-field title="Apple key ID"><text-line size="20"/></default-field></field>
                                     <field name="reason"><default-field title="Reason" tooltip="Kept in the audit log beside the change"><text-line size="50"/></default-field></field>
@@ -484,6 +489,19 @@ along with this software (see the LICENSE.md file). If not, see
                                     </field>
                                     <field name="submitButton"><default-field title="Save default"><submit/></default-field></field>
                                     <field-layout><field-row-big><field-ref name="defaultUserGroupId"/><field-ref name="submitButton"/></field-row-big></field-layout>
+                                </form-single>
+                            </widgets>
+                        </section>
+                        <section name="AssuranceSection" condition="canGrant &amp;&amp; !canConfigure &amp;&amp; provider.enabled &amp;&amp; kind === 'AftOidc'">
+                            <widgets>
+                                <!-- hemp: tools:outline/SignInRules#emsyl -->
+                                <form-single name="Assurance" transition="storeConfiguration" map="configurationValues">
+                                    <field name="authFlowId"><default-field><hidden/></default-field></field>
+                                    <field name="expectedRevision"><default-field><hidden/></default-field></field>
+                                    <field name="requiredAcr"><default-field title="Sign-in level required" tooltip="The provider's acr values, separated by spaces: a sign-in with none of them is refused. Empty is not checked"><text-line size="50"/></default-field></field>
+                                    <field name="requiredAmr"><default-field title="Sign-in method required" tooltip="The provider's amr values, separated by spaces, such as mfa: a sign-in with none of them is refused. Empty is not checked"><text-line size="30"/></default-field></field>
+                                    <field name="maxSignInMinutes"><default-field title="Minutes since the sign-in" tooltip="A user who signed in at the provider longer ago is asked to sign in there again. Empty is not checked"><text-line size="8"/></default-field></field>
+                                    <field name="submitButton"><default-field title="Save sign-in strength"><submit/></default-field></field>
                                 </form-single>
                             </widgets>
                         </section>
