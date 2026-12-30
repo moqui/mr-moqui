@@ -46,14 +46,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 /// The protocol version this module speaks; the hello agrees on one both sides know. 2 has `tags` ([`TAGS_VERSION`]), 3
-/// sources in windows ([`WINDOWS_VERSION`]), 4 the copy without metadata ([`STRIP_VERSION`]).
-pub const PROTOCOL_VERSION: u32 = 4;
+/// sources in windows ([`WINDOWS_VERSION`]), 4 the copy without metadata ([`STRIP_VERSION`]), 5 subtitles and streams kept
+/// as they are ([`SUBTITLES_VERSION`]).
+pub const PROTOCOL_VERSION: u32 = 5;
 /// The version from which a helper puts `tags` ([`TranscodeParams`]) into its output; one of an older passes them over.
 pub const TAGS_VERSION: u32 = 2;
 /// The version from which a helper reads a source in windows ([`Windowed`]); one of an older is given a copy of it.
 pub const WINDOWS_VERSION: u32 = 3;
 /// The version from which a helper copies a file without its metadata ([`Strip`]).
 pub const STRIP_VERSION: u32 = 4;
+/// The version from which a helper takes the subtitles out of a film ([`Subtitles`]), keeps streams as they are in a
+/// transcode ([`TranscodeParams::keep_video`]), and says of a stream what a browser is asked ([`StreamInfo::codec_string`]).
+pub const SUBTITLES_VERSION: u32 = 5;
 /// The oldest version this module still speaks.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 /// The most bytes of a name: a helper's name or version, a container, a preset, a hardware acceleration, a stream's
@@ -450,6 +454,13 @@ pub struct TranscodeParams {
     /// container keeps those it knows. A helper from before them passes them over.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tags: BTreeMap<String, String>,
+    /// `web-video` only: the picture is copied as it is coded, not coded again, into `web_format`'s container
+    /// ([`SUBTITLES_VERSION`]). `unsupported` where that does not hold it, and with a trim.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep_video: bool,
+    /// The same of the sound.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep_audio: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -587,6 +598,45 @@ pub struct Strip {
     pub output: String,
 }
 
+/// The subtitles inside a film that are text, all of its tracks in one file of [`SubtitleCue`] lines: answered by
+/// `encoded`, whose `container` is `subtitles`. A film without any is an empty file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subtitles {
+    pub dirs: JobDirs,
+    pub input: String,
+    pub output: String,
+}
+
+/// The most bytes of a [`Subtitles`] output, and of the text of one cue: what is longer is cut.
+pub const MAX_SUBTITLES_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_CUE_TEXT: usize = 8 * 1024;
+
+/// A line of what [`Subtitles`] makes, a JSON object: when a text is shown. The text is as SubRip has it: lines, `<b>`,
+/// `<i>` and `<u>`, and `{\an8}` at its start for a place. It is the file's, and to be cleaned as any other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubtitleCue {
+    /// The index of its stream ([`StreamInfo::index`]).
+    #[serde(rename = "s")]
+    pub stream: u32,
+    #[serde(rename = "b")]
+    pub start_ms: u64,
+    #[serde(rename = "e")]
+    pub end_ms: u64,
+    #[serde(rename = "t")]
+    pub text: String,
+}
+
+impl SubtitleCue {
+    /// The line, without its newline.
+    ///
+    /// # Errors
+    ///
+    /// None that a cue has.
+    pub fn encode(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
+    }
+}
+
 /// The answer to a job's [`ReadWindow`]: the bytes asked for are at the start of the job's window file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
@@ -610,6 +660,7 @@ pub enum Command {
     Waveform(Waveform),
     Pcm(Pcm),
     Strip(Strip),
+    Subtitles(Subtitles),
     /// The window the running job asked for. Not answered itself.
     Window(Window),
     /// The job of this request's id is cancelled: it ends with an `error` of code `cancelled` (none when it already
@@ -636,6 +687,7 @@ impl Command {
             Command::Waveform(_) => "waveform",
             Command::Pcm(_) => "pcm",
             Command::Strip(_) => "strip",
+            Command::Subtitles(_) => "subtitles",
             Command::Window(_) => "window",
             Command::Cancel => "cancel",
             Command::Shutdown => "shutdown",
@@ -653,6 +705,7 @@ impl Command {
             Command::Waveform(body) => Some(&body.dirs),
             Command::Pcm(body) => Some(&body.dirs),
             Command::Strip(body) => Some(&body.dirs),
+            Command::Subtitles(body) => Some(&body.dirs),
             Command::Hello(_) | Command::Window(_) | Command::Cancel | Command::Shutdown | Command::Unknown { .. } => {
                 None
             }
@@ -683,6 +736,7 @@ impl Request {
             Command::Waveform(body) => object(body),
             Command::Pcm(body) => object(body),
             Command::Strip(body) => object(body),
+            Command::Subtitles(body) => object(body),
             Command::Window(body) => object(body),
             Command::Cancel | Command::Shutdown => Map::new(),
             Command::Unknown { fields, .. } => fields.clone(),
@@ -712,6 +766,7 @@ impl Request {
             "waveform" => Command::Waveform(decode_body(&type_name, id, fields)?),
             "pcm" => Command::Pcm(decode_body(&type_name, id, fields)?),
             "strip" => Command::Strip(decode_body(&type_name, id, fields)?),
+            "subtitles" => Command::Subtitles(decode_body(&type_name, id, fields)?),
             "window" => Command::Window(decode_body(&type_name, id, fields)?),
             "cancel" => Command::Cancel,
             "shutdown" => Command::Shutdown,
@@ -777,6 +832,11 @@ impl HelperHello {
     /// Whether it copies a file without its metadata ([`Strip`]).
     pub fn strips(&self) -> bool {
         self.protocol >= STRIP_VERSION
+    }
+
+    /// Whether it takes subtitles out of a film, and keeps streams as they are ([`SUBTITLES_VERSION`]).
+    pub fn has_subtitles(&self) -> bool {
+        self.protocol >= SUBTITLES_VERSION
     }
 
     /// The version the helper says it agreed on, when it is one this module speaks; a hello with another is refused
@@ -849,6 +909,22 @@ pub struct StreamInfo {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Its codec as a browser is asked for it (RFC 6381: `avc1.640028`, `mp4a.40.2`), where that is known
+    /// ([`SUBTITLES_VERSION`], as the four below).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec_string: Option<String>,
+    /// What its maker calls it (`Commentary`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// It is the one of its kind to begin with.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_default: bool,
+    /// Subtitles of what is said in another language than the film's: for everybody.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_forced: bool,
+    /// Subtitles, or sound, for who hears little.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_hearing_impaired: bool,
 }
 
 /// A chapter of a file.
@@ -1387,6 +1463,14 @@ impl Check for Strip {
     }
 }
 
+impl Check for Subtitles {
+    fn check(&self) -> Result<(), &'static str> {
+        self.dirs.check()?;
+        input(&self.dirs, &self.input)?;
+        output(&self.dirs, &self.output)
+    }
+}
+
 impl Check for Window {
     fn check(&self) -> Result<(), &'static str> {
         match self.bytes {
@@ -1434,6 +1518,16 @@ impl Check for StreamInfo {
         open_value(self.kind.as_str())?;
         bounded(&self.codec, MAX_CODEC, "a codec's name is too long")?;
         self.language.as_deref().map_or(Ok(()), name)?;
+        self.title.as_deref().map_or(Ok(()), name)?;
+        if let Some(codec) = &self.codec_string {
+            // it goes into a type that a page gives to a browser
+            if codec.is_empty()
+                || codec.len() > MAX_CODEC
+                || !codec.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+            {
+                return Err("a codec string is not one");
+            }
+        }
         if self.width.is_some_and(|side| side > 65_535) || self.height.is_some_and(|side| side > 65_535) {
             return Err("a stream's size is over 65535");
         }

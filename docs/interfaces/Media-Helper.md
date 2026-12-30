@@ -69,9 +69,10 @@ Each line is checked after it is read and refused as a field error when it break
   core dumps, the memory limit), which the readiness check tells and warns of in production. When the ranges do not meet
   it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
-- **The version is 4**, and 1 to 3 are still spoken. A new optional field, a new line type or a new value of an open set
+- **The version is 5**, and 1 to 4 are still spoken. A new optional field, a new line type or a new value of an open set
   does not change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`, 3 a source in windows
-  (`HelperHello::reads_windows`; an older helper is given a copy), 4 the command `strip` (`HelperHello::strips`).
+  (`HelperHello::reads_windows`; an older helper is given a copy), 4 the command `strip` (`HelperHello::strips`), 5 the command `subtitles`, a transcode's
+  `keep_video` and `keep_audio`, and what a probe says of a stream for a player (`HelperHello::has_subtitles`).
 
 ## Jobs
 
@@ -135,6 +136,7 @@ mr-moqui to the helper, each with its `job`:
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
 | `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
 | `strip` | `dirs`, `input`, `output` | `encoded`, its `container` saying what the copy is: `mp4`, `m4a`, `webm`, `matroska`, `ogg`, `wav` or `mp3` ([A copy without metadata](#a-copy-without-metadata)) |
+| `subtitles` | `dirs`, `input`, `output` | `encoded`, its `container` `subtitles`: every text track of a film, a JSON line for each cue ([The subtitles of a film](#the-subtitles-of-a-film)) |
 | `window` | `read`, `bytes` (left out: the source could not be read) | none; it answers the job's `read` |
 | `cancel` | (the job to cancel is its `job`) | none; the job ends with `error` `cancelled` |
 | `shutdown` | | `accepted`; the helper ends |
@@ -144,7 +146,9 @@ mr-moqui to the helper, each with its `job`:
   `web-video` and `web-audio`), `sample_rate` (8 to 192 kHz, `phone-wav`'s), `loudness` (EBU R128, phone audio),
   `tags` (words for the output's own metadata by name, such as `comment`: at most 8 of 500 characters, no control
   characters). They need version 2: a helper of version 1 passes them over without a word, so mr-moqui refuses such a
-  transcode with one (`notAvailable`).
+  transcode with one (`notAvailable`). `keep_video` and `keep_audio` (version 5, `web-video` only, no trim) copy the
+  picture or the sound as it is coded into `web_format`'s container: MP4 holds H.264, HEVC, AV1 and VP9 with AAC, MP3, Opus,
+  FLAC and AC-3, WebM holds VP8, VP9 and AV1 with Opus and Vorbis; `unsupported` for any other.
 - **`compose`** lays out a call recording (plans/archive/Media.md §2.4): each period's `duration_ms`, `layout` (`grid`, or
   `screen_large`: a screen share large, the cameras in a strip on the right; a grid where the period has no share) and
   `segments`, each with its `input`, `kind` (`camera`, `screen`, `audio`, or `mix`: the mixed sound, the video's
@@ -183,7 +187,9 @@ The helper to mr-moqui:
 
 - **A stream** has its `index`, `kind` (`video`, `audio`, `subtitle`, `data`, `attachment`, or another kept as it
   came), `codec` (FFmpeg's name), and where they apply `width`, `height`, `rotation` (a multiple of 90), `frame_rate`,
-  `sample_rate`, `channels`, `bit_rate`, `duration_ms`, `language`.
+  `sample_rate`, `channels`, `bit_rate`, `duration_ms`, `language`; and from version 5 `title`, `is_default`, `is_forced`,
+  `is_hearing_impaired`, and `codec_string`, its codec as a browser is asked for it (RFC 6381: `avc1.640028`), at most 32 letters,
+  digits, `.` and `-`.
 - **Tags** go by FFmpeg's names in lower case (`album_artist`), in the answer of `probe#Media` too. They are the container's, and for a file with no video (cover art is none) also those its audio stream alone has, where
   Ogg and Opus keep them; the container's win, and the stream's `language`, `handler_name` and `vendor_id` are left out.
 - **An output path is the helper's word**: the server checks the `output` of `thumbnailed` and `encoded` is the path
@@ -305,6 +311,7 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   roots' `job-*` directories; `<2 hex>` folders' variants by their key).
 - **The services**, `org.moqui.media.MediaServices` (`MediaServices.xml`, `services.rs`; internal): `probe#Media`,
   `make#Thumbnail`, `transcode#Media` (to an `outputLocation` an internal caller names), `get#MediaVariant`,
+  `prepare#WebVideo` and `prepare#Subtitles` ([What a player waits for](#what-a-player-waits-for)),
   `get#MediaPeaks`, `get#CachedProbes` (`probe_cache.rs`), `get#MediaStatus` (System › Monitor › Media),
   `check#MediaReadiness` (the readiness provider `media.helper`) and `expire#MediaVariants`, with `compose#Recording`
   and `remove#MediaVariants` for call recordings (below). Each names its source by `driveId` and `path`, the caller's
@@ -334,9 +341,10 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   presets through `media::forget` (a recording's playback variants, when it is deleted). The font's licence travels with the binary
   (`media::FONT_LICENSE`).
 - **Photos** need no helper: `read#ImageInfo` and `copy#ImageWithoutMetadata` of the same `MediaServices` are in moqui-core
-  and in every package ([Photos](#photos)), as `read#SoundInfo` is ([Sound files](#sound-files)).
+  and in every package ([Photos](#photos)), as `read#SoundInfo` is ([Sound files](#sound-files)) and `read#Subtitles`
+  ([Subtitles](#subtitles)).
 - **For code of the server**, the same in process: `moqui_host::media::{probe, thumbnail, variant, transcode, peaks,
-  compose, forget, status, available}`, which check no access.
+  compose, forget, status, available, web_video, subtitles}`, which check no access.
 
 ## Photos
 
@@ -420,6 +428,45 @@ disk needs twice its size and the margin of a job; `noSpace` says that it has no
 
 **Measured** (release build, NVMe disk): a phone's film of 4.8 GB, 78 minutes, was copied and read again in 3 to 5 s with 81 MB of the helper's memory, which holds the
 index of the copy. An audiobook of 4 hours took 0.5 s.
+
+## What a player waits for
+
+`prepare#WebVideo` and `prepare#Subtitles` (moqui-host's `media::wanted`), for a player whose browser does not play a film, or
+that shows the subtitles inside one. MediaServices.xml has each parameter and reason code.
+
+- **They never wait.** The answer is where the file is, or `preparing` with `isWaiting` while other films go before it and
+  `fraction` once it is known how far it is. The player asks again every few seconds. One job makes it for all who ask.
+- **`prepare#WebVideo`** makes the `web-video` that `get#MediaVariant` makes and answers. With `keepVideo` or `keepAudio` that part stays as it
+  is coded, for a player that can play it: a film in Matroska, or with a sound that the browser lacks, is ready in the time of reading
+  it, in place of hours. The container is MP4 or WebM by the picture. What none holds is converted, and so is all of a film
+  whose streams the helper could not keep after all.
+- **A few at a time.** `media@conversions` (1) films are made at once, always fewer than `media@workers` where those are 2 or more, so that
+  pictures and lengths go on. The others wait in their order. At most 16 wait or are made, and 4 for a user; the next is `busy`.
+- **Broken off** when nobody asked for `media@conversion-idle-minutes` (10). What was made of it goes, and the next ask begins anew. A conversion
+  may take a day.
+- **Kept** as variants are, for `media@variant-days`; a failure is answered again for ten minutes, or six hours when it is the file's.
+
+**Measured** (debug build of the helper): twenty seconds of H.264 with AC-3 in Matroska were an MP4 with Opus in 0.1 s.
+
+## The subtitles of a film
+
+The helper's `subtitles` reads a film once and writes the text of every track that is text (SubRip, WebVTT, ASS, and those of MP4), as lines of
+JSON in the order of the film: `{"s": 2, "b": 1000, "e": 3000, "t": "<i>Good morning</i>\nBob"}`, the stream's `index`, the times in
+milliseconds and the text as SubRip has it (`moqui-media`'s `SubtitleCue`). At most 64 MiB, 8 KiB a cue. The events of ASS lose their
+styles and drawings; bold, slanted, underlined and a place stay. Those of a DVD or a Blu-ray are pictures and are passed over.
+`prepare#Subtitles` keeps the file, and `read#Subtitles` reads one track of it.
+
+## Subtitles
+
+`read#Subtitles` (`crates/moqui-core/src/service/subtitle.rs`), in every package and with no helper, makes a file of SubRip or WebVTT, or a
+track [out of a film](#the-subtitles-of-a-film), into WebVTT, which a browser shows over a video.
+
+- **It is written anew.** What stays is when a text is shown, its lines, `<b>`, `<i>`, `<u>`, and its place (WebVTT's settings, each checked, or
+  `{\an8}`). Other tags of subtitles go without a trace: fonts and colors, who speaks, classes, languages, the times of words. So do styles,
+  regions and notes. Everything else is text, with `&`, `<` and `>` written by their names.
+- **Letters**: by the mark at the file's start, as UTF-16 where every other byte is 0, as UTF-8 where the bytes are that; else as the systems of
+  `languageTag`'s language wrote them (Windows-1251 of Russian, Shift JIS of Japanese), or Windows-1252.
+- **Limits**: 8 MB, 50,000 cues, 2,000 characters a cue, a hundred hours. Each line is read once. A file with no subtitle in it is `badInput`.
 
 ## Derived pictures
 

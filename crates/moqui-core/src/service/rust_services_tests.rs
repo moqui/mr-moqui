@@ -224,6 +224,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::service::sso_app::get_app_providers",
         "moqui_core::service::sso_app::issue_app_code",
         "moqui_core::service::sso_app::start_app_login",
+        "moqui_core::service::subtitle::read_subtitles",
         "moqui_core::service::system_sync::entity_sync::get_data",
         "moqui_core::service::system_sync::entity_sync::include_list",
         "moqui_core::service::system_sync::entity_sync::internal_run",
