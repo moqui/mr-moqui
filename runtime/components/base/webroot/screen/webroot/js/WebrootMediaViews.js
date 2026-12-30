@@ -1699,7 +1699,7 @@
                         h("div", { class: "m-media-theater" }, [
                             h("div", { ref: "stage", class: "m-media-stage", tabindex: -1, "data-autofocus": "", role: item.kind === "video" ? "group" : "img", "aria-label": views.labelOf(item), onPointerdown: this.onPointerdown, onPointermove: this.onPointermove,
                                 onPointerup: this.onPointerup, onPointercancel: this.onPointerup, onDblclick: this.onDblclick, onWheel: this.onWheel }, slides.map(([by, one]) => this.drawSlide(by, one))),
-                            side(-1, "chevron_left", L("Previous")), side(1, "chevron_right", L("Next")),
+                            side(-1, "chevron_left", L("Previous##Item")), side(1, "chevron_right", L("Next##Item")),
                             this.isWaiting ? h("div", { class: "m-media-wait" }, [h(part("q-spinner"), { size: "40px", color: "white" })]) : null
                         ]),
                         this.hasDetails && this.showDetails ? h("aside", { class: "m-media-details", "aria-label": L("Details") }, slots.details({ item })) : null
