@@ -1397,6 +1397,8 @@
             // by its IDs alone, as another value of the record may have been saved
             const ids = (is) => Object.fromEntries(Object.entries(is || {}).filter(([name, value]) => value && /id$/i.test(name) && !/(?:status|type|enum)id$/i.test(name)));
             const sameId = (a, b) => Object.keys(ids(a)).length > 0 && same(ids(a), ids(b));
+            // where rows have the same IDs (and other dates, say), those do not tell which one it is
+            const byId = !!was && watch.rowsBeside(box).filter((part) => sameId(was, watch.rowRecord(part))).length === 1;
             const isOpen = !!doc && !!doc.querySelector(".q-menu, .q-dialog");
             const rows = isOpen ? watch.forms().filter((one) => one.$options.name === "mForm" && one.$el && one.$el.querySelectorAll && (inRow(nameOf(one)) || one.fields._isMulti === "true")).map((one) => {
                 const boxes = one.fields._isMulti === "true" ? Array.from(one.$el.querySelectorAll(".tbody .tr")) : [one.$el];
@@ -1410,7 +1412,7 @@
                 if (!was || !box.isConnected || (now !== el && now && now !== doc.body) || same(was, watch.rowRecord(box))) return;
                 const beside = watch.rowsBeside(box).map((part) => ({ part, is: watch.rowRecord(part) }));
                 const exact = beside.filter(({ is }) => same(was, is));
-                const there = exact.length ? exact : beside.filter(({ is }) => sameId(was, is));
+                const there = exact.length || !byId ? exact : beside.filter(({ is }) => sameId(was, is));
                 const to = there.length === 1 ? there[0].part : null;
                 if (to === box) return;
                 const controls = to ? Array.from(to.querySelectorAll(CONTROLS)) : [];

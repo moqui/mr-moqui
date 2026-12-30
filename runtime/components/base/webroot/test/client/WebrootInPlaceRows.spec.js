@@ -70,7 +70,7 @@ feature("an in-place edit of a row saves what it was opened for or closes and of
 const FIELDS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two'],['R3','Three']];")
     .replace("'<m-dynamic-container id=\"Panel\"", `(()=>{const field=(tag,name,label,more)=>'<'+tag+' name="'+name+'" label="'+label+'" v-model="f.fields.'+name+'"'+(more||'')+'></'+tag+'>',options=' :options="[{value:\\'A\\',label:\\'Alpha\\'},{value:\\'B\\',label:\\'Beta\\'}]"';
             const cells=(end)=>field('m-text-line','title'+end,'Title')+field('m-drop-down','kind'+end,'Kind',options)+field('m-date-time','due'+end,'Due',' type="date"');
-            const first=(id,name,end)=>'rowId'+end+':\\''+id+'\\',title'+end+':\\''+name+'\\',kind'+end+':\\'\\',due'+end+':\\'\\'';
+            const first=(id,name,end)=>'fromDate'+end+':\\''+name+'\\',rowId'+end+':\\''+id+'\\',title'+end+':\\''+name+'\\',kind'+end+':\\'\\',due'+end+':\\'\\'';
             return '<div class="table" id="Each"><div class="tbody">'+rows.map(([id,name],at)=>'<div class="tr"><m-form id="Each_'+at+'" name="Each_'+at+'" action="/row" :fields-initial="{'+first(id,name,'')+'}" v-slot="f">'+cells('')+'</m-form></div>').join('')+'</div></div>'+
                 '<m-form id="All" name="All" action="/all" :fields-initial="{_isMulti:\\'true\\','+rows.map(([id,name],at)=>first(id,name,'_'+at)).join()+'}" v-slot="f"><div class="table"><div class="tbody">'+rows.map((one,at)=>'<div class="tr">'+cells('_'+at)+'</div>').join('')+'</div></div></m-form>'+
                 '<div class="table" id="Bare"><div class="tbody">'+rows.map(([id],at)=>'<div class="tr" tabindex="'+(at?-1:0)+'"><b>'+id+'</b><m-form id="Bare_actions_'+at+'_cut" name="Bare_actions_'+at+'_cut" action="/cut"><input type="hidden" name="rowId" value="'+id+'"><q-btn type="submit" label="Cut"></q-btn></m-form></div>').join('')+'</div></div>';})()+'<m-dynamic-container id="Panel"`)
@@ -118,6 +118,11 @@ feature("what is typed on in a field of a row goes to its record though the rows
         at('#Each_0 input[name="title"]')
         drawn(() => { rows.shift(); return true })
         out.gone = bare()
+        // two rows with one ID: the one with the cursor goes, and the other is not taken for it
+        drawn(() => { rows.splice(0, rows.length, ["R7", "First"], ["R7", "Second"]); return true })
+        at('#Each_0 input[name="title"]')
+        drawn(() => { rows.shift(); return true })
+        out.twin = bare()
         return out
     },
     then(out) {
@@ -126,5 +131,6 @@ feature("what is typed on in a field of a row goes to its record though the rows
         out.menus == [1, 0, 1, 0, 1, 0]
         out.bare == true
         out.gone == "BODY"
+        out.twin == "BODY"
     }
 })
