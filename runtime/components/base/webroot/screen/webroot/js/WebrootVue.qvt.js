@@ -1640,7 +1640,7 @@
             // a form that comes with it does not take the cursor
             formFocus.reload();
             if (!stays) inPlace.anew(vm, text, kept);
-            else if (moqui.watch) moqui.watch.redraws(vm, () => take(text), !!unasked);
+            else if (moqui.watch) moqui.watch.redraws(vm, () => take(text));
             else take(text);
             // its elements stay and may be of another record now, so what an agent was told of them does not hold (WebrootAssistPage.js)
             const told = () => { if (moqui.assist && moqui.assist.page && moqui.assist.page.redrawn) moqui.assist.page.redrawn(vm.$el); };
@@ -4366,13 +4366,19 @@
                 boxes.push({ id: box.id, at: all.indexOf(control), nth: all.filter((el) => focusBack.label(el) === label).indexOf(control) });
             }
             const form = (control.form && control.form.id) || "";
-            return { label, boxes, form, last: !focusBack.row(form, 1), entry: moqui.watch ? moqui.watch.entryOf(control) : null };
+            const entry = moqui.watch ? moqui.watch.entryOf(control) : null;
+            // typed on, a row would take the keys as its own
+            const row = control.matches("input, textarea, select") ? null : control.closest(".tbody .tr");
+            const its = entry ? focusBack.controls(focusBack.within(control, entry), control).filter((el) => focusBack.label(el) === label) : [];
+            return { label, boxes, form, last: !focusBack.row(form, 1), entry, nth: its.indexOf(control), many: its.length, list: row && row.parentElement, at: row ? Array.from(row.parentElement.children).indexOf(row) : -1 };
         },
         // The form of the row n after the one whose form is form (<list>_<n>), or null.
         row(form, n) {
             const at = /^(.+_)(\d+)$/.exec(form);
             return at && root.document.getElementById(at[1] + (Number(at[2]) + n));
         },
+        // the row of a list a control is in, or the form of an entry
+        within(el, entry) { return (!entry.inner && el.closest(".tbody .tr")) || el.closest("form"); },
         // The first field of a list's add row that is a row like the others, whose button (label) saved a line: the line has the
         // row's place and its form's id (<list>_<n>), and the add row is the next and the last. The next line is typed at once. A
         // row that was not the last (last) is a record's: the next one is another record, not typed into unasked.
@@ -4380,12 +4386,17 @@
             const next = last && !focusBack.row(form, 2) ? focusBack.row(form, 1) : null;
             return next && next.tagName === "FORM" && focusBack.controls(next).some((el) => focusBack.label(el) === label) ? formFocus.firstControl(next) : null;
         },
-        find({ label, boxes, form, last, entry }, late) {
+        find({ label, boxes, form, last, entry, nth, many, list, at }, late) {
             const doc = root.document;
-            // in an entry of a section-iterate: where its record is now, and in no other
+            // in an entry of a section-iterate or a row of a list: where its record is now, and in no other
             if (entry) {
                 const its = moqui.watch.inEntry(focusBack.controls(doc.body).filter((el) => focusBack.label(el) === label), entry);
-                return its.length && its.every((el) => el.closest("form") === its[0].closest("form")) ? its[0] : null;
+                const one = its.length === many && its.every((el) => focusBack.within(el, entry) === focusBack.within(its[0], entry)) ? its[nth] : null;
+                // of an add row that is a row like the others, which has no record: the next one is that by then
+                const add = one && focusBack.added(form, label, last);
+                if (one) return add && add.form === one.form ? add : one;
+                // the record is gone: the row that is there now, which the keyboard goes on from, and not its button
+                return late && list && list.isConnected && list.children.length ? moqui.listKeys.rowOf(list.children[Math.min(at, list.children.length - 1)]) : null;
             }
             const there = boxes.find(({ id }) => !id || doc.getElementById(id));
             const all = there ? focusBack.controls(there.id ? doc.getElementById(there.id) : doc.body) : [];
