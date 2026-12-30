@@ -236,7 +236,7 @@ impl Speech {
 
     /// A call of `mode` on `gpu`, until the last of its guard goes; none for one that is not speech or not on a GPU.
     pub(super) fn begin(self: &Arc<Self>, mode: Mode, gpu: Option<&str>) -> Option<Rc<Speaking>> {
-        let gpu = gpu.filter(|_| matches!(mode, Mode::Stt | Mode::Tts | Mode::Vad))?;
+        let gpu = gpu.filter(|_| matches!(mode, Mode::Stt | Mode::Tts | Mode::Vad | Mode::Live))?;
         self.count(gpu, true);
         Some(Rc::new(Speaking(Arc::clone(self), gpu.to_string())))
     }
@@ -909,7 +909,7 @@ fn call(
     let script = session.script.clone();
     // The call itself: the function, `this`, and its arguments made here; the result read below.
     let (callable, this, args): (CallableRef, Value, Vec<Value>) = match &request {
-        Request::Push { .. } | Request::Finish => {
+        Request::Push { .. } | Request::Hear { .. } | Request::Finish => {
             let Some(stream) = session.stream.clone() else {
                 return Err(contract(format!(
                     "'{}' with no stream open: send OpenStream first",
@@ -919,6 +919,10 @@ fn call(
             let callable = function(&mut cx, &stream, request.function()).map_err(contract)?;
             let args = match &request {
                 Request::Push { pcm } => vec![pcm_to_js(&mut cx, pcm).map_err(contract)?],
+                Request::Hear { pcm, notes } => vec![
+                    pcm_to_js(&mut cx, pcm).map_err(contract)?,
+                    json_to_js(&mut cx, notes).map_err(contract)?,
+                ],
                 _ => Vec::new(),
             };
             (callable, Value::Object(stream), args)
@@ -987,6 +991,11 @@ fn call(
                 .ok_or_else(|| shape("no array of labels".to_string()))?;
             Response::Labels(labels)
         }
+        Request::Hear { .. } => Response::Heard(js_to_json(&mut cx, &result).map_err(shape)?),
+        Request::Finish if start.mode == Mode::Live => {
+            session.stream = None;
+            Response::Heard(js_to_json(&mut cx, &result).map_err(shape)?)
+        }
         Request::Transcribe { .. } | Request::Finish => {
             if matches!(request, Request::Finish) {
                 session.stream = None;
@@ -998,7 +1007,8 @@ fn call(
                 .as_object()
                 .cloned()
                 .ok_or_else(|| shape("no stream object".to_string()))?;
-            function(&mut cx, &stream, "push").map_err(shape)?;
+            let takes = if start.mode == Mode::Live { "hear" } else { "push" };
+            function(&mut cx, &stream, takes).map_err(shape)?;
             session.stream = Some(stream);
             Response::StreamOpened
         }
@@ -1134,7 +1144,7 @@ fn arguments(
             vec![model, string(cx, prompt)?, options]
         }
         Request::Labels | Request::Voices | Request::Info => vec![model],
-        Request::Push { .. } | Request::Finish => Vec::new(),
+        Request::Push { .. } | Request::Hear { .. } | Request::Finish => Vec::new(),
     })
 }
 

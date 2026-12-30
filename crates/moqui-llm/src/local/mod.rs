@@ -19,7 +19,8 @@
 //!
 //! [`LocalEngine`] is the mode contract of §2.1.3 as Rust calls: `embed`, `classify`, `transcribe` (whole, or a stream
 //! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, `chat` with its text as it
-//! is made (§2.11: the `local` protocol's chat, [`chat`], reads its tool calls), `context`, and `status`. The engine is
+//! is made (§2.11: the `local` protocol's chat, [`chat`], reads its tool calls), `open_live` ([`live`]), `context`, and
+//! `status`. The engine is
 //! registered once per process ([`set_engine`]): under the `ml` feature, `engine` registers moqui-ml's when the server
 //! starts, on the catalogs, store and settings of `models` (`ml` in the conf). With none registered, and always without
 //! the `ml` feature, a model on the local endpoint answers [`LocalError::NotBuiltIn`]. [`readiness`] names, under
@@ -49,6 +50,7 @@ pub mod chat;
 #[cfg(feature = "ml")]
 pub mod engine;
 pub mod fake;
+pub mod live;
 #[cfg(feature = "ml")]
 pub mod models;
 pub mod readiness;
@@ -68,6 +70,7 @@ use moqui_lib::sync::{lock, wait_timeout};
 
 use serde_json::Value as Json;
 
+use self::live::{LiveOptions, LiveSession};
 use crate::conf::{ModelConf, ProtocolId};
 use crate::provider::CancelToken;
 use crate::registry::Target;
@@ -532,6 +535,18 @@ pub trait LocalEngine: Send + Sync {
         options: &TranscribeOptions,
         call: &Call<'_>,
     ) -> Result<Box<dyn TranscribeStream>, LocalError>;
+
+    /// A live conversation, with a model of mode `live`.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn open_live(
+        &self,
+        model: &ModelConf,
+        options: &LiveOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn LiveSession>, LocalError>;
 
     /// The voices of a text to speech model.
     ///

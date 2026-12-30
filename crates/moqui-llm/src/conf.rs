@@ -485,8 +485,9 @@ pub struct BindConf {
 /// ([`crate::imagine`]) and `image-edit` changes them, by `image`'s model when unbound; `video`
 /// makes videos ([`crate::video`]). `auto-approve` judges the
 /// writes of an agent in Auto-approve ([`crate::approval::auto::judge`]), by the agent's own model when unbound.
+/// `live` holds a spoken conversation, with a built-in model alone ([`crate::local::live`]).
 /// `outside-answer` answers accounts from outside from published articles ([`crate::outside`]), by no model when unbound.
-pub const FEATURES: [&str; 15] = [
+pub const FEATURES: [&str; 16] = [
     "assist",
     "title",
     "summarize",
@@ -499,6 +500,7 @@ pub const FEATURES: [&str; 15] = [
     "image",
     "image-edit",
     "video",
+    "live",
     "text-action",
     "auto-approve",
     "outside-answer",

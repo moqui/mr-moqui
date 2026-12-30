@@ -1551,6 +1551,200 @@
       "working_memory_mb": 256
     },
     {
+      "id": "amphionlive-1.0-4b",
+      "mode": "live",
+      "devices": [
+        "gpu"
+      ],
+      "name": "AmphionLive 1.0 4B",
+      "description": "A spoken conversation: it hears while it answers, stops when it is talked over, and hands work to a tool. It writes its words, which a text to speech model says. For a GPU.",
+      "script": "component://framework/ml/amphionlive.js",
+      "settings": {
+        "quantize": "q8_0",
+        "quantize_gpu": "q8_0",
+        "slots": 16384,
+        "gpu_working_mb": 3840
+      },
+      "settings_offered": [
+        {
+          "name": "quantize_gpu",
+          "title": "Weights on a GPU",
+          "type": "choice",
+          "choices": [
+            "q8_0",
+            "q4_k"
+          ],
+          "description": "q8_0: 8 bits. q4_k: 4 bits, for a smaller card, less exact."
+        },
+        {
+          "name": "slots",
+          "title": "Longest conversation",
+          "type": "integer",
+          "min": 2048,
+          "max": 32768,
+          "description": "A slot for each 80 ms, and one for each token of its instructions, its tool calls and their results: 16384 is about 20 minutes. More take more memory."
+        },
+        {
+          "name": "reply_after",
+          "title": "Seconds of quiet before it must answer",
+          "type": "number",
+          "min": 0,
+          "max": 10,
+          "unset": "1.6",
+          "description": "It decides itself when to answer. After this long with no answer it is made to; 0 never makes it."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "AmphionLive/AmphionLive-1.0-4B",
+      "revision": "5fc370e99a6cec1a69800f2159b5104b9fb4f3d6",
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/config.json",
+          "sha256": "855a4a562e47f29d00ff0c06e244cd27319c381abff813d8461d1184894e97f5",
+          "size": 1593
+        },
+        {
+          "path": "duplex_config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/duplex_config.json",
+          "sha256": "de53b401fc531662f8d3851db02fcb6a6cc8adeabcd6de9b2378b12ed07e1a71",
+          "size": 270
+        },
+        {
+          "path": "tokenizer_config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/tokenizer_config.json",
+          "sha256": "1cc816812993bff176eb4f7495433b736f06fba9b6e7b05cac7b4a1780650c95",
+          "size": 692
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/tokenizer.json",
+          "sha256": "bcf03774334462d6e34b5005cb11120a62275f146ee2953e68731ecdbce84fbb",
+          "size": 11423222
+        },
+        {
+          "path": "chat_template.jinja",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/chat_template.jinja",
+          "sha256": "59a64ebb4df6d1489d09a91267cf3ceb106162d4a893c4f84833cfb8c897ff63",
+          "size": 3916
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model.safetensors.index.json",
+          "sha256": "270b62f098dc5ee499f2cd6e375dfdc2089565c269d32823915be791a6e8a5ee",
+          "size": 32855
+        },
+        {
+          "path": "model-00001-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00001-of-00005.safetensors",
+          "sha256": "f452247b55085926f6a3a0168635fa2ec72405e089fdcc19affb64558e4c06af",
+          "size": 1989095024,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00002-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00002-of-00005.safetensors",
+          "sha256": "0030b519e70196d3671bee956a59bf6c34d01563e2bbe8ae6616a391cc13457f",
+          "size": 1992409040,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00003-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00003-of-00005.safetensors",
+          "sha256": "77f144aa4861289b989c4322d3cf60175dd83355be333e12c478c094b8cb650f",
+          "size": 1997656952,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00004-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00004-of-00005.safetensors",
+          "sha256": "a18c226332fea93df5ea23a06f6e3c41ca736770afc4816939c0880b1b319e94",
+          "size": 1963572880,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00005-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00005-of-00005.safetensors",
+          "sha256": "bbd4b2d081fc66cc76bee182afb867d4490a924874b8164528088609d900a24c",
+          "size": 102247936,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "audio_proj.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/audio_proj.safetensors",
+          "sha256": "44709d0bd138e9c961584d92e7f1025ab5782f311e4d0caa747e6c615796125e",
+          "size": 36729344,
+          "quantize": false,
+          "dtype": "f32"
+        },
+        {
+          "path": "heads.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/heads.safetensors",
+          "sha256": "277e4652c875fe8291bcf90c3568259302470d2c46f990337250578a49a65caa",
+          "size": 357035648,
+          "quantize": false,
+          "dtype": "f32"
+        },
+        {
+          "path": "encoder/config.json",
+          "url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/resolve/ea30d66debe3740a08b573244286791d423d6b3e/config.json",
+          "sha256": "62d186fd91f518e00e7867500f1f5819225e8ee95ea3e21b546514bf2048e845",
+          "size": 1376
+        },
+        {
+          "path": "encoder/model.safetensors",
+          "url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/resolve/ea30d66debe3740a08b573244286791d423d6b3e/model.safetensors",
+          "sha256": "9eebdd6590289cb3030f310858f3df93256600a800a3e8200c5993d5f967e174",
+          "size": 2552062944,
+          "only": "encoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size": 1936861
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, OpenMDW-1.1, MIT"
+      },
+      "attribution": "AmphionLive 1.0 by the AmphionLive contributors (Apache-2.0), derived from Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0), its chat template from Xiaomi MiMo (MIT); the speech encoder of Nemotron 3.5 ASR Streaming by NVIDIA (OpenMDW-1.1); Silero VAD by the Silero Team (MIT)",
+      "working_memory_mb": 4096
+    },
+    {
       "id": "qwen3-1.7b-q8_0",
       "mode": "chat",
       "name": "Qwen3 1.7B (Q8_0)",

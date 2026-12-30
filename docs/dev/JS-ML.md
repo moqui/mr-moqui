@@ -41,6 +41,7 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
+| `live` | `open(model, {instructions, tools})` giving `hear(pcm16k, notes) -> {events, slots, used}` and `finish()`: a conversation, `notes` being `{tell: 'user' or 'tool', text}` or `{heard: reply}`, and the events those in the header of `ml/amphionlive.js`. A session has one at a time; `reset` ends one left open |
 | `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep) -> {pixels, width, height, seed}`, `pixels` RGB bytes row by row; `images`, the files' bytes of the images to change, only for a model whose settings have `max_images` (`ml/z_image.js`, `ml/flux2_klein.js`) |
 | `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart) -> {width, height, frames, fps, seed}`; `onPart` gets each step (`{step, steps}`), then the frames in order, as many at a time as the script likes (`{pixels, frames, width, height}`, `pixels` RGB bytes) (`ml/wan_video.js`) |
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
@@ -219,7 +220,7 @@ compute, in the same order. `lib/transformer.js` builds one per layer unless its
 
 ## Weights
 
-`ec.ml.load(files, {dtype, device, verify, quantize, only})` reads one or more `.safetensors` files, a
+`ec.ml.load(files, {dtype, device, verify, quantize, quantize_gpu, only})` reads one or more `.safetensors` files, a
 `model.safetensors.index.json` or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`,
 `shape(name)`, `keys()`, `prefix(p)`, `meta(key?)`, `config()`, and `format`, `dtype`, `device`, `quantize`.
 `only: 'decoder.'` loads only the tensors whose names start with it (a speech codec's decoder without its encoder). A relative name is under the model's directory; an
@@ -253,7 +254,10 @@ weight against f32's 4); `get` reads the dense tensor at the load's dtype and ke
 quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
 output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
 layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
-does not share it. On a GPU and for a GGUF the option changes nothing. Nothing is written: the publisher's
+does not share it. `quantize` is for the CPU: on a GPU it changes nothing. `quantize_gpu` does the same on a GPU (the
+blocks made on the CPU, then held there), for a model too large for the card at its files' dtype. Either may be `q4_k`
+too (blocks of 256, 0.5625 bytes a weight), which is less faithful than a published GGUF of that size, made as it is with
+no importance matrix. For a GGUF neither changes anything. Nothing is written: the publisher's
 files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
 f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/archive/Machine-Learning.md
 D35, D40); the catalog sets it for both.
@@ -327,6 +331,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
     its words, `{text, start, end, join}` in seconds (`join`: no space before it). `open({language, beam, phrases, low_cpu})`
     is a live one: `push(pcm)` and `finish()` return `{committed, open}`, the pieces that no longer change and the open
     piece's words (`null`: as they were), and `dispose()` lets it go. Audio is at 16 kHz.
+  - `new ec.ml.VoiceDetector({file})` opens Silero's detector alone. `open()` gives one sound, whose `push(pcm)` answers how
+    likely a voice is, from 0 to 1: the most of the 32 ms windows that end in it, or `null` when none does.
   - `new ec.ml.Phonon({config, weights, tokenizer, language, quantize})`: `sample_rate`, `add_voice(name, file)`, and
     `speak(text, {voice, temperature, seed, max_tokens}, on_audio)`, which returns whether it came to its end. It puts
     numbers in words by itself.

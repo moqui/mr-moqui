@@ -28,7 +28,7 @@ use std::time::Instant;
 
 mod common;
 
-use common::js::{runtime, Js_, TempDir, Weights};
+use common::js::{runtime, runtime_of, Js_, TempDir, Weights};
 use moqui_ml::device::DeviceKind;
 use moqui_ml::tensor::{Device, Tensor};
 use serde_json::{json, Value};
@@ -79,6 +79,11 @@ fn word(text: &str) -> usize {
 /// AmphionLive with its real names and small shapes, which hears nothing (every sound is the pad's embedding), says
 /// `says` after a reply's header, and whose stop head always says a half.
 fn tiny(says: &[&str]) -> TempDir {
+    tiny_that(says, false)
+}
+
+/// [`tiny`], or one that is `eager`: in each step it listens it would begin a reply.
+fn tiny_that(says: &[&str], eager: bool) -> TempDir {
     let dir = TempDir::new("live");
     let root = &dir.0;
     std::fs::create_dir_all(root.join("encoder")).expect("a directory");
@@ -108,6 +113,9 @@ fn tiny(says: &[&str]) -> TempDir {
         if !chain[..chain.len() - 1].contains(&from) {
             *h = if next == 0 { 1.0 } else { 0.0 };
         }
+    }
+    if eager {
+        head[word("<|im_start|>") * HIDDEN] = 2.0;
     }
     let matrix = |m: &mut Weights, name: &str, shape: [usize; 2], data: Vec<f32>| {
         m.tensors.insert(
@@ -280,7 +288,10 @@ fn converse(dir: &TempDir, conf: Value, opts: Value) -> Js_ {
     let js = runtime(&dir.0, Device::Cpu);
     js.json(&format!(
         "const script = ec.ml.require('amphionlive.js')
-         globalThis.live = script.open(script.load({{dir: '.', files: {{}}}}, {conf}), {opts})
+         const model = script.load({{dir: '.', files: {{}}}}, {conf})
+         globalThis.start = () => {{ globalThis.live = script.open(model, {opts}) }}
+         start()
+         globalThis.reopen = (instructions) => script.open(model, {{instructions}})
          const blocks = (n, level) => {{
              const out = []
              for (let i = 0; i < n; i++) {{
@@ -376,6 +387,39 @@ fn a_tool_call_comes_whole_and_only_where_there_are_tools() {
     assert_eq!(kinds(&events), ["bad_tool_call"], "{events}");
 }
 
+/// A model that would speak and call its tool all the time says nothing to a silence, and calls once for each thing asked.
+#[test]
+fn nothing_is_said_or_asked_for_unasked() {
+    let call = [
+        "<tool_call>",
+        "<function=ask>",
+        "<parameter=text>",
+        "chairs",
+        "</parameter>",
+        "</function>",
+        "</tool_call>",
+    ];
+    let dir = tiny_that(&call, true);
+    let tools = json!([{"type": "function", "function": {"name": "ask", "parameters": {}}}]);
+    let calls = |events: &Value| kinds(events).iter().filter(|kind| **kind == "tool_call").count();
+    let js = converse(&dir, json!({}), json!({"instructions": "A", "tools": tools}));
+    assert_eq!(js.json("return quiet(20)"), json!([]), "nobody has spoken");
+    let events = js.json("return voice(2).concat(quiet(30))");
+    assert_eq!(
+        kinds(&events),
+        ["tool_call"],
+        "and nothing is said in place of the others"
+    );
+    let typed = js.json("live.finish(); start(); live.tell('user', 'hello'); return quiet(20)");
+    assert_eq!(calls(&typed), 1);
+    let js = converse(
+        &dir,
+        json!({"unasked": true}),
+        json!({"instructions": "A", "tools": tools}),
+    );
+    assert!(calls(&js.json("return quiet(20)")) > 1, "as in the makers' code");
+}
+
 /// The last slots are kept for a step's most, and a conversation holds no more tensors the longer it is.
 #[test]
 fn a_conversation_ends_with_its_slots_and_leaves_no_tensors() {
@@ -395,6 +439,29 @@ fn a_conversation_ends_with_its_slots_and_leaves_no_tensors() {
     assert_eq!(held[4], json!([]));
     let left = js.json("live.finish(); return ec.ml.memory().tensors");
     assert!(left.as_u64() < held[1].as_u64(), "{left} of {}", held[1]);
+}
+
+/// A text longer than one pass is read whole, one with no room left for it ends the conversation, and instructions that
+/// would leave no room are refused.
+#[test]
+fn a_long_text_is_read_in_pieces_and_only_where_there_is_room() {
+    let dir = tiny(&["hello", "<|im_end|>"]);
+    let js = converse(
+        &dir,
+        json!({"slots": 1500, "max_tool_tokens": 20}),
+        json!({"instructions": "A"}),
+    );
+    let used = js.json(
+        "const text = (n) => Array(n).fill('hello').join(' ')
+         quiet(5); const before = live.slots_used(); live.tell('user', text(550)); quiet(4)
+         const after = live.slots_used(); live.tell('user', text(1000)); return [after - before, quiet(5), live.slots_used()]",
+    );
+    assert!(used[0].as_u64().expect("slots") >= 550, "{used}");
+    assert_eq!(kinds(&used[1]), ["full"]);
+    assert!(used[2].as_u64().expect("slots") <= 1500, "{used}");
+    let refused =
+        js.json("live.finish(); try { reopen(Array(1450).fill('hello').join(' ')) } catch (e) { return e.message }");
+    assert!(refused.as_str().is_some_and(|e| e.contains("1500 slots")), "{refused}");
 }
 
 /// The encoder's rows do not depend on how the sound is cut, and a stream does not touch another's state.
@@ -460,6 +527,33 @@ fn env_path(name: &str) -> PathBuf {
     PathBuf::from(std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set")))
 }
 
+/// Silero's detector on its real file: a voice in the recording is heard, and neither quiet nor loud noise is taken for one.
+#[cfg(feature = "small-speech")]
+#[test]
+#[ignore = "the real AmphionLive files and a recording that begins with a voice"]
+fn the_detector_tells_a_voice_from_noise() {
+    let mut pcm = wav(&env_path("MOQUI_LIVE_WAV"));
+    pcm.truncate(16000 * 3);
+    let js = runtime(&env_path("MOQUI_LIVE_DIR"), Device::Cpu);
+    let v = js.call_json(
+        "pcm",
+        "const vad = new ec.ml.VoiceDetector({file: 'silero_vad.onnx.gz'})
+         const part = (sound) => {
+             const one = vad.open(), heard = []
+             for (let i = 0; i + 1280 <= sound.length; i += 1280) heard.push(one.push(sound.slice(i, i + 1280)) > 0.5)
+             return heard.filter((voice) => voice).length / heard.length
+         }
+         let seed = 1
+         const noise = pcm.map(() => { seed = (seed * 48271) % 2147483647; return seed / 2147483647 * 0.4 - 0.2 })
+         return {voice: part(pcm), noise: part(noise), quiet: part(pcm.map(() => 0)), short: vad.open().push(pcm.slice(0, 100))}",
+        &[&pcm],
+    );
+    println!("{v}");
+    assert!(v["voice"].as_f64().expect("a part") > 0.7, "{v}");
+    assert!(v["noise"].as_f64().expect("a part") < 0.1, "{v}");
+    assert_eq!((&v["quiet"], &v["short"]), (&json!(0), &Value::Null), "{v}");
+}
+
 #[test]
 #[ignore = "the real AmphionLive 4B, about 11 GB of files, against a reference made with the makers' code"]
 fn follows_the_reference() {
@@ -479,10 +573,16 @@ fn follows_the_reference() {
         if device.kind != DeviceKind::Cpu && device.strict {
             continue;
         }
-        let js = runtime(&dir, common::device(device.kind));
-        let mut conf = json!({"trace": true, "encoder_dtype": "float32"});
+        // the script's memory cap as the server sets it: the catalog's working_memory_mb and the engine's own 256
+        let js = runtime_of(&dir, common::device(device.kind), 4096 + 256);
+        let mut conf = json!({"trace": true, "unasked": true});
         if let (Some(to), Some(from)) = (conf.as_object_mut(), device.settings.as_object()) {
             to.extend(from.clone());
+            // others to try, such as {"quantize_gpu": "q4_k"}
+            if let Ok(more) = std::env::var("MOQUI_LIVE_CONF") {
+                let more: Value = serde_json::from_str(&more).expect("MOQUI_LIVE_CONF");
+                to.extend(more.as_object().expect("an object").clone());
+            }
         }
         let started = Instant::now();
         js.json(&format!(

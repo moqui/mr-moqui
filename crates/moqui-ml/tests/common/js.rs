@@ -38,9 +38,14 @@ pub fn framework_ml() -> PathBuf {
 }
 
 pub fn runtime(root: &Path, device: Device) -> Js_ {
+    runtime_of(root, device, 1024)
+}
+
+/// [`runtime`] with a cap of `heap_mb` on the script's heap and tensors.
+pub fn runtime_of(root: &Path, device: Device, heap_mb: usize) -> Js_ {
     let options = RuntimeOptions {
         heap: HeapLimits {
-            max_bytes: 1024 * 1024 * 1024,
+            max_bytes: heap_mb << 20,
         },
         ..RuntimeOptions::default()
     };

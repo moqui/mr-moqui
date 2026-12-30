@@ -49,6 +49,7 @@ use std::sync::Mutex;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
+use super::live::{Listed, LiveEvent, LiveNote, LiveOptions, LiveRole, LiveSession, Pace};
 use super::{
     Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, MadeVideo,
     ModelStatus, Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, VideoLimits,
@@ -327,6 +328,28 @@ impl LocalEngine for FakeEngine {
             model: model.clone(),
             options: options.clone(),
             samples: 0,
+        }))
+    }
+
+    fn open_live(
+        &self,
+        model: &ModelConf,
+        options: &LiveOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn LiveSession>, LocalError> {
+        call.check()?;
+        Ok(Box::new(FakeLive {
+            listed: Listed::new(&model.name),
+            tool: options
+                .tools
+                .first()
+                .and_then(|tool| tool.pointer("/function/name")?.as_str().map(str::to_string)),
+            pace: Pace::default(),
+            part: Vec::new(),
+            voice: 0,
+            quiet: 0,
+            replies: 0,
+            speaking: false,
         }))
     }
 
@@ -660,7 +683,7 @@ impl LocalEngine for FakeEngine {
         model
             .name
             .strip_prefix("fake:")
-            .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video"].contains(label))
+            .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video", "live"].contains(label))
             .map(str::to_string)
     }
 
@@ -708,6 +731,99 @@ fn chat_namespaces() -> &'static Mutex<HashMap<String, Vec<Vec<Json>>>> {
 fn chat_prompts() -> &'static Mutex<HashMap<String, String>> {
     static PROMPTS: std::sync::OnceLock<Mutex<HashMap<String, String>>> = std::sync::OnceLock::new();
     PROMPTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The fake conversation's step, 80 ms.
+const LIVE_BLOCK: usize = 1280;
+/// The quiet blocks after a voice before it answers, and the voice's blocks that stop it.
+const LIVE_QUIET: usize = 5;
+const LIVE_STOP: usize = 3;
+
+/// A fake conversation. After a voice and 0.4 s of quiet it says how long it heard one, or with a tool calls it with that as
+/// its `text`. It says a tool's `result done` as it is, answers typed text with it, and stops for 0.24 s of a voice while a
+/// reply is not yet heard.
+struct FakeLive {
+    listed: Listed,
+    tool: Option<String>,
+    pace: Pace,
+    /// Sound not yet a whole block.
+    part: Vec<f32>,
+    /// The blocks with a voice since it answered last, and those of quiet after them.
+    voice: usize,
+    quiet: usize,
+    replies: u64,
+    speaking: bool,
+}
+
+impl FakeLive {
+    fn say(&mut self, text: &str, events: &mut Vec<LiveEvent>) {
+        self.replies += 1;
+        self.speaking = true;
+        let reply = self.replies;
+        events.push(LiveEvent::Reply { reply });
+        events.extend(text.split_inclusive(' ').map(|word| LiveEvent::Text {
+            reply,
+            delta: word.to_string(),
+        }));
+        events.push(LiveEvent::Written { reply });
+    }
+}
+
+impl LiveSession for FakeLive {
+    fn hear(&mut self, pcm16k: &[f32], notes: &[LiveNote], call: &Call<'_>) -> Result<Vec<LiveEvent>, LocalError> {
+        call.check()?;
+        let mut events = Vec::new();
+        for note in notes {
+            match note {
+                LiveNote::Heard { heard } => self.speaking &= *heard != self.replies,
+                LiveNote::Message {
+                    from: LiveRole::User,
+                    text,
+                } => self.say(&format!("You typed {text}"), &mut events),
+                LiveNote::Message {
+                    from: LiveRole::Tool,
+                    text,
+                } => {
+                    if let Some(result) = text.strip_prefix("result done\n") {
+                        self.say(result, &mut events);
+                    }
+                }
+            }
+        }
+        self.part.extend_from_slice(pcm16k);
+        let whole = self.part.len() / LIVE_BLOCK * LIVE_BLOCK;
+        for block in self.part.drain(..whole).collect::<Vec<f32>>().chunks(LIVE_BLOCK) {
+            let loud = (block.iter().map(|x| x * x).sum::<f32>() / LIVE_BLOCK as f32).sqrt() >= 0.02;
+            if loud {
+                self.voice += 1;
+                self.quiet = 0;
+                if self.speaking && self.voice >= LIVE_STOP {
+                    self.speaking = false;
+                    events.push(LiveEvent::Stop { reply: self.replies });
+                }
+            } else if self.voice > 0 {
+                self.quiet += 1;
+            }
+            if self.quiet >= LIVE_QUIET {
+                let heard = format!("{} ms of a voice", self.voice * 80);
+                (self.voice, self.quiet) = (0, 0);
+                match self.tool.clone() {
+                    Some(name) => events.push(LiveEvent::ToolCall {
+                        name,
+                        arguments: json!({"text": heard, "kind": "task"}),
+                    }),
+                    None => self.say(&heard, &mut events),
+                }
+            }
+        }
+        self.pace.count(pcm16k.len(), std::time::Duration::ZERO);
+        self.listed.update(self.pace);
+        Ok(events)
+    }
+
+    fn pace(&self) -> Pace {
+        self.pace
+    }
 }
 
 /// A fake stream: it counts the audio pushed.

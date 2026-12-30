@@ -305,6 +305,11 @@ pub fn makes_images(protocol: u32) -> bool {
     protocol >= crate::MAKES_IMAGES
 }
 
+/// Whether a helper welcomed to `protocol` has live conversations ([`crate::LIVE`]).
+pub fn converses(protocol: u32) -> bool {
+    protocol >= crate::LIVE
+}
+
 /// Whether a helper welcomed to `protocol` says its status, unasked, once its engine is ready after the configure
 /// ([`crate::READY_STATUS`]); one before it does not, and the server takes it as ready once the configure is sent.
 pub fn says_ready_status(protocol: u32) -> bool {
@@ -426,7 +431,7 @@ impl Body {
     fn samples(&self) -> Option<Samples<'_>> {
         match self {
             Body::Call {
-                request: Request::Transcribe { pcm, .. } | Request::Push { pcm },
+                request: Request::Transcribe { pcm, .. } | Request::Push { pcm } | Request::Hear { pcm, .. },
                 ..
             } => Some(match pcm {
                 Pcm::F32(samples) => Samples::F32(samples),
@@ -450,7 +455,7 @@ impl Body {
         let wrong = |what: &str| format!("{what} cannot take {kind:?} samples");
         match self {
             Body::Call {
-                request: Request::Transcribe { pcm, .. } | Request::Push { pcm },
+                request: Request::Transcribe { pcm, .. } | Request::Push { pcm } | Request::Hear { pcm, .. },
                 ..
             } => {
                 *pcm = match samples {

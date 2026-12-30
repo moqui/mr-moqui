@@ -251,9 +251,17 @@ impl Shared {
                 "speedText",
                 Value::string(self.speeds.get(id).map(|s| s.join("; ")).unwrap_or_default()),
             ),
+            ("liveText", opt(live_text(id))),
             ("failureText", opt(super::super::engine::last_failure(id))),
         ]
     }
+}
+
+/// How the live conversations with model `id` keep up, one a line.
+fn live_text(id: &str) -> Option<String> {
+    let live = super::super::live::now().into_iter().filter(|(model, _)| model == id);
+    let lines: Vec<String> = live.map(|(_, pace)| pace.text()).collect();
+    (!lines.is_empty()).then(|| format!("In conversation: {}", lines.join("; ")))
 }
 
 /// Where a family's sessions are, opened last on `device`: the GPUs that hold the model while it is `loaded`, as under

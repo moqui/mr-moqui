@@ -151,13 +151,25 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   request with no voice since the last one (LC3).
 - The tool keeps the name and the description it was trained with, `delegate`; the server maps it to `ask_assist`.
 
+**LC2, measured**
+
+- At 8 bits a step takes 16 ms on the 5070 Ti with CUDA and 21 ms with Vulkan, and it writes the same as at bf16 up to the
+  same near ties. It loads in 4 to 9 s. A full conversation peaks at 10.3 GB on the card.
+- At 4 bits on the 5060 Ti a step takes 18 ms and it holds 2 GB less, but it called its tool with no words and asked for
+  something nobody had said. 8 bits is the default.
+- Left as the makers have it, it answered a silence at the start and repeated its calls. The script now lets it do
+  neither (`unasked`). The server's own check in `ask_assist` stays for LC3.
+- A long text was read in one pass, whose attention took more memory than the session has. It is read 128 tokens at a
+  time. A text with no room left for it ends the conversation, so LC3 must cut a long result.
+- With no tool it says that it cannot look things up. With one, it called it and said the result it was given.
+
 **Steps**
 
 | | Work | State |
 |---|---|---|
 | LC1 | The 4B offline, on `ec.ml`: the encoder, projector, fusion, stop head and frame loop, checked against the makers' code on a recording | done (2026-12-30): `ml/amphionlive.js`, with a voice detector and quantizing left to LC2 |
-| LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | next |
-| LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | open |
+| LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | done (2026-12-30): `crates/moqui-llm/src/local/live.rs`, the catalog's `amphionlive-1.0-4b`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation) |
+| LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | next |
 | LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the directors' legs only, and its words become captions | open |
 | LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | open |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |

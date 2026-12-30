@@ -2701,7 +2701,7 @@ interface MoquiMlStateDict {
     readonly dtype: string;
     readonly device: string;
     /** The quantization the load makes of its linear weights (`q8_0` on candle's CPU); `null` elsewhere. */
-    readonly quantize: "q8_0" | null;
+    readonly quantize: "q8_0" | "q4_k" | null;
     get(name: string): MoquiTensor;
     has(name: string): boolean;
     is_quantized(name: string): boolean;
@@ -2831,6 +2831,12 @@ interface MoquiMlTinyAsr {
         onPiece: (words: MoquiMlHeardWord[]) => boolean | void,
     ): void;
     open(options: MoquiMlHearOptions & { low_cpu?: boolean }): MoquiMlTinyAsrStream;
+}
+
+/** Silero's voice activity detector (a build with small-speech). Audio is mono at 16 kHz. */
+interface MoquiMlVoiceDetector {
+    /** A sound of its own. `push` gives how likely a voice is, the most of the 32 ms windows that end in `pcm`, or null when none does. */
+    open(): { push(pcm: Float32Array | Int16Array): number | null };
 }
 
 /** Phonon, English text to speech on the CPU (a build with small-speech). */
@@ -3231,7 +3237,7 @@ interface MoquiMl {
     devices(): { name: string; kind: string; engine: string; default: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
-    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0"; only?: string }): MoquiMlStateDict;
+    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0" | "q4_k"; quantize_gpu?: "q8_0" | "q4_k"; only?: string }): MoquiMlStateDict;
     /** A state dict of tensors (tests, derived weights). */
     state_dict(tensors: Record<string, MoquiTensor>): MoquiMlStateDict;
     /** A shared library of the model scripts (`lib/transformer.js`): its value, run once per runtime. */
@@ -3252,6 +3258,7 @@ interface MoquiMl {
     };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
     TinyAsr: { new (files: { recognizer: string; vad: string; detector?: string }): MoquiMlTinyAsr };
+    VoiceDetector: { new (options: { file: string }): MoquiMlVoiceDetector };
     Phonon: {
         new (files: { config: string; weights: string; tokenizer: string; language?: string; quantize?: string }): MoquiMlPhonon;
     };

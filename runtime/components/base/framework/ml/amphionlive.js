@@ -29,6 +29,9 @@
 //   and after `reply_after` seconds of quiet a reply is begun for it. So is one for a tool's result, after `result_after`.
 // - A tool call is written whole within one step, whatever its length; the sound of that time waits its turn. A call
 //   takes up what was asked: with the makers' rule, which waits for words, a call without any is made again and again.
+// - It says nothing before anyone has spoken or typed, and makes one call for what it was asked: another waits for a voice,
+//   typed text or a tool's result. The model alone answers a silence, and asks its tool for things nobody said
+//   (`unasked`: it may, as in the makers' code).
 //
 // open(model, {instructions, tools, silent}) gives a conversation (`silent`: nobody speaks its text, so a reply is over
 // when it is written):
@@ -37,13 +40,18 @@
 //   tell(role, text)                   a message read before the next step: "user" for typed text, "tool" for what a tool
 //                                      gave, which starts with "progress", "result done" or "result failed" and a line break
 //   heard(reply)                       the reply's speech has been played to its end
+//   hear(pcm16k, notes)                a session's call (mode `live`): `tell` and `heard` for each note, {tell, text} or
+//                                      {heard}, then `push`: {events, slots, used}
 //   finish()
 // The events, in order: {type: "reply", reply}, {type: "text", reply, delta}, {type: "written", reply} (its last word is
 // written), {type: "stop", reply} (the user talks over it: stop the speech), {type: "tool_call", name, arguments},
 // {type: "bad_tool_call", reason}, {type: "full"} (no slots are left: nothing more is heard).
 //
-// Settings: `dtype` and `quantize` (the language model's), `encoder_dtype`, `slots` (16384, about 20 minutes),
-// `start_bias`, `stop_threshold`, `reply_after`, `result_after`, `max_tool_tokens`, `trace` (each step's numbers in an event, for tests).
+// With Silero's voice detector among the files (`silero_vad.onnx.gz`) and an engine that has it, `hear` asks it whether a
+// block has a voice, at the makers' threshold. How loud a block is takes a steady noise for a voice.
+//
+// Settings: `dtype`, `quantize` and `quantize_gpu` (the language model's), `encoder_dtype`, `slots` (16384, about 20 minutes),
+// `start_bias`, `stop_threshold`, `unasked`, `reply_after`, `result_after`, `max_tool_tokens`, `trace` (each step's numbers in an event, for tests).
 (() => {
     const ml = ec.ml
     const T = ml.require("lib/transformer.js")
@@ -54,6 +62,8 @@
     // a step hears the block before it
     const LAG = 1
     const ENCODER_PRIME = 76
+    const DETECTOR = "silero_vad.onnx.gz"
+    const VOICE = 0.5
     const LOUD = 0.02
     const LOUD_LISTENING = 0.01
     const STOP_WINDOW = 3
@@ -62,6 +72,10 @@
     const BIAS_FROM = 10
     const BIAS_TO = 38
     const REPLY_MIN_VOICE = 5
+    // the tokens of a text read in one pass: over a full conversation each takes about 4 MiB
+    const READ_PIECE = 128
+    // the blocks of a voice that ask for something: a short word, and no click
+    const ASK_VOICE = 2
     const REPLAY_MAX = 25
     const REPLAY_LOOK = 64
     // blocks kept of whether there was a voice, more than any rule looks back
@@ -92,15 +106,24 @@
         const options = {}
         if (c.dtype) options.dtype = c.dtype
         if (c.quantize) options.quantize = c.quantize
+        if (c.quantize_gpu) options.quantize_gpu = c.quantize_gpu
         const index = weights.files["model.safetensors.index.json"]
-        const sd = ml.load(index || file(weights, "model.safetensors"), options)
+        const read = () => ml.load(index || file(weights, "model.safetensors"), options)
+        let sd = read()
+        // a GPU without the files' bf16 (NVIDIA's Vulkan) would hold the conversation at f32, twice the memory
+        if (!options.dtype && sd.device !== "cpu" && sd.dtype === "float32") {
+            options.dtype = "float16"
+            sd = read()
+        }
         const tf = T.load(sd, T.config(ml.read_json(file(weights, "config.json")), c.transformer))
         const heads = D.load(
             ml.load(file(weights, "heads.safetensors"), {dtype: "float32"}),
             ml.load(file(weights, "audio_proj.safetensors"), {dtype: "float32"})
         )
+        const device = tf.norm.weight.device
+        const encoder_dtype = setting("encoder_dtype", device === "cpu" ? "float32" : "float16")
         const encoder = E.load(
-            ml.load(file(weights, "encoder/model.safetensors"), {dtype: setting("encoder_dtype", "float32"), only: "encoder."}),
+            ml.load(file(weights, "encoder/model.safetensors"), {dtype: encoder_dtype, only: "encoder."}),
             ml.read_json(file(weights, "encoder/config.json")),
             {prime_frames: ENCODER_PRIME, lag_frames: LAG}
         )
@@ -124,7 +147,6 @@
             call: id("<tool_call>"),
             call_end: id("</tool_call>")
         }
-        const device = tf.norm.weight.device
         const vocab = tf.settings.vocab_size
         /** What is added to the logits: `{token id: number}`. */
         const added = (at) => {
@@ -134,12 +156,16 @@
         }
         const bias = setting("start_bias", -1.5)
         const no_call = {[ids.call]: -Infinity}
+        const no_reply = {[ids.call]: -Infinity, [ids.start]: -Infinity}
         const logit_sets = (extra) => ({
             plain: Object.keys(extra).length ? added(extra) : null,
             eager: added(Object.assign({[ids.pad]: bias}, extra)),
-            word: added(Object.assign({[ids.pad]: -Infinity}, extra))
+            word: added(Object.assign({[ids.pad]: -Infinity, [ids.call_end]: -Infinity}, extra))
         })
         return {
+            detector: weights.files[DETECTOR] && ml.VoiceDetector ? new ml.VoiceDetector({file: weights.files[DETECTOR]}) : null,
+            // the conversation now, which a session has one of
+            live: null,
             tf,
             heads,
             encoder,
@@ -151,6 +177,8 @@
             dtype: tf.norm.weight.dtype,
             with_tools: logit_sets({}),
             without_tools: logit_sets(no_call),
+            silent: logit_sets(no_reply),
+            unasked: !!c.unasked,
             slots: setting("slots", 16384),
             stop_threshold: setting("stop_threshold", 0.005),
             reply_after: Math.ceil(setting("reply_after", 1.6) / 0.08 - 1e-9),
@@ -162,12 +190,14 @@
 
     function open(model, opts) {
         const o = opts || {}
+        reset(model)
         const {tf, heads, tok, ids} = model
         const tools = o.tools && o.tools.length ? o.tools : null
-        const bias = tools ? model.with_tools : model.without_tools
         const cache = T.new_cache(tf, model.slots)
         const joined = heads.state()
         const sound = model.encoder.open()
+        const detector = model.detector ? model.detector.open() : null
+        const has_voice = detector ? (block) => detector.push(block) >= VOICE : undefined
 
         // the microphone, by block of 80 ms: `voices[i]` is of block `first_block + i`
         let voices = []
@@ -199,6 +229,13 @@
         let asked_at = null
         // the steps of quiet since a result was read that no reply has told of
         let result_wait = null
+        // whether anyone has spoken or typed yet, and whether anything was since the last call
+        let begun = model.unasked
+        let asked = false
+        let ask_run = 0
+
+        /** What is added to the logits now, by what the model may do. */
+        const bias = () => (!begun ? model.silent : tools && (asked || model.unasked) ? model.with_tools : model.without_tools)
 
         const embed = (list) => tf.embed.forward(ml.tensor(Int32Array.from(list), {device: model.device}).unsqueeze(0)).squeeze(0)
 
@@ -220,7 +257,16 @@
             }
             return result
         }
-        const read = (list, add) => ml.scope(() => run(embed(list), null, false, add).token)
+        /** Text through the language model, a piece at a time: attention over a long one takes much memory. */
+        function read(list, add) {
+            let at = 0
+            for (; list.length - at > READ_PIECE; at += READ_PIECE) {
+                ml.scope(() => { run(embed(list.slice(at, at + READ_PIECE)), null, false) })
+            }
+            return ml.scope(() => run(embed(list.slice(at)), null, false, add).token)
+        }
+        /** The slots a step may take besides the text that waits to be read. */
+        const step_slots = model.max_tool_tokens + REPLAY_MAX + 8
 
         function voice_at(block, talking) {
             const v = voices[block - first_block]
@@ -365,13 +411,15 @@
                 waiting = []
                 read(list)
             }
+            ask_run = voice_at(step_at - LAG, false) ? ask_run + 1 : 0
+            if (ask_run >= ASK_VOICE) begun = asked = true
             const consumed = stopped
             if (previous === ids.start) opened = true
             const closed = !(opened || consumed) || (previous === ids.pad && !consumed)
             if (previous === ids.end || consumed) opened = false
 
             const user = ml.keep(heads.project(row))
-            const first = ml.scope(() => run(consumed ? heads.yielded : embed([previous]), user, closed, eager() ? bias.eager : bias.plain))
+            const first = ml.scope(() => run(consumed ? heads.yielded : embed([previous]), user, closed, eager() ? bias().eager : bias().plain))
             listened.push({at: step_at, user, closed})
             if (listened.length > REPLAY_LOOK) ml.dispose(listened.shift().user)
             if (consumed && again !== null) {
@@ -395,10 +443,16 @@
             if (reply !== null && !reply.written && token !== ids.pad && token !== ids.call && token !== ids.start) write(token, events)
             if (token === ids.start && !consumed) {
                 // the header and the reply's first word, or the call it is, within this step
-                const word = read(model.header, bias.word)
+                let word = read(model.header, (tools ? model.with_tools : model.without_tools).word)
                 opened = true
+                if (word === ids.call && !(asked || model.unasked)) {
+                    // it would call again for what it called for already: the message is closed with nothing in it
+                    was_answered()
+                    result_wait = null
+                    word = ids.end
+                }
                 // a call alone leaves a reply that is being spoken as it is
-                if (word !== ids.call) {
+                if (word !== ids.call && word !== ids.end) {
                     // a reply before this one goes on being spoken to its end; it can no longer be stopped
                     begin(events)
                     write(word, events)
@@ -413,6 +467,7 @@
             }
             let call_failed = false
             if (token === ids.call && !consumed) {
+                asked = false
                 const {list, reason} = call_tokens()
                 const call = reason ? null : parse_call(tok.decode(list, {skip_special_tokens: false}))
                 if (call) {
@@ -426,6 +481,7 @@
                     // the call is closed and the model told, so that it can try again: after a while, as after any result
                     was_answered()
                     result_wait = 0
+                    asked = true
                     waiting.unshift([
                         ids.call_end,
                         ids.end,
@@ -471,16 +527,21 @@
         }
 
         const system = model.render([{role: "system", content: o.instructions || ""}], tools || undefined)
-        read(Array.from(tok.encode(system, {add_special_tokens: false})))
+        const opening = Array.from(tok.encode(system, {add_special_tokens: false}))
+        if (opening.length + 2 * step_slots > model.slots) {
+            throw new Error(`amphionlive: the instructions and tools take ${opening.length} of the conversation's ${model.slots} slots`)
+        }
+        read(opening)
 
-        return {
+        const live = {
             push(pcm, options) {
                 const events = []
                 if (full) return events
                 hear(pcm, options && options.voice)
                 for (const row of sound.push(pcm)) {
                     // a step may write a whole call and hear a stop's sound again
-                    if (cache.length + model.max_tool_tokens + REPLAY_MAX + 8 > model.slots) {
+                    const unread = waiting.reduce((sum, list) => sum + list.length, 0)
+                    if (cache.length + unread + step_slots > model.slots) {
                         full = true
                         row.dispose()
                         continue
@@ -494,21 +555,41 @@
                 if (role !== "tool" && role !== "user") throw new Error(`amphionlive: a message of '${role}'`)
                 const said = String(text)
                 waiting.push(message(role, said))
-                if (role === "tool" && /^result (done|failed)/.test(said)) result_wait = 0
+                const result = role === "tool" && /^result (done|failed)/.test(said)
+                if (result) result_wait = 0
+                if (result || role === "user") begun = asked = true
             },
             heard(id_of) {
                 if (reply !== null && reply.id === id_of && reply.written) reply = null
             },
+            hear(pcm, notes) {
+                for (const note of notes || []) {
+                    if (given(note.heard)) live.heard(note.heard)
+                    else live.tell(note.tell, note.text)
+                }
+                const events = live.push(pcm, {voice: has_voice})
+                return {events, slots: model.slots, used: cache.length}
+            },
             slots_used: () => cache.length,
             finish() {
+                if (model.live !== live) return []
+                model.live = null
                 sound.close()
                 heads.free(joined)
                 for (const l of listened) ml.dispose(l.user)
                 listened = []
+                cache.layers = []
                 return []
             }
         }
+        model.live = live
+        return live
     }
 
-    return {load, open}
+    /** Ends the conversation there is, for the session's next caller. */
+    function reset(model) {
+        if (model.live) model.live.finish()
+    }
+
+    return {load, open, reset}
 })()

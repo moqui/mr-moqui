@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `ec.ml.TinyAsr`, `ec.ml.Phonon` and `ec.ml.PocketTts`: the small speech models of [`crate::speech`], which hold their
-//! own weights on the CPU. A session's stop and its deadline reach them through the callback each long call takes.
+//! `ec.ml.TinyAsr`, `ec.ml.Phonon`, `ec.ml.PocketTts` and `ec.ml.VoiceDetector`: the small speech models of
+//! [`crate::speech`], which hold their own weights on the CPU. A session's stop and its deadline reach them through the callback each long call takes.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -29,6 +29,7 @@ use crate::session::convert::{f32s_to_js, js_to_json};
 use crate::speech::phonon::{self, Phonon};
 use crate::speech::pocket::{self, Ended, Pocket};
 use crate::speech::recognizer::{Heard, Hearing, Live, Recognizer};
+use crate::speech::voice::{self, Detector};
 
 /// The seed of a speech that names none, so that a text sounds the same each time.
 const SEED: u64 = 42;
@@ -232,6 +233,35 @@ fn install_recognizer(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
     })
 }
 
+/// `new ec.ml.VoiceDetector({file})`, whose `open()` gives a sound's `push(pcm16k)`.
+fn install_voice(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) -> JsResult<()> {
+    let object = context.object_prototype()?;
+    let proto = context.new_object_with_prototype(Some(&object))?;
+    let made = proto.clone();
+    class(context, ml, target, "VoiceDetector", 1, &proto, move |s, ml| {
+        let o = opts_at(s, 0)?;
+        let path = file_of(s, ml, o.as_ref(), "VoiceDetector", "file")?;
+        Ok(Value::Object(s.new_host_object_sized(
+            voice::load(&path)?,
+            Some(&made),
+            0,
+        )?))
+    })?;
+    let heard = context.new_object_with_prototype(Some(&object))?;
+    let made = heard.clone();
+    func(context, ml, &proto, "open", 0, move |s, _| {
+        let vad = this::<Rc<tinyasr::Vad>>(s, "VoiceDetector")?;
+        let detector = RefCell::new(Detector::new(Rc::clone(&vad)));
+        Ok(Value::Object(s.new_host_object_sized(detector, Some(&made), 0)?))
+    })?;
+    func(context, ml, &heard, "push", 1, |s, _| {
+        let detector = this::<RefCell<Detector>>(s, "VoiceDetector sound")?;
+        let pcm = samples(s, 0, "VoiceDetector sound.push")?;
+        let voice = detector.borrow_mut().push(&pcm);
+        Ok(voice.map_or(Value::Null, |voice| Value::from(f64::from(voice))))
+    })
+}
+
 /// A voice to add: its name and its file, the first two arguments.
 fn voice_at(s: &mut Scope<'_>, ml: &Ml, what: &str) -> Res<(String, PathBuf)> {
     let name = arg_string(s, 0, what)?;
@@ -377,5 +407,6 @@ fn install_pocket(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) -> JsR
 pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) -> JsResult<()> {
     install_recognizer(context, ml, target)?;
     install_phonon(context, ml, target)?;
-    install_pocket(context, ml, target)
+    install_pocket(context, ml, target)?;
+    install_voice(context, ml, target)
 }
