@@ -221,7 +221,7 @@ test("the parts of a book are one, and its progress goes to its path", async () 
         media.skip(-30);
         assert.equal(state.current.id + " " + state.position, "p1 40");
         const seek = await until(() => sent.find((one) => one.event === "seek" && one.id === "p1"), "the place");
-        assert.deepEqual([seek.position, seek.moved, seek.revision, seek.tab], [40, true, 5, moqui.tab.id]);
+        assert.deepEqual([seek.position, seek.moved, seek.revision, seek.device, seek.fraction], [40, true, 5, moqui.mediaProgress.deviceKey(), 100 / 180]);
         assert.ok(sent.every((one, n) => !n || one.at > sent[n - 1].at), "each later than the one before");
         media.setSpeed(2);
         assert.ok(state.items.slice(0, 3).every((entry) => entry.speed === 2));
@@ -253,6 +253,52 @@ test("the parts of a book are one, and its progress goes to its path", async () 
         media.skip(30);
         assert.deepEqual([state.current.id, state.position, state.wholePosition], ["u1", 15, 75]);
     } finally { media.clear(); moqui.request = request; moqui.pageParameters = page; }
+});
+
+test("a place that was not sent is kept for the account, one of each thing, sent in order when it can be, and gone with a sign-out", async () => {
+    await fresh();
+    const places = moqui.mediaProgress, request = moqui.request, sent = [], key = places.deviceKey(), wait = places.TIMES.retryMs;
+    const kept = () => moqui.storageKeys(localStorage, "moqui.mediaProgress.BOB/tab.");
+    let isGone = true, conflict = null;
+    moqui.request = async (path, { params }) => { if (isGone) throw { status: 0 }; sent.push(params); return { json: { revision: 7, conflict } }; };
+    const send = (key, at, more) => places.send(Object.assign({ key, path: "/apps/x/place", params: { at: 0, page: at } }, more));
+    try {
+        places.TIMES.retryMs = 60000;
+        places.known("emma", 3);
+        send("emma", 1, { params: { page: 1, moved: true } });
+        await until(() => kept().length === 1, "the first to be kept");
+        send("dune", 5);
+        send("emma", 2);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.ok(!localStorage.getItem(kept()[0]).includes("emma"), "sealed");
+        // as after a reload, with what another tab left
+        const other = [{ key: "sea", path: "/apps/x/place", params: { page: 9, at: 1 }, revision: 2 }, { key: "emma", path: "/apps/x/place", params: { page: 1, at: 1 } }, { key: "out", path: "//example.com/x", params: { at: 1 } }];
+        localStorage.setItem(moqui.scopedKey("moqui.mediaProgress.BOB/tab.old"), await moqui.sealUnsent(JSON.stringify(other)));
+        await places.restore();
+        assert.equal(kept().length, 1);
+        isGone = false;
+        window.dispatchEvent(new Event("online"));
+        await until(() => sent.length === 3 && !kept().length, "all to be sent");
+        assert.deepEqual(sent.map((one) => [one.page, !!one.waited, one.revision]), [[9, true, 2], [5, false, undefined], [2, false, 3]]);
+        assert.ok(sent.slice(1).every((one) => one.device === key));
+        // the answer has a question: the revision stays the old one until the person says
+        let asked = null;
+        conflict = { id: "emma", text: "On your phone you were at chapter 7" };
+        send("emma", 4, { onAnswer: (json) => { asked = json; } });
+        await until(() => asked, "the answer");
+        assert.equal(places.revisionOf("emma"), 7);
+        places.settle("emma", 9);
+        assert.equal(places.revisionOf("emma"), 9);
+        // somebody else signed in, in another tab
+        moqui.request = request;
+        localStorage.setItem(moqui.scopedKey(moqui.UNSENT_USER), "ANN");
+        moqui.request = async () => { sent.push("no"); return {}; };
+        send("emma", 5);
+        assert.equal(sent.length, 4);
+        localStorage.setItem(moqui.scopedKey(moqui.UNSENT_USER), "BOB");
+        moqui.removeUnsent();
+        assert.equal(moqui.storageKeys(localStorage, "moqui.mediaProgress.").length, 0);
+    } finally { moqui.request = request; places.TIMES.retryMs = wait; }
 });
 
 test("the bar is the foot of the page, says what plays, and its queue is moved by keys", async () => {

@@ -7662,11 +7662,21 @@
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
     })));
 
+    // Where a person is in a video or a book, sent to the server (docs/ui/Qvt-Client.md, A place that is kept): js/WebrootMediaProgress.js
+    // is loaded with the player, by a page with a reader, and for what was kept here for want of a connection.
+    const places = moqui.mediaProgress = moqui.mediaProgress || {};
+    places.ready = () => moqui.loadScript("/js/WebrootMediaProgress.js", null, () => !!places.components).then(() => places);
+    const restorePlaces = (userId) => {
+        try { if (!moqui.storageKeys(root.localStorage, moqui.UNSENT_PLACES + userId + "/tab.").length) return; } catch (err) { return; }
+        places.ready().then(() => places.restore()).catch((err) => console.warn("What was kept of a place was not sent", err));
+    };
+    if (root.Vue && root.Vue.defineAsyncComponent) component("m-media-ask", root.Vue.defineAsyncComponent(() => places.ready().then(() => { moqui.loadStylesheet("/css/WebrootMediaPlayer.css"); return places.components["m-media-ask"]; })));
+
     // The player (docs/ui/Qvt-Client.md, The player): js/WebrootMediaPlayer.js is loaded when something is first played, or for the queue
     // that this account had here before a reload. Until then its state has only `on`. A sign-out takes what is kept of any account.
     const media = moqui.media = { account: "", listeners: new Set(), state: root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive({ on: false }) : { on: false } };
     const MEDIA_KEPT = "moqui.media.";
-    media.ready = () => moqui.loadScript("/js/WebrootMediaPlayer.js", null, () => !!media.components).then(() => media.styled());
+    media.ready = () => places.ready().then(() => moqui.loadScript("/js/WebrootMediaPlayer.js", null, () => !!media.components)).then(() => media.styled());
     ["play", "add"].forEach((name) => { media[name] = (...args) => media.ready().then(() => media[name](...args)); });
     // fn({type, item, position, ...}) for the progress of what plays, from now on; answers the function that ends it
     media.watch = (fn) => { media.listeners.add(fn); return () => media.listeners.delete(fn); };
@@ -7681,11 +7691,14 @@
         if (!userId) return;
         const key = moqui.scopedKey(MEDIA_KEPT + userId);
         dropMedia(key);
+        restorePlaces(userId);
         try { if (!root.localStorage.getItem(key)) return; } catch (err) { return; }
         media.ready().then(() => media.restore()).catch((err) => console.warn("The queue of the player did not come back", err));
     };
     moqui.beforeLogoutHooks.add(() => {
         dropMedia();
+        // forgetUnsent has the rest where a browser keeps it; in an app only the name of this device is there
+        try { moqui.storageKeys(root.localStorage, moqui.UNSENT_PLACES + media.account + "/").forEach((key) => root.localStorage.removeItem(key)); } catch (err) { /* no storage */ }
         if (!root.BroadcastChannel || !media.account) return;
         const channel = new root.BroadcastChannel(moqui.scopedKey("moqui.media"));
         channel.postMessage({ account: media.account, isOut: true });
