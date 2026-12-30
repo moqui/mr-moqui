@@ -330,6 +330,8 @@ pub(crate) struct Listed<'a> {
     /// The entity filter of the user.
     pub(crate) filter: Option<Condition>,
     pub(crate) order: Vec<&'a str>,
+    /// For a distinct find, the fields it selects; with none of them all.
+    pub(crate) distinct: Option<Vec<&'a str>>,
     /// It may be read as it was a while ago: from a replica.
     pub(crate) behind: bool,
 }
@@ -393,6 +395,7 @@ fn hold(
         own,
         filter,
         order: listed.order,
+        distinct: listed.distinct.filter(|_| again.is_none()),
         now,
         ground: again,
         readings,

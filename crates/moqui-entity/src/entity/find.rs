@@ -1103,9 +1103,9 @@ impl EntityFind {
     }
 
     /// Whether this find's list is one to hold for the page of a tab (docs/logic/Entity-Watch.md), asked before the user's
-    /// entity filter is made. Not one of groups or distinct rows, which are not records.
+    /// entity filter is made. Not one of groups, whose rows are not records.
     fn wants_list(&self, operation: &str) -> Option<()> {
-        let of_records = operation == "list" && !self.distinct && self.having.is_empty() && self.nearest.is_none();
+        let of_records = operation == "list" && self.having.is_empty() && self.nearest.is_none();
         let wanted = of_records && watch::read::wants_lists() && !watch::note::in_sim(&self.entity_name);
         wanted.then(watch::grounds::begin_filter)
     }
@@ -1124,6 +1124,9 @@ impl EntityFind {
             own,
             filter,
             order: order.map(|field| field.name.as_str()).collect(),
+            distinct: self
+                .distinct
+                .then(|| self.select_fields.iter().map(String::as_str).collect()),
             // the snapshot of a transaction is behind too
             behind: self.reads_replica() || self.facade.snapshot_frame(&self.entity_name),
         }

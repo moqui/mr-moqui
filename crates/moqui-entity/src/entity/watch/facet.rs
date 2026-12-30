@@ -93,6 +93,8 @@ pub(super) struct ListFind<'a> {
     pub(super) filter: Option<Condition>,
     /// The fields it is in the order of.
     pub(super) order: Vec<&'a str>,
+    /// For a distinct find, the fields it selects; with none of them all. A ground has its own.
+    pub(super) distinct: Option<Vec<&'a str>>,
     pub(super) now: Timestamp,
     /// For one that a filter is made of ([`List::ground`]), and what it is asked with where that is more than one find.
     pub(super) ground: Option<Again>,
@@ -860,6 +862,34 @@ fn all_of(mut nodes: Vec<Node>) -> Option<Node> {
     nodes.pop()
 }
 
+/// The fields of the entity that the rows of a distinct find show, when those do not have its key: with it a row names its record,
+/// and a change of that is told as of any record that is shown.
+fn shown_without_key(fields: &Fields<'_>, entity: &EntityDefinition, selected: &[&str]) -> Uses {
+    let of_view = || {
+        let view = fields.leaf.path.first().map(|(view, _)| &view.aliases);
+        view.into_iter().flatten().map(|alias| alias.name.as_str()).collect()
+    };
+    let selected = if selected.is_empty() {
+        of_view()
+    } else {
+        selected.to_vec()
+    };
+    let before = fields.uses.take();
+    let own: Vec<Field> = selected
+        .iter()
+        .filter_map(|name| fields.resolve(0, &FieldRef::new(*name)))
+        .map(|(field, _)| field)
+        .filter(|field| !field.joined)
+        .collect();
+    let shown = fields.uses.replace(before);
+    let has = |key: &&str| own.iter().any(|field| *field.name == **key);
+    if entity.pk_field_names().iter().all(has) {
+        Uses::default()
+    } else {
+        shown
+    }
+}
+
 fn made_of(
     fields: &Fields<'_>,
     entity: &EntityDefinition,
@@ -904,6 +934,10 @@ fn made_of(
     }
     for name in &find.order {
         fields.resolve(0, &FieldRef::new(*name));
+    }
+    if let Some(selected) = &find.distinct {
+        let shown = shown_without_key(fields, entity, selected);
+        fields.uses.borrow_mut().add_all(&shown);
     }
     if let Some(again) = &find.ground {
         // what is read of its rows makes the filter

@@ -1395,6 +1395,9 @@ fn list_key(key: HashKey, find: &ListFind<'_>, own: Option<&Condition>, filter: 
             text.push_str(name);
             text.push('\u{1}');
         }
+        if let Some(selected) = &find.distinct {
+            text.push_str(&format!("distinct {selected:?}\u{1}"));
+        }
     }
     let kind = match &find.ground {
         Some(_) => "ground",

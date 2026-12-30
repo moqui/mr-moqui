@@ -61,6 +61,7 @@ fn view(facade: &EntityFacade, name: &str, own: Option<Condition>, filter: Optio
         own,
         filter,
         order: vec!["taskId"],
+        distinct: None,
         behind: false,
     };
     page(facade, "ann", || read::show_list(read::list(facade, listed)));
