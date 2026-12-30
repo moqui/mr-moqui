@@ -95,6 +95,8 @@ Guide [Monitoring](../docs/tools/Monitoring.md).
 | Deployments | A deployment to a managed instance, looked at by a reader, by who approves and by a maintainer | [Security-Review2](Security-Review2.md#untested-changes) |
 | Imports and mirrors | The import and the mirror of a large repository over a slow line, within the time and size of `git-server`. Approvals in Dev AIDE against a real group's server | [Security-Review2](Security-Review2.md#untested-changes) |
 | Commit authors | The agreement panel for a commit in another person's name | [Security-Review2](Security-Review2.md#untested-changes) |
+| Git, large files on disk | On a disk or a network drive of its own that is really unmounted and mounted again, while the server runs and before it starts: the repositories refuse, nothing is collected, a mirror deletes nothing, and all is there afterwards; the nightly move with some 100 GB in the database; two servers on shared storage, one without the disk; Windows | [Git-Hosting](../docs/interfaces/Git-Hosting.md) |
+| Media, disk folders | Files that swap names on FAT, on an SMB or NFS share and on Windows, scanned before and after; a drive that is pulled during a scan | mr-home `plan/impl-media.md` FM92 |
 
 ### Payment gateways, by the first adopters
 
