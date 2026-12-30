@@ -533,6 +533,19 @@ test("a panel read again since the page came shows the page's values once that i
     assert.deepEqual([target.textContent.includes('22'),target.textContent.includes('33')],[false,true]);
     app.unmount();target.remove();
 });
+test("the dashboard's filter box has the datasets and filters of the page drawn in place, and what is typed in it stays while they are the same", async () => {
+    const target=document.createElement('div');document.body.appendChild(target);
+    const page=Vue.reactive({dashboard:{panels:{},datasetFields:{orders:[]},filters:[]}});
+    const app=Vue.createApp({render:()=>Vue.h(moqui.qvtComponents['m-dashboard'],{dashboard:page.dashboard,frames:{}})});
+    app.mount(target);
+    const box=()=>target.querySelector('.m-report-dashboard details'),seen=()=>[box().querySelector('select').value,box().querySelector('summary').textContent];
+    box().open=true;
+    page.dashboard={panels:{},title:'Renamed',datasetFields:{orders:[]},filters:[]};await Vue.nextTick();
+    assert.deepEqual([box().open].concat(seen()),[true,'orders','Dashboard filters (0)']);
+    page.dashboard={panels:{},datasetFields:{checks:[]},filters:[{field:'status',operator:'equals',value:'ok'}]};await Vue.nextTick();
+    assert.deepEqual(seen(),['checks','Dashboard filters (1)']);
+    app.unmount();target.remove();
+});
 test("retained partial buckets use the typed time axis and exclude metadata series", () => {
     const frame={fields:[{name:'partial',type:'boolean',values:[true,false]},{name:'__level',type:'number',values:[0,0]},{name:'__subtotal',type:'number',values:[1,0]},{name:'time',type:'time',values:[1000,2000]},{name:'requests',type:'number',values:[3,4]},{name:'missing',type:'boolean',values:[true,null]},{name:'other.2',type:'boolean',values:[null,true]}]};
     const config=report.chart(frame,{visualization:'timeSeries'});

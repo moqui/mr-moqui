@@ -1932,7 +1932,9 @@
             const single = !this.kiosk && this.dashboard.panelId ? h("p", { class: "row items-center q-gutter-sm" }, [h("span", "Showing panel " + ((byId[this.dashboard.panelId] || {}).title || this.dashboard.panelId) + "."),
                 h("button", { type: "button", class: "q-btn q-pa-xs", onClick: this.allPanels }, "All panels (Esc)")]) : null;
             return h("div", { class: "m-report-dashboard", style: this.kiosk ? { position: "fixed", inset: "0", zIndex: "10000", overflow: "auto", background: "var(--m-panel-bg,white)", padding: "12px" } : {} },
-                [toolbar, shared, single, !this.kiosk && Object.keys(this.dashboard.datasetFields || {}).length ? h(components["m-dashboard-filters"],{dashboard:this.dashboard,onApply:this.applyFilters}):null, this.kiosk ? h("button", { type: "button", onClick: () => { this.kiosk = false; } }, "Exit kiosk (Esc)") : null, layout(this.dashboard.layout, "root")]);
+                [toolbar, shared, single, !this.kiosk && Object.keys(this.dashboard.datasetFields || {}).length ? h(components["m-dashboard-filters"],{
+                    // made anew when the page drawn in place has other datasets or filters, as it is made with the first dataset and these
+                    key:JSON.stringify([Object.keys(this.dashboard.datasetFields),this.dashboard.filters || []]),dashboard:this.dashboard,onApply:this.applyFilters}):null, this.kiosk ? h("button", { type: "button", onClick: () => { this.kiosk = false; } }, "Exit kiosk (Esc)") : null, layout(this.dashboard.layout, "root")]);
         }
     };
     if (moqui.qvt && moqui.qvt.registerLate) Object.entries(components).filter(([name]) => ["m-report-value-filter","m-dashboard-filters","m-report-time-picker","m-report-transform-editor","m-report-field-editor","m-report-variable-editor","m-report-layout-editor","m-report-composition-editor","m-report-querybar", "m-report-playlist", "m-report-panel", "m-dashboard", "m-trace-waterfall", "m-session-replay", "m-log-tail", "m-report-definition-editor"].includes(name))
