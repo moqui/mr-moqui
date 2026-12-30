@@ -9409,7 +9409,11 @@
             const drawn = this.drawn_;
             const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => {
+                // what is typed in them goes on in those made in their place, which nothing else says by then
+                if (moqui.watch && !inUse()) moqui.watch.draws(this, moqui.stillHere());
+                this.$forceUpdate();
+            }, 500);
             else this.drawn_ = { from: this.from, name: this.name, read: asRead };
             const { from, name, read } = this.drawn_;
             const slot = (from && from[name]) || this.$slots.default;
@@ -10118,8 +10122,8 @@
                 const { ask, coming } = this;
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
-                // the rows of the tree again, after a change of it: what is typed in their forms stays
-                if (((kind === "tree" && ask.done) || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
+                // the rows again, for the tree or the lanes with a change of them or for the page drawn anew: what is typed in their forms stays
+                if ((ask.done || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
                     board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 if (ask.done) { ask.done(true); ask.done = null; }
@@ -12306,26 +12310,12 @@
             wanted = null;
             return true;
         };
-        // Whether a dialog of the page itself is open: drawn in place, its form would take the version of now, which may be of a save by another
-        // person that the user has not seen (an approval of what was changed since). Not the one that was refused, nor while a dialog waits for
-        // its address (opened), which this brings.
-        const heldOpen = () => {
-            const again = refused();
-            return !opened.length && moqui.screenForms.some((form) => {
-                if (form === again || !inPage(form)) return false;
-                for (let at = form; at; at = at.$parent) {
-                    if (at.$options.name === "mDynamicDialog") return false;
-                    if (at.$options.name === "mContainerDialog") return !!at.isShown;
-                }
-                return false;
-            });
-        };
         // Whether the page may be made anew: it is not on its way for another list, no form of it is being sent, nothing is open or picked
         // up, no field has the cursor, and what was typed can be put back.
         const free = () => {
             const view = host.changesView();
             if ((view && view.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
-            if (placed()) return !heldOpen() && (!moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE));
+            if (placed()) return !moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE);
             if (moqui.watch && !moqui.watch.canKeep(host.pageVm(whole()))) return false;
             // a list that loads only with the dialog it is in has that load while it is open
             const own = dialogsOf(host).length && !host.canReadLanes() && !inField(root.document.activeElement);

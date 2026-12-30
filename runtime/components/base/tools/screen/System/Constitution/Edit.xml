@@ -41,9 +41,8 @@ along with this software (see the LICENSE.md file). If not, see
                         in-map="{documentText: edited.documentText, expectedHash: context.expectedHash}"/></if>
             <if condition="!ec.message.hasError() &amp;&amp; edited.newId &amp;&amp; context.operation == 'addRule'">
                 <set field="ruleId" from="edited.newId"/></if>
-            <!-- what a rule's or a language's row posts is its own: the rule and the language the page has open stay -->
-            <if condition="['moveRule', 'removeRule', 'setRuleText', 'setRuleOptions'].includes(context.operation)"><set field="ruleId" from="null"/></if>
-            <if condition="context.operation === 'removeLocale'"><set field="locale" from="null"/></if>
+            <!-- the forms in a rule's row post its rule: it is not the one the page has open -->
+            <if condition="['setRuleText', 'setRuleOptions'].includes(context.operation)"><set field="ruleId" from="null"/></if>
         </actions>
         <default-response url="."/>
         <error-response url="."/>

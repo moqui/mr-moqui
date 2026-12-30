@@ -259,18 +259,19 @@ feature("a save while lanes show draws the page in place, with a parameter more 
         // the rows of the lanes are read on their own, or come only with the page
         for (const by of ["rows", "page"]) {
             const page = lanesPage(by === "rows" ? "" : "window.rowsUrl='';")
+            remark(page, "T2", "half a remark")
             page.evaluate(() => { added = "&rootId=R1"; window.hold = new Promise((done) => { window.release = done }); type("Edit", "Second"); named("Save").click(); return true })
             page.waitFor(() => asked.some((one) => one.startsWith("Order")))
             page.evaluate(() => { put("T1", "done", 2); put("T2", "hold", 0); type("Note", "half a note"); return true })
             const waits = page.evaluate(() => [text("Title"), steps(), moves.length].join())
             page.evaluate(() => { hold = null; release(); return true })
             page.waitFor(() => text("Status") === "After 2" && idle() && !list().laneQueue.changes.length, { timeout: 5 })
-            out[by] = page.evaluate((waits) => [waits, steps(), moves.join(" "), document.querySelector(".m-list-lanes").mine === true, went.join(), input("Note").value, document.activeElement === input("Note"), vm.currentParameters.rootId, document.body.innerText.includes("not saved")], waits)
+            out[by] = page.evaluate((waits) => [waits, steps(), moves.join(" "), document.querySelector(".m-list-lanes").mine === true, went.join(), input("Note").value, document.activeElement === input("Note"), vm.currentParameters.rootId, document.body.innerText.includes("not saved")], waits).concat(remark(page, "T2"))
         }
         return out
     },
     then({ rows, page }) {
-        rows == ["First,T2:hold T1:done,0", "T2:hold T1:done", "T1:done:T2:2 T2:hold::3", true, "", "half a note", true, "R1", false]
+        rows == ["First,T2:hold T1:done,0", "T2:hold T1:done", "T1:done:T2:2 T2:hold::3", true, "", "half a note", true, "R1", false, "half a remark"]
         page == rows
     }
 })
@@ -312,26 +313,31 @@ feature("a dialog beside the list opened while a step is saved has the version f
     }
 })
 
-feature("a dialog of the page that is open keeps what it was opened with, though another person saved meanwhile: the page is drawn for a move once it is closed", {
+feature("a dialog of the page that is open keeps the version it was opened with, though the page is drawn under it for a move and has what another person saved meanwhile", {
     when() {
-        const page = lanesPage("window.holding=true;")
+        const page = lanesPage("window.holding=true;window.shown='list';")
         const hold = () => page.evaluate(() => { const form = moqui.screenForms.find((one) => one.$el.isConnected && one.$attrs.name === "Hold"); return form && form.fields.version })
+        remark(page, "T2", "half a remark")
         page.evaluate(() => { put("T1", "done", 2); named("Put on hold").click(); return true })
         page.waitFor(() => held.length === 1 && !!document.querySelector(".q-dialog"))
         const opened = hold()
         // the move is saved, and then what somebody else did
         page.evaluate(() => { held[0](); return true })
         page.waitFor(() => moves.length === 1 && !list().laneQueue.changes.length)
-        page.evaluate(() => { version = 7; order.status = "Theirs"; return new Promise((done) => setTimeout(() => done(true), 700)) })
-        const open = [hold(), page.evaluate(() => text("Status") !== "Theirs")]
-        page.press("Escape")
+        page.evaluate(() => { version = 7; order.status = "Theirs"; order.name = "Now"; return true })
         page.waitFor(() => text("Status") === "Theirs" && idle(), { timeout: 5 })
-        return { opened, open, steps: page.evaluate(() => steps()) }
+        const open = hold()
+        // the cards are made anew once the dialog is closed, long after the page was drawn
+        page.evaluate(() => { moqui.watch.now = () => Date.now() + 10000; return true })
+        page.press("Escape")
+        page.waitFor(() => document.querySelector('.cell[data-task="T2"]').textContent === "Two of Now", { timeout: 5 })
+        return { opened, open, steps: page.evaluate(() => steps()), typed: remark(page, "T2") }
     },
-    then({ opened, open, steps }) {
+    then({ opened, open, steps, typed }) {
         opened == "1"
-        open == ["1", true]
+        open == "1"
         steps == "T2:todo T1:done"
+        typed == "half a remark"
     }
 })
 
