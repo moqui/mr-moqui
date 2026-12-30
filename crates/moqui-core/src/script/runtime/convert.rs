@@ -34,6 +34,16 @@ pub(crate) fn temporal_text(value: &Value) -> String {
 /// Largest integer a JavaScript number holds exactly.
 pub(crate) const SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
+/// How many values (list items and map entries) a script value may hold in all when it becomes a host value, one that is
+/// reached by several paths counted on each, as each is a copy. The largest a service hands on, a list of some hundred
+/// thousand map rows or points, is far below it.
+pub(crate) const MAX_VALUES: usize = 5_000_000;
+
+/// The error for a value of more than [`MAX_VALUES`].
+pub(crate) fn too_many_values() -> String {
+    format!("value holds more than {MAX_VALUES} values (MAX_VALUES)")
+}
+
 /// The error for a value deeper than [`MAX_NESTING`], which a cyclic value always is.
 pub(crate) const TOO_DEEP: &str = "value is cyclic or nested too deeply";
 

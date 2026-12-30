@@ -433,6 +433,30 @@ fn a_tools_map_from_a_host_call_reads_its_members() -> Result<(), Error> {
     Ok(())
 }
 
+/// A large list converts whole; the limits on how many values one holds are far above it.
+#[test]
+fn a_large_list_of_rows_converts() -> Result<(), Error> {
+    let Value::List(rows) = value(
+        "(() => { const list = []; for (let i = 0; i < 50000; i++) list.push({id: i, on: true}); return list })()",
+    )?
+    else {
+        panic!("a list");
+    };
+    assert_eq!(rows.len(), 50_000);
+    // a row that several places of the list hold is a row in each
+    let Value::List(shared) =
+        value("(() => { const row = {id: 1, tags: ['a', 'b']}; return Array(1000).fill(row) })()")?
+    else {
+        panic!("a list");
+    };
+    assert_eq!(shared.first(), shared.last());
+    // the count goes up to the limit, and the error past it names it
+    let mut walk = super::convert::Walk::default();
+    assert!(walk.count(crate::script::runtime::MAX_VALUES).is_ok());
+    assert!(matches!(walk.count(1), Err(super::convert::Conv::Error(message)) if message.contains("MAX_VALUES")));
+    Ok(())
+}
+
 /// The runtime runs whole scripts, as QuickJS's main context did: `Function` and the rest are whole.
 #[test]
 fn the_runtime_runs_whole_scripts() -> Result<(), Error> {
