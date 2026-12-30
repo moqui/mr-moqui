@@ -585,7 +585,7 @@ along with this software (see the LICENSE.md file). If not, see
     </div>
 
     <!-- the composer docks at the bottom right, several side by side -->
-    <div v-if="docks.length" class="fixed-bottom-right row items-end no-wrap" :class="isPhone ? '' : 'q-pr-md'" style="z-index:3000;pointer-events:none">
+    <div v-if="docks.length" class="fixed-bottom-right row items-end no-wrap" :class="isPhone ? '' : 'q-pr-md'" style="z-index:3000;pointer-events:none;bottom:var(--m-foot, 0px)">
         <div v-for="dock in docks" :key="dock.key" class="q-ml-sm" style="pointer-events:auto">
             <m-dynamic-container :id="'inbox-dock-' + dock.key" :url="composeUrl(dock)"></m-dynamic-container>
         </div>

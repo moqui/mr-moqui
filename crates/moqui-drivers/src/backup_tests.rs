@@ -43,6 +43,7 @@ fn temp_dir() -> PathBuf {
 
 /// The archive `bytes`, which has the table `table`, grants nothing to the cluster's read-only role: its contents, not
 /// compressed, name each grant, which another server's restore would fail on.
+#[cfg(unix)]
 fn assert_names_no_role(bytes: &[u8], table: &str) {
     let text = String::from_utf8_lossy(bytes);
     assert!(text.contains(table));

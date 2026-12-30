@@ -3776,7 +3776,7 @@
                 '</teleport>' +
             '</q-drawer>' +
             '<div v-if="s.folded && phone" id="m-assist-pill" class="m-assist-pill row items-center no-wrap q-pa-xs shadow-4 rounded-borders" data-assist-self role="status"' +
-                ' :class="$q.dark.isActive ? \'bg-grey-10\' : \'bg-white\'" style="position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 3000" @click="unfold">' +
+                ' :class="$q.dark.isActive ? \'bg-grey-10\' : \'bg-white\'" style="position: fixed; left: 8px; right: 8px; bottom: calc(8px + var(--m-foot, 0px)); z-index: 3000" @click="unfold">' +
                 '<template v-if="s.folded === \'canvas\'"><q-btn-toggle :model-value="\'canvas\'" dense unelevated no-caps class="col" toggle-color="primary" spread data-assist-canvas-tabs' +
                     ' :options="[{label: labels.chat, value: \'chat\', attrs: {\'data-assist-tab\': \'chat\'}}, {label: labels.canvas, value: \'canvas\', attrs: {\'data-assist-tab\': \'canvas\'}}]"' +
                     ' @update:model-value="(tab) => tab === \'chat\' && unfold()" @click.stop></q-btn-toggle></template>' +

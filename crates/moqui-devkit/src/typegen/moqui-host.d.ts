@@ -794,6 +794,8 @@ interface MoquiEntityFacade {
         makeCondition(field: string, operator: string, value: unknown, orNull?: boolean, ignoreCase?: boolean): EntityCondition;
         /** A SQL fragment used as written, as in a view entity's aliases; null for empty text. */
         makeConditionWhere(sql: string): EntityCondition | null;
+        /** A record of an entity (no view) names the row, by `on` (a field of the find to one of the record), and meets the condition, or the equalities of a map; with none any record does. The record is read without the entity filters. */
+        makeConditionExists(entityName: string, on: MoquiMap, condition?: EntityCondition | MoquiMap | null): EntityCondition;
         /** A search by word: every word of `text` (the first 10) in one of the fields, ignoring case and taken as typed (`contains`); null when the text has no word. */
         makeContains(fields: string | string[], text: string | null): EntityCondition | null;
         /** A map or a record in the list is its entries compared with `mapOperator` (equals) and joined by `mapJoinOperator` (and); null is skipped, and anything else is an error. */
