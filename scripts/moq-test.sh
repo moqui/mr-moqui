@@ -1864,6 +1864,8 @@ fi
 
 if have git; then
     export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+    # rustc finds its toolchain with the HOME below: rustup would download it again for the checks that compile
+    export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
     export GIT_CONFIG_NOSYSTEM=1 HOME=$FIX/home
     git config --global init.defaultBranch master
     git config --global protocol.file.allow always

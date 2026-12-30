@@ -110,3 +110,23 @@ fn completion_adds_what_the_choices_share() {
     assert_eq!(common_prefix(&choices), "se");
     assert_eq!(common_prefix(&[]), "");
 }
+
+/// What comes in one read after a line is left for what the line starts; a paste is taken whole.
+#[test]
+fn a_read_is_taken_up_to_the_end_of_its_first_line() {
+    let mut line = editor();
+    let mut out = Vec::new();
+    let one = |text: &str| vec![Edit::Line(text.to_string())];
+    assert_eq!(line.feed_one(b"sh plain\recho x\r", &mut out), (one("sh plain"), 9));
+    assert!(
+        !String::from_utf8_lossy(&out).contains("echo"),
+        "the rest is not echoed here"
+    );
+    assert_eq!(line.feed_one(b"sh\r\nls\r\n", &mut out), (one("sh"), 4));
+    assert_eq!(line.feed_one(b"ls\r\n", &mut out), (one("ls"), 4));
+    assert_eq!(line.feed_one(b"par", &mut out), (vec![], 3));
+    line.clear();
+    let paste = b"\x1b[200~a\nb\n\x1b[201~c";
+    let both = vec![Edit::Line("a".to_string()), Edit::Line("b".to_string())];
+    assert_eq!(line.feed_one(paste, &mut out), (both, paste.len() - 1));
+}

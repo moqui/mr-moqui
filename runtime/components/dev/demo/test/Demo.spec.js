@@ -48,7 +48,7 @@ const endedPermissions = [
     "MONITOR_RECOVER", "MONITOR_RECOVER_ADMIN", "MONITOR_SETTINGS", "MONITOR_PRIVATE_NETWORK",
     "ADMIN_ACCESS_MANAGE", "ADMIN_IDENTITY_MANAGE", "ADMIN_IDENTITY_GLOBAL", "ADMIN_BACKUP_RUN", "ADMIN_BACKUP_DOWNLOAD",
     "ADMIN_CONNECTION_MANAGE", "ADMIN_TRANSFER_RUN", "ADMIN_SETTINGS_MANAGE", "ADMIN_OPERATION_MANAGE", "ADMIN_CONSTITUTION_GLOBAL", "CUSTOM_FIELD_ADMIN",
-    "AgentAdmin", "AgentSkillAuthor", "ChatBridgeAdmin", "CHAT_COMMAND", "ChatStickerAdmin", "VoiceAdmin", "PushHealthAdmin", "GIT_CI_ADMIN", "GIT_REPOSITORY_ADMIN", "WIKI_ANY_HTML", "MONITOR_EVAL_RUN",
+    "AgentAdmin", "AgentAudit", "AgentSkillAuthor", "ChatBridgeAdmin", "CHAT_COMMAND", "ChatStickerAdmin", "VoiceAdmin", "PushHealthAdmin", "GIT_CI_ADMIN", "GIT_REPOSITORY_ADMIN", "WIKI_ANY_HTML", "MONITOR_EVAL_RUN",
     "MONITOR_REPLAY", "ImageGenerate", "VideoGenerate", "EMAIL_ACCOUNT_HOSTED", "DRIVE_OWNER_CHANGE", "EMAIL_ACCOUNT_OWNER_CHANGE", "REPORT_OWNER_CHANGE",
 ]
 // what ADMIN keeps on a demo server, as the base seed grants it: the apps a visitor browses and changes (Comms, CalcGrid,

@@ -16,10 +16,12 @@
 //! and writes its output, on any byte stream. SSH's admin shell runs it on a channel. `apps` at the prompt runs the
 //! terminal client on the same stream, and the prompt comes back when it ends.
 
+use std::pin::Pin;
 use std::sync::Weak;
+use std::task::{Context, Poll};
 
 use moqui_core::context::ExecutionContextFactory;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 #[cfg(all(feature = "devtools", feature = "tui", unix))]
 pub(crate) mod attach;
@@ -389,12 +391,45 @@ async fn complete<S: tokio::io::AsyncWrite + Unpin>(
     stream.write_all(&out).await
 }
 
+/// The client's stream with what the prompt read past the line it runs, which whoever reads next gets first: a read may
+/// hold several lines, and those typed ahead of `sh`, `attach` or `apps` are for that program.
+struct Ahead<S> {
+    stream: S,
+    ahead: Vec<u8>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Ahead<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        if self.ahead.is_empty() {
+            return Pin::new(&mut self.stream).poll_read(cx, buf);
+        }
+        let taken = self.ahead.len().min(buf.remaining());
+        buf.put_slice(&self.ahead[..taken]);
+        self.ahead.drain(..taken);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Ahead<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 /// The interactive loop: a prompt, a line, its output. With a PTY the client does not echo, so the line editor
 /// ([`line`]) echoes and edits: the cursor keys, history (kept per user), Tab completion and a bracketed paste. With
 /// none (an SSH exec) lines are only gathered. `apps` runs the terminal client on the stream, and the prompt comes back
 /// when it ends. `from` is the client's address, for the audit of each command ([`shell::run`]). Returns the exit status.
 pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
-    mut stream: S,
+    stream: S,
     factory: &Weak<ExecutionContextFactory>,
     user: &PromptUser,
     from: &str,
@@ -402,6 +437,10 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
     apps: AppsAccess,
     mut host: HostCommand,
 ) -> u32 {
+    let mut stream = Ahead {
+        stream,
+        ahead: Vec::new(),
+    };
     let newline = if pty { "\r\n" } else { "\n" };
     let history = if pty {
         load_history(factory, user).await
@@ -430,7 +469,9 @@ pub(crate) async fn interactive<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
             Ok(read) => read,
         };
         let mut echo: Vec<u8> = Vec::new();
-        let edits = editor.feed(&buffer[..read], &mut echo);
+        let (edits, used) = editor.feed_one(&buffer[..read], &mut echo);
+        // the rest is read first next time, by the prompt or by what the line starts
+        stream.ahead.splice(..0, buffer[used..read].iter().copied());
         if !echo.is_empty() && stream.write_all(&echo).await.is_err() {
             return 1;
         }
