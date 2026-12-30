@@ -376,6 +376,99 @@ feature("what is stored comes to a form without a transition too, with what is t
     }
 })
 
+// a container whose screen says what it was asked with, drawn in place or made anew
+feature("a container goes on from the address a link gave it, drawn in place as made anew: also when it is read again, and with a parameter less", {
+    when() {
+        const run = (isPlaced) => {
+            const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+            page.setContent(PAGE.replace("inPlace&&at.pathname==='/apps/Order.qvt'", (isPlaced ? "" : "false&&") + "at.pathname==='/apps/Panel.qvt'")
+                .replace("'<i id=\"PanelText\">'+order.status+'</i>'", "'<i id=\"PanelText\">'+asked[asked.length-1]+'</i><input id=\"Box\">'"))
+            page.waitFor(() => text("PanelText") === "Panel.qvt" && idle())
+            const found = page.evaluate(() => {
+                const panel = vm.activeContainers.Panel, box = document.getElementById("Box"), out = []
+                const wait = (left = 100) => new Promise((resolve) => setTimeout(resolve, 10)).then(() => (left && !(idle() && asked.length) ? wait(left - 1) : new Promise((resolve) => setTimeout(resolve, 30))))
+                const step = (run) => () => { asked.length = 0; run(); return wait().then(() => { out.push([asked.join(), text("PanelText"), panel.curUrl, panel.shownUrl].join(" ")) }) }
+                return step(() => panel.load("/apps/Panel?list=all"))().then(() => { out.box = box.isConnected }).then(step(() => panel.reload())).then(step(() => panel.load("/apps/Panel?list=all&page=2"))).then(step(() => panel.load("/apps/Panel?list=all")))
+                    .then(step(() => panel.reload())).then(step(() => panel.load("/apps/Panel?list=mine"))).then(step(() => panel.load("/apps/Panel"))).then(step(() => panel.reload())).then(() => ({ out: out.slice(), box: out.box }))
+            })
+            page.close()
+            return found
+        }
+        return { placed: run(true), anew: run(false) }
+    },
+    then({ placed, anew }) {
+        const [all, two, mine, none] = ["?list=all", "?list=all&page=2", "?list=mine", ""].map((search) => ["Panel.qvt" + search, "Panel.qvt" + search, "/apps/Panel" + search, "/apps/Panel" + search].join(" "))
+        anew.out == [all, all, two, all, all, mine, none, none]
+        placed.out == anew.out
+        // what is in it stays only where it is drawn in place
+        [placed.box, anew.box] == [true, false]
+    }
+})
+
+// a page and its panel, each with a script that draws something of the data once
+const DRAWS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<u id="Chart"></u><m-container-dialog id="ChartDialog" button-text="Chart"><p>Closed</p>'+(order.chart===false?'':'<script>document.getElementById("Chart").textContent="'+order.lines.length+' lines"<\\/script>')+'</m-container-dialog>'+
+        '<m-dynamic-container id="Panel"`)
+    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+order.status+'</i><m-form id="Ask" name="Ask" action="/note" :fields-initial="{ask:\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form><u id="Small"></u>'+(order.small?'<m-script>document.getElementById("Small").textContent="'+order.small+'"</m-script>':'')`)
+    .replace("at.pathname==='/apps/Order.qvt'?{", "at.pathname!=='/none'?{").replace("['m-form',", "['m-form','m-script',")
+feature("a page or a container whose script is another now is made anew, so that it draws what is there now, with what was typed kept; with the script as it was it is drawn in place", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(DRAWS)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(() => {
+            const wait = (left = 100) => new Promise((resolve) => setTimeout(resolve, 10)).then(() => (left && !idle() ? wait(left - 1) : new Promise((resolve) => setTimeout(resolve, 60))))
+            const now = () => [text("Title"), text("Chart"), text("Small"), input("Note").value, input("Ask").value, input("Edit").value].join("|")
+            const save = (name) => { type("Edit", name); named("Save").click(); return wait() }
+            const out = {}
+            let [title, small] = [null, null]
+            const marks = () => { title = document.getElementById("Title"); small = document.getElementById("Small") }
+            const stay = () => [title.isConnected, small.isConnected].join()
+            // the script is in a closed dialog, which does not run it
+            document.getElementById("Chart").textContent = "a chart"
+            type("Note", "half a note"); type("Ask", "half a question"); marks()
+            return save("Second").then(() => { out.same = now() + " " + stay(); order.lines.pop(); order.small = "7"; marks(); return save("Third") })
+                .then(() => { out.other = now() + " " + stay(); marks(); order.small = "8"; asked.length = 0; vm.activeContainers.Panel.reload(); return wait() })
+                .then(() => { out.panel = now() + " " + stay() + " " + asked.join(); marks(); order.chart = false; return save("Fourth") }).then(() => { out.gone = now() + " " + stay(); return out })
+        })
+    },
+    then({ same, other, panel, gone }) {
+        same == "Second|a chart||half a note|half a question|Second true,true"
+        other == "Third||7|half a note|half a question|Third false,false"
+        // the panel alone, asked for once
+        panel == "Third||8|half a note|half a question|Third true,false Panel.qvt"
+        gone == "Fourth||8|half a note|half a question|Fourth false,false"
+    }
+})
+
+feature("a container that is sent to another record and on from there, or read again, before that record has come: the one shown is not drawn as the other", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(PAGE.replace("inPlace&&at.pathname==='/apps/Order.qvt'", "at.pathname==='/apps/Panel.qvt'").replace("'<i id=\"PanelText\">'+order.status+'</i>'", "'<i id=\"PanelText\">'+asked[asked.length-1]+'</i><input id=\"Box\">'"))
+        page.waitFor(() => text("PanelText") === "Panel.qvt" && idle())
+        const found = page.evaluate(() => {
+            // the answers come as they are let go, in any order
+            const own = window.fetch, held = [], panel = vm.activeContainers.Panel, wait = () => new Promise((resolve) => setTimeout(resolve, 30))
+            window.fetch = (url, init) => own(url, init).then((answer) => new Promise((resolve) => held.push(() => resolve(answer))))
+            const now = (box) => [text("PanelText"), panel.shownUrl, panel.curUrl, box.isConnected].join(" ")
+            const run = (first, next, order) => {
+                let box
+                panel.load(first)
+                return wait().then(() => { held.splice(0).forEach((go) => go()); return wait() }).then(() => { box = document.getElementById("Box"); panel.load("/apps/Panel?rec=2"); return wait() }).then(next).then(wait)
+                    .then(() => { const [one, two] = held.splice(0); const goes = order === "last" ? [two, one] : [one, two]; goes[0](); return wait().then(() => { const kept = box.isConnected && text("PanelText") !== "Panel.qvt?" + first.split("?")[1]; goes[1](); return wait().then(() => now(box) + " " + kept) }) })
+            }
+            const on = () => panel.load("/apps/Panel?rec=2&page=2"), again = () => panel.reload()
+            return run("/apps/Panel?rec=1", on, "last").then((last) => run("/apps/Panel?rec=3", on, "first").then((first) => run("/apps/Panel?rec=4", again, "last").then((read) => ({ last, first, read }))))
+        })
+        return { found }
+    },
+    then({ found }) {
+        const at = "?rec=2&page=2"
+        found.last == "Panel.qvt" + at + " /apps/Panel" + at + " /apps/Panel" + at + " false false"
+        found.first == found.last
+        found.read == "Panel.qvt?rec=2 /apps/Panel?rec=2 /apps/Panel?rec=2 false false"
+    }
+})
+
 // a form that adds a page of a space, whose pages are fetched for the space, and one that adds to a list, of which there is none yet
 const ADDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form id="Add" name="Add" action="/note" :fields-initial="{space:null,page:null}" v-slot="f">'+
                 '<m-drop-down name="space" id="space" label="Space" v-model="f.fields.space" :fields="f.fields" :options="[{value:\\'S1\\',label:\\'One\\'},{value:\\'S2\\',label:\\'Two\\'}]"></m-drop-down>'+
@@ -536,10 +629,11 @@ const COPIES = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-tree-top 
             '<m-form-column-config id="Columns" action="/columns" form-location="/T#T" :columns-initial="'+JSON.stringify(columns).replace(/"/g,'&quot;')+'"></m-form-column-config>'+
             '<m-form-link id="Find" action="/apps/Order" :fields-initial="{when_period:\\'7d\\',when_from:'+(from?'\\''+from+'\\'':'null')+',when_thru:null}" v-slot="f"><m-date-period id="When" name="when" label="When" :fields="f.fields"></m-date-period></m-form-link>'+
             '<m-form-list name="Rows" rows="/rows" selection selection-field="id" skip-form><template v-slot:row="r"><div class="td row-name">{{r.fields.name}}</div></template></m-form-list>'+
-            '<m-record-card record-entity="Order" record-id="O1" card-url="/card"></m-record-card>'+'<m-dynamic-container id="Panel"`)
+            '<m-record-card record-entity="Order" record-id="O1" card-url="/card"></m-record-card>'+
+            '<m-form id="Add" action="/add" :fields-initial="{product:null,price:null}" v-slot="f"><m-text-line name="product" v-model="f.fields.product"></m-text-line><m-display id="Price" name="price" label="Price" label-wrapper value-url="/price" :depends-on="{product:\\'product\\'}" :fields="f.fields" v-model="f.fields.price" :display="f.fields.price_display"></m-display></m-form>'+'<m-dynamic-container id="Panel"`)
     .replace("window.asked=[];", `window.asked=[];window.openAt='N2';window.from='';window.columns=[{id:'hidden',label:'Not shown',children:[{id:'b',label:'B'}]},{id:'column_1',label:'Column 1',children:[{id:'a',label:'A'}]}];
     window.reads={'/nodes':()=>{const id=window.body.get('treeNodeId');window.openedAt=window.body.get('treeOpenPath');return id==='#'?[{id:'N1',text:'Top '+order.name,children:true},{id:'N2',text:'Shut',children:true}]:[{id:id+'a',text:'Under '+id+' '+order.name,children:false}];},
-        '/rows':()=>['x','y'].map((id)=>({id,name:id+' '+order.name})),'/card':()=>({title:'Card '+order.name,id:'O1'})};`)
+        '/rows':()=>['x','y'].map((id)=>({id,name:id+' '+order.name})),'/card':()=>({title:'Card '+order.name,id:'O1'}),'/price':()=>{asked.push('price');return {value:'7',label:window.body.get('product')+' for '+order.name};}};`)
     .replace("window.body=init.body instanceof", "if(reads[at.pathname]){window.body=new URLSearchParams(init.body||'');return new Response(JSON.stringify(reads[at.pathname]()),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
     .replace("const answers={", "const answers={'/columns':()=>{window.sentColumns=Object.fromEntries(window.body.entries());columns=sentColumns.ResetColumns?[columns[0]]:JSON.parse(sentColumns.columnsTree);return '/apps/Order?orderId=O1';},")
     .replace(/\['m-form','m-text-line'.*?\]\.forEach\(/, "Object.keys(moqui.qvt.components).forEach(")
@@ -550,16 +644,23 @@ const copies = () => {
     page.evaluate(() => { window.shownColumns = () => Array.from(document.querySelectorAll("#Columns .q-list"), (el) => Array.from(el.querySelectorAll("[data-column-field]"), (field) => field.dataset.columnField).join("")).join(); return true })
     return page
 }
-feature("what a tree of nodes, a client's list and a record's card have loaded is read again as the page is drawn in place, with the open nodes open and the ticked rows ticked; the node the user picked stays the current one until the page is opened at another", {
+feature("what a tree of nodes, a client's list, a record's card and a price for what is typed have loaded is read again as the page is drawn in place, with the open nodes open and the ticked rows ticked; the node the user picked stays the current one until the page is opened at another", {
     when() {
         const page = copies()
         page.evaluate(() => { document.querySelectorAll("#Nodes li i")[0].click(); document.querySelectorAll("[role=row] .q-checkbox")[2].click(); return true })
         page.waitFor(() => !!document.getElementById("N1a"))
+        const price = () => page.evaluate(() => document.getElementById("Price").value + "|" + asked.filter((one) => one === "price").length)
+        const prices = [price()]
+        page.evaluate(() => { type("Add", "Tea"); return true })
+        page.waitFor(() => !!document.getElementById("Price").value)
+        prices.push(price())
         page.evaluate(() => { document.getElementById("Nodes").mine = true; document.getElementById("N1a").mine = true; type("Edit", "Second"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => document.getElementById("N1a").innerText.includes("Second") && document.querySelector(".row-name").textContent.includes("Second") && document.querySelector(".m-record-card").innerText.includes("Second"))
         const current = () => page.evaluate(() => document.querySelector("#Nodes .text-success").textContent + "|" + openedAt)
         const at = [current()]
+        page.waitFor(() => document.getElementById("Price").value.includes("Second"))
+        prices.push(price())
         page.evaluate(() => { document.querySelector("#N1 > span").click(); type("Edit", "Third"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => document.getElementById("N1a").innerText.includes("Third"))
@@ -568,10 +669,13 @@ feature("what a tree of nodes, a client's list and a record's card have loaded i
         pressed(page, "Save", 3)
         page.waitFor(() => document.getElementById("N1a").innerText.includes("Second") && document.querySelector(".row-name").textContent.includes("Second") && document.querySelector(".m-record-card").innerText.includes("Second"))
         at.push(current())
-        return page.evaluate((at) => ({ at, nodes: document.getElementById("Nodes").innerText.split(/\s*\n\s*/).filter((one) => one).join(), same: !!document.getElementById("N1a").mine,
-            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected")).join() }), at)
+        return page.evaluate(({ at, prices }) => ({ at, prices, typed: document.querySelector('#Add input[name="product"]').value, nodes: document.getElementById("Nodes").innerText.split(/\s*\n\s*/).filter((one) => one).join(), same: !!document.getElementById("N1a").mine,
+            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected")).join() }), { at, prices })
     },
-    then({ at, nodes, same, rows }) {
+    then({ at, prices, typed, nodes, same, rows }) {
+        // one with nothing to ask for asks nothing
+        prices == ["|0", "Tea for First|1", "Tea for Second|2"]
+        typed == "Tea"
         at == ["Shut|N2", "Top Third|N1", "Under N1 Second|N1a"]
         nodes == "Top Second,Under N1 Second,Shut"
         same == true

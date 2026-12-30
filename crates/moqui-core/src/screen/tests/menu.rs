@@ -1222,7 +1222,7 @@ fn menu_data_lists_the_documents_of_each_level_with_the_path_that_sends_them() {
 
 /// Each level of the menu data names the subscreen it opens with, as this user has it with these parameters, and whether a
 /// condition chose it, by which the browser takes the answer of a record's own screen as the tab it shows. The terminal's page of
-/// a screen with `update-in-place` names the paths that open it. A condition that fails leaves that level without one.
+/// a screen updated in place names the paths that open it. A condition that fails leaves that level without one.
 #[test]
 fn each_level_of_the_menu_data_names_its_default_subscreen() {
     let dir = std::env::temp_dir().join(format!("moqui-menu-defaults-{}", std::process::id()));
@@ -1253,7 +1253,7 @@ fn each_level_of_the_menu_data_names_its_default_subscreen() {
     );
     write(
         "Root/Page.xml",
-        r#"<screen require-authentication="false" update-in-place="true"><widgets><label text="page"/></widgets></screen>"#,
+        r#"<screen require-authentication="false"><widgets><label text="page"/></widgets></screen>"#,
     );
     let root = dir.join("Root.xml").to_string_lossy().into_owned();
     let world = World::open("");

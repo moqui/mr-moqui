@@ -1291,8 +1291,8 @@ fn add_client_component_headers(state: &RenderState) {
     }
 }
 
-/// The header of a merged `.qvt` answer whose screen says `update-in-place`: the client may put another answer of the screen in the
-/// place of this one without making its components anew (`moqui.inPlace`).
+/// The header of a merged `.qvt` answer of a screen updated in place (all but `update-in-place="false"`): the client may put another
+/// answer of the screen in the place of this one without making its components anew (`moqui.inPlace`).
 pub(crate) const IN_PLACE_HEADER: &str = "X-Moqui-In-Place";
 
 /// The header that tells the `/qapps` client a `.qvue` or `.qjs` answer is the same for everyone, so it may keep the
@@ -1631,8 +1631,9 @@ pub(super) fn json_envelope(
         "renderModes": render_modes,
         "standalone": info.render_path_difference,
     });
-    if target.update_in_place {
-        screen["updateInPlace"] = true.into();
+    // only what is not the rule, as nearly every screen is updated in place
+    if !target.update_in_place {
+        screen["updateInPlace"] = false.into();
     }
     envelope.insert("screen".to_string(), screen);
     envelope.insert("parameters".to_string(), parameters);

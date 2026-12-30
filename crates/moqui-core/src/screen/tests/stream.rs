@@ -194,8 +194,9 @@ fn a_client_component_past_the_threshold_is_sent_whole_with_its_headers() {
     assert!(seen.head.is_none() && seen.body.is_empty() && !seen.finished);
 }
 
-/// A screen's `update-in-place` goes to the client with its page: a header of the qvt answer, a setting of the tui document. The
-/// ids of a row and its columns are in the page, as the client finds an element of the page before by its id.
+/// Whether a screen is updated in place goes to the client with its page: a header of the qvt answer when it is, a setting of the tui
+/// document when it is not. It is without a word of it; not one that says `false`, or whose template goes to the browser without
+/// values. The ids of a row and its columns are in the page, as the client finds an element of the page before by its id.
 #[test]
 fn a_screen_updated_in_place_says_so_to_each_client() {
     let world = World::open(SMALL_THRESHOLD);
@@ -206,14 +207,29 @@ fn a_screen_updated_in_place_says_so_to_each_client() {
         )
     };
     let root = r#"<screen require-authentication="false"><widgets><subscreens-active/></widgets></screen>"#;
-    let [task, plain] = [screen(r#"update-in-place="true""#), screen("")];
-    let site = Site::new("inplace", root, &[("Site/Task.xml", &task), ("Site/Plain.xml", &plain)]);
+    let cases = [
+        ("Plain", "", true),
+        ("Task", r#"update-in-place="true""#, true),
+        ("Once", r#"update-in-place="false""#, false),
+        ("Static", r#"server-static="qvt""#, false),
+        // the page of a .qvue that is sent once: its other renders have the values
+        ("Component", r#"server-static="vue,qvue""#, true),
+    ];
+    let files: Vec<(String, String)> = cases
+        .iter()
+        .map(|(name, attributes, _)| (format!("Site/{name}.xml"), screen(attributes)))
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let site = Site::new("inplace", root, &files);
     let get = |path: &str| {
         let mut asked = request("GET", path);
         asked.set_header("authorization", super::basic("ann"));
         serve_at(&world.factory, asked, &site.root)
     };
-    for (name, says) in [("Task", true), ("Plain", false)] {
+    for (name, _, says) in cases {
         let page = get(&format!("/{name}.qvt?lastStandalone=true"));
         assert_eq!(
             page.header("X-Moqui-In-Place"),
@@ -222,13 +238,14 @@ fn a_screen_updated_in_place_says_so_to_each_client() {
             page.body_text()
         );
         let text = page.body_text();
-        assert!(text.contains(r#"id="Top""#) && text.contains(r#"id="Side""#), "{text}");
+        // in the markup, or in the render function of a static template
+        assert!(text.contains(r#""Top""#) && text.contains(r#""Side""#), "{text}");
         let document = get(&format!("/{name}.tui?lastStandalone=true"));
         let document: serde_json::Value = serde_json::from_str(&document.body_text()).unwrap();
         let set = document["screen"]
             .get("updateInPlace")
             .and_then(serde_json::Value::as_bool);
-        assert_eq!(set, says.then_some(true), "{name}: {document}");
+        assert_eq!(set, (!says).then_some(false), "{name}: {document}");
     }
 }
 
