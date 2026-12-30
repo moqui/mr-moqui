@@ -12927,7 +12927,13 @@
             // A form of the dialog is answered. Saved: an answer that names a screen loads that, and the list with it. Refused: it may
             // be for what the list gave, which may have changed, so the list is read; the form stays with what was typed.
             dialogAnswered({ form, ok, json }) {
-                if (!this.ownsForm(form) || !this.dialog.open) return;
+                if (!this.ownsForm(form)) return;
+                // the lanes that stay, with the page drawn in place (which closed it): once it is closed, as comeBack for those made anew
+                if (ok) setTimeout(() => {
+                    const at = root.document.activeElement;
+                    if (this.$refs.canvas && this.backKey && (!at || at === root.document.body)) this.focusStep(this.backKey, true);
+                }, 400);
+                if (!this.dialog.open) return;
                 if (!ok) { this.dialog.refused = true; this.queue.retake(); return; }
                 this.again = true;
                 this.dialog.open = false;

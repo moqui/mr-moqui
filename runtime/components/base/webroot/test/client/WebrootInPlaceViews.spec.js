@@ -234,7 +234,7 @@ feature("a save in the pane beside a board draws the page and the pane in place,
 // another; the status says how many there were. The address gets what is in added with the answer of a save.
 const LANES = VIEWS.replace("[&quot;list&quot;,&quot;board&quot;,&quot;calendar&quot;,&quot;tree&quot;]", "[&quot;list&quot;,&quot;lanes&quot;]")
     .replace("window.shown='board';", "window.shown='lanes';window.version=1;window.moves=[];window.added='';").replace("tree:'tree'})[view]", "tree:'tree',lanes:'lane'})[view]")
-    .replace("const settings=()=>'", "const settings=()=>' :lanes=\"'+lit({laneField:'stage',titleField:'name',keyFields:['id'],transition:'/move',columns:[{value:'todo',label:'To do'},{value:'done',label:'Done'},{value:'hold',label:'On hold'}],parameters:{version}})+'\"")
+    .replace("const settings=()=>'", "const settings=()=>' :lanes=\"'+lit({laneField:'stage',titleField:'name',keyFields:['id'],transition:'/move',createTransition:'/create',columns:[{value:'todo',label:'To do'},{value:'done',label:'Done'},{value:'hold',label:'On hold'}],parameters:{version}})+'\"")
     .replace("taskList()+'", `taskList()+'<m-dynamic-dialog id="Add" url="/apps/Add?version='+version+'" button-text="Add one"></m-dynamic-dialog>'+'`)
     .replace("'/apps/Task.qvt':", "'/apps/Add.qvt':()=>'<i id=\"AddVersion\">'+asked[asked.length-1].split('version=')[1]+'</i>','/apps/Task.qvt':")
     .replace("orderId:\\'O1\\',name:\\''", "orderId:\\'O1\\',version:\\''+version+'\\',name:\\''")
@@ -308,5 +308,19 @@ feature("a dialog beside the list opened while a step is saved has the version f
     then({ before, after }) {
         before == 0
         after == ["2", "After 1", 1, 1, "T2:todo T1:done"]
+    }
+})
+
+feature("a step added in the lanes' own dialog shows in the page drawn in place, and the step it was put after has the focus", {
+    when() {
+        const page = lanesPage()
+        page.evaluate(() => { list().$refs.lanes.openCreate("todo", "T2"); return true })
+        page.waitFor(() => !!document.querySelector(".q-dialog input[name=name]"))
+        page.evaluate(() => { const el = document.querySelector(".q-dialog input[name=name]"); el.value = "New one"; el.dispatchEvent(new Event("input", { bubbles: true })); el.closest(".q-dialog").querySelector("button[type=submit]").click(); return true })
+        page.waitFor(() => steps().includes("T4") && idle() && !document.querySelector(".q-dialog") && !!document.activeElement.dataset.laneStep, { timeout: 5 })
+        return { shown: page.evaluate(() => [steps(), document.activeElement.dataset.laneStep, document.querySelector(".m-list-lanes").mine === true, went.length]) }
+    },
+    then({ shown }) {
+        shown == ["T1:todo T2:todo T4:todo", "T2", true, 0]
     }
 })
