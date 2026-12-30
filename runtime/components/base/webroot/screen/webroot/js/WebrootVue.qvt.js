@@ -15361,7 +15361,7 @@
                     if (!group) {
                         group = { scope: entry.scope, title: entry.scope === "global" ? this.$root.labels.keysEverywhere
                             : entry.scope === "screen" ? this.$root.labels.keysScreen : entry.scope === "list" ? this.$root.labels.keysList
-                            : entry.scope === "tree" ? this.$root.labels.keysTree : entry.scope === "lanes" ? this.$root.labels.keysLanes : entry.scope, entries: [] };
+                            : entry.scope === "tree" ? this.$root.labels.keysTree : entry.scope === "lanes" ? this.$root.labels.keysLanes : moqui.t(entry.scope), entries: [] };
                         out.push(group);
                     }
                     group.entries.push(entry);

@@ -244,7 +244,7 @@
 - invariants:
   - I59 The embedded Postgres archive must match a pinned SHA-256, and the single binary checks its built-in runtime against a checksum. Enforced: `scripts/pg-payload.sh` `verify_pinned`; `crates/moqui-host/src/embedded_checksum.rs` `verify`. [Process:123]
   - I60 A dependency comes only from crates.io or a git source that `deny.toml` allows; an unknown registry or git source is denied. Enforced: `deny.toml` `unknown-registry`, `unknown-git`. [code; Owner: kept as a promise; the nightly pipeline of `ci.xml` runs the check]
-  - I61 A production archive leaves out `plan/`, tests and the dev set. Enforced: `crates/moqui-embedded/src/select.rs` `component_skip`. [BT:745-747] mr-l10n ships data only, with nothing that runs. [Owner] mr-home and mr-three run application code (S15). The role briefs in mr-three's `mod/cast/*/AGENT.md` ship too: they are text a model may act on, to be read the way a script would be, though nothing reads them yet. [Owner; code]
+  - I61 A production archive leaves out `plan/`, tests and the dev set. Enforced: `crates/moqui-embedded/src/select.rs` `component_skip`. [BT:745-747] mr-l10n ships data only, with nothing that runs. [Owner] mr-home and mr-three run application code (S15). The role briefs in mr-three's `mod/cast/*/AGENT.md` ship too: they are the instructions of its Assist agents, and `VISITOR.md` beside Grok's those of the answers to visitors, to be read the way a script would be. [Owner; code]
 - sinks: the build machine and every machine that runs a release, data loads that write `LocalizedMessage` and wiki rows without the write-time check of I15
 
 ## Global invariants

@@ -1474,6 +1474,20 @@
                 this.tryReopen();
             };
             if (root.addEventListener) root.addEventListener("online", this.wake);
+            // Another socket in place of the one there is, which is of a session that ended: the user signed in again on the page. The
+            // listeners are told "closed" before the new one is made, as by a lost connection, so each of them starts anew with it.
+            this.renew = () => {
+                const socket = this.webSocket;
+                if (!socket) return;
+                const wasTold = socket.readyState === SOCKET_CLOSED;
+                // nothing more is heard of it
+                socket.onopen = socket.onmessage = socket.onclose = () => {};
+                socket.close();
+                this.tryReopenCount = 0;
+                if (!wasTold) tellState("closed");
+                // unless a listener had one made already
+                if (this.webSocket === socket) this.initWebSocket();
+            };
             this.displayNotify = (jsonObj) => {
                 if (!this.displayEnable) return;
                 if (jsonObj.title && jsonObj.showAlert === true) moqui.notifyNotification(jsonObj, moqui.notifyGrowl);

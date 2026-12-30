@@ -419,7 +419,7 @@ The runtime conf is the first of these that is found:
 2. `<runtime>/MoquiConf.xml`;
 3. `<runtime>/conf/MoquiDevConf.xml`.
 
-`./moq run` uses the dev conf and `./moq run-production` uses `conf/MoquiProductionConf.xml`. The confs of the other
+`./moq run` uses the dev conf where there is no `<runtime>/MoquiConf.xml`, and `./moq run-production` uses `conf/MoquiProductionConf.xml`. The confs of the other
 topologies are in a directory each under `conf/`, as `-c conf/edge/MoquiEdgeConf.xml`
 ([Choose a topology](#choose-a-topology)). A running server takes
 a changed conf file without a restart where what reads the setting allows it (System › Conf, `systemctl reload moqui`

@@ -115,7 +115,12 @@ results. The [shared review protocol](ui-review-shared-gallery.md#common-review-
 **Maps**
 
 **3D**
-- [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite): the 3D add-on on the three.js ecosystem, kept in its own component: 3D previews and later editors inside the business apps, and a game-like village UI laid over the qvt UI, with each division a building (a PASS front office open to the world, the BOSS back office behind a lock and privacy glass), a world grant for internal and external users, decorations that show real state, avatars, meeting rooms on the existing calls and distance audio. Its [technical design](../runtime/components/addon/mr-three/plan/design-technical.md) lists what the framework must gain, kept small and reusable (a socket for a component's own messages, a shell layer, model media types, changes to calls); the [world design](../runtime/components/addon/mr-three/plan/design-world.md) is the town's atlas. Being built, in 0.1.0: the viewers in business screens, the town as a map, a directory and in 3D, and meetings in 3D run ([State](../runtime/components/addon/mr-three/README.md#state)).
+- [IronStone THREE](../runtime/components/addon/mr-three/plan/concept.md) (`mr-three`, Three-d Hosted-Roleplay Enterprise Ensuite), built for 0.1.0 in its own component:
+  3D previews in the business apps, and a town to walk through to reach them, with people, meetings, visitors from outside, characters to ask and mods of other components.
+  What is there, what is off and what is not built: its [State](../runtime/components/addon/mr-three/README.md#state).
+  Designs: [technical](../runtime/components/addon/mr-three/plan/design-technical.md) and [world](../runtime/components/addon/mr-three/plan/design-world.md). Logs of the work, with what is still to
+  test: [first plan](../runtime/components/addon/mr-three/plan/impl-initial.md), [rooms, people, venues](../runtime/components/addon/mr-three/plan/impl-rooms-people-venues.md),
+  [cast, mods, visitors](../runtime/components/addon/mr-three/plan/impl-cast-mods-visitors.md), [Grok's answers to visitors](../runtime/components/addon/mr-three/plan/impl-visitors-specialist.md).
 
 **Media and machine learning**
 - [ML-Helper-Initial.md](ML-Helper-Initial.md): the built-in engine, its helpers and local models: what is in 0.1.0, what comes
