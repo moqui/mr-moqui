@@ -1134,11 +1134,13 @@ await moqui.media.play({ items, start: "t3", source: "/apps/ironstone/Media/Musi
 moqui.media.add(item, { next: true, source })          // after what plays, or without next at the end
 ```
 
-- **An item** is `{id, kind, title, line, artwork, length, chapters: [{title, start}], start, speed, group, source, progress, page}`, of which only `id` is needed. `kind` is `music`
-  (the default), `book` or `video`; times are seconds; `start` is where it begins the first time. `source`, `progress`, `page` and `speed` may be given once for all items.
+- **An item** is `{id, kind, title, line, artwork, length, chapters: [{title, start}], start, speed, group, source, progress, bookmark, page}`, of which only `id` is needed. `kind` is `music`
+  (the default), `book` or `video`; times are seconds; `start` is where it begins the first time. `source`, `progress`, `bookmark`, `page` and `speed` may be given once for all items.
 - **A group** is several files that are one, as the parts of an audiobook: each item has `group: {id, title, index, count, offset, length}`, with its place among the parts (from 0), where in the
   whole it begins, and the length of the whole. They stand in the queue in this order, one after another; the queue shows them as one line with its parts below, and moves, mixes and removes them
   together. The bar's scale, `seek`, `skip`, the chapters and the sleep timer go over the edges of the parts. `position` is always of the item's own file, `wholePosition` of the group.
+  Give each part its `length`, and its `chapters`, before anything is loaded: the time line, what is left and the list of chapters are then right from the start. A part with `chapters: []` goes on with the chapter of the part before it; where no part has
+  any, each part is a chapter.
   Once a file is loaded its real length takes the place of the one given, and the parts after it move with it; no skip goes over a part whose length nobody said.
 - **`source` says where the file is**, and is asked just before the file is loaded, since an address changes with the file's revision. It is a function `({id, kind})`, or
   the path of a transition (under `/apps`, not `/qapps`), which is sent `id` and `kind` by POST. The answer is the address, or `{url, title, line, artwork, length, chapters, start, speed, revision}`,
@@ -1156,12 +1158,21 @@ moqui.media.add(item, { next: true, source })          // after what plays, or w
 - `play` also takes `start` (an item's id or place, or a group's id for all of it), `position`, `shuffle` and `repeat`; without `items` it goes on with what is there. `resume()`, `pause()`, `toggle()`,
   `jump(index)`, `next()`, `previous()` (within three seconds of the start to the one before; by chapters in a book or a video that has them), `seek(seconds)` and `skip(by)` in the whole, `seekEntry(id, position)` in the file of an
   item, which answers false when it is not in the queue, `setSpeed(0.5 to 3)`, `setVolume(0 to 1, isMuted)`, `setRepeat("off" | "all" | "one")`, `shuffle(isOn)`, which gives the order of before back, and leaves a queue with a book or video alone, `move(from, to)`, `remove(index)`, `clear()`,
-  `setSleep({minutes} | {at: "chapter"} | {at: "track"} | null)` and `sleepMore(minutes)`. All but `play`, `add`, `ready()`, `watch` and `state` are there once `await moqui.media.ready()` answered.
+  `setSleep({minutes} | {at: "chapter"} | {at: "track"} | null)`, `sleepMore(minutes)`, `sleepAgain()`, `toChapter(number)`, a place in `state.chapters`, `timeLeft()`, which answers the seconds left of the `{whole, chapter}` at the speed of now, and `bookmark()`. All but `play`, `add`, `ready()`, `watch` and `state` are there once `await moqui.media.ready()` answered.
 - **`moqui.media.state`** is reactive, for a page that marks what plays: `on` (there is a queue; until then nothing else may be there), `items`, `index`, `current` (its `id`, `kind`, `title`, `artwork` ...), `isPlaying`,
-  `status` (`loading`, `preparing`, `waiting`, `signin`, `failed`, `ended` or none), `message`, `position`, `length`, `wholePosition`, `wholeLength`, `conflict`, `chapters`, `chapter`, `repeat`, `isShuffled`, `speed`, `sleep`, `volume`, `isMuted`. The positions change four times a second:
+  `status` (`loading`, `preparing`, `waiting`, `signin`, `failed`, `ended` or none), `message`, `position`, `length`, `wholePosition`, `wholeLength`, `conflict`, `chapters` (of all parts of a group, `{title, start}` in the whole), `chapter`, `repeat`, `isShuffled`, `speed`, `sleep`, `slept`, `aside`, `volume`, `isMuted`. The positions change four times a second:
   read it in a component of its own. `items` is replaced, not changed.
 - **One after another.** Twenty seconds before the end the next file is loaded in a second `<audio>`, which starts at the end of the first by a timer. Measured in Chrome, up to 7 ms are silent
   or up to 15 ms sound together, with WAV, MP3 and Opus alike. A page whose timers are held back, or a file whose length is not known, changes over at the `ended` event, some 10 to 50 ms.
+
+**A queue that is set aside.** A book or a film that is played over music sets the music's queue aside, with its place, order, shuffle and repeat, and a film does so with a book. When what was played over it ends or is closed (`clear()`, the bar's button) it is there again, paused; it never begins by
+itself. A film that a page shows (`showVideo`) is over there until the page gives it back. `state.aside` is `music`, `book` or empty. There is one at the most: a film over a book that was over music brings the book back, and the music is gone. Another book or film in the place of the one that plays changes nothing below; music that is
+played takes the place of both, and music that is added goes to the queue that is set aside.
+
+**The sleep timer** lets the sound fade for ten seconds, stops, and goes 30 seconds back in a book or a film. A chapter ends where the next one begins, also in another part. After it the bar offers the same timer once more (`sleepAgain`). In the last minute five more are to be had by the bar's button, by any button of a headset or a lock screen,
+where the first press of pause does not pause, and by moving the phone, where the browser tells the page of that.
+
+**A bookmark.** An item with a `bookmark` path (as `progress`) has a button for it. `bookmark()` posts `{id, kind, groupId, position, fraction, chapter, clientRef}` with what goes with a place ([A place that is kept](#a-place-that-is-kept)), also later when there is no connection; one that comes twice has the same `clientRef`.
 
 **Progress.** `const off = moqui.media.watch(event => ...)` hears `{type, item: {id, kind, title, line, group}, details, position, length, chapter, speed, moved}`, `details` being what the source answered, `position` and `length` those of
 the item's own file, and `moved` true where the person went there on purpose. `type` is `start` (it is heard, also again after a pause), `progress` (every 15 seconds), `pause` (also when another item takes its place), `seek`, `speed`, `end`, `conflict` (with `conflict`,
@@ -1183,7 +1194,7 @@ is sent after the answer has the new `revision`, and until then the old one.
 **A video** is one element, `moqui.media.videoElement()`. `const giveBack = moqui.media.showVideo(box)` puts it into an element of the page, whose size it takes; `giveBack()` returns it to the bar, where it goes on as a small picture,
 and `giveBack({pause: true})` stops it too. Call it when the page goes. The element has no controls of its own there. The `<track>` elements that a page adds to it are removed when another item takes its place and when it is given back.
 
-**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, for such a page.
+**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, `m-media-chapters` the chapters of the whole and `m-media-left` what is left of the chapter and of the book, for such a page.
 
 **When it cannot play.** It waits for the connection and the sign-in, and tries again by itself, later each time, for ten minutes; then it stops and says so. A copy that is being made is said to be ([A file that does not play](#a-file-that-does-not-play)); music that is not
 ready after a minute is skipped. What is gone or cannot be played is skipped with its name after three seconds, three in a row at most; a part of a book or a video is never skipped by itself. The queue has the reason beside the item (`problem`).
@@ -1191,7 +1202,7 @@ A film that the server converts says so for as long as it takes, with how far it
 
 **Other sounds and tabs.** It claims the sound ([One sound at a time](#one-sound-at-a-time)), so it comes back after a voice message or a ring, and after a call Go on is in the bar. Another tab of the account that is asked to play takes over; both say so.
 
-**Over a reload** the queue comes back paused, for the same account in this browser, in the first tab that has none: `localStorage` has the ids, kinds, titles, lengths, groups, speeds, paths and page parameters, and the order, sealed as drafts are (`moqui.sealUnsent`), and beside it the current id and place; no address and no picture.
+**Over a reload** the queue comes back paused, for the same account in this browser, in the first tab that has none: `localStorage` has the ids, kinds, titles, lengths, groups, chapters of groups, speeds, paths and page parameters, and the order, of the queue and of one that is set aside, sealed as drafts are (`moqui.sealUnsent`), and beside it the current id and place; no address and no picture.
 An item whose source answers 404 then is taken out, and a list whose key is gone is removed. In the desktop and phone apps, whose pages of all servers share one storage, nothing is kept.
 A sign-out in any tab removes it and stops the player in all; another account that signs in here removes it too.
 
@@ -1209,7 +1220,7 @@ fixed to the bottom of the window stands on `var(--m-foot, 0px)`.
 const places = await moqui.mediaProgress.ready()
 places.known("e:" + editionId, opened.revision)                       // the page read the place: its revision, or none
 places.send({ key: "e:" + editionId, path: "/apps/ironstone/Media/place", params: { mediaEditionId, cfi, memberPath, text, fraction, structureTag, moved },
-    onAnswer: ({ conflict, revision }) => { ... } })                   // conflict: nothing was taken; ask with m-media-ask
+    onAnswer: ({ conflict, revision }) => { ... }, onRefused: (error) => { ... } })                   // conflict: nothing was taken; ask with m-media-ask
 places.settle("e:" + editionId, revision)                             // the person said which: go there, or stay and send again
 ```
 

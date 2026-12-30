@@ -8017,7 +8017,7 @@
         channel.postMessage({ account: media.account, isOut: true });
         channel.close();
     });
-    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue", "m-media-chapters", "m-media-left"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
         media.ready().then(() => media.components[name]))));
 
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the

@@ -166,6 +166,81 @@ test("the sleep timer: at the end of the chapter, and after minutes with the las
     await until(() => !state.isPlaying, "the time to be over");
     assert.ok(state.position > 9 && state.position < 11, "30 seconds back: " + state.position);
     assert.equal(audios()[0].volume, 1);
+    media.sleepAgain();
+    assert.equal([state.isPlaying, state.sleep.minutes, state.slept].join(" "), "true 0.005 ");
+    // a phone that is turned in the last minute has five more, and so has a headset's button
+    await until(() => { [[0, 9.8], [9.8, 0]].forEach(([x, y]) => window.dispatchEvent(new DeviceMotionEvent("devicemotion", { accelerationIncludingGravity: { x, y, z: 0 } }))); return media.sleepLeft() > 290; }, "more time");
+    assert.equal(state.isPlaying, true);
+});
+
+test("chapters go over the parts of a book, whose lengths are known before they are loaded, and so do its timer and its bookmarks", async () => {
+    await fresh();
+    const request = moqui.request, sent = [];
+    let refusal = null;
+    moqui.request = async (url, { params }) => { if (refusal) throw refusal; sent.push(Object.assign({ url }, params)); return { json: {} }; };
+    try {
+        const chapters = [[{ title: "One", start: 0 }, { title: "Two", start: 50 }], [], [{ title: "Three", start: 10 }]];
+        const parts = chapters.map((list, index) => ({ id: "c" + index, kind: "book", title: "File " + index, length: 60, chapters: list, group: { id: "sea", title: "The sea", index, count: 3 }, source: () => long, bookmark: "/apps/x/bookmark" }));
+        media.play({ items: parts });
+        assert.deepEqual([state.wholeLength, state.chapters.map((one) => one.title + " " + one.start)], [180, ["One 0", "Two 50", "Three 130"]]);
+        media.next();
+        media.setSpeed(2);
+        media.setSleep({ at: "chapter" });
+        await until(() => state.position > 50, "the second chapter");
+        const left = [media.sleepLeft(), media.timeLeft().chapter, media.timeLeft().whole];
+        assert.ok(left[0] > 38 && left[0] <= 40 && left[1] > 38 && left[1] <= 40 && left[2] > 63 && left[2] <= 65, String(left));
+        media.seek(119.6);
+        await until(() => state.current.id === "c2" && state.isPlaying, "the chapter to go on in the third part");
+        assert.equal(state.chapter, 1);
+        media.seek(129.7);
+        await until(() => state.message, "its end");
+        assert.deepEqual([state.current.id, state.position, state.chapter, state.isPlaying], ["c2", 10, 2, false]);
+        media.previous();
+        assert.deepEqual([state.current.id, state.position], ["c0", 50]);
+        media.toChapter(2);
+        media.skip(-20);
+        assert.deepEqual([state.current.id, state.position], ["c1", 50]);
+        assert.equal(media.bookmark(), true);
+        const { url, id, position, chapter, clientRef } = await until(() => sent[0], "the bookmark");
+        assert.deepEqual([url, id, position, chapter, !!clientRef, state.message], ["/apps/x/bookmark", "c1", 50, "Two", true, "Bookmark at 1:50"]);
+        refusal = { status: 404 };
+        media.bookmark();
+        await until(() => state.message === "The bookmark could not be kept", "the refusal");
+        $("[data-media-chapters-button]").click();
+        (await until(() => $("[data-media-chapter='0']"), "the chapters")).click();
+        await until(() => !$("[data-media-chapter]"), "the list to close");
+        assert.deepEqual([state.current.id, state.position < 1], ["c0", true]);
+    } finally { media.clear(); moqui.request = request; }
+});
+
+test("music is set aside for a book or a film, and is there again as it was, paused", async () => {
+    await fresh();
+    media.play({ items: tracks(3), start: 1, repeat: "all" });
+    media.shuffle(true);
+    const mixed = ids();
+    await until(() => state.position > 0, "the music");
+    media.seek(20);
+    const book = (id, url) => ({ items: [{ id, kind: "book", source: () => url }] });
+    media.play(book("b1", long));
+    assert.deepEqual([state.aside, state.repeat, state.isShuffled, ids()], ["music", "off", false, "b1"]);
+    // songs that are added meanwhile are for the music
+    media.add({ id: "more", source: () => long });
+    media.play(book("b2", tone(0.3)));
+    await until(() => state.current.kind === "music", "the end of the second book");
+    assert.deepEqual([ids(), state.current.id, Math.floor(state.position), state.isPlaying, state.repeat, state.isShuffled, state.aside], [mixed + " more", "t1", 20, false, "all", true, ""]);
+    media.shuffle(false);
+    assert.equal(ids(), "t0 t1 t2 more");
+    // one queue at the most is aside: that which played just before
+    media.play(book("b3", long));
+    media.seek(30);
+    media.play({ items: [{ id: "film", kind: "video", source: () => long }] });
+    assert.equal(state.aside, "book");
+    media.clear();
+    assert.deepEqual([state.current.id, state.position, state.isPlaying, state.aside], ["b3", 30, false, ""]);
+    media.play({ items: tracks(1) });
+    assert.equal(state.aside, "");
+    media.clear();
+    assert.equal(state.on, false);
 });
 
 test("a book goes on where it was, or where its source says, and an explicit start is the start", async () => {
@@ -368,7 +443,7 @@ test("kept over a reload are ids, titles and the place, sealed, for this account
         media.pause();
         assert.ok(!localStorage.getItem(KEY).includes("Track"), "a title is not in the clear");
         const list = JSON.parse(await moqui.openUnsent(localStorage.getItem(KEY)));
-        assert.deepEqual(list.items[1], { id: "t1", kind: "music", title: "Track 1", length: 60, group: null, source: "/apps/x/source", progress: "", page: "", parameters: { householdPartyId: "JONES_HH" }, speed: 0, isSpeedByHand: false });
+        assert.deepEqual(list.items[1], { id: "t1", kind: "music", title: "Track 1", length: 60, group: null, source: "/apps/x/source", progress: "", page: "", bookmark: "", parameters: { householdPartyId: "JONES_HH" }, speed: 0, isSpeedByHand: false });
         assert.equal(localStorage.getItem(KEY + ".place"), '{"id":"t1","index":1,"position":30}');
         // as a page that loads, of another household: nothing is here yet
         const stored = ["", ".place"].map((name) => [KEY + name, localStorage.getItem(KEY + name)]);
@@ -384,6 +459,18 @@ test("kept over a reload are ids, titles and the place, sealed, for this account
         await reload();
         assert.equal([state.current.id, state.current.line, state.position, state.isPlaying].join(" "), "t1 Of t1 30 false");
         assert.deepEqual(Array.from(new Set(asked)), ["JONES_HH"]);
+        // under a film: both are kept, and the one below is looked at as it comes back
+        media.play({ items: [{ id: "film", kind: "video", source: "/apps/x/source" }] });
+        const list2 = await until(() => { const text = localStorage.getItem(KEY); return text !== stored[0][1] && text; }, "both to be kept");
+        assert.equal(JSON.parse(await moqui.openUnsent(list2)).aside.position, 30);
+        stored.splice(0, 2, ...["", ".place"].map((name) => [KEY + name, localStorage.getItem(KEY + name)]));
+        media.clear();
+        await reload();
+        assert.deepEqual([ids(), state.isPlaying, state.aside], ["film", false, "music"]);
+        refusal = { status: 404 };
+        media.clear();
+        await until(() => ids() === "t0 t2", "what is not theirs any more to go");
+        assert.equal(state.isPlaying, false);
         media.bindAccount("CAROL");
         assert.equal(localStorage.getItem(KEY), null);
         localStorage.setItem("moqui.media.CAROL", "{}");
