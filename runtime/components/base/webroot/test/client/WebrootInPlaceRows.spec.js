@@ -7,9 +7,10 @@ spec({ server: false, timeout: 60 })
 const PAGE = files.read("test/client/pages/WebrootInPlace.html")
 const pause = (page, ms) => page.evaluate((ms) => new Promise((done) => setTimeout(() => done(true), ms)), ms)
 
-// a list whose rows can be reached by the keyboard, each with an in-place edit and a button outside the form that it sends
+// a list whose rows can be reached by the keyboard, each with an in-place edit, a button outside the form that it sends, one that a key of the
+// screen presses, and a link that asks first
 const LIST = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two'],['R3','Three']];window.version=1;window.posted=[];")
-    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="table"><div class="tbody">'+rows.map(([id,name],at)=>'<div class="tr" tabindex="'+(at?-1:0)+'"><a href="/apps/Row?rowId='+id+'">'+id+'</a><m-editable id="Pri_'+at+'" label-value="'+name+'" url="/pri" :url-parameters="{rowId:\\''+id+'\\',version:\\''+version+'\\'}" widget-type="text-line"></m-editable><q-btn type="submit" form="Cut_'+at+'" label="Cut '+id+'" data-confirm="Cut this?"></q-btn></div>').join('')+'</div></div>'+
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="table"><div class="tbody">'+rows.map(([id,name],at)=>'<div class="tr" tabindex="'+(at?-1:0)+'"><a href="/apps/Row?rowId='+id+'">'+id+'</a><m-editable id="Pri_'+at+'" label-value="'+name+'" url="/pri" :url-parameters="{rowId:\\''+id+'\\',version:\\''+version+'\\'}" widget-type="text-line"></m-editable><q-btn type="submit" form="Cut_'+at+'" label="Cut '+id+'" data-confirm="Cut this?"></q-btn><q-btn type="submit" form="Cut_'+at+'" class="by-key" data-shortcut-confirm="Do it?"></q-btn><a class="go" href="/apps/Go?rowId='+id+'" data-confirm="Go?" onclick="posted.push(this.getAttribute(\\'href\\'));return false">Go</a></div>').join('')+'</div></div>'+
         rows.map(([id],at)=>'<m-form id="Cut_'+at+'" name="Cut_'+at+'" action="/cut"><input type="hidden" name="rowId" value="'+id+'"></m-form>').join('')+'<m-dynamic-container id="Panel"`)
     .replace("'/hold':()=>{", "'/pri':()=>{posted.push('pri '+window.body.get('rowId')+' '+window.body.get('version')+' '+window.body.get('value'));return '/apps/Order?orderId=O1';},'/cut':()=>{posted.push('cut '+window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
     .replace("['m-form','m-text-line'", "document.addEventListener('click',moqui.qvt.onConfirmClick,true);['m-form','m-text-line'")
@@ -55,6 +56,23 @@ feature("an in-place edit of a row saves what it was opened for or closes and of
         page.waitFor(() => !document.querySelector(".q-dialog"))
         pause(page, 150)
         out.cut = page.evaluate(() => posted.length)
+        // the same for a key of the screen and for a link; with its record in the row they go on
+        const answered = (press, change) => {
+            page.evaluate(() => { posted.length = 0; return true })
+            page.evaluate(press)
+            page.waitFor(() => !!document.querySelector(".q-dialog"))
+            drawn(change)
+            page.evaluate(() => { named("Confirm").click(); return true })
+            page.waitFor(() => !document.querySelector(".q-dialog"))
+            pause(page, 150)
+            return page.evaluate(() => posted.join())
+        }
+        const key = () => { moqui.keymap.press(document.querySelectorAll(".by-key")[1]); return true }
+        const go = () => { document.querySelectorAll(".go")[1].click(); return true }
+        out.keyMoved = answered(key, () => { rows.shift(); return true })
+        out.goMoved = answered(go, () => { rows.unshift(["R0", "New"]); return true })
+        out.key = answered(key, () => true)
+        out.go = answered(go, () => true)
         return out
     },
     then(out) {
@@ -63,6 +81,10 @@ feature("an in-place edit of a row saves what it was opened for or closes and of
         out.row == "R2 1"
         out.button == "R3 Cut R3 1"
         out.cut == 1
+        out.keyMoved == ""
+        out.goMoved == ""
+        out.key == "cut R2"
+        out.go == "/apps/Go?rowId=R2"
     }
 })
 

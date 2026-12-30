@@ -142,12 +142,13 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
-    // What the form of a button (or this form) sends, as text: hidden inputs of a link that posts, or the fields of a form. Not its operation
-    // key, the session's token, nor what the page was opened with (moquiPageValues), which say nothing of the record.
+    // What the form of a button (or this form) sends, as text: hidden inputs of a link that posts, or the fields of a form; of a link outside
+    // of a form its address. Not its operation key, the session's token, nor what the page was opened with (moquiPageValues), which say nothing
+    // of the record.
     const postedBy = (control) => {
         // in a list the button may be outside the form it sends
         const el = control.matches("form") ? control : control.form || control.closest("form");
-        if (!el) return "";
+        if (!el) return String(control.getAttribute("href") || "").replace(/([?&])[^=&#]*(?:operationKey|moquiPageValues)=[^&#]*/gi, "$1");
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
         const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
@@ -15036,8 +15037,11 @@
             if (!ask) { el.click(); return; }
             if (keymap.asking) return;
             keymap.asking = el;
+            const posted = postedBy(el);
             moqui.confirmAction(ask, el).then((confirmed) => {
-                if (confirmed && el.isConnected && !el.disabled && el.getAttribute("data-shortcut-confirm") === ask) el.click();
+                if (!confirmed || (el.isConnected && el.disabled)) return;
+                if (el.isConnected && el.getAttribute("data-shortcut-confirm") === ask && postedBy(el) === posted) el.click();
+                else tellChanged();
             }).catch((error) => console.error("Confirmation failed; action cancelled", error)).finally(() => { keymap.asking = null; });
         },
         // The screen's keys on now (see above), as bindings of the scope "screen". With menus false an open menu is not a
