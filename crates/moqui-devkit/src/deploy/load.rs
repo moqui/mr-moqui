@@ -16,8 +16,9 @@
 //! found as boot finds components, checked, then loaded in an order that keeps the server consistent: its entities'
 //! tables made against the new model before the model is swapped in, the component registered, the conf merged
 //! again and applied, its files reloaded through the reload pipeline, the crates' caches read again, and its data
-//! loaded. What it needs that cannot be live (a restart-class conf change, Rust code) is named in the preview; the
-//! load can then put it in place for the next start instead.
+//! loaded. The components it depends on that are found and not loaded are loaded first. What it needs that cannot be live
+//! (a restart-class conf change, Rust code) is named in the preview; the load can then put it in place for the next
+//! start instead.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -63,8 +64,12 @@ pub struct LoadPreview {
     pub version: String,
     pub location: String,
     pub depends_on: Vec<String>,
-    /// Why it cannot be loaded now: none when it can.
+    /// The components it depends on that are found and not loaded, in load order: a load loads them first.
+    pub loads_first: Vec<String>,
+    /// Why it cannot be loaded at all, now or at the next start.
     pub refusals: Vec<String>,
+    /// Why it cannot be loaded now, though the next start loads it: Rust code, a cluster, components that moved.
+    pub restart_reasons: Vec<String>,
     /// The conf changes its `MoquiConf.xml` makes, each with its class.
     pub conf: ConfReport,
     /// Whether a conf change waits for a restart, so loading it now leaves that part for the restart.
@@ -74,9 +79,24 @@ pub struct LoadPreview {
     pub data_types: BTreeMap<String, usize>,
 }
 
+impl LoadPreview {
+    /// Why a load in `mode` is refused: none when it can be loaded so.
+    #[must_use]
+    pub fn blocked(&self, mode: Mode) -> Vec<String> {
+        let restart = match mode {
+            Mode::Now => self.restart_reasons.as_slice(),
+            Mode::AtRestart => &[],
+        };
+        self.refusals.iter().chain(restart).cloned().collect()
+    }
+}
+
 /// What a load does besides what every load does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Shared {
+    /// The files are a git deploy's, kept by this server: what it depends on is not loaded with it, and a cluster
+    /// refuses it at the next start too, as the other members would not have the files.
+    pub git: bool,
     /// Load the component's data; a cluster member applying another member's deploy does not, as the data is in the
     /// shared database already.
     pub data: bool,
@@ -88,6 +108,7 @@ pub(crate) struct Shared {
 impl Shared {
     /// A load on this server alone, with its data.
     pub(crate) const ALONE: Self = Self {
+        git: false,
         data: true,
         cluster_ok: false,
     };
@@ -120,6 +141,9 @@ pub struct LoadReport {
     /// `deployed`, `pending-restart` or `failed`.
     pub status: String,
     pub preview: LoadPreview,
+    /// The components it depends on that were loaded (or left for the next start) with it, in that order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loaded_first: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entities: Option<RelinkReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -158,11 +182,20 @@ struct Plan {
 ///
 /// # Errors
 ///
-/// When the conf does not merge or a `component.xml` does not parse.
+/// When the conf does not merge.
 pub fn scan(factory: &ExecutionContextFactory) -> Result<Vec<Found>, Error> {
+    scan_all(factory).map(|(found, _)| found)
+}
+
+/// [`scan`], and the components whose `component.xml` could not be read, each named with why.
+///
+/// # Errors
+///
+/// As [`scan`].
+pub fn scan_all(factory: &ExecutionContextFactory) -> Result<(Vec<Found>, Vec<String>), Error> {
     let loaded = factory.components();
-    let found = moqui_core::context::discover_again(factory).map_err(caught)?;
-    Ok(found
+    let (found, unread) = moqui_core::context::discover_readable(factory).map_err(caught)?;
+    let found = found
         .into_iter()
         .filter(|info| !loaded.iter().any(|have| have.name == info.name))
         .map(|info| Found {
@@ -171,7 +204,8 @@ pub fn scan(factory: &ExecutionContextFactory) -> Result<Vec<Found>, Error> {
             location: info.location.display().to_string(),
             depends_on: info.depends_on,
         })
-        .collect())
+        .collect();
+    Ok((found, unread))
 }
 
 /// What loading the component `name` would do, changing nothing.
@@ -180,7 +214,7 @@ pub fn scan(factory: &ExecutionContextFactory) -> Result<Vec<Found>, Error> {
 ///
 /// When it is not found, or the conf does not merge.
 pub fn preview(factory: &ExecutionContextFactory, name: &str) -> Result<LoadPreview, Error> {
-    plan(factory, name, None, false).map(|plan| plan.preview)
+    plan(factory, name, None, Shared::ALONE).map(|plan| plan.preview)
 }
 
 /// [`preview`] of `staged`, a component fetched for a deploy into a directory that is not a component directory
@@ -200,19 +234,45 @@ pub(crate) fn preview_staged_shared(
     cluster_ok: bool,
 ) -> Result<LoadPreview, Error> {
     let name = staged.name.clone();
-    plan(factory, &name, Some(staged), cluster_ok).map(|plan| plan.preview)
+    let shared = Shared {
+        git: true,
+        cluster_ok,
+        ..Shared::ALONE
+    };
+    plan(factory, &name, Some(staged), shared).map(|plan| plan.preview)
+}
+
+/// The components of `found` (in load order) that `component` depends on, by themselves or through another, and that
+/// are not among `loaded`.
+fn unloaded_dependencies(
+    found: &[ComponentInfo],
+    loaded: &[ComponentInfo],
+    component: &ComponentInfo,
+) -> Vec<ComponentInfo> {
+    let mut wanted: Vec<&str> = component.depends_on.iter().map(String::as_str).collect();
+    let mut first = Vec::new();
+    // each component comes after those it depends on, so one pass from the end reaches every one
+    for info in found.iter().rev() {
+        if wanted.contains(&info.name.as_str()) && !loaded.iter().any(|have| have.name == info.name) {
+            wanted.extend(info.depends_on.iter().map(String::as_str));
+            first.push(info.clone());
+        }
+    }
+    first.reverse();
+    first
 }
 
 fn plan(
     factory: &ExecutionContextFactory,
     name: &str,
     staged: Option<ComponentInfo>,
-    cluster_ok: bool,
+    shared: Shared,
 ) -> Result<Plan, Error> {
     let loaded = factory.components();
     if loaded.iter().any(|info| info.name == name) {
         return Err(refused(ErrorKind::Conflict, format!("{name} is loaded already")));
     }
+    let mut first = Vec::new();
     let (component, components) = match staged {
         Some(component) => {
             let mut components = loaded.to_vec();
@@ -230,9 +290,15 @@ fn plan(
                     ),
                 ));
             };
+            if !shared.git {
+                first = unloaded_dependencies(&found, &loaded, &component);
+            }
             let components: Vec<ComponentInfo> = found
                 .into_iter()
-                .filter(|info| info.name == name || loaded.iter().any(|have| have.name == info.name))
+                .filter(|info| {
+                    let here = |have: &ComponentInfo| have.name == info.name;
+                    info.name == name || loaded.iter().any(here) || first.iter().any(here)
+                })
                 .collect();
             (component, components)
         }
@@ -242,43 +308,48 @@ fn plan(
         version: component.version.clone(),
         location: component.location.display().to_string(),
         depends_on: component.depends_on.clone(),
+        loads_first: first.iter().map(|info| info.name.clone()).collect(),
         ..LoadPreview::default()
     };
     let refusals = &mut preview.refusals;
+    let restart_reasons = &mut preview.restart_reasons;
     // the loaded components keep their order, so the conf merges and the artifacts override as at the next start
     let others: Vec<&str> = components
         .iter()
-        .filter(|info| info.name != name)
+        .filter(|info| info.name != name && !first.iter().any(|have| have.name == info.name))
         .map(|info| info.name.as_str())
         .collect();
     let names: Vec<&str> = loaded.iter().map(|info| info.name.as_str()).collect();
     if others != names {
-        refusals.push(
+        restart_reasons.push(
             "the loaded components are not what the component directories hold now (one moved, was removed or is \
              ordered differently); restart to load it"
                 .to_string(),
         );
     }
     for dependency in &component.depends_on {
-        if !names.contains(&dependency.as_str()) {
+        if !names.contains(&dependency.as_str()) && !first.iter().any(|info| &info.name == dependency) {
             refusals.push(format!(
                 "it depends on {dependency}, which is not loaded; load that first"
             ));
         }
     }
-    if has_rust(&component.location) {
-        refusals.push(if moqui_core::native::component_linked(name) {
-            "it has Rust code, which the binary links and a restart loads".to_string()
-        } else {
-            "it has Rust code: build it into the binary (./moq build) and restart".to_string()
-        });
-    }
-    for problem in xml_problems(&component.location) {
-        refusals.push(problem);
+    for info in first.iter().chain([&component]) {
+        if has_rust(&info.location) {
+            let it = if info.name == name { "it" } else { info.name.as_str() };
+            restart_reasons.push(if moqui_core::native::component_linked(&info.name) {
+                format!("{it} has Rust code, which the binary links and a restart loads")
+            } else {
+                format!("{it} has Rust code: build it into the binary (./moq build) and restart")
+            });
+        }
+        refusals.extend(xml_problems(&info.location));
     }
     if let Some(facade) = factory.entity() {
-        if !cluster_ok && moqui_core::cluster::live_member_count(factory, &facade).unwrap_or(1) > 1 {
-            refusals.push(
+        if !shared.cluster_ok && moqui_core::cluster::live_member_count(factory, &facade).unwrap_or(1) > 1 {
+            // a directory may be in place on each member, which a restart of each then loads; a git deploy's is not
+            let reasons = if shared.git { refusals } else { restart_reasons };
+            reasons.push(
                 "this server is in a cluster, whose other members would not have the component; restart each member \
                  instead"
                     .to_string(),
@@ -288,7 +359,9 @@ fn plan(
         match facade.preview_relink(&dirs) {
             Ok(entities) => {
                 for incompatible in &entities.incompatible {
-                    refusals.push(format!("an entity change the table check cannot make: {incompatible}"));
+                    preview
+                        .refusals
+                        .push(format!("an entity change the table check cannot make: {incompatible}"));
                 }
                 preview.entities = entities;
             }
@@ -331,7 +404,9 @@ fn plan(
 
 /// Load the component `name`: with [`Mode::Now`] what can be live is applied and its data loaded, with
 /// [`Mode::AtRestart`] it is recorded and the next start loads it and its data. `data_types` empty is
-/// [`DEFAULT_DATA_TYPES`]. Runs holding the reload lock, so no other reload runs beside it.
+/// [`DEFAULT_DATA_TYPES`]. What it depends on that is not loaded is loaded before it, with the default types whatever
+/// `data_types` says, each with a row of its own; the first that fails ends the load. Runs holding the reload lock, so no
+/// other reload runs beside it.
 pub fn load(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, data_types: &[String]) -> LoadReport {
     load_shared(factory, name, mode, data_types, Shared::ALONE)
 }
@@ -350,11 +425,65 @@ pub(crate) fn load_shared(
     } else {
         data_types.to_vec()
     };
-    let mut report = reload::with_reload_lock(factory, || load_held(factory, name, mode, &data_types, shared));
-    report.millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    reload::with_reload_lock(factory, || {
+        let mut first = Vec::new();
+        // the whole of it is checked before the first of what it depends on is loaded; a preview that fails, or that
+        // refuses, is the load's own answer below
+        if let Ok(preview) = plan(factory, name, None, shared).map(|plan| plan.preview) {
+            if preview.blocked(mode).is_empty() {
+                first = preview.loads_first;
+            }
+        }
+        let mut loaded_first = Vec::new();
+        let mut problems = Vec::new();
+        for dependency in first {
+            let done = load_recorded(
+                factory,
+                &dependency,
+                mode,
+                &DEFAULT_DATA_TYPES.map(String::from),
+                shared,
+            );
+            problems.extend(done.problems.iter().map(|problem| format!("{dependency}: {problem}")));
+            if done.status == "failed" {
+                return LoadReport {
+                    component: name.to_string(),
+                    status: "failed".to_string(),
+                    loaded_first,
+                    problems,
+                    failure: done.failure,
+                    millis: millis_since(started),
+                    ..LoadReport::default()
+                };
+            }
+            loaded_first.push(dependency);
+        }
+        let mut report = load_recorded(factory, name, mode, &data_types, shared);
+        report.loaded_first = loaded_first;
+        report.problems.splice(0..0, problems);
+        report.millis = millis_since(started);
+        report
+    })
+}
+
+fn millis_since(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// [`load_held`], and what it did kept in the component's row and history.
+fn load_recorded(
+    factory: &Arc<ExecutionContextFactory>,
+    name: &str,
+    mode: Mode,
+    data_types: &[String],
+    shared: Shared,
+) -> LoadReport {
+    let started = std::time::Instant::now();
+    let mut report = load_held(factory, name, mode, data_types, shared);
+    report.millis = millis_since(started);
     // a cluster member applying another member's deploy leaves the shared row as that member wrote it
     if shared.data {
-        record(factory, &report, "load", &data_types);
+        record(factory, &report, "load", data_types);
     }
     report
 }
@@ -371,7 +500,7 @@ fn load_held(
         status: "failed".to_string(),
         ..LoadReport::default()
     };
-    let plan = match plan(factory, name, None, shared.cluster_ok) {
+    let plan = match plan(factory, name, None, shared) {
         Ok(plan) => plan,
         Err(err) => {
             report.fail(err.kind(), err.to_string());
@@ -379,9 +508,10 @@ fn load_held(
         }
     };
     report.preview = plan.preview.clone();
-    if !plan.preview.refusals.is_empty() {
+    let blocked = plan.preview.blocked(mode);
+    if !blocked.is_empty() {
         report.failure = ErrorKind::Conflict;
-        report.problems.extend(plan.preview.refusals.iter().cloned());
+        report.problems.extend(blocked);
         return report;
     }
     if mode == Mode::AtRestart {
@@ -434,6 +564,8 @@ fn load_held(
     #[cfg(feature = "watch")]
     crate::watch::watch_component(factory, &plan.component.location);
     moqui_core::extension::artifacts_changed(factory);
+    index_rest(factory, &plan.component.location, &paths);
+    reload::clear_restart_note(factory, name);
     // 5. its data, each file on its own (a cluster member applying another member's deploy has it already)
     let (data, records) = if shared.data {
         load_data(factory, &plan.component, data_types)
@@ -454,6 +586,19 @@ fn load_held(
         report.problems.len()
     );
     report
+}
+
+/// Read into the artifact index what the reload of `reloaded` did not tell it of: the entity definitions, data files,
+/// specs and conf of the component at `location`.
+fn index_rest(factory: &Arc<ExecutionContextFactory>, location: &Path, reloaded: &[PathBuf]) {
+    if !crate::index::is_built(factory) {
+        return;
+    }
+    let mut rest = files_under(location);
+    rest.retain(|file| !reloaded.contains(file));
+    if let Err(err) = crate::index::update_files(factory, &rest) {
+        tracing::error!("Artifact index: the files of the component loaded were not read: {err}");
+    }
 }
 
 /// Whether the component at `location` has Rust code: a `Cargo.toml`, or `.rs` files in its `src/`.
@@ -551,14 +696,21 @@ pub fn load_pending(factory: &Arc<ExecutionContextFactory>) {
             })
             .map(|list| list.into_values())
     });
+    let loaded = factory.components();
     let pending = match pending {
-        Ok(pending) => pending,
+        Ok(mut pending) => {
+            // in load order, so the data of a component is there before that of one that depends on it
+            pending.sort_by_key(|row| {
+                let name = text(row, "componentName");
+                loaded.iter().position(|info| info.name == name)
+            });
+            pending
+        }
         Err(err) => {
             tracing::warn!("Could not read the components waiting for this start: {err}");
             return;
         }
     };
-    let loaded = factory.components();
     for row in pending {
         let name = text(&row, "componentName");
         let Some(component) = loaded.iter().find(|info| info.name == name) else {

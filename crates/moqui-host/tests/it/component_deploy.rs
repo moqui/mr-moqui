@@ -19,7 +19,7 @@
 //! loads for a user with COMPONENT_DEPLOY, and is refused without it (the fetch itself needs a remote, checked live).
 //! A component kept in the database whose files are missing at start is written out from its repository. A conf with a
 //! `service-type` waits for a restart, a component's data loads again, and a working clone with changes is not removed
-//! unless the remove is confirmed.
+//! unless the remove is confirmed. What a component depends on loads with it.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum"))]
 
@@ -283,9 +283,9 @@ fn a_component_placed_on_a_running_server_loads_without_a_restart() {
     );
     let native = in_context(&factory, || load::preview(&factory, "hotnative")).unwrap();
     assert!(
-        native.refusals.iter().any(|refusal| refusal.contains("Rust code")),
+        native.restart_reasons.iter().any(|reason| reason.contains("Rust code")),
         "{:?}",
-        native.refusals
+        native.restart_reasons
     );
     // a `service-type` binds a runner at boot: the preview says the load waits for a restart
     place(
@@ -552,4 +552,147 @@ fn a_component_kept_in_the_database_is_written_out_when_its_files_are_missing() 
     assert_eq!(moqui_devkit::deploy::git::restore(&factory), 1);
     assert!(!location.exists());
     assert!(gate.runtime.join("components/addon/.removed").is_dir());
+}
+
+fn status(factory: &Arc<ExecutionContextFactory>, component: &str) -> Option<String> {
+    let key = ("componentName", component);
+    field(factory, "moqui.server.DeployedComponent", key, "statusId")
+}
+
+/// Issue #328: a load takes what the component depends on with it, in order; the artifact index of a dev instance has all
+/// of a loaded component; a restart asked for because it was not loaded is no longer asked for; a component whose
+/// `component.xml` cannot be read hides no other; and one with Rust code is refused now but left for the next start, whose
+/// boot loads its data.
+#[test]
+fn a_load_takes_its_dependencies_and_rust_code_waits_for_the_next_start() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let gate =
+        crate::common::start_with_properties("component-depends", None, &[("moqui_conf__instance__purpose", "dev")]);
+    let factory = Arc::clone(gate.server.factory());
+    // hota-top depends on hotz-mid, which depends on hotz-base: neither the names' order nor one level finds them
+    let depends = |name: &str, on: &str| format!(r#"<component name="{name}"><depends-on name="{on}"/></component>"#);
+    let mid = depends("hotz-mid", "hotz-base");
+    let top = depends("hota-top", "hotz-mid");
+    let entity = r#"<entities><entity entity-name="Base" package="hotz"><field name="baseId" type="id" is-pk="true"/></entity></entities>"#;
+    place(
+        &gate.runtime,
+        "hotz-base",
+        &[
+            ("component.xml", r#"<component name="hotz-base"/>"#),
+            ("entity/BaseEntities.xml", entity),
+            (
+                "data/BaseDemoData.xml",
+                r#"<entity-facade-xml type="demo"><hotz.Base baseId="DEMO"/></entity-facade-xml>"#,
+            ),
+        ],
+    );
+    place(&gate.runtime, "hotz-mid", &[("component.xml", mid.as_str())]);
+    // the data of the top one goes in the table of the first
+    place(
+        &gate.runtime,
+        "hota-top",
+        &[
+            ("component.xml", top.as_str()),
+            (
+                "data/TopSeedData.xml",
+                r#"<entity-facade-xml type="seed"><hotz.Base baseId="TOP"/></entity-facade-xml>"#,
+            ),
+        ],
+    );
+    place(&gate.runtime, "hot-half", &[("component.xml", "<component name=")]);
+
+    let (found, unread) = in_context(&factory, || load::scan_all(&factory)).unwrap();
+    let names: Vec<&str> = found.iter().map(|component| component.name.as_str()).collect();
+    assert_eq!(names, ["hotz-base", "hotz-mid", "hota-top"]);
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("hot-half"), "{unread:?}");
+
+    let preview = in_context(&factory, || load::preview(&factory, "hota-top")).unwrap();
+    assert_eq!(preview.loads_first, ["hotz-base", "hotz-mid"]);
+    assert_eq!(preview.blocked(Mode::Now), Vec::<String>::new());
+    assert_eq!(preview.entities.added, ["hotz.Base"]);
+
+    in_context(&factory, || {
+        moqui_devkit::index::build_files(&factory, Vec::new(), false).unwrap()
+    });
+    let manifest = gate.runtime.join("components/addon/hota-top/component.xml");
+    moqui_devkit::note_restart(&factory, &manifest, Some("hota-top"), "not loaded");
+    let restarts = || {
+        moqui_devkit::recent_reports(&factory)
+            .iter()
+            .any(|report| report.restart)
+    };
+    assert!(restarts());
+    // demo data is the asked component's alone: what it depends on loads the default types
+    let types = ["seed".to_string(), "demo".to_string()];
+    let report = in_context(&factory, || load::load(&factory, "hota-top", Mode::Now, &types));
+    assert_eq!(report.status, "deployed", "{:#?}", report.problems);
+    assert!(report.problems.is_empty(), "{:#?}", report.problems);
+    assert_eq!(report.loaded_first, ["hotz-base", "hotz-mid"]);
+    assert!(!restarts(), "the component noted is loaded");
+    for name in ["hotz-base", "hotz-mid", "hota-top"] {
+        assert_eq!(status(&factory, name).as_deref(), Some("DcpDeployed"), "{name}");
+    }
+    assert!(field(&factory, "hotz.Base", ("baseId", "TOP"), "baseId").is_some());
+    assert!(field(&factory, "hotz.Base", ("baseId", "DEMO"), "baseId").is_none());
+    let indexed = in_context(&factory, || moqui_devkit::index::describe(&factory, "entity:hotz.Base")).unwrap();
+    assert!(indexed.is_some(), "the index has the entity of a component loaded live");
+
+    // a server a test starts has no dev watcher of its own
+    assert!(moqui_devkit::watch::start(&factory));
+    // Rust code: not now, and nothing is changed by the refusal; at the next start, whose boot loads the data
+    place(
+        &gate.runtime,
+        "hot-native",
+        &[
+            ("component.xml", r#"<component name="hot-native"/>"#),
+            ("Cargo.toml", "[package]\nname = \"hot-native\"\n"),
+            (
+                "data/NativeSeedData.xml",
+                r#"<entity-facade-xml type="seed"><hotz.Base baseId="NATIVE"/></entity-facade-xml>"#,
+            ),
+        ],
+    );
+    let preview = in_context(&factory, || load::preview(&factory, "hot-native")).unwrap();
+    assert!(preview.refusals.is_empty(), "{:?}", preview.refusals);
+    assert!(preview.restart_reasons[0].contains("Rust code"), "{preview:?}");
+    // the dev watcher says in the reload log that it was put there, and asks for no restart
+    let started = std::time::Instant::now();
+    // one in a set whose directory was not there when the watcher started too
+    let late = gate.runtime.join("components/dev/hot-late");
+    assert!(!gate.runtime.join("components/dev").exists());
+    std::fs::create_dir_all(&late).unwrap();
+    std::fs::write(late.join("component.xml"), r#"<component name="hot-late"/>"#).unwrap();
+    let noted = |name: &str| {
+        moqui_devkit::recent_reports(&factory).iter().any(|report| {
+            let found = |file: &moqui_devkit::FileReload| {
+                file.component.as_deref() == Some(name) && file.summary.contains("found, not loaded")
+            };
+            report.files.iter().any(found) && !report.restart
+        })
+    };
+    while !noted("hot-native") || !noted("hot-late") {
+        assert!(
+            started.elapsed().as_secs() < 30,
+            "the watcher did not notice the component"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(!restarts());
+    let now = in_context(&factory, || load::load(&factory, "hot-native", Mode::Now, &[]));
+    assert_eq!(now.status, "failed");
+    assert_eq!(status(&factory, "hot-native"), None);
+    let later = in_context(&factory, || load::load(&factory, "hot-native", Mode::AtRestart, &[]));
+    assert_eq!(later.status, "pending-restart", "{:#?}", later.problems);
+    assert!(field(&factory, "hotz.Base", ("baseId", "NATIVE"), "baseId").is_none());
+
+    // a boot takes no component.xml that does not parse
+    std::fs::remove_dir_all(gate.runtime.join("components/addon/hot-half")).unwrap();
+    drop(factory);
+    let gate = gate.restart();
+    let factory = Arc::clone(gate.server.factory());
+    assert_eq!(status(&factory, "hot-native").as_deref(), Some("DcpDeployed"));
+    assert!(field(&factory, "hotz.Base", ("baseId", "NATIVE"), "baseId").is_some());
 }

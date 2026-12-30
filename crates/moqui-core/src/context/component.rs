@@ -20,6 +20,7 @@
 //! purpose may not depend on a restricted one, and one whose `depends-on` names a component that is not there is left
 //! out with an error; the others load.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -62,11 +63,26 @@ pub fn component_entity_dirs_of(framework_component_dir: &Path, components: &[Co
         .collect()
 }
 
+/// What a discovery finds, in the log: INFO at a boot, DEBUG on a running server, where a page that lists the components
+/// asks each time it is shown.
+macro_rules! found_log {
+    ($discovery:expr, $($message:tt)*) => {
+        if $discovery.unread.is_some() {
+            tracing::debug!($($message)*)
+        } else {
+            tracing::info!($($message)*)
+        }
+    };
+}
+
 /// What discovery needs besides the conf: the instance purpose the boot will set, which components and directories
 /// with a `purpose` are checked against.
 struct Discovery<'a> {
     framework_dir: &'a Path,
     purpose: String,
+    /// The components in a component directory left out because their `component.xml` could not be read, each named
+    /// with why. `None` where one ends the discovery with its error: a boot.
+    unread: Option<RefCell<Vec<String>>>,
 }
 
 /// The components a factory booted on these directories loads, in load order, without booting it: the merged conf's
@@ -78,14 +94,33 @@ pub fn discover_components(runtime_dir: &Path, framework_dir: &Path) -> Result<V
 }
 
 /// The components a boot of `factory`'s runtime would load now, in load order, found as boot finds them: a component
-/// placed since the boot is among them (plans/archive/Component-Deploy.md).
+/// placed since the boot is among them (plans/archive/Component-Deploy.md). One whose `component.xml` cannot be read (a
+/// clone still being written) is left out, where a boot would not start.
 ///
 /// # Errors
 ///
-/// When the conf does not merge, or a `component.xml` does not parse.
+/// When the conf does not merge.
 pub fn discover_again(factory: &super::ExecutionContextFactory) -> Result<Vec<ComponentInfo>, Error> {
+    discover_readable(factory).map(|(components, _)| components)
+}
+
+/// [`discover_again`], and the components left out because their `component.xml` could not be read, each named with why.
+///
+/// # Errors
+///
+/// As [`discover_again`].
+pub fn discover_readable(factory: &super::ExecutionContextFactory) -> Result<(Vec<ComponentInfo>, Vec<String>), Error> {
     let conf = super::conf::load_merged_conf(factory.framework_dir(), factory.runtime_dir())?;
-    discover(factory.runtime_dir(), factory.framework_component_dir(), &conf)
+    let discovery = Discovery {
+        framework_dir: factory.framework_component_dir(),
+        purpose: effective_instance_purpose(&conf),
+        unread: Some(RefCell::default()),
+    };
+    let components = discover_with(factory.runtime_dir(), &conf, &discovery)?;
+    Ok((
+        components,
+        discovery.unread.map(RefCell::into_inner).unwrap_or_default(),
+    ))
 }
 
 pub(super) fn discover(runtime_dir: &Path, framework_dir: &Path, conf: &MNode) -> Result<Vec<ComponentInfo>, Error> {
@@ -98,7 +133,16 @@ fn discover_for(
     conf: &MNode,
     purpose: String,
 ) -> Result<Vec<ComponentInfo>, Error> {
-    let discovery = Discovery { framework_dir, purpose };
+    let discovery = Discovery {
+        framework_dir,
+        purpose,
+        unread: None,
+    };
+    discover_with(runtime_dir, conf, &discovery)
+}
+
+fn discover_with(runtime_dir: &Path, conf: &MNode, discovery: &Discovery<'_>) -> Result<Vec<ComponentInfo>, Error> {
+    let framework_dir = discovery.framework_dir;
     let listed: Vec<String> = conf
         .first_named("component-list")
         .map(|list| {
@@ -118,7 +162,7 @@ fn discover_for(
     if java {
         for dir in super::layout::JAVA_DIRS {
             let node = MNode::parse_text("component-dir", &format!(r#"<component-dir location="{dir}"/>"#))?;
-            add_component_dir(&mut found, runtime_dir, &node, &discovery, &[])?;
+            add_component_dir(&mut found, runtime_dir, &node, discovery, &[])?;
         }
     }
     if let Some(list) = conf.first_named("component-list") {
@@ -130,19 +174,29 @@ fn discover_for(
                         found.insert(info)?;
                     }
                 }
-                "component-dir" => add_component_dir(&mut found, runtime_dir, &child, &discovery, &[])?,
+                "component-dir" => add_component_dir(&mut found, runtime_dir, &child, discovery, &[])?,
                 _ => {}
             }
         }
     }
+    for info in &found.items {
+        found_log!(
+            discovery,
+            "Added component {:<18} at {}",
+            info.name,
+            info.location.display()
+        );
+    }
     let sorted = sort_components(drop_unmet_dependencies(found.items))?;
+    found_log!(discovery, "Components after depends-on sort: {}", names_of(&sorted));
     let restricted: Vec<&str> = sorted
         .iter()
         .filter(|info| info.is_restricted())
         .map(|info| info.name.as_str())
         .collect();
     if !restricted.is_empty() {
-        tracing::info!(
+        found_log!(
+            discovery,
             "Loaded components restricted to instance purpose {}: {}",
             discovery.purpose,
             restricted.join(", ")
@@ -152,6 +206,19 @@ fn discover_for(
 }
 
 impl Discovery<'_> {
+    /// What was `read` of the component at `path`; `None` when it could not be and this discovery leaves it out.
+    fn readable<T>(&self, path: &Path, read: Result<T, Error>) -> Result<Option<T>, Error> {
+        match (read, &self.unread) {
+            (Ok(read), _) => Ok(Some(read)),
+            (Err(err), None) => Err(err),
+            (Err(err), Some(unread)) => {
+                tracing::error!("Leaving out the component at {}: {err}", path.display());
+                unread.borrow_mut().push(format!("{}: {err}", path.display()));
+                Ok(None)
+            }
+        }
+    }
+
     /// Whether `info` loads on this instance's purpose; a WARN names it when it does not.
     fn allows(&self, info: &ComponentInfo, source: &str) -> bool {
         if !info.is_restricted() || info.purposes.contains(&self.purpose) {
@@ -249,7 +316,7 @@ fn add_component_dir(
         .ok_or_else(|| Error::new("component-dir location is empty"))?;
     let dir = resolve_location(base, &location);
     if !vfs::exists(&dir) {
-        tracing::info!("Skipping component directory {}, not found", dir.display());
+        found_log!(discovery, "Skipping component directory {}, not found", dir.display());
         return Ok(());
     }
     if !vfs::is_dir(&dir) {
@@ -299,14 +366,20 @@ fn add_component_dir(
     entries.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
     for path in entries {
         // A component in the directory can be off unless a conf names it with a `component` element.
-        if disabled_in_manifest(&path)? {
-            tracing::info!(
+        let Some(disabled) = discovery.readable(&path, disabled_in_manifest(&path))? else {
+            continue;
+        };
+        if disabled {
+            found_log!(
+                discovery,
                 "Skipping component {}, its component.xml has disabled=true",
                 path.display()
             );
             continue;
         }
-        let mut info = component_from_dir(&path, None)?;
+        let Some(mut info) = discovery.readable(&path, component_from_dir(&path, None))? else {
+            continue;
+        };
         let manifest_purposes = std::mem::take(&mut info.purposes);
         // Both marks hold: a component in a restricted directory, and one whose component.xml names purposes, loads
         // only on a purpose each allows.
@@ -500,7 +573,6 @@ impl ComponentSet {
             self.items[slot] = info;
             return Ok(());
         }
-        tracing::info!("Added component {:<18} at {}", info.name, info.location.display());
         self.index.insert(info.name.clone(), self.items.len());
         self.items.push(info);
         Ok(())
@@ -529,7 +601,6 @@ fn sort_components(items: Vec<ComponentInfo>) -> Result<Vec<ComponentInfo>, Erro
             .ok_or_else(|| Error::new(format!("component {name} is missing")))?;
         sorted.push(info);
     }
-    tracing::info!("Components after depends-on sort: {}", names_of(&sorted));
     Ok(sorted)
 }
 
@@ -746,6 +817,30 @@ mod tests {
             ["framework", "plain", "dev-lib", "dev-uses-app"]
         );
         assert_eq!(names(&root.0, &conf, "production"), ["framework", "plain"]);
+    }
+
+    /// A `component.xml` that does not parse ends a boot's discovery; one on a running server leaves it out, named.
+    #[test]
+    fn a_component_xml_that_does_not_parse_is_left_out_only_on_a_running_server() {
+        let (root, conf) = runtime("unread");
+        component(&root.0.join("components/addon"), "app", "", &[]);
+        component(&root.0.join("components/addon"), "half", "", &[]);
+        std::fs::write(root.0.join("components/addon/half/component.xml"), "<component name=").unwrap();
+        let framework = root.0.join("framework");
+        assert!(discover_for(&root.0, &framework, &conf, "production".into()).is_err());
+        let discovery = Discovery {
+            framework_dir: &framework,
+            purpose: "production".into(),
+            unread: Some(RefCell::default()),
+        };
+        let found = discover_with(&root.0, &conf, &discovery).unwrap();
+        assert_eq!(
+            found.iter().map(|info| info.name.as_str()).collect::<Vec<_>>(),
+            ["framework", "app"]
+        );
+        let unread = discovery.unread.unwrap().into_inner();
+        assert_eq!(unread.len(), 1, "{unread:?}");
+        assert!(unread[0].contains("half"), "{unread:?}");
     }
 
     /// A directory of component sets: only what its `components.xml` lists loads, each set on its purposes, and a

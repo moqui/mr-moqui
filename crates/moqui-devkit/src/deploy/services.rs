@@ -221,7 +221,8 @@ fn get_pending_restart(
     Ok(out)
 }
 
-/// `scan#Components`: the components found in the component directories that are not loaded. Out: `components`.
+/// `scan#Components`: the components found in the component directories that are not loaded. Out: `components`,
+/// and `unread`, those whose `component.xml` could not be read.
 fn scan_components(
     _parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -230,9 +231,10 @@ fn scan_components(
     let Some(factory) = admin("Finding components") else {
         return Ok(out);
     };
-    match crate::deploy::load::scan(&factory) {
-        Ok(found) => {
+    match crate::deploy::load::scan_all(&factory) {
+        Ok((found, unread)) => {
             out.insert("components".to_string(), json_value(&found));
+            out.insert("unread".to_string(), json_value(&unread));
         }
         Err(err) => add_caught(format!("The component directories could not be read: {err}"), &err),
     }

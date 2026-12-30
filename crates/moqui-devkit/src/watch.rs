@@ -23,7 +23,7 @@
 //! watch, whose events under those directories are dropped as they come ([`RECURSIVE`]). A directory that cannot be
 //! watched is logged and the others go on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
@@ -64,6 +64,105 @@ pub struct DevWatcher {
     /// files: of such a directory only the open files' events are taken ([`watch_open_files`]).
     open_dirs: Mutex<BTreeSet<PathBuf>>,
     open_files: Mutex<BTreeSet<PathBuf>>,
+    /// The component sets' directories (`runtime/components/addon`, `dev`, `test`), each watched for a component put in it,
+    /// and there or not: the directory they are in is watched for one made later.
+    sets: Vec<PathBuf>,
+}
+
+/// How long the files of a component just put in a set's directory stay as they are before it is taken as whole: a clone
+/// or a copy still being written changes them.
+const SETTLED: Duration = Duration::from_secs(2);
+/// How long a directory put there is looked at for a `component.xml` (a clone of a large repository fetches first).
+const PLACED_FOR: Duration = Duration::from_secs(20 * 60);
+
+/// The directories put in a component set since the server started that are not loaded, until each is a whole component.
+#[derive(Default)]
+struct Placed(BTreeMap<PathBuf, Placing>);
+
+struct Placing {
+    since: Instant,
+    /// Its files, each with its size and modified time, at the last look, and when they were first so.
+    files: Vec<(PathBuf, u64, Option<std::time::SystemTime>)>,
+    unchanged: Instant,
+}
+
+impl Placed {
+    fn add(&mut self, dir: PathBuf, now: Instant) {
+        self.0.entry(dir).or_insert(Placing {
+            since: now,
+            files: Vec::new(),
+            unchanged: now,
+        });
+    }
+
+    /// Look at each directory: those whose `component.xml` parses and whose files have not changed for [`SETTLED`] are
+    /// answered and looked at no more, nor are those that are gone or that have had no component for [`PLACED_FOR`].
+    fn settled(&mut self, now: Instant) -> Vec<PathBuf> {
+        let mut settled = Vec::new();
+        self.0.retain(|dir, placing| {
+            if !dir.is_dir() || now.duration_since(placing.since) > PLACED_FOR {
+                return false;
+            }
+            let mut paths = BTreeSet::new();
+            collect_files(dir, &mut paths);
+            let files: Vec<_> = paths
+                .into_iter()
+                .filter_map(|path| {
+                    let meta = std::fs::metadata(&path).ok()?;
+                    Some((path, meta.len(), meta.modified().ok()))
+                })
+                .collect();
+            if files != placing.files {
+                placing.files = files;
+                placing.unchanged = now;
+                return true;
+            }
+            let manifest = dir.join("component.xml");
+            let whole = now.duration_since(placing.unchanged) >= SETTLED
+                && manifest.is_file()
+                && moqui_lib::node::MNode::parse_file(&manifest).is_ok();
+            if whole {
+                settled.push(dir.clone());
+            }
+            !whole
+        });
+        settled
+    }
+}
+
+/// Say that the component put at `dir` is found and not loaded, in the log and the reload log, where a user loads it; it
+/// is not loaded by itself, as that makes tables and loads data. One loaded meanwhile (a deploy, Dev AIDE's Create
+/// component) or that this instance does not load is passed over.
+fn found_component(factory: &Arc<ExecutionContextFactory>, dir: &Path) {
+    let canonical = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let place = canonical(dir);
+    let found = match crate::deploy::load::scan(factory) {
+        Ok(found) => found
+            .into_iter()
+            .find(|one| canonical(Path::new(&one.location)) == place),
+        Err(err) => {
+            tracing::warn!(
+                "Dev reload could not look at the component put at {}: {err}",
+                dir.display()
+            );
+            return;
+        }
+    };
+    let Some(found) = found else {
+        return;
+    };
+    tracing::info!(
+        "Component {} was put at {} and is not loaded: load it in System › Components (or Dev AIDE › Repositories), or \
+         restart",
+        found.name,
+        dir.display()
+    );
+    crate::reload::note_found(
+        factory,
+        &dir.join("component.xml"),
+        &found.name,
+        "component found, not loaded: load it in Repositories or System › Components",
+    );
 }
 
 /// The startup report's name for the watcher.
@@ -122,6 +221,7 @@ pub(crate) fn watch(factory: &Arc<ExecutionContextFactory>, debounce: Duration) 
         roots: Mutex::new(Vec::new()),
         open_dirs: Mutex::new(BTreeSet::new()),
         open_files: Mutex::new(BTreeSet::new()),
+        sets: component_sets(factory),
     });
     let started = std::time::Instant::now();
     let mut trees: Vec<PathBuf> = factory
@@ -134,13 +234,17 @@ pub(crate) fn watch(factory: &Arc<ExecutionContextFactory>, debounce: Duration) 
         trees.push(conf.clone());
     }
     // the runtime conf when it is not under runtime/conf: runtime/MoquiConf.xml, or a MOQUI_CONF elsewhere
-    let singles: Vec<PathBuf> = moqui_core::context::runtime_conf_file(factory.runtime_dir())
+    let mut singles: Vec<PathBuf> = moqui_core::context::runtime_conf_file(factory.runtime_dir())
         .as_deref()
         .and_then(Path::parent)
         .filter(|parent| !parent.starts_with(&conf))
         .map(Path::to_path_buf)
         .into_iter()
         .collect();
+    singles.extend(dev.sets.iter().filter(|set| set.is_dir()).cloned());
+    // the directory the sets are in, for a set made later
+    let above: BTreeSet<&Path> = dev.sets.iter().filter_map(|set| set.parent()).collect();
+    singles.extend(above.into_iter().filter(|dir| dir.is_dir()).map(Path::to_path_buf));
     dev.watch_all(&trees, &singles);
     moqui_core::startup::integration(
         factory,
@@ -164,7 +268,48 @@ pub(crate) fn watch(factory: &Arc<ExecutionContextFactory>, debounce: Duration) 
     true
 }
 
+/// The directories of the component sets a component is put in; the framework's own set is not one.
+fn component_sets(factory: &ExecutionContextFactory) -> Vec<PathBuf> {
+    use moqui_core::context::layout::{set_dir, Set};
+    Set::ALL
+        .iter()
+        .filter(|set| **set != Set::Base)
+        .map(|set| set_dir(factory.runtime_dir(), *set))
+        .collect()
+}
+
 impl DevWatcher {
+    /// Whether `path` is a directory put in a component set that no loaded component is in; a hidden one is a deploy's own.
+    fn is_placed(&self, path: &Path) -> bool {
+        let hidden = |path: &Path| {
+            path.file_name()
+                .is_none_or(|name| name.to_string_lossy().starts_with('.'))
+        };
+        path.parent()
+            .is_some_and(|parent| self.sets.iter().any(|set| set == parent))
+            && !hidden(path)
+            && !lock(&self.watched).contains(path)
+    }
+
+    /// Whether `path` is right in a component set's directory or in the one the sets are in, where only a directory put
+    /// there is of interest: its files (a README, `components.xml`) define nothing a reload takes.
+    fn beside_components(&self, path: &Path) -> bool {
+        path.parent().is_some_and(|parent| {
+            let above = |set: &PathBuf| set.parent() == Some(parent);
+            self.sets.iter().any(|set| set == parent || above(set))
+        })
+    }
+
+    /// Watch the component set directory `set`, made after the start, and answer the directories in it already.
+    fn watch_set(&self, set: &Path) -> Vec<PathBuf> {
+        self.watch_all(&[], &[set.to_path_buf()]);
+        let entries = std::fs::read_dir(set).into_iter().flatten().flatten();
+        entries
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && self.is_placed(path))
+            .collect()
+    }
+
     /// Watch `dir` and each directory under it but the skipped ones.
     fn watch_tree(&self, dir: &Path) {
         self.watch_all(&[dir.to_path_buf()], &[]);
@@ -303,9 +448,19 @@ fn run(
     // when the changes are taken: `debounce` after the last change, however many other events (a file opened, as the
     // index build or an editor does) come meanwhile
     let mut due: Option<Instant> = None;
+    let mut placed = Placed::default();
     loop {
+        if !placed.0.is_empty() {
+            let settled = placed.settled(Instant::now());
+            if let (false, Some(factory)) = (settled.is_empty(), factory.upgrade()) {
+                for dir in settled {
+                    found_component(&factory, &dir);
+                }
+            }
+        }
         let wait = match due {
             Some(at) => at.saturating_duration_since(Instant::now()),
+            None if !placed.0.is_empty() => Duration::from_secs(1),
             None => Duration::from_secs(5),
         };
         let event = if wait.is_zero() {
@@ -324,6 +479,16 @@ fn run(
                     if let Some(open) = dev.open_only(&path) {
                         if open {
                             changed.insert(path);
+                        }
+                        continue;
+                    }
+                    if dev.beside_components(&path) {
+                        if dev.is_placed(&path) && path.is_dir() {
+                            placed.add(path, Instant::now());
+                        } else if dev.sets.contains(&path) && path.is_dir() {
+                            for dir in dev.watch_set(&path) {
+                                placed.add(dir, Instant::now());
+                            }
                         }
                         continue;
                     }
@@ -438,6 +603,38 @@ mod tests {
         assert!(!ignored_name(Path::new("/x/a.xml")));
     }
 
+    /// A component put in a set's directory is taken once: when its `component.xml` parses and its files have stayed as they
+    /// are, not while a clone or a copy still writes them; one that is gone, or never a component, is let go.
+    #[test]
+    fn a_component_put_in_place_is_taken_once_it_is_whole() {
+        let root = std::env::temp_dir().join(format!("moqui-watch-placed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (shop, gone, notes) = (root.join("shop"), root.join("gone"), root.join("notes"));
+        for dir in [&shop, &gone, &notes] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut placed = Placed::default();
+        for dir in [&shop, &gone, &notes] {
+            placed.add(dir.clone(), start);
+        }
+        std::fs::remove_dir_all(&gone).unwrap();
+        std::fs::write(shop.join("component.xml"), "<component name=").unwrap();
+        assert!(placed.settled(at(1)).is_empty());
+        assert!(placed.settled(at(10)).is_empty(), "it does not parse");
+        std::fs::write(shop.join("component.xml"), "<component name=\"shop\"/>").unwrap();
+        assert!(placed.settled(at(11)).is_empty(), "it just changed");
+        std::fs::write(shop.join("README.md"), "still writing").unwrap();
+        assert!(placed.settled(at(14)).is_empty(), "another file came");
+        assert!(placed.settled(at(15)).is_empty());
+        assert_eq!(placed.settled(at(16)), [shop]);
+        assert_eq!(placed.0.keys().collect::<Vec<_>>(), [&notes]);
+        assert!(placed.settled(start + PLACED_FOR + Duration::from_secs(1)).is_empty());
+        assert!(placed.0.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The descriptors this process has open (macOS and Linux list them in /dev/fd), 0 where it cannot tell.
     fn open_descriptors() -> usize {
         std::fs::read_dir("/dev/fd").map_or(0, |entries| entries.count())
@@ -461,6 +658,7 @@ mod tests {
             roots: Mutex::new(Vec::new()),
             open_dirs: Mutex::new(BTreeSet::new()),
             open_files: Mutex::new(BTreeSet::new()),
+            sets: Vec::new(),
         };
         let descriptors = open_descriptors();
         let started = Instant::now();

@@ -42,7 +42,7 @@ pub use artifact::{Authz, AuthzGuard, AuthzScope, Tarpit};
 pub use background::framework_thread;
 pub use cache::CacheFacade;
 pub use component::{
-    component_entity_dirs, component_entity_dirs_of, discover_again, discover_components, read_component, ComponentInfo,
+    component_entity_dirs, component_entity_dirs_of, discover_again, discover_components, discover_readable, read_component, ComponentInfo,
 };
 pub use conf::{
     conf_files_of, gate_conf, load_merged_conf, load_merged_conf_with, merge_component_confs,

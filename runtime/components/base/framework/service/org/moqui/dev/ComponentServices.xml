@@ -91,21 +91,27 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="scan" noun="Components" authz-action="view" type="rust" location="moqui_devkit::deploy::services::scan_components"
             allow-remote="false">
         <description>The components found in the component directories, as boot finds them, that are not loaded: one
-            placed by ./moq component-get or a git clone since the start.</description>
-        <out-parameters><parameter name="components" type="List"/></out-parameters>
+            placed by ./moq component-create, ./moq component-get or a git clone since the start.</description>
+        <out-parameters>
+            <parameter name="components" type="List"/>
+            <parameter name="unread" type="List"><description>The components whose component.xml could not be read, each
+                named with why.</description></parameter>
+        </out-parameters>
     </service>
     <service verb="preview" noun="ComponentLoad" type="rust"
             location="moqui_devkit::deploy::services::preview_component_load" allow-remote="false">
         <description>What loading a component on the running server would do, changing nothing: why it cannot be
-            loaded now (a dependency not loaded, Rust code, a file that does not parse, an entity change the table check
-            cannot make, a cluster), the conf changes its MoquiConf.xml makes with their class, its entities, and its
+            loaded (refusals: a file that does not parse, an entity change the table check cannot make), why only the
+            next start can load it (restartReasons: Rust code, a cluster), the components it depends on that are loaded
+            first (loadsFirst), the conf changes its MoquiConf.xml makes with their class, its entities, and its
             data files by the type they declare.</description>
         <in-parameters><parameter name="componentName" required="true"/></in-parameters>
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
     <service verb="load" noun="Component" type="rust" location="moqui_devkit::deploy::services::load_component"
             allow-remote="false" outside-effect="process">
-        <description>Load a component on the running server: its tables made, then the component registered, the conf
+        <description>Load a component on the running server, after the components it depends on that are found and not
+            loaded (with their seed, seed-initial and install data): its tables made, then the component registered, the conf
             merged again and what can be live applied, its services, ECA rules, REST APIs, screens and skills reloaded,
             and its data loaded, each file on its own. With mode restart it is recorded and the next start loads it and
             its data; with mode restart-now the server also restarts right after.</description>

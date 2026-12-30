@@ -17,19 +17,22 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Components.xml"/>
     <section id="sqrn2" title="Add">
         <element id="ej3l3" kind="table" label="Found in a Component Directory">
-            <shows>the components on the server that are not loaded</shows>
-            <interaction>Preview chosen</interaction>
+            <shows>the components on the server that are not loaded, and those whose component.xml could not be
+                read</shows>
+            <interaction>Preview chosen, or New component where Dev AIDE is loaded</interaction>
             <link type="designs" ref="story/ConfigureInstance#arqpo" pin="db995b3c"/>
             <link type="designs" ref="framework:story/Operate#ak2ks" pin="de70e9e3"/>
             <link type="implements" artifact="form:component://tools/screen/System/Components.xml#FoundList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#UnreadList"/>
         </element>
         <element id="eavu9" kind="form" label="Load">
-            <shows>what keeps it from being loaded, its new and changed entities and what it changes in the
-                configuration</shows>
+            <shows>what keeps it from being loaded, or from being loaded before a restart, the components loaded first,
+                its new and changed entities and what it changes in the configuration</shows>
             <interaction>the kinds of data to load chosen, and whether now or at the next start</interaction>
             <link type="designs" ref="story/ConfigureInstance#arqpo" pin="db995b3c"/>
             <link type="designs" ref="framework:story/Operate#ak2ks" pin="de70e9e3"/>
             <link type="implements" artifact="form:component://tools/screen/System/Components.xml#RefusalList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Components.xml#RestartReasonList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Components.xml#ConfChangeList"/>
             <link type="implements" artifact="form:component://tools/screen/System/Components.xml#LoadForm"/>
         </element>

@@ -591,6 +591,7 @@ pub fn deploy(factory: &Arc<ExecutionContextFactory>, name: &str, mode: Mode, da
     // a database repository's files reach the other cluster members, which load it from there
     let database = Storage::parse(&text(&row, "storage")) == Some(Storage::Database);
     let shared = Shared {
+        git: true,
         data: true,
         cluster_ok: database,
     };
@@ -1565,6 +1566,7 @@ fn apply_remote(factory: &Arc<ExecutionContextFactory>, body: &serde_json::Value
             }
         }
         let shared = Shared {
+            git: true,
             data: false,
             cluster_ok: true,
         };

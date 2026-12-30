@@ -252,15 +252,57 @@ pub(crate) fn reload_paths_held(factory: &Arc<ExecutionContextFactory>, paths: &
 /// Note a change that takes a restart and that no reload sees, such as a component made in a directory the server did
 /// not load: a report of it, with `summary`, so Dev AIDE's Home offers the restart and its reload log says why.
 pub fn note_restart(factory: &Arc<ExecutionContextFactory>, path: &Path, component: Option<&str>, summary: &str) {
-    note(factory, path, component, summary, false);
+    note(factory, path, component, summary, true, false);
 }
 
 /// [`note_restart`] for a change that takes a rebuild (`./moq build`) before the restart, such as a new component crate.
 pub fn note_rebuild(factory: &Arc<ExecutionContextFactory>, path: &Path, component: Option<&str>, summary: &str) {
-    note(factory, path, component, summary, true);
+    note(factory, path, component, summary, true, true);
 }
 
-fn note(factory: &Arc<ExecutionContextFactory>, path: &Path, component: Option<&str>, summary: &str, rebuild: bool) {
+/// Take back the restart a [`note_restart`] or [`note_rebuild`] of the component `name` asked for, now that it is loaded:
+/// Dev AIDE no longer offers a restart for it. What another file asked for stays.
+pub(crate) fn clear_restart_note(factory: &ExecutionContextFactory, name: &str) {
+    let reloads = reloads_of(factory);
+    for report in lock(&reloads.reports).iter_mut() {
+        let noted = |file: &FileReload| {
+            file.restart && file.kind == ArtifactKind::Conf && file.component.as_deref() == Some(name)
+        };
+        if !report.files.iter().any(noted) {
+            continue;
+        }
+        let report = Arc::make_mut(report);
+        for file in report.files.iter_mut().filter(|file| noted(file)) {
+            file.restart = false;
+            file.rebuild = false;
+            file.summary = "component loaded".into();
+        }
+        report.restart = report.files.iter().any(|file| file.restart);
+        report.rebuild = report.files.iter().any(|file| file.rebuild);
+    }
+}
+
+/// Say in the reload log that the component `name`, with its `component.xml` at `path`, was put in a component directory
+/// and is not loaded: a load takes it, so no restart is asked for. Nothing when a [`note_restart`] said so already.
+#[cfg(feature = "watch")]
+pub(crate) fn note_found(factory: &Arc<ExecutionContextFactory>, path: &Path, name: &str, summary: &str) {
+    let noted = recent_reports(factory).iter().any(|report| {
+        let of_it = |file: &FileReload| file.restart && file.component.as_deref() == Some(name);
+        report.files.iter().any(of_it)
+    });
+    if !noted {
+        note(factory, path, Some(name), summary, false, false);
+    }
+}
+
+fn note(
+    factory: &Arc<ExecutionContextFactory>,
+    path: &Path,
+    component: Option<&str>,
+    summary: &str,
+    restart: bool,
+    rebuild: bool,
+) {
     let report = ReloadReport {
         at: now_millis(),
         files: vec![FileReload {
@@ -272,10 +314,10 @@ fn note(factory: &Arc<ExecutionContextFactory>, path: &Path, component: Option<&
             removed: Vec::new(),
             problems: Vec::new(),
             ddl: Vec::new(),
-            restart: true,
+            restart,
             rebuild,
         }],
-        restart: true,
+        restart,
         rebuild,
         ..ReloadReport::default()
     };

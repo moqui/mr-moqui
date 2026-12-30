@@ -15,9 +15,10 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Components (plans/archive/Component-Deploy.md, Phase 2; guide docs/tools/Component-Deploy.md): the loaded components, the
     ones a deploy loaded with their state (moqui.server.DeployedComponent), and the ones found in a component directory
     that are not loaded (org.moqui.dev.ComponentServices.scan#Components), placed by ./moq component-get or a clone
-    since the start. Preview shows what loading one would do (preview#ComponentLoad): why it cannot be loaded now, the
-    conf changes of its MoquiConf.xml with their class, its entities, and its data files by type. Load loads it on the
-    running server, or with Load at Next Start records it for the next start (load#Component). Remove leaves a deployed
+    since the start, with a link to Dev AIDE's Create component where Dev AIDE is loaded. Preview shows what loading one
+    would do (preview#ComponentLoad): why it cannot be loaded, or not before a restart, what it depends on that is loaded
+    first, the conf changes of its MoquiConf.xml with their class, its entities, and its data files by type. Load loads it
+    on the running server, or records it for the next start (load#Component). Remove leaves a deployed
     component out at the next start (remove#Component). Deploy from Git fetches a branch into a repository kept in the
     database, as a bare repository on disk, or as a working clone, and stages its files (preview#ComponentDeploy); the
     staged component shows the same preview, with Deploy (deploy#Component) and Discard (discard#ComponentDeploy). A
@@ -128,10 +129,10 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.dev.ComponentServices.get#PendingRestart" out-map="pendingOut"/>
         <script><![CDATA[
             foundList = scanOut.components || []
+            unreadList = (scanOut.unread || []).map((text) => ({text}))
+            createHere = Array.from(loadedList).some((info) => info.name === 'dev-aide') && ec.user.hasPermission('DEV_AIDE')
             pendingList = pendingOut.changes || []
             restartAllowed = !!pendingOut.restartAllowed
-            modeOptions = [{key: 'now', text: ec.l10n.localize('Now')}, {key: 'restart', text: ec.l10n.localize('At the next start')}]
-                .concat(restartAllowed ? [{key: 'restart-now', text: ec.l10n.localize('With a restart now')}] : [])
             dirtyList = dirtyChanges ? String(dirtyChanges).split('\n').map((text) => ({text})) : []
             dataComponent = dataName && Array.from(loadedList).some((info) => info.name === dataName) ? dataName : null
             preview = null
@@ -141,6 +142,12 @@ along with this software (see the LICENSE.md file). If not, see
                 preview = previewOut.preview || null
             }
             refusalList = preview ? (preview.refusals || []).map((text) => ({text})) : []
+            // what only the next start can load is offered for it, not for now
+            restartReasonList = preview ? (preview.restartReasons || []).map((text) => ({text})) : []
+            loadsFirst = preview ? (preview.loadsFirst || []).join(', ') : ''
+            modeOptions = (restartReasonList.length ? [] : [{key: 'now', text: ec.l10n.localize('Now')}])
+                .concat([{key: 'restart', text: ec.l10n.localize('At the next start')}])
+                .concat(restartAllowed ? [{key: 'restart-now', text: ec.l10n.localize('With a restart now')}] : [])
             confChangeList = preview ? (preview.conf?.changes || []) : []
             const counts = preview ? (preview.dataTypes || {}) : {}
             dataTypeOptions = Object.keys(counts).filter((type) => type !== '(any)')
@@ -158,7 +165,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const types = Object.keys(load.dataTypes || {}).filter((type) => type !== '(any)')
                 return {componentName: row.componentName, commit: (row.commitId || '').substring(0, 12),
                     remoteUrl: row.remoteUrl, branch: row.branch, storage: row.storage, location: staged.location || row.location,
-                    refusals: (load.refusals || []).join('; '), restartNeeded: !!load.restartNeeded,
+                    refusals: (load.refusals || []).concat(load.restartReasons || []).join('; '), nextStart: !(load.refusals || []).length,
+                    restartNeeded: !!load.restartNeeded,
                     confChanges: (load.conf?.changes || []).length, dataTypeText: types.map((type) => `${type} (${load.dataTypes[type]})`).join(', '),
                     stagedTypes: types.filter((type) => ['seed', 'seed-initial', 'install'].includes(type)).join(',')}
             })
@@ -183,18 +191,34 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets><fail-widgets>
                 <label text="Every component in the component directories is loaded." type="p"/>
             </fail-widgets></section>
+            <section name="UnreadSection" condition="unreadList.length > 0"><widgets>
+                <!-- hemp: tools:outline/Components#ej3l3 -->
+                <form-list name="UnreadList" list="unreadList" skip-form="true">
+                    <field name="text"><default-field title="Component.xml not read"><display/></default-field></field>
+                </form-list>
+            </widgets></section>
+            <link url="/qapps/dev/Repositories" url-type="plain" text="New component" link-type="anchor" condition="createHere"
+                    parameter-map="{_openDialog: 'DevAideCreateComponent'}" tooltip="Create one from a template in Dev AIDE"/>
         </box-body></container-box>
 
         <section name="PreviewSection" condition="preview"><widgets>
             <container-box><box-header title="Load ${preview.component} ${preview.version}"/><box-body>
                 <label text="${preview.location}" type="p"/>
                 <section name="RefusalSection" condition="refusalList.length > 0"><widgets>
-                    <label text="It cannot be loaded now:" type="strong"/>
+                    <label text="It cannot be loaded:" type="strong"/>
                     <!-- hemp: tools:outline/Components#eavu9 -->
                     <form-list name="RefusalList" list="refusalList" skip-form="true">
                         <field name="text"><default-field title="Reason"><display/></default-field></field>
                     </form-list>
                 </widgets></section>
+                <section name="RestartReasonSection" condition="restartReasonList.length > 0"><widgets>
+                    <label text="It cannot be loaded before a restart:" type="strong"/>
+                    <!-- hemp: tools:outline/Components#eavu9 -->
+                    <form-list name="RestartReasonList" list="restartReasonList" skip-form="true">
+                        <field name="text"><default-field title="Reason"><display/></default-field></field>
+                    </form-list>
+                </widgets></section>
+                <label text="Loaded first, with their seed, seed-initial and install data: ${loadsFirst}" type="p" condition="loadsFirst"/>
                 <label text="New entities: ${entitiesAdded}" type="p" condition="entitiesAdded"/>
                 <label text="Entities it changes: ${entitiesChanged}" type="p" condition="entitiesChanged"/>
                 <label text="Some of its conf changes need a restart; Load applies the rest now, or load it at the next start."
@@ -220,7 +244,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </default-field></field>
                         <field name="confirmDemoData" hide="ec.factory.getConfValue('instance@purpose') !== 'production'"><default-field title="">
                             <check><option key="true" text="Load demo data into this production instance, with its published passwords"/></check></default-field></field>
-                        <field name="mode"><default-field title="When"><radio no-current-selected-key="now">
+                        <field name="mode"><default-field title="When"><radio no-current-selected-key="${restartReasonList.length ? 'restart' : 'now'}">
                             <list-options list="modeOptions" key="${key}" text="${text}"/></radio></default-field></field>
                         <field name="submitButton"><default-field title="Load"><submit/></default-field></field>
                     </form-single>
@@ -257,9 +281,9 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="deployComponent" text="Deploy" link-type="hidden-form-link" recent-auth="true" btn-type="primary" condition="!refusals"
                                 confirmation="Deploy ${componentName} now and load its ${stagedTypes || 'seed, seed-initial and install'} data?">
                             <parameter name="componentName"/><parameter name="mode" value="now"/><parameter name="dataTypes" from="stagedTypes"/></link>
-                        <link url="deployComponent" text="At Next Start" link-type="hidden-form-link" recent-auth="true" condition="!refusals">
+                        <link url="deployComponent" text="At Next Start" link-type="hidden-form-link" recent-auth="true" condition="nextStart">
                             <parameter name="componentName"/><parameter name="mode" value="restart"/><parameter name="dataTypes" from="stagedTypes"/></link>
-                        <link url="deployComponent" text="Deploy and Restart" link-type="hidden-form-link" recent-auth="true" condition="!refusals &amp;&amp; restartAllowed"
+                        <link url="deployComponent" text="Deploy and Restart" link-type="hidden-form-link" recent-auth="true" condition="nextStart &amp;&amp; restartAllowed"
                                 confirmation="Deploy ${componentName} and restart the server now? Sessions are lost; it loads at the start, with its data.">
                             <parameter name="componentName"/><parameter name="mode" value="restart-now"/><parameter name="dataTypes" from="stagedTypes"/></link>
                         <link url="discardDeploy" text="Discard" link-type="hidden-form-link" btn-type="danger">
