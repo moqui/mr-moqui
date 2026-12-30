@@ -107,6 +107,28 @@ feature("after a page was drawn that nobody asked for, a press does nothing wher
             await drawn(true, () => { rows.shift() })
             out.asked = await press(button(0))
             await wait(400)
+            // what lies over a row is pressed and not the row: a dialog and a menu that were there, one opened since; a row in it is one all the same
+            const over = (id, css, body) => {
+                const { left, top, width, height } = document.querySelectorAll("#Bare .tr")[0].getBoundingClientRect()
+                const el = document.createElement("div")
+                el.id = id
+                el.innerHTML = '<div style="position:fixed;z-index:9000;left:' + left + "px;top:" + top + "px;width:" + width + "px;height:" + height * 2 + 'px">' + body + "</div>"
+                document.body.appendChild(el)
+                el.querySelector(css).addEventListener("click", () => { posted.push(id) })
+                return el
+            }
+            const plain = over("q-portal--dialog--91", "button", "<button>Add</button>")
+            const listed = over("q-portal--dialog--92", "button", '<div class="tbody"><div class="tr"><button>Take</button></div></div>')
+            await drawn(false, () => { rows.unshift(["R0", "New"]) })
+            out.over = [await press(plain.querySelector("button")), await press(button(0))].join()
+            const since = over("q-portal--menu--93", ".q-item", '<div class="q-item">Open</div>')
+            out.since = await press(since.querySelector(".q-item"))
+            const row = listed.querySelector(".tr")
+            out.within = [await press(row.querySelector("button"))]
+            row.before(Object.assign(row.cloneNode(true), { textContent: "Another" }))
+            out.within.push(await press(row.querySelector("button")))
+            ;[plain, listed, since].forEach((el) => el.remove())
+            await wait(400)
             // the mouse, and not a page that moves under it
             const move = (el, x, more) => point(el, "pointermove", Object.assign({ screenX: x, screenY: 1 }, more))
             const busy = [inPlace.isBusy()]
@@ -145,6 +167,22 @@ feature("after a page was drawn that nobody asked for, a press does nothing wher
                 return clicks
             }
             out.held = [enter(), enter()].join()
+            await wait(20)
+            // and one of Quasar's makes one more as the key comes up
+            const cut = button(0)
+            cut.focus()
+            posted.length = 0
+            key(cut, "keydown"); key(cut, "keydown", { repeat: true }); click(cut)
+            await wait(60)
+            // the focus was off it for the save
+            cut.focus()
+            key(cut, "keydown", { repeat: true })
+            key(cut, "keyup")
+            await wait(60)
+            out.heldOn = posted.length
+            key(cut, "keydown"); key(cut, "keyup")
+            await wait(60)
+            out.next = posted.length
             return out
         })
     },
@@ -154,8 +192,13 @@ feature("after a page was drawn that nobody asked for, a press does nothing wher
         out.stayed == "R2"
         out.other == ""
         out.asked == "R3"
+        out.over == "q-portal--dialog--91,"
+        out.since == "q-portal--menu--93"
+        out.within == ["q-portal--dialog--92", ""]
         out.busy == "01000100"
         out.dragged == "101010"
         out.held == "1,2"
+        out.heldOn == 1
+        out.next == 2
     }
 })

@@ -1024,15 +1024,18 @@
             const now = parts.length ? watch.applicable() : [];
             return parts.filter((part) => now.includes(part) || (part.pending.unasked === LAPSED && (part.pending.reload || (moqui.inPlace && moqui.inPlace.of(part.vm)))));
         },
+        // Whether the user's own change waits, as a row of its page has a dialog open that would close when the row gets another number.
+        isUnderDialog: (part) => part.pending.unasked === OWN &&
+            watch.openDialogs("mContainerDialog").some((dialog) => isRowsOwn(dialog) && watch.ownersOf(part).some((vm) => watch.within(dialog, vm))),
         drawSoon() {
             clearTimeout(watch.drawTimer);
             const parts = watch.unaskedParts();
             if (!parts.length) return;
-            const wait = Math.max(0, Math.min(...parts.map((part) => part.pending.until || 0)) - watch.now());
+            const wait = Math.max(0, Math.min(...parts.map((part) => Math.max((part.pending.until || 0) - watch.now(), watch.isUnderDialog(part) ? 200 : 0))));
             watch.drawTimer = setTimeout(watch.drawUnasked, watch.isBusy() ? Math.max(wait, 100) : wait);
         },
         drawUnasked() {
-            const parts = watch.unaskedParts().filter((part) => !(part.pending.until > watch.now()));
+            const parts = watch.unaskedParts().filter((part) => !(part.pending.until > watch.now()) && !watch.isUnderDialog(part));
             if (!parts.length || watch.isBusy()) { watch.drawSoon(); return; }
             const lapsed = parts.filter((part) => part.pending.unasked === LAPSED);
             // a save of the user's own that would take something they typed with it is shown with the next change
@@ -2301,7 +2304,7 @@
                     '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'Something changed: refresh\')" @click="refresh"></q-btn></div>' +
-                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="s.conflicts.length ? t(\'Changed while you typed\') : t(\'No longer on the page\')" width="720" @on-hide="closed">' +
+                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="s.conflicts.length ? t(\'Changed while you typed\') : t(\'What you typed\')" width="720" @on-hide="closed">' +
                     '<div class="q-gutter-y-md">' +
                         '<div v-if="s.conflicts.length > 1" class="row q-gutter-x-sm"><q-btn dense flat no-caps color="primary" data-watch="all-mine" :label="t(\'All mine\')" @click="choose(\'mine\')"></q-btn>' +
                             '<q-btn dense flat no-caps color="primary" data-watch="all-theirs" :label="t(\'All theirs\')" @click="choose(\'theirs\')"></q-btn></div>' +
@@ -2311,7 +2314,7 @@
                             '<div><q-radio dense v-model="item.choice" val="theirs" :label="t(\'Theirs\') + \': \' + (item.theirsText || t(\'(empty)\'))"></q-radio></div>' +
                             '<div v-if="item.text"><q-radio dense v-model="item.choice" val="edit" :label="t(\'Edit\')"></q-radio>' +
                                 '<q-input v-if="item.choice === \'edit\'" v-model="item.edited" type="textarea" autogrow dense outlined :aria-label="item.label"></q-input></div></div>' +
-                        '<div v-if="s.lost.length"><div v-text="t(\'What you typed here is no longer on the page. Copy what you need:\')"></div>' +
+                        '<div v-if="s.lost.length"><div v-text="t(\'The page has changed, and what you typed here is not in it any more. Copy what you need:\')"></div>' +
                             '<div v-for="(item, index) in s.lost" :key="index" class="m-watch-text"><span class="text-weight-medium">{{item.label}}:</span> {{item.text}}</div></div>' +
                         '<div v-if="s.once.length"><div v-text="t(\'This is shown only this once. The page has changed and shows it no more. Copy what you need:\')"></div>' +
                             '<div v-for="(text, index) in s.once" :key="index" class="m-watch-text" data-watch="once" v-text="text"></div></div>' +

@@ -1499,16 +1499,32 @@
             const rows = Array.from(root.document.querySelectorAll(inPlace.ROWS), (el) => ({ el, box: el.getBoundingClientRect() })).filter(({ box }) => box.height > 0 && box.bottom > 0 && box.top < root.innerHeight);
             const now = Date.now();
             // of two draws in a moment the first one's, as that is what the user saw
-            if (!inPlace.before || now > inPlace.before.until) inPlace.before = { rows: rows.map(({ el, box }) => ({ box, is: is(el) })) };
+            if (!inPlace.before || now > inPlace.before.until) {
+                const layers = new Map();
+                inPlace.before = { rows: rows.map(({ el, box }) => ({ box, is: is(el), layer: inPlace.layerOf(el, layers) })), portals: inPlace.portals() };
+            }
             inPlace.before.until = now + inPlace.AIMED;
         },
-        // whether another record is now where the user presses than was there before such a draw, or none where one was
+        // what is open over the page, each in an element of its own
+        portals: () => new Set(root.document.querySelectorAll('[id^="q-portal"]')),
+        // What an element lies in that is over the page and does not move with it (a dialog, a menu, the chip, a header that stays), or null for the
+        // page itself. known: those found so far.
+        layerOf(el, known = new Map()) {
+            if (!el || el === root.document.body) return null;
+            if (!known.has(el)) known.set(el, /fixed|sticky/.test(root.getComputedStyle(el).position) ? el : inPlace.layerOf(el.parentElement, known));
+            return known.get(el);
+        },
+        // Whether another record is now where the user presses than was there before such a draw, or none where one was. A row beneath something
+        // else is not what they pressed, and what they opened since is as they saw it.
         isMissed({ target, clientX, clientY }) {
             const { before } = inPlace;
             if (!before || Date.now() > before.until || !target.closest) return false;
+            const portal = target.closest('[id^="q-portal"]');
+            if (portal && !before.portals.has(portal)) return false;
             const at = target.closest(inPlace.ROWS);
+            const layer = inPlace.layerOf(at || target);
             // the innermost, as a row's own list has rows too
-            const was = before.rows.filter(({ box }) => clientX >= box.left && clientX < box.right && clientY >= box.top && clientY < box.bottom).pop();
+            const was = before.rows.filter(({ box, layer: its }) => its === layer && clientX >= box.left && clientX < box.right && clientY >= box.top && clientY < box.bottom).pop();
             return at || was ? !at || !was || moqui.watch.recordsOf()(at) !== was.is : false;
         },
         // Follows the presses in a document. A click does nothing, as with a page loaded again, when its page was drawn in place since the press
@@ -1535,8 +1551,9 @@
             on("keyup", (event) => {
                 if (!isKey(event)) return;
                 ends(true);
+                // its button makes a click of its own as the key comes up (Quasar), which is one more
                 const { press } = inPlace;
-                if (press && press.byKey && press.clicked) inPlace.press = null;
+                if (press && press.byKey && press.clicked) setTimeout(() => { if (inPlace.press === press) inPlace.press = null; }, 0);
             });
             // the browser gives the pointer up when it drags for the page
             on("dragstart", (event) => begins(event, { drags: true }));

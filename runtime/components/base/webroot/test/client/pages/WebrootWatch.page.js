@@ -82,6 +82,7 @@ const news = (part, extra) => client.hear({ watch: "news", number: ++number, sco
 
 // no waiting between checks, none spread, and a short one for what comes together; dialogs open at once
 watch.random = () => 0;
+const { HEAR } = watch;
 Object.assign(watch, { SAY: 15, LOOK: 20, HEAR: 20, ASK: 15 });
 Quasar.QDialog.props.transitionDuration.default = 0;
 let shift = 0;
@@ -785,6 +786,7 @@ test("another's change that comes with the user's own save is offered as any oth
     const own = () => news(part(), { changed: false, own: true });
     const theirs = (load) => news(part(), { load, records: [{ entity: "moqui.Order", id: "O1", by: "user" }] });
     const [was, title] = [watch.HEAR, $("#title").textContent];
+    assert.ok(HEAR >= 500 && HEAR <= 1000, "news of others come up to a second later");
     watch.HEAR = 60000;
     order.name = "Cancelled, do not ship";
     const { load, text } = part();
@@ -916,6 +918,15 @@ test("a dialog of a row that is open is open again on the page made anew where i
         await jobs("J1", "J2");
     }
     assert.deepEqual(after, ["J2", ""]);
+    // the user's own row, which nobody is in a hurry for, waits until it is closed
+    vm.activeContainers.Job_1.show();
+    const own = await until("the dialog", () => $(".q-dialog .job"));
+    order.jobs = ["J0", "J1", "J2"];
+    await checked(() => news(part(), { changed: false, own: true }));
+    await sleep(300);
+    assert.deepEqual([own.isConnected, $("#Jobs b").textContent, watch.state.lists], [true, "J1", 0]);
+    vm.activeContainers.Job_1.isShown = false;
+    await until("the row", () => $("#Jobs b").textContent === "J0");
     [order.jobs, order.entries] = [null, []];
     await checked(() => news(part()));
     await press(watch.state.notice ? "apply" : "lists");
