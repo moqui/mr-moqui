@@ -109,6 +109,50 @@ feature("an open dialog of a row never becomes another record's when the page is
     }
 })
 
+// a list of roles that names the party alone as its key: each row has a dialog with a form, one with a link that posts, and one that loads its screen
+const ROLES = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.keyed='partyId';")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div data-key-fields="'+keyed+'">'+rows.map(([party,role],at)=>'<div class="tr"><m-container-dialog id="Edit_'+at+'" button-text="Edit"><m-form id="EditRole_'+at+'" name="EditRole_'+at+'" action="/role" :fields-initial="{\\'partyId\\':\\''+party+'\\',\\'roleTypeId\\':\\''+role+'\\',\\'note\\':\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form></m-container-dialog>'+
+            '<m-container-dialog id="Drop_'+at+'" button-text="Drop"><m-form id="DropRole_'+at+'" name="DropRole_'+at+'" action="/drop"><input type="hidden" name="partyId" value="'+party+'"><input type="hidden" name="roleTypeId" value="'+role+'"></m-form></m-container-dialog>'+
+            '<m-dynamic-dialog id="Own_'+at+'" url="/apps/Role?partyId='+party+'&amp;roleTypeId='+role+'" button-text="Open"></m-dynamic-dialog></div>').join('')+'</div><m-dynamic-container id="Panel"`)
+    .replace("'/apps/Panel.qvt':", "'/apps/Role.qvt':()=>'<p>Role</p>','/apps/Panel.qvt':").replace("'m-dynamic-container','m-subscreens-active'", "'m-dynamic-container','m-dynamic-dialog','m-subscreens-active'")
+feature("a dialog open over a row closes when another of the same party is there, where the list names the party alone as its key and has two rows of it; where the party tells, it stays for another role", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ROLES)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            let turn = 0
+            const drawn = async (now) => { rows = now; const name = "Turn " + ++turn; order.name = name; moqui.inPlace.reload(vm.activeContainers.Panel); while (text("Title") !== name || !idle()) await wait(5); await wait(20) }
+            // the dialogs of the first row that stay open, as the rows that were become those that are
+            const stay = async (was, now) => {
+                const left = []
+                for (const id of ["Edit_0", "Drop_0", "Own_0"]) {
+                    await drawn(was)
+                    vm.activeContainers[id].isShown = true
+                    await wait(20)
+                    await drawn(now)
+                    if (vm.activeContainers[id].isShown) left.push(id)
+                    vm.activeContainers[id].isShown = false
+                    await wait(5)
+                }
+                return left.join()
+            }
+            const [customer, agent, other] = [["P1", "Customer"], ["P1", "Agent"], ["P2", "Agent"]]
+            return { turned: await stay([customer, agent], [agent, customer]), gone: await stay([customer, agent], [agent]), added: await stay([customer, other], [agent, customer]),
+                changed: await stay([customer, other], [agent, other]), same: await stay([customer, agent], [customer, agent]) }
+        })
+    },
+    then({ turned, gone, added, changed, same }) {
+        turned == ""
+        gone == ""
+        // the two are only in the page that comes
+        added == ""
+        changed == "Edit_0,Drop_0,Own_0"
+        same == "Edit_0,Drop_0,Own_0"
+    }
+})
+
 // each row has a menu with a link that posts, a dialog that loads a screen of its own, a button that asks before it posts, and one that needs a
 // recent sign-in
 const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';window.keyed='';window.refused=false;")

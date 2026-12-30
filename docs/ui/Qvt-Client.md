@@ -374,7 +374,7 @@ save adds or removes something before it.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
 - **What is open over a row stays with its record.** Rows are matched by their place, so a dialog, a menu or a cursor in one may have another record's
   row under it after the update. It stays only where what tells the record is the same (`moqui.watch.staysOpen`, `focusStays`): the list's key fields where they
-  are known, else all that its forms send or show and the user does not type, and the address they are sent to; where they have none of that, what the row itself
+  are known and no two rows have the same (`keysTell`: a role or a date of the key may not be named), else all that its forms send or show and the user does not type, and the address they are sent to; where they have none of that, what the row itself
   has. Else it closes, and what was typed is offered to be copied. A form in a dialog keeps the version it was opened with, so that it is refused once when somebody
   saved meanwhile. A question (`data-confirm`) and the password for `recent-auth` are answered for what the form would have sent as they were asked: when it is
   something else by then nothing is sent, and the user is told to look at the page. So give a row's dialog a hidden key, or the list its `key-fields`.
