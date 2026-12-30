@@ -17,7 +17,7 @@
 //!
 //! What is held of a condition stays in this process's memory: a list is told to a tab by its key, a hash of it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -194,10 +194,61 @@ pub struct ListCounters {
     pub ended: u64,
 }
 
-/// A ground the database is to be asked about, not before `due` unless something waits for it.
-pub(super) struct Doubt {
-    pub(super) list: Arc<List>,
+/// The grounds that the database is to be asked about, each once. A writer may put as many in doubt as there are users, so each
+/// is found by its key, and none is looked for among the others.
+#[derive(Default)]
+struct Doubts {
+    /// By [`List::key`].
+    held: ByKey<Doubt>,
+    /// The time each is due, a number in the order they came, and its key: who waited longest is asked for first.
+    order: BTreeSet<(u64, u64, u64)>,
+    last: u64,
+}
+
+struct Doubt {
+    list: Arc<List>,
     due: u64,
+    number: u64,
+}
+
+impl Doubts {
+    /// Ask about `list` at `due`, or before when it is to be then.
+    fn add(&mut self, list: &Arc<List>, due: u64) {
+        if let Some(doubt) = self.held.get_mut(&list.key) {
+            // the one of that key that is held now: pages let the other go
+            if !Arc::ptr_eq(&doubt.list, list) {
+                doubt.list = Arc::clone(list);
+            }
+            self.hasten(list.key, due);
+            return;
+        }
+        self.last += 1;
+        let number = self.last;
+        self.order.insert((due, number, list.key));
+        let list = Arc::clone(list);
+        self.held.insert(list.key, Doubt { list, due, number });
+    }
+
+    /// Ask about the one of `key`, if it is here, at `due` and no later.
+    fn hasten(&mut self, key: u64, due: u64) {
+        if let Some(doubt) = self.held.get_mut(&key).filter(|doubt| due < doubt.due) {
+            self.order.remove(&(doubt.due, doubt.number, key));
+            doubt.due = due;
+            self.order.insert((due, doubt.number, key));
+        }
+    }
+
+    fn is_due(&self, now: u64) -> bool {
+        self.order.first().is_some_and(|(due, ..)| *due <= now)
+    }
+
+    fn take(&mut self, now: u64) -> Option<Arc<List>> {
+        if !self.is_due(now) {
+            return None;
+        }
+        let (_, _, key) = self.order.pop_first()?;
+        self.held.remove(&key).map(|doubt| doubt.list)
+    }
 }
 
 impl ListCounters {
@@ -227,8 +278,7 @@ pub(super) struct Lists {
     /// ([`super::written::Print`]), until none was for some time.
     prints: AtomicBool,
     behind_at: AtomicU64,
-    /// The grounds in doubt, each once.
-    doubts: Mutex<Vec<Doubt>>,
+    doubts: Mutex<Doubts>,
     /// Pages may rest on what is no more: rights moved, or a ground has another answer.
     moved: AtomicBool,
     counts: Counts,
@@ -292,7 +342,7 @@ impl Hold {
     /// A page rests on this ground with the answer `answer`.
     pub(super) fn compare(&self, answer: u64) {
         if self.list.ground.as_ref().is_some_and(|ground| !ground.first(answer)) {
-            self.lists.doubt(&self.list, 0);
+            self.lists.doubt([&self.list], 0);
         }
     }
 }
@@ -412,28 +462,24 @@ impl Lists {
         }
     }
 
-    /// The answer of the ground `list` may be another one now. The database is asked again at `due`, in milliseconds of
+    /// The answers of the grounds `lists` may be others now. The database is asked again at `due`, in milliseconds of
     /// [`super::now`], not very soon after the last time, or as soon as something waits for it ([`Self::validity`]).
-    pub(super) fn doubt(&self, list: &Arc<List>, due: u64) {
-        let Some(ground) = &list.ground else {
-            return;
-        };
-        let due = due.max(ground.rests_until());
+    pub(super) fn doubt<'a>(&self, lists: impl IntoIterator<Item = &'a Arc<List>>, due: u64) {
+        // at once is now and not before it, or one that comes into doubt again and again is asked for before all others
+        let due = due.max(super::now());
         let mut doubts = lock(&self.doubts);
-        ground.doubt();
-        match doubts.iter_mut().find(|doubt| Arc::ptr_eq(&doubt.list, list)) {
-            Some(doubt) => doubt.due = doubt.due.min(due),
-            None => doubts.push(Doubt {
-                list: Arc::clone(list),
-                due,
-            }),
+        for list in lists {
+            if let Some(ground) = &list.ground {
+                ground.doubt();
+                doubts.add(list, due.max(ground.rests_until()));
+            }
         }
     }
 
     /// Any row of `entity` may be another one now, which ones is not known: so for each of its grounds.
     pub(super) fn doubt_all(&self, entity: u32, due: u64) {
         if let Some(of) = self.grounds_of(entity) {
-            of.facets().for_each(|facet| self.doubt(&facet.list, due));
+            self.doubt(of.facets().map(|facet| &facet.list), due);
         }
     }
 
@@ -452,23 +498,18 @@ impl Lists {
 
     /// Whether the database is to be asked about a ground.
     pub(super) fn has_doubts(&self, now: u64) -> bool {
-        lock(&self.doubts).iter().any(|doubt| doubt.due <= now)
+        lock(&self.doubts).is_due(now)
     }
 
     /// The ground that waited longest of those whose time has come.
     pub(super) fn take_doubt(&self, now: u64) -> Option<Arc<List>> {
-        let mut doubts = lock(&self.doubts);
-        let at = doubts.iter().position(|doubt| doubt.due <= now)?;
-        Some(doubts.remove(at).list)
+        lock(&self.doubts).take(now)
     }
 
     /// Something waits for the ground `list`, which is in doubt.
     fn hasten(&self, list: &Arc<List>) {
-        let mut doubts = lock(&self.doubts);
         // one that is not here is asked for just now
-        if let Some(doubt) = doubts.iter_mut().find(|doubt| Arc::ptr_eq(&doubt.list, list)) {
-            doubt.due = 0;
-        }
+        lock(&self.doubts).hasten(list.key, super::now());
     }
 
     /// A ground was asked for, and pages may rest on another answer.
@@ -510,7 +551,7 @@ impl Lists {
             };
             if ground.is_doubted() || ground.is_old(now) {
                 if !ground.is_doubted() {
-                    self.doubt(list, 0);
+                    self.doubt([list], 0);
                 }
                 self.hasten(list);
                 found = Validity::Doubted;

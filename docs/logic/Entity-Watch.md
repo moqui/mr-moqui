@@ -438,7 +438,9 @@ nothing more but that it is to be read again, never why.
   noticed when the page is read next.
 - **What the map of a filter read** (`filter-map`): each of its finds is held as a list is. When a write may have changed what one answers, the database is
   asked for it again, and only another answer ends the page. What there is to tell waits meanwhile, half a second or so. So what a map reads can be
-  felt by all who have its filter: let it read nothing that they must not know of, such as every confidential record of the system.
+  felt by all who have its filter: let it read nothing that they must not know of, such as every confidential record of the system. A write that
+  does not say what the row was (a delete by its key alone, a value read before the transaction) may be of the finds of every user, and the database
+  is asked for each: read a row of such an entity in the transaction that changes it.
 - **Now goes on.** A time that the map was given as now (`ec.user.nowTimestamp`, `conditionDate` with no date) stands for now in its filter and in its
   finds for as long as the page is open: a row of a part that begins later is told, and one of a part that ended is not. That holds for the exact time
   that was given. Any other of the last minute (one reckoned from now, or `new Date()`) may have been now or the end of somebody's right, so it only

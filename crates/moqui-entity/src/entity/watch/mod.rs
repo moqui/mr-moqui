@@ -399,10 +399,8 @@ impl Watches {
 
     /// What filters were made of may be another now: these finds, or all of the entity with the number `entity`.
     fn doubt(&self, grounds: &[Arc<List>]) {
-        for ground in grounds {
-            self.lists.doubt(ground, 0);
-        }
         if !grounds.is_empty() {
+            self.lists.doubt(grounds, 0);
             self.wake();
         }
     }
