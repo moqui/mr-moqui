@@ -321,6 +321,19 @@ test("the bar is the foot of the page, says what plays, and its queue is moved b
     await settled();
     assert.equal(ids() + " " + state.index, "t1 t0 t2 1");
     assert.equal(document.activeElement.textContent, "Track 0Carol Jones");
+    // what is dragged is moved, also when the one before it went meanwhile
+    const boxOf = (row) => $("[data-media-row='" + row + "']").getBoundingClientRect();
+    await until(() => boxOf(1).right <= innerWidth, "the queue to slide in");
+    const handle = $("[data-media-row='2'] .m-media-handle"), over = boxOf(1);
+    handle.setPointerCapture = () => null;
+    const drag = (type, y) => handle.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: over.left + 20, clientY: y }));
+    drag("pointerdown", over.bottom + 5);
+    drag("pointermove", over.top + 5);
+    media.remove(0);
+    await settled();
+    drag("pointerup", over.top + 5);
+    await settled();
+    assert.equal(ids(), "t2 t0");
     media.clear();
     await until(() => !$("[data-media-bar]"), "the bar to go");
     assert.equal(moqui.footHeight, 0);

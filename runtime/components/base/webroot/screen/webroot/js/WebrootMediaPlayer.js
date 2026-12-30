@@ -1350,18 +1350,19 @@
                 else if (event.key === "Delete") { event.preventDefault(); this.remove(unit); }
             },
             onHandle(event, index) {
-                if (event.type === "pointerdown") { if (event.button) return; event.preventDefault(); event.target.setPointerCapture(event.pointerId); this.from = this.over = index; return; }
+                if (event.type === "pointerdown") { if (event.button) return; event.preventDefault(); event.target.setPointerCapture(event.pointerId); this.from = this.over = index; this.held = this.overKey = this.keyOf(index); return; }
                 if (this.from < 0) return;
                 if (event.type === "pointermove") {
                     const box = this.$el.getBoundingClientRect(), scroller = this.$refs.list.$el;
                     if (event.clientY < box.top + 40) scroller.scrollTop -= 12; else if (event.clientY > box.bottom - 40) scroller.scrollTop += 12;
                     const at = root.document.elementFromPoint(box.left + box.width / 2, event.clientY), row = at && at.closest && at.closest("[data-media-row]");
-                    if (row) this.over = Number(row.dataset.mediaRow);
+                    if (row) { this.over = Number(row.dataset.mediaRow); this.overKey = row.dataset.mediaKey; }
                     return;
                 }
-                const { from, over } = this;
                 this.from = this.over = -1;
-                if (event.type === "pointerup") this.move(from, over);
+                // by what they are: the queue may be another one by now
+                const [from, over] = [this.held, this.overKey].map((key) => this.units.findIndex((one, unit) => this.keyOf(unit) === key));
+                if (event.type === "pointerup" && from >= 0 && over >= 0) this.move(from, over);
             },
             drawPart({ key, entry, index }) {
                 const isCurrent = index === this.s.index;
