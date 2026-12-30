@@ -97,6 +97,9 @@ along with this software (see the LICENSE.md file). If not, see
         and their tokens; eval runs, which cost money; other visitors' browser session replays and push devices; and mail accounts
         hosted here -->
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0027" userGroupId="ADMIN" userPermissionId="AgentAdmin" fromDate="0" thruDate="1265184000000"/>
+    <!-- reading what other users said to the agents: every visitor signs in as john.doe, so it would open the other visitors'
+        conversations -->
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_1285" userGroupId="ADMIN" userPermissionId="AgentAudit" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0030" userGroupId="ADMIN" userPermissionId="AgentSkillAuthor" fromDate="0" thruDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0051" userGroupId="ADMIN" userPermissionId="ChatBridgeAdmin" fromDate="0" thruDate="1265184000000"/>
     <!-- commands in the room with the node (docs/tools/Chat-Commands.md): a visitor runs none on a demo server -->

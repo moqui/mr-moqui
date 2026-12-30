@@ -206,10 +206,35 @@ function snapshotGroup(share, row) {
 const groupCheckFailed = () => ({reasonCode: "GROUP_CHECK_FAILED"})
 
 /**
+ * Of ownerUserIds those whose shares do not reach userId by the person's own name now, as an application has it
+ * (get#HiddenOwners, which hides nobody by itself): asked where a share is read and where it is pushed. When it cannot be
+ * told, all of them.
+ */
+function hiddenOwners(userId, ownerUserIds) {
+    const ids = Array.from(new Set(ownerUserIds))
+    if (!userId || !ids.length) return new Set()
+    const out = ec.service
+        .sync()
+        .name("org.moqui.maps.LocationServices.get#HiddenOwners")
+        .parameters({userId, ownerUserIdList: ids})
+        .disableAuthz()
+        .call()
+    return new Set(out ? Array.from(out.hiddenOwnerUserIdList || []).map(String) : ids)
+}
+const isHiddenFrom = (share, userId) => hiddenOwners(userId, [share.ownerUserId]).has(share.ownerUserId)
+/** Of chat rooms those whose only people are two (get#RoomsOfTwo), whose entry names a person as the person's own does. */
+function roomsOfTwo(chatRoomIds) {
+    if (!chatRoomIds.length) return new Set()
+    const out = ec.service.sync().name("org.moqui.chat.ChatServices.get#RoomsOfTwo").parameters({chatRoomIdList: chatRoomIds}).disableAuthz().call()
+    return new Set(out ? Array.from(out.roomList || []).map(room => room.chatRoomId) : chatRoomIds)
+}
+
+/**
  * The users a chat room entry reaches now (LsaChatRoom): the room's current members (not left, the room not out of their
  * sight by a block or the spam filter), read at each read and push, so a person who joins is reached at the next one
  * with no audience row written, and one who leaves, is taken out or blocks the room is not; never the owner, and nobody
- * the owner blocked or who blocked the owner. With userId, that user only; with reachedBy, those who had joined by that
+ * the owner blocked or who blocked the owner; in a room whose only people are two not one whom the owner's shares do not reach by name
+ * (hiddenOwners). With userId, that user only; with reachedBy, those who had joined by that
  * time (epoch millis).
  */
 function roomEntryUserIds(share, row, userId, reachedBy) {
@@ -230,18 +255,19 @@ function roomEntryUserIds(share, row, userId, reachedBy) {
     const blockers = new Set(
         Array.from(blocks.execute("blockersOf", {senderUserId: share.ownerUserId, userIdList: ids}).userIdList || [])
     )
-    return ids.filter(id => !blocked.has(id) && !blockers.has(id))
+    const open = ids.filter(id => !blocked.has(id) && !blockers.has(id))
+    return open.length && roomsOfTwo([row.chatRoomId]).size ? open.filter(id => !isHiddenFrom(share, id)) : open
 }
 
 /**
- * The users a share reaches now: its users whose entries are not revoked, its groups' members and its rooms' members as
+ * The users a share reaches now: its users whose entries are not revoked and who are not kept from its owner's (hiddenOwners), its groups' members and its rooms' members as
  * above, but its owner. With reachedBy (epoch millis), those of them it had reached by then.
  */
 function currentUserIds(share, reachedBy) {
     const ids = new Set()
     for (const row of activeAudience(share.locationShareId)) {
         if (reachedBy != null && (millis(row.fromDate) ?? 0) > reachedBy && row.audienceTypeEnumId !== "LsaUserGroup") continue
-        if (row.audienceTypeEnumId === "LsaUser" && row.userId) ids.add(row.userId)
+        if (row.audienceTypeEnumId === "LsaUser" && row.userId && !isHiddenFrom(share, row.userId)) ids.add(row.userId)
         if (row.audienceTypeEnumId === "LsaUserGroup" && row.userGroupId) for (const id of groupEntryUserIds(row, null, reachedBy)) ids.add(id)
         if (row.audienceTypeEnumId === "LsaChatRoom" && row.chatRoomId) for (const id of roomEntryUserIds(share, row, null, reachedBy)) ids.add(id)
     }
@@ -262,7 +288,7 @@ function reachedAt(share, userId) {
         if (at != null && (earliest == null || at < earliest)) earliest = at
     }
     for (const row of activeAudience(share.locationShareId)) {
-        if (row.audienceTypeEnumId === "LsaUser" && row.userId === userId) sooner(millis(row.fromDate) ?? nowMillis())
+        if (row.audienceTypeEnumId === "LsaUser" && row.userId === userId && !isHiddenFrom(share, userId)) sooner(millis(row.fromDate) ?? nowMillis())
         if (row.audienceTypeEnumId === "LsaUserGroup" && row.userGroupId && groupEntryUserIds(row, userId).length) {
             const held = find(AUDIENCE_MEMBER).condition({locationShareId: share.locationShareId, audienceSeqId: row.audienceSeqId, userId}).one()
             sooner(held && held.reachedDate != null ? millis(held.reachedDate) : millis(row.fromDate) ?? nowMillis())
@@ -1395,7 +1421,7 @@ function xmppLast() {
     const positions = []
     for (const [shareId, reached] of reachedBy) {
         const share = find(SHARE).condition("locationShareId", shareId).one()
-        if (!isActive(share, now) || share.ownerUserId === me) continue
+        if (!isActive(share, now) || share.ownerUserId === me || isHiddenFrom(share, me)) continue
         const stored = [find(LATEST).condition("locationShareId", shareId).one()]
         if (share.takeXmppLocation === "Y") stored.push(find(XMPP_LATEST).condition("locationShareId", shareId).one())
         const shown = stored
@@ -1421,7 +1447,8 @@ function xmppLast() {
 /** A position the share took, to its XMPP contacts added by the time it was taken, with the share's end (for the session's own end). */
 function pushXmppPosition(share, position) {
     const reachedBy = reachedByOf(share, position.observed)
-    pushXmpp(share, xmppUserIds(share, activeAudience(share.locationShareId).filter(row => (millis(row.fromDate) ?? 0) <= reachedBy)), {
+    const contacts = xmppUserIds(share, activeAudience(share.locationShareId).filter(row => (millis(row.fromDate) ?? 0) <= reachedBy))
+    pushXmpp(share, contacts.filter(id => !isHiddenFrom(share, id)), {
         event: "position",
         thruDate: millis(share.thruDate),
         observedDate: position.observed,
@@ -1712,6 +1739,8 @@ function findShared() {
     const me = ec.user.userId
     const now = nowMillis()
     const ids = new Set()
+    // by the caller's own name or a room of two, until its owner is known (hiddenOwners)
+    const named = []
     // when each share's audience first reached the caller: a person's entry by its fromDate, a group's by its snapshot
     const reach = {}
     const sooner = (shareId, at) => {
@@ -1723,8 +1752,7 @@ function findShared() {
         .condition("revokedDate", null)
         .selectField("locationShareId,fromDate")
         .list()) {
-        ids.add(row.locationShareId)
-        sooner(row.locationShareId, millis(row.fromDate) ?? now)
+        named.push({shareId: row.locationShareId, at: millis(row.fromDate) ?? now, isRoom: false})
     }
     // a group entry whose snapshot holds the caller by a membership row of the group that is still current
     const memberships = Array.from(
@@ -1756,7 +1784,7 @@ function findShared() {
     }
     // a chat room entry whose room the caller is a current member of (in sight), from when they joined; the blocks
     // between the caller and the owner are applied below, to the shares reached only by a room
-    const viaRoomOnly = new Set()
+    const viaRoom = new Set()
     const myRooms = {}
     for (const member of find(CHAT_MEMBER)
         .condition("userId", me)
@@ -1765,19 +1793,49 @@ function findShared() {
         .selectField("chatRoomId,joinedDate")
         .list())
         myRooms[member.chatRoomId] = millis(member.joinedDate)
-    if (Object.keys(myRooms).length)
-        for (const row of find(AUDIENCE)
-            .condition("audienceTypeEnumId", "LsaChatRoom")
-            .condition("chatRoomId", "in", Object.keys(myRooms))
-            .condition("revokedDate", null)
-            .selectField("locationShareId,chatRoomId,fromDate")
-            .list()) {
-            if (!ids.has(row.locationShareId)) viaRoomOnly.add(row.locationShareId)
-            ids.add(row.locationShareId)
+    if (Object.keys(myRooms).length) {
+        const rows = Array.from(
+            find(AUDIENCE)
+                .condition("audienceTypeEnumId", "LsaChatRoom")
+                .condition("chatRoomId", "in", Object.keys(myRooms))
+                .condition("revokedDate", null)
+                .selectField("locationShareId,chatRoomId,fromDate")
+                .list()
+        )
+        const ofTwo = roomsOfTwo(Array.from(new Set(rows.map(row => row.chatRoomId))))
+        for (const row of rows) {
             const from = millis(row.fromDate) ?? now
             const joined = myRooms[row.chatRoomId]
-            sooner(row.locationShareId, joined != null && joined > from ? joined : from)
+            const at = joined != null && joined > from ? joined : from
+            if (ofTwo.has(row.chatRoomId)) {
+                named.push({shareId: row.locationShareId, at, isRoom: true})
+                continue
+            }
+            viaRoom.add(row.locationShareId)
+            sooner(row.locationShareId, at)
         }
+    }
+    if (named.length) {
+        const ownerOf = new Map(
+            Array.from(
+                find(SHARE)
+                    .condition("locationShareId", "in", Array.from(new Set(named.map(entry => entry.shareId))))
+                    .condition("endedDate", null)
+                    .condition("thruDate", "greater", new Date(now))
+                    .selectField("locationShareId,ownerUserId")
+                    .list()
+            ).map(row => [row.locationShareId, row.ownerUserId])
+        )
+        const hidden = hiddenOwners(me, Array.from(ownerOf.values()).filter(id => id !== me))
+        for (const {shareId, at, isRoom} of named) {
+            if (!ownerOf.has(shareId) || hidden.has(ownerOf.get(shareId))) continue
+            if (isRoom) viaRoom.add(shareId)
+            else ids.add(shareId)
+            sooner(shareId, at)
+        }
+    }
+    const viaRoomOnly = new Set(Array.from(viaRoom).filter(shareId => !ids.has(shareId)))
+    for (const shareId of viaRoom) ids.add(shareId)
     if (!ids.size) return {shareList: []}
     let shares = Array.from(
         find(SHARE)

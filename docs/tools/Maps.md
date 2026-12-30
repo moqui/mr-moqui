@@ -1107,6 +1107,14 @@ those groups for a list of whom a share is with. Browse's choices, the lists of 
 `GROUP_NOT_ALLOWED` all ask it. A component whose user groups people know by another name, or whose groups are no circle of
 people, changes `groupList` in a service ECA after it (`when="post-service"`), as Mantle does for a household (`MapsHousehold.secas.xml`).
 
+One that keeps a person who may be messaged out of a share by their name adds an error in a service ECA before `create#Share` and
+`update#Share` (`LsaUser` and `LsaXmpp` of `audienceList` and `addAudienceList`), with the words of a person who was not found. The live
+location of a chat room makes its share through `create#Share` too, so the ECA leaves a call under `ChatLocationServices.send#LiveLocation`
+alone and has one of its own there. Where a position is read or pushed, `LocationServices.get#HiddenOwners` (`userId`, `ownerUserIdList`) is asked whose
+shares by that person's name, or in a chat room whose only people are two (`ChatServices.get#RoomsOfTwo`), do not reach them now; it answers nobody, and an application adds to
+`hiddenOwnerUserIdList` in a service ECA after it, as Mantle does for a child between two households (`LinkHousehold.secas.xml`). Such a share is
+there for its owner, and reaches the person again once the application says so. What is shared with a room of several people is not asked about.
+
 A group in a share is told to its owner with the people it reaches and as of when, `peopleText` of its entry ("4 people, as of
 Tuesday"): the members of the snapshot who are still in the group, and the last time the owner added it.
 

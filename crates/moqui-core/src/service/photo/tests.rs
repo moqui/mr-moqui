@@ -14,7 +14,7 @@
 
 //! Photos made here, each with the metadata a test is about. The places are made up.
 
-use std::io::{Cursor, Write as _};
+use std::io::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::parts::Kind;
@@ -492,6 +492,8 @@ fn a_damaged_file_gives_what_is_there_or_a_reason() {
 
 #[cfg(feature = "image")]
 mod pictures {
+    use std::io::Cursor;
+
     use ::image::codecs::{jpeg::JpegEncoder, png::PngEncoder, tiff::TiffEncoder, webp::WebPEncoder};
     use ::image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Rgb, RgbImage};
 

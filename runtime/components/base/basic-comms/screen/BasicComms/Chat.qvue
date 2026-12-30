@@ -2519,6 +2519,8 @@ const roomTemplate = `
                         </div>
                         <chat-composer :room="self" :placeholder="composerPlaceholder"></chat-composer>
                     </template>
+                    <q-banner v-else-if="access.isMember" dense rounded class="text-caption m-muted m-chat-read-only"><template v-slot:avatar><q-icon name="sym_o_visibility"></q-icon></template>
+                        {{t('You cannot write in this conversation now')}}</q-banner>
                 </div>
             </template>
         </div>
