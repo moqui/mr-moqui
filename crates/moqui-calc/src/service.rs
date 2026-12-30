@@ -2198,11 +2198,17 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Err(err) => return refused(err.message()),
     };
     let body = &definition["body"];
+    let sheets = data_sheets(body);
+    if for_agent() {
+        if let Some(reason) = kept_from_agents(facade, &sheets) {
+            return refused(reason);
+        }
+    }
     let base = match saved_base(body) {
         Ok(base) => base,
         Err(err) => return refused(err.message()),
     };
-    let rows = match read_sheets(facade, &data_sheets(body), &access, false) {
+    let rows = match read_sheets(facade, &sheets, &access, false) {
         Ok(rows) => rows,
         Err(message) => return refused(message),
     };
@@ -2219,17 +2225,17 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     };
     // an export holds nobody up: it calculates for as long as it takes
     model.evaluate();
-    let charts = body["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if let Err(err) = add_charts(&mut model, charts) {
+    let title = definition["title"].as_str().unwrap_or("CalcGrid");
+    let charts = crate::charts::trimmed(body["charts"].as_array().cloned().unwrap_or_default(), title);
+    if let Err(err) = add_charts(&mut model, &charts) {
         return refused(err.message());
     }
     match workbook::model_xlsx(&model) {
         Ok(bytes) => {
-            let title = definition["title"].as_str().unwrap_or("CalcGrid").to_string();
             let mut out = BTreeMap::new();
             out.insert("contentBytes".to_string(), Value::Bytes(bytes));
-            out.insert("filename".to_string(), Value::String(file_name(&title, "xlsx")));
-            out.insert("title".to_string(), Value::String(title));
+            out.insert("filename".to_string(), Value::String(file_name(title, "xlsx")));
+            out.insert("title".to_string(), Value::string(title));
             out.insert(
                 "rowCount".to_string(),
                 Value::I64(i64::try_from(row_count).unwrap_or(i64::MAX)),

@@ -28,7 +28,7 @@ use moqui_core::workbook::ironcalc::base::expressions::utils::{number_to_column,
 use serde_json::{json, Value as Json};
 
 use super::places::{index, now, Of, Places, Row, Since};
-use super::Room;
+use super::{check_area_of, Room, MAX_CALL_CELLS, SHEET_COLUMNS, SHEET_ROWS};
 use crate::log::{self, LogRow};
 
 /// The most steps kept of an edit, and the most that set it back.
@@ -110,6 +110,30 @@ pub(super) fn area_of(op: &Json) -> Option<Cells> {
             (None, None) => area,
         }),
         _ => None,
+    }
+}
+
+/// Whether a kept step is of cells, columns or rows of the sheet, no more than an edit is held to: a call's in all, as a
+/// border's step has the ring around its area too.
+fn in_bounds(step: &Json) -> bool {
+    let span = |from: i64, to: i64, size: i64| 1 <= from && from <= to && to <= size;
+    match kind_of(step) {
+        "freeze" => true,
+        "width" => {
+            let from = int(step, "column", 1);
+            span(from, int(step, "columnEnd", from), SHEET_COLUMNS)
+        }
+        "height" => {
+            let from = int(step, "row", 1);
+            span(from, int(step, "rowEnd", from), SHEET_ROWS)
+        }
+        "restore" => {
+            let rows = step["cells"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let across = rows.iter().map(|row| row.as_array().map_or(0, Vec::len)).max();
+            let area = json!({"row": step["row"], "column": step["column"], "height": rows.len(), "width": across});
+            check_area_of(&area, MAX_CALL_CELLS).is_ok()
+        }
+        _ => check_area_of(step, MAX_CALL_CELLS).is_ok(),
     }
 }
 
@@ -310,6 +334,9 @@ impl Room {
         let sheets = kept["sheets"].as_array().map(Vec::as_slice).unwrap_or_default();
         let ids: Vec<u64> = sheets.iter().filter_map(|sheet| sheet[0].as_u64()).collect();
         let steps = kept["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if !steps.iter().all(in_bounds) {
+            return Err(gone());
+        }
         let stale = self.stale_formulas(sheets, steps, &places);
         // its own formulas may have been typed again where they were, over what is there now
         let retyped = places.retyped && types_formulas(&edit.ops);

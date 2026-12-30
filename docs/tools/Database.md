@@ -213,7 +213,9 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   italic, underline, text and fill colour, borders (all, outside, inside, one side or none, in a line and a colour),
   alignment, number formats, rows and columns (insert, delete, freeze, fill down, merge and unmerge), conditional
   formats, and Chart, which adds a chart of the cells selected (labels and one or more series, as ranges) below the
-  sheet. The conditional formats dialog lists the sheet's rules, the one that wins first, each moved, changed or
+  sheet. A document has at most 100 charts and a chart 100 series; one saved with more opens with the first ones, and
+  what is left out is logged. A range draws its first 2,000 cells, and a document's charts 200,000 in all: a chart past
+  that says so in place of its drawing. The conditional formats dialog lists the sheet's rules, the one that wins first, each moved, changed or
   deleted, and adds one over the selection: a cell's value against a number, text that contains, the top or bottom n
   (or percent), a two-colour scale or a data bar, with a fill, a text colour and bold; a workbook's own rules of other
   kinds are drawn, moved and deleted. Each edit goes to the server (`edit#CalcDocument`, a list of edits applied in
@@ -454,6 +456,8 @@ What a person reads there is set in the authorization data, not in a document. A
   `datasetId: "calcgrid"` and the parameters `definitionId` and `range` (as in a formula, `Summary!A1:D20`; the first
   row names the columns), which the dataset declares, so the panel editors offer the documents and the profiles as
   choices ([A dataset's parameters](Monitoring.md#the-dashboards-app)), and the table, chart and stat panels draw it.
+  The table has the range's first 10,000 rows, without the rows and columns past the last one the sheet uses, so a range
+  may name more than there is. One of more than 500,000 cells is refused.
   A column's values are the cells' own (a number stays a number), and a column of numbers in a number format also
   carries each cell's text as the format shows it (`config.texts`), which the table and stat panels show, in the
   browser and the terminal (`50%` for 0.5 in `0%`); when every number of it has one plain format (`0`, `#,##0.00`,

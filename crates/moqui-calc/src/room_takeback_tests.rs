@@ -120,6 +120,30 @@ fn what_is_taken_back_is_found_where_rows_and_sheets_moved_it() {
     );
 }
 
+/// A border's step has the ring around its area: at the sheet's first cell, and around as many cells as an edit changes.
+#[test]
+fn a_border_is_taken_back_with_the_ring_around_it() {
+    let mut room = room();
+    let bordered = |room: &Room, row: i32, column: i32| {
+        let style = room.model().get_style_for_cell(0, row, column).unwrap();
+        style.border.top.is_some()
+    };
+    for reference in ["One!A1:B2", "One!B2:B50001"] {
+        let kept = assist(&mut room, &[json!({"op": "border", "ref": reference, "kind": "all"})]);
+        // another's edit since, so that it goes back by its steps
+        room.edit("ana", &[json!({"op": "input", "ref": "Two!A1", "value": "1"})], true)
+            .unwrap();
+        assert!(bordered(&room, 2, 2));
+        assert_eq!(room.take_back_own("assist:ana", &kept).unwrap(), [""; 0]);
+        assert!(!bordered(&room, 2, 2));
+    }
+    let wide = json!({"op": "width", "sheet": 0, "column": 1, "columnEnd": 16_384, "width": 120});
+    let kept = assist(&mut room, &[wide]);
+    room.edit("ana", &[json!({"op": "input", "ref": "Two!A1", "value": "2"})], true)
+        .unwrap();
+    assert_eq!(room.take_back_own("assist:ana", &kept).unwrap(), [""; 0]);
+}
+
 #[test]
 fn a_formula_is_not_set_back_where_what_it_reads_moved() {
     let mut room = room();

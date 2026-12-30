@@ -844,6 +844,107 @@ fn a_frame_keeps_the_numbers_with_the_texts_of_their_formats() {
     assert!(field("name")["config"].is_null());
 }
 
+#[test]
+fn a_frame_of_a_long_range_has_the_rows_and_columns_that_are_used() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 3)).unwrap();
+    let mut room = lock(&room);
+    let columns = |room: &Room, reference: &str, rows: usize| -> Vec<(String, Json)> {
+        let frame = room.frame(reference, rows).unwrap();
+        let fields = frame["fields"].as_array().unwrap().iter();
+        fields
+            .map(|field| (field["name"].as_str().unwrap().to_string(), field["values"].clone()))
+            .collect()
+    };
+    let whole = [
+        ("region".to_string(), json!(["Region 1", "Region 2", "Region 0"])),
+        ("amount".to_string(), json!([10.0, 20.0, 30.0])),
+    ];
+    assert_eq!(columns(&room, "Orders!A1:Z1000", 10_000), whole);
+    assert_eq!(columns(&room, "Orders!A1:B2", 10_000)[1].1, json!([10.0]));
+    assert_eq!(columns(&room, "Orders!A1:B4", 1)[1].1, json!([10.0]));
+    assert_eq!(
+        columns(&room, "Orders!F1:H9", 10),
+        [("Column 1".to_string(), json!([null, null, null]))]
+    );
+    // fifty-one columns of ten thousand rows are more than one table holds
+    let edits = [
+        json!({"op": "addSheet"}),
+        json!({"op": "input", "sheet": 1, "row": 10_001, "column": 51, "value": "last"}),
+    ];
+    room.edit("alice", &edits, true).unwrap();
+    let sheet = room.sheet_name(1).unwrap();
+    assert_eq!(columns(&room, &format!("{sheet}!A1:J10001"), 10_000).len(), 10);
+    let wide = room.frame(&format!("{sheet}!A1:AY10001"), 10_000);
+    assert!(wide.unwrap_err().message().contains("at most 500000 cells"));
+}
+
+/// A chart's range of `cells` cells in a column of the data sheet.
+fn chart_of(id: &str, series: usize, cells: usize) -> Json {
+    let one = json!({"name": "Amount", "values": format!("Orders!B2:B{}", cells + 1)});
+    json!({"id": id, "title": id, "type": "line", "series": vec![one; series]})
+}
+
+#[test]
+fn charts_draw_whole_up_to_what_a_documents_charts_read() {
+    let mut opening = opening("alice", 2_500);
+    opening.charts = (0..4).map(|at| chart_of(&format!("c{at}"), 20, 2_500)).collect();
+    opening.charts.push(chart_of("wide", 30, 2_500));
+    opening.charts.push(chart_of("small", 1, 3));
+    let rooms = Rooms::default();
+    let room = rooms.open(opening).unwrap();
+    let mut room = lock(&room);
+    let charts = room.charts();
+    for chart in &charts.as_array().unwrap()[..4] {
+        assert!(chart["error"].is_null());
+        assert_eq!(chart["series"].as_array().unwrap().len(), 20);
+        assert_eq!(chart["series"][19]["data"].as_array().unwrap().len(), MAX_RANGE_POINTS);
+    }
+    let told = charts[4]["error"].as_str().unwrap();
+    assert!(told.contains("at most 200000 points"), "{told}");
+    assert_eq!(charts[5]["series"][0]["data"], json!([10.0, 20.0, 30.0]));
+    // the charts that stay as they are cost an edit nothing
+    let mut kept = room.charts.clone();
+    kept.remove(4);
+    let edit = json!({"op": "charts", "charts": kept});
+    assert_eq!(room.op_cells(&edit), 0);
+    room.edit("alice", &[edit], true).unwrap();
+    let added = json!({"op": "chart", "chart": {"title": "New", "type": "line",
+        "categories": "Orders!A2:A4", "series": [{"name": "x", "values": "Orders!B2:B4"}]}});
+    let placed = room.located(&added).unwrap().into_owned();
+    assert_eq!(room.op_cells(&placed), 6);
+    room.edit("alice", &[added], true).unwrap();
+    assert_eq!(room.charts.len(), 6);
+}
+
+#[test]
+fn a_document_holds_a_number_of_charts_and_a_chart_a_number_of_series() {
+    use crate::charts::{MAX_CHARTS, MAX_CHART_SERIES};
+    let charts = |count: usize, series: usize| -> Vec<Json> {
+        (0..count).map(|at| chart_of(&format!("c{at}"), series, 1)).collect()
+    };
+    let mut saved = opening("alice", 2);
+    saved.charts = charts(MAX_CHARTS + 1, 1);
+    saved.charts[0] = chart_of("c0", MAX_CHART_SERIES + 1, 1);
+    let rooms = Rooms::default();
+    let room = rooms.open(saved).unwrap();
+    let mut room = lock(&room);
+    assert_eq!(
+        room.charts.len(),
+        MAX_CHARTS,
+        "a saved document opens with the first ones"
+    );
+    assert_eq!(room.charts[0]["series"].as_array().unwrap().len(), MAX_CHART_SERIES);
+    let mut edit = |charts: Vec<Json>| {
+        let edited = room.edit("alice", &[json!({"op": "charts", "charts": charts})], true);
+        edited.err().map(|err| err.message().to_string()).unwrap_or_default()
+    };
+    assert_eq!(edit(charts(MAX_CHARTS, 1)), "");
+    assert_eq!(edit(charts(1, MAX_CHART_SERIES)), "");
+    assert!(edit(charts(MAX_CHARTS + 1, 1)).contains("at most 100 charts"));
+    assert!(edit(charts(1, MAX_CHART_SERIES + 1)).contains("at most 100 series"));
+}
+
 /// plans/archive/IronCalc-DB2.md CG7.1 review: an edit's ops are named against the sheets before it, so once one moves
 /// a sheet the rest are left: an input on the Summary sheet moved to where the data sheet was keeps its own cells.
 #[test]
