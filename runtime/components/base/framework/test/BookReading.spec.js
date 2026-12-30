@@ -1,4 +1,4 @@
-// org.moqui.media.MediaServices read#BookPackage, get#BookMember and search#Book: a book's file by its drive is read only for
+// org.moqui.media.MediaServices read#BookPackage, get#BookMember, search#Book and read#PdfInfo: a book's file by its drive is read only for
 // who may view it, a location is taken only from a caller with authorization disabled, and what is no book says so with no
 // error. What is read of a book and what is left of a page are tested in crates/moqui-core/src/service/book/tests.rs.
 // Run: ./moq test framework --spec BookReading
@@ -58,7 +58,7 @@ spec({
             make("moqui.security.UserGroupMember", {userGroupId: P + "USERS", userId, fromDate: 0})
         }
         make("moqui.security.ArtifactGroup", {artifactGroupId: P + "SERVICES", description: "Spec book services"})
-        for (const name of ["read#BookPackage", "get#BookMember", "search#Book"])
+        for (const name of ["read#BookPackage", "get#BookMember", "search#Book", "read#PdfInfo"])
             make("moqui.security.ArtifactGroupMember", {
                 artifactGroupId: P + "SERVICES",
                 artifactName: M + name,
@@ -112,7 +112,12 @@ feature("a book is read for who may view its file", {
             others: as(otherId, () => [
                 invoke("read#BookPackage", book),
                 invoke("get#BookMember", {...book, memberPath}),
-                invoke("search#Book", {...book, query: "Garden"})
+                invoke("search#Book", {...book, query: "Garden"}),
+                invoke("read#PdfInfo", book)
+            ]),
+            pdfs: as(ownerId, () => [
+                invoke("read#PdfInfo", {location: root + "/lane.epub"}).reasonCode,
+                invoke("read#PdfInfo", {driveId, path: "notes.txt"}).reasonCode
             ]),
             location: as(ownerId, () => invoke("read#BookPackage", {location: root + "/lane.epub"})),
             text: as(ownerId, () => invoke("read#BookPackage", {driveId, path: "notes.txt"})),
@@ -121,7 +126,7 @@ feature("a book is read for who may view its file", {
             older: as(ownerId, () => invoke("get#BookMember", {...book, memberPath, structureTag: "another"}))
         }
     },
-    then({owner, page, found, others, location, text, script, above, older}) {
+    then({owner, page, found, others, location, pdfs, text, script, above, older}) {
         owner.error == "" && !owner.reasonCode
         owner.title == "The Lane" && owner.creatorList[0].name == "Carol Jones" && owner.layout == "reflowable"
         owner.spineList.length == 1 && owner.spineList[0].memberId == "one" && owner.spineList[0].cfi == "/6/2"
@@ -131,7 +136,9 @@ feature("a book is read for who may view its file", {
         found.matchList.length == 1 && found.matchList[0].cfi == "epubcfi(/6/2!/4/2,/1:7,/1:13)" && !found.after
         others.every(other => other.reasonCode == "notFound" && other.error.includes("File not found"))
         others.every(other => !other.title && !other.text && !other.matchList)
-        location.reasonCode == "notAllowed"
+        location.reasonCode == "notAllowed" && pdfs[0] == "notAllowed"
+        // with or without the program that reads one
+        ["unsupported", "notAvailable"].includes(pdfs[1])
         text.reasonCode == "unsupported" && text.error == ""
         script.reasonCode == "unsupported" && !script.text
         above.reasonCode == "noMember"
