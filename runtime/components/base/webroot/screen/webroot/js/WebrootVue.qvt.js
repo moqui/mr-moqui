@@ -7978,6 +7978,10 @@
     };
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-media-ask", root.Vue.defineAsyncComponent(() => places.ready().then(() => { moqui.loadStylesheet("/css/WebrootMediaPlayer.css"); return places.components["m-media-ask"]; })));
 
+    // The marks and notes of a person in a book or an audiobook (docs/ui/Qvt-Client.md, Marks and notes): loaded by a page that has some
+    const marks = moqui.mediaMarks = moqui.mediaMarks || {};
+    marks.ready = () => moqui.loadScript("/js/WebrootMediaMarks.js", null, () => !!marks.open).then(() => marks);
+
     // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
         loader: () => moqui.loadScript("/js/WebrootBookReader.js", null, () => !!(moqui.bookReader && moqui.bookReader.components)).then(() => moqui.bookReader.ready())
@@ -8017,7 +8021,7 @@
         channel.postMessage({ account: media.account, isOut: true });
         channel.close();
     });
-    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue", "m-media-chapters", "m-media-left", "m-media-tools"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
         media.ready().then(() => media.components[name]))));
 
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
