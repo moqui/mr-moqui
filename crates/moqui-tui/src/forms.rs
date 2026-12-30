@@ -302,6 +302,8 @@ pub struct Index {
     pub repeats: BTreeMap<String, Vec<String>>,
     /// The same for the links of its entries, also those in the dialogs, and of the rows of a list that are only numbered.
     pub repeated_links: BTreeMap<String, Vec<String>>,
+    /// The lists in its entries, by the name they share: one for each, numbered as they are.
+    pub repeated_lists: BTreeMap<String, Vec<String>>,
     pub tabs: Vec<TabInfo>,
     /// The screen actions' keys in reading order; the first of a key in a scope is the one it presses.
     pub shortcuts: Vec<Shortcut>,
@@ -319,7 +321,8 @@ struct At {
     list: Option<String>,
     selection: Option<String>,
     boxes: Vec<String>,
-    /// In an entry of a `section-iterate`; `repeated` not in a dialog of it, which is what is repeated then.
+    /// In an entry of a `section-iterate`, or in a dialog of a list's row; `repeated` not in a dialog, which is what is repeated
+    /// then.
     repeated: bool,
     in_entry: bool,
 }
@@ -463,7 +466,12 @@ impl Index {
                     };
                     self.add(c, &inner);
                 }
-                Node::Field { .. } => self.add_field(node, at),
+                Node::Field { id, w, .. } => {
+                    if at.form.is_none() && matches!(w, Widget::Editable { .. }) {
+                        self.repeat(id, at);
+                    }
+                    self.add_field(node, at);
+                }
                 Node::Link {
                     id,
                     text,
@@ -825,6 +833,10 @@ impl Index {
     /// values are its fields.
     fn add_list(&mut self, list: &FormList, at: &At) {
         self.lists.insert(list.id.clone(), list.clone());
+        if at.in_entry {
+            let lists = self.repeated_lists.entry(repeated(&list.id)).or_default();
+            lists.push(list.id.clone());
+        }
         self.push(&list.id, FocusKind::List, at);
         let posts = !list.transition_url.is_empty();
         let mut multi_fields = Vec::new();
@@ -853,9 +865,15 @@ impl Index {
                             if let Some(link) = LinkInfo::of_node(inner) {
                                 // the id of a row without one of its own is its number
                                 let name = link.id.strip_suffix(&format!(".{row_at}"));
-                                if let Some(name) = name.filter(|_| row.id.is_empty() || row.id == row_at.to_string()) {
-                                    let links = self.repeated_links.entry(format!("{name}.~")).or_default();
-                                    links.push(link.id.clone());
+                                let name = name.filter(|_| row.id.is_empty() || row.id == row_at.to_string());
+                                // and in a list of an entry another row of another list may have the same
+                                let name = if at.in_entry {
+                                    Some(format!("{}#", repeated(&list.id)))
+                                } else {
+                                    name.map(|name| format!("{name}.~"))
+                                };
+                                if let Some(name) = name {
+                                    self.repeated_links.entry(name).or_default().push(link.id.clone());
                                 }
                                 self.add_link(link, true);
                             }
@@ -894,6 +912,7 @@ impl Index {
                                 form: None,
                                 list: None,
                                 repeated: false,
+                                in_entry: true,
                                 ..at.clone()
                             };
                             self.add(c, &inner_at);
@@ -920,6 +939,7 @@ impl Index {
                                 form: None,
                                 list: None,
                                 repeated: false,
+                                in_entry: true,
                                 ..at.clone()
                             };
                             self.add(c, &inner_at);

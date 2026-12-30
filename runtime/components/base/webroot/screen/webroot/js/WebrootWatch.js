@@ -153,7 +153,7 @@
         titles: new Map(),
         // the documents the user wrote in lately, each with the timer that ends it
         written: new Map(),
-        // the dialogs on the page that load a screen
+        // the dialogs on the page
         dialogs: new Set(),
         // the documents edited together that were closed here, each with when
         leftAt: new Map(),
@@ -871,12 +871,9 @@
         },
         ownerOf: (part) => (part.follow ? part.follow.vm : part.owner),
         ownersOf: (part) => (part.follow ? watch.followersOf(part.path).map((follow) => follow.vm) : [part.owner]),
-        // The open dialogs of a kind (the root knows them by their ids): mDynamicDialog loads a screen of its own, the content of
-        // an mContainerDialog is the page's.
-        openDialogs(name) {
-            const vm = moqui.webrootVue;
-            return Object.values((vm && vm.activeContainers) || {}).filter((one) => one && one.isShown && one.$options && one.$options.name === name);
-        },
+        // The open dialogs of a kind: mDynamicDialog loads a screen of its own, the content of an mContainerDialog is the page's. Not by the IDs that
+        // the root knows them by: in a section-iterate within another each group has the same ones.
+        openDialogs: (name) => Array.from(watch.dialogs).filter((one) => one.isShown && one.$options.name === name),
         anyDialog: () => watch.openDialogs("mDynamicDialog").length + watch.openDialogs("mContainerDialog").length > 0,
         // the dialogs of a page that is made anew, which open again: those of one drawn in place stay open
         dialogsIn: (part) => (part.kind === "screen" && !(moqui.inPlace && moqui.inPlace.of(part.vm)) ? watch.openDialogs("mContainerDialog").filter((dialog) => watch.within(dialog, part.vm)) : []),
