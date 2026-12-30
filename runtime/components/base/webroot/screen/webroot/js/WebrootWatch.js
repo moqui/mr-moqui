@@ -81,7 +81,6 @@
     const isField = (el) => el.matches("textarea, select, [contenteditable=true]") || (el.tagName === "INPUT" && !["button", "submit", "reset", "image", "file"].includes(el.type));
     // two names in what tells a record (tells) that no value has: where a form is sent, and whether it is known by its key fields
     const [ACTION, KNOWN, LINKS] = [" action", " known", "links"];
-    const isTextField = (el) => el.matches("textarea, select, [contenteditable=true]") || (el.tagName === "INPUT" && !["button", "submit", "reset", "image", "file"].includes(el.type));
     // What stays the same in a record when another value of it is saved (its status, whether it is paused), as {name: value}, where an ID is among it:
     // its IDs, what is named like a key (item 2 of an order is not item 1), where it is sent and where its first link goes. As in the terminal
     // (is_like_a_key, crates/moqui-tui/src/session/rows.rs).
@@ -1810,7 +1809,7 @@
                 if (!row || row === now || isIt(now)) return;
                 const there = Array.from(row.querySelectorAll("button, input, textarea, select, a[href]")).filter((one) => label(one) === mine && isIt(one));
                 if (there.length === 1) there[0].focus({ preventScroll: true });
-                else if (quiet || isTextField(now)) now.blur();
+                else if (quiet || isField(now)) now.blur();
             };
         },
         // the focus is on el in a row (box, with a form in it): the function it gives puts it where the record of the row is by then
