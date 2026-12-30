@@ -212,10 +212,12 @@ feature("a dialog of a row or a step stays open while the list is read again; la
 feature("a form refused in a dialog out of a row's menu has that dialog load again, alone, with the present version and its text", {
     expect() {
         const page = lanesPage({ view: "tree" })
-        press("d", "Alt+ArrowUp")
         page.locator("form[name=Tree_t0] .q-btn-dropdown").click()
         page.locator(".q-menu button").click()
         page.locator("form[name=Edit] input").fill("Call them")
+        // the version is another once the dialog is there
+        page.evaluate(() => { document.querySelector("[data-tree-key=d]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); return true })
+        page.waitFor(() => sent.length === 1)
         answer(true)
         page.evaluate(() => load(["a", "b", "d", "c"]))
         page.press("Enter")

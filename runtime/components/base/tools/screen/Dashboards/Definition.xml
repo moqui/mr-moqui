@@ -31,8 +31,9 @@
                 }
             }
             const definition = {id:definitionId,type,title:definitionTitle,body,version:parseInt(definitionVersion || '0',10),userGroupId}
-            savedDefinition = ec.service.sync().name('org.moqui.report.ReportServices.save#Definition').parameters({definition,note:note || ''}).call().definition
-            definitionId = savedDefinition.id
+            // refused, it gives none: the message says why, and the page stays the definition it was
+            savedDefinition = ec.service.sync().name('org.moqui.report.ReportServices.save#Definition').parameters({definition,note:note || ''}).call()?.definition
+            if (savedDefinition) definitionId = savedDefinition.id
         ]]></script></actions><default-response url="."><parameter name="definitionId"/></default-response>
     </transition>
     <transition name="copy" method="post" authz-action="create">
@@ -46,8 +47,8 @@
                 else if (!mountTypes.includes(source.type)) throw new Error('This editor copies only '+mountTypes.join(', ')+' definitions')
             }
             if (!ec.message.hasError()) {
-                savedDefinition = ec.service.sync().name('org.moqui.report.ReportServices.copy#Definition').parameters({definitionId,newDefinitionId:copyId,title:copyTitle}).call().definition
-                definitionId = savedDefinition.id
+                savedDefinition = ec.service.sync().name('org.moqui.report.ReportServices.copy#Definition').parameters({definitionId,newDefinitionId:copyId,title:copyTitle}).call()?.definition
+                if (savedDefinition) definitionId = savedDefinition.id
             }
         ]]></script></actions><default-response url="."><parameter name="definitionId"/></default-response>
     </transition>
