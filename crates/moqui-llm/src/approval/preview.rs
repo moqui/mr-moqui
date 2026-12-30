@@ -336,7 +336,7 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
             Ok(())
         }
         TargetKind::Service => {
-            let parameters: BTreeMap<String, Value> = match moqui_lib::json::from_json(target.args) {
+            let parameters: BTreeMap<String, Value> = match moqui_lib::json::parameters_from_json(target.args) {
                 Value::Map(map) => map.into_iter().collect(),
                 _ => BTreeMap::new(),
             };

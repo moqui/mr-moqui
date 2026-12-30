@@ -20,7 +20,9 @@
                 190.93.240.0/20, 188.114.96.0/20, 197.234.240.0/22, 198.41.128.0/17, 162.158.0.0/15, 104.16.0.0/13,
                 104.24.0.0/14, 172.64.0.0/13, 131.0.72.0/22, 2400:cb00::/32, 2606:4700::/32, 2803:f800::/32, 2405:b500::/32,
                 2405:8100::/32, 2a06:98c0::/29, 2c0f:f248::/32">
-            <!-- the Shop, on a host of its own with none of the apps or their sign-in; DemoServerData.json publishes the site -->
+            <!-- the Shop, on a host of its own with none of the apps or their sign-in; DemoServerData.json publishes the site.
+                 The site's own mounts decide what it serves (the resolver-service), so DemoServerData.json also takes away its
+                 Marketing and Billing pages, whose texts a visitor could write in the apps -->
             <root-screen host="demo-shop\.moqui\.org" location="component://mr-pass/screen/Pass.xml" framework-routes="refuse"/>
             <public-site host="demo-shop.moqui.org" site-id="ZIZI_SHOP" screen-location="component://mr-pass/screen/Pass.xml"
                     resolver-service="pass.RouteServices.resolve#Route">

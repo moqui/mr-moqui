@@ -1118,7 +1118,7 @@ fn run_service(caller: &Caller, service: &str, parameters: &Json) -> Result<Resu
             None
         }
     };
-    let input: BTreeMap<String, Value> = match moqui_lib::json::from_json(parameters) {
+    let input: BTreeMap<String, Value> = match moqui_lib::json::parameters_from_json(parameters) {
         Value::Map(map) => map
             .into_iter()
             .filter(|(_, value)| !matches!(value, Value::Null))

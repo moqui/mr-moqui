@@ -1265,7 +1265,7 @@ impl OxideEngine {
         &self.web_invoker
     }
 
-    /// The tools shim's wrapper, which gives a tools map (a map with `__wrap`) its methods back.
+    /// The tools shim's wrapper, which gives a tools map (one with a [`moqui_lib::object::WrapMark`]) its methods back.
     pub(super) fn tools_wrap(&self) -> Option<&CallableRef> {
         self.tools_wrap.get()
     }

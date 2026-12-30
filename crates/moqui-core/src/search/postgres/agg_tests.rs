@@ -159,6 +159,67 @@ fn a_level_past_the_group_cap_is_an_error() {
     assert!(crate::search::limits::is_too_many_groups(&err));
 }
 
+/// The documents of a `top_hits` are counted over all of its groups: a result up to the bucket budget is given whole, and
+/// one past it is refused as too many groups are.
+#[test]
+fn top_hits_over_every_group_are_held_to_the_bucket_budget() {
+    let aggs = tree(
+        r#"{"P":{"terms":{"field":"productId"},"aggs":{"latest":{"top_hits":{"size":2,"sort":["-placedDate"]}}}}}"#,
+    );
+    let samples = |groups: usize| {
+        let mut run = |sql: &Sql| -> Result<Vec<DbRow>, Error> {
+            let row = |columns: Vec<(&str, Value)>| DbRow {
+                columns: columns.into_iter().map(|(name, value)| (name.into(), value)).collect(),
+                origins: None,
+            };
+            let products = (0..groups).map(|index| Value::string(format!("P{index}")));
+            if sql.text.contains("row_number()") {
+                let limit: usize = sql.text.rsplit(' ').next().unwrap().parse().unwrap();
+                return Ok(products
+                    .flat_map(|product| [product.clone(), product])
+                    .map(|product| {
+                        row(vec![
+                            ("k0", product),
+                            ("doc_id", Value::string("1")),
+                            ("document_id", Value::string("Sale")),
+                            ("body", Value::string("{}")),
+                        ])
+                    })
+                    .take(limit)
+                    .collect());
+            }
+            if !sql.text.contains("GROUP BY") {
+                return Ok(vec![row(vec![("dc", Value::I64(1))])]);
+            }
+            Ok(products
+                .map(|product| row(vec![("k0", product), ("dc", Value::I64(2))]))
+                .collect())
+        };
+        let limits = crate::search::limits::QueryLimits {
+            buckets: 6,
+            ..Default::default()
+        };
+        crate::search::limits::with_limits(limits, || {
+            aggregate(
+                "\"search\".\"t\"",
+                &sales(),
+                &TextSetup::default(),
+                &Query::MatchAll,
+                &aggs,
+                &mut run,
+            )
+        })
+    };
+    let whole = moqui_lib::json::to_json(&Value::Map(samples(3).unwrap()));
+    let buckets = whole["P"]["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 3);
+    assert!(buckets
+        .iter()
+        .all(|bucket| bucket["latest"].as_array().map(Vec::len) == Some(2)));
+    let over = samples(4).unwrap_err();
+    assert!(crate::search::limits::is_too_many_groups(&over), "{over}");
+}
+
 #[test]
 fn gaps_fill_between_first_and_last() {
     let aggs = tree(
@@ -355,7 +416,7 @@ fn top_hits_under_buckets_are_one_ranked_statement() {
         "{ranked}"
     );
     assert!(
-        ranked.ends_with(") AS ranked WHERE rn <= 2 ORDER BY k0, rn"),
+        ranked.ends_with(") AS ranked WHERE rn <= 2 ORDER BY k0, rn LIMIT 65537"),
         "{ranked}"
     );
     let Value::Map(terms) = &out["P"] else {

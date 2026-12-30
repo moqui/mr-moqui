@@ -364,6 +364,15 @@ fn query_strings_compile_to_query_string_and_nested() {
     assert_eq!(body["track_total_hits"], json!(true));
 }
 
+/// A `{lucene: text}` query is what Postgres makes of it, not a `query_string` that OpenSearch reads its own way.
+#[test]
+fn a_lucene_query_is_the_query_its_text_reads_as() {
+    let mapping = sales();
+    let text = "productId:WIDGET AND amount:[10 TO 20]";
+    let read = query_json(&mapping, &parse_query_string(text).unwrap());
+    assert_eq!(query_json(&mapping, &Query::Lucene(text.to_string())), read);
+}
+
 #[test]
 fn words_that_leave_fields_out_name_the_other_fields() {
     let mapping = sales();

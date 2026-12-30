@@ -1604,11 +1604,15 @@ keeps therefore never passes what the service allows, however many uploads run a
 
 Moqui itself writes LFS files through `git://` locations: a file the `.gitattributes` of the branch head keep in LFS
 (`filter=lfs`) is stored as a content blob, linked to the repository, and committed as its pointer; a read gives the
-content, streamed for a response, and its size is the content's. `setup#GitLfs(repositoryId, patterns)` adds the
-patterns to `.gitattributes` (images, video, audio, PDFs, archives and PMTiles map archives when empty); a content repository gets them when
-it is made (`init#GitRepository` with `contentRepository`, the tools screen's Content option, and the Content option of
-a project's new repository). A web site's images and their variants (`convert#Image` writes an image and its sizes in
-one commit) can so live in a `db` repository, with their history, in the database.
+content, streamed for a response, and its size is the content's. A `.gitattributes` over 1 MiB, or with more than 10,000
+lines on `filter`, is not read, as git leaves out one that is too large for it, and the log says so. A file already in
+LFS still reads as its content, by its pointer; one written then is kept as an ordinary git object, and a page's commit of
+it is not refused as kept in LFS. `setup#GitLfs(repositoryId, patterns)` adds the patterns to `.gitattributes` (images,
+video, audio, PDFs, archives and PMTiles map archives when empty), and refuses when the file would then be past those
+limits; a content repository gets them when it is made (`init#GitRepository` with `contentRepository`, the tools
+screen's Content option, and the Content option of a project's new repository). A web site's images and their variants
+(`convert#Image` writes an image and its sizes in one commit) can so live in a `db` repository, with their history, in
+the database.
 
 ## Behind a front or edge node, and in a pool
 

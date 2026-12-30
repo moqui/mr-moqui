@@ -997,7 +997,40 @@ fn open_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
     };
-    open_document_with(parameters, facade, access)
+    let out = open_document_with(parameters, facade, access)?;
+    tell_trimmed(&out);
+    Ok(out)
+}
+
+/// The most things left out of a document that its author is told of by name.
+const MAX_TOLD: usize = 10;
+
+/// Tell one who may change the document that `opened` answers, as a warning, what the room has not of it
+/// ([`Room::left_out`]): the document is without it once it is saved.
+fn tell_trimmed(opened: &BTreeMap<String, Value>) {
+    let changes = matches!(opened.get("canChange"), Some(Value::Bool(true)));
+    let Some(room_id) = opened.get("roomId").and_then(Value::as_str).filter(|_| changes) else {
+        return;
+    };
+    ExecutionContext::with_current(|ec| {
+        let Some(room) = open_room(&Rooms::of(ec.factory()), &user_id(), room_id).ok().flatten() else {
+            return;
+        };
+        let mut left_out = moqui_lib::sync::lock(&room).left_out.clone();
+        if left_out.is_empty() {
+            return;
+        }
+        if left_out.len() > MAX_TOLD {
+            let more = left_out.len() - MAX_TOLD;
+            left_out.truncate(MAX_TOLD);
+            left_out.push(format!("{more} more"));
+        }
+        let message = format!(
+            "Left out, past what a spreadsheet holds: {}. Saving it saves it without them.",
+            left_out.join(", ")
+        );
+        ec.message().add_message_typed(message, "warning");
+    });
 }
 
 /// The data sheet of a new document over the call's `source`, with its `columns`, `sort` and `filter`, named for the
@@ -1468,6 +1501,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     };
     room.definition_id = Some(id.clone());
     room.version = version;
+    room.left_out.clear();
     // what its person put in the document is its readers' from now on, as a file written from the sheet is
     room.kept_from_agents = false;
     room.title = title.clone();
@@ -2198,11 +2232,17 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Err(err) => return refused(err.message()),
     };
     let body = &definition["body"];
+    let sheets = data_sheets(body);
+    if for_agent() {
+        if let Some(reason) = kept_from_agents(facade, &sheets) {
+            return refused(reason);
+        }
+    }
     let base = match saved_base(body) {
         Ok(base) => base,
         Err(err) => return refused(err.message()),
     };
-    let rows = match read_sheets(facade, &data_sheets(body), &access, false) {
+    let rows = match read_sheets(facade, &sheets, &access, false) {
         Ok(rows) => rows,
         Err(message) => return refused(message),
     };
@@ -2219,17 +2259,18 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     };
     // an export holds nobody up: it calculates for as long as it takes
     model.evaluate();
-    let charts = body["charts"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if let Err(err) = add_charts(&mut model, charts) {
+    let title = definition["title"].as_str().unwrap_or("CalcGrid");
+    let saved = body["charts"].as_array().cloned().unwrap_or_default();
+    let (charts, _) = crate::charts::trimmed(saved, &text(parameters, "definitionId"));
+    if let Err(err) = add_charts(&mut model, &charts) {
         return refused(err.message());
     }
     match workbook::model_xlsx(&model) {
         Ok(bytes) => {
-            let title = definition["title"].as_str().unwrap_or("CalcGrid").to_string();
             let mut out = BTreeMap::new();
             out.insert("contentBytes".to_string(), Value::Bytes(bytes));
-            out.insert("filename".to_string(), Value::String(file_name(&title, "xlsx")));
-            out.insert("title".to_string(), Value::String(title));
+            out.insert("filename".to_string(), Value::String(file_name(title, "xlsx")));
+            out.insert("title".to_string(), Value::string(title));
             out.insert(
                 "rowCount".to_string(),
                 Value::I64(i64::try_from(row_count).unwrap_or(i64::MAX)),

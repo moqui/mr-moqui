@@ -38,7 +38,7 @@ use std::sync::Arc;
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
-use super::screen_tool::{ScreenBinding, HIDDEN, VALUE_CHARS};
+use super::screen_tool::{ScreenBinding, HIDDEN};
 use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind};
 use crate::assist::FollowStamp;
@@ -555,7 +555,7 @@ fn posted_rows(write: &PendingWrite, redact_keys: &[String]) -> Vec<ChangeRow> {
         let proposed = match posted.origin {
             PostedOrigin::Password => "set".to_string(),
             _ if secret => HIDDEN.to_string(),
-            _ => super::format::cut(&super::title::without_secrets(&posted.value, redact_keys), VALUE_CHARS),
+            _ => super::title::without_secrets(&posted.value, redact_keys),
         };
         let folded = match posted.origin {
             PostedOrigin::Address | PostedOrigin::Password => false,

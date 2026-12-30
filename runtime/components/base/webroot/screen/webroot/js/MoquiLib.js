@@ -1255,6 +1255,8 @@
                 if (preferences && moqui.onPreferences) {
                     try { moqui.onPreferences(JSON.parse(decodeURIComponent(preferences))); } catch (err) { console.info("X-Moqui-Preferences not read", err); }
                 }
+                // the saved find that the request names is not one to use here: the page says so (moqui.onSavedFindNotUsed)
+                if (moqui.onSavedFindNotUsed && response.headers.get("X-Moqui-Saved-Find") === "not-used") moqui.onSavedFindNotUsed();
                 if (watched) {
                     if (response.ok) moqui.watch.answered(watched, result);
                     else moqui.watch.failed(watched, result);

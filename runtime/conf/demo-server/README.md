@@ -69,6 +69,7 @@ image built without an overlay takes it off.
   [demo component](../../components/dev/demo/README.md) keeps no address, in the database or the log, and turns telemetry off.
 - **The community** is to read. What is written there is public at once and everyone has John Doe's password, so its
   sign-in is not served: the conf has no Account mount for the host, and the data turns the site's off.
-- **The Shop** takes orders and accounts from anyone, pays through the test gateways and sends no mail.
+- **The Shop** takes orders and accounts from anyone, pays through the test gateways and sends no mail. The data turns
+  the Marketing and Billing mounts of its site off: a site serves each app that its data mounts, listed in the conf or not.
 - **No visitor's text on either.** What the apps can post there is generated or refused by the
   [demo component](../../components/dev/demo/README.md#the-public-sites).

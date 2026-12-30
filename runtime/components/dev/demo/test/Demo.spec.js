@@ -440,6 +440,64 @@ feature("a public post is generated from its seed, never from what was typed", {
     },
 })
 
+// The help of a Support page (SEC-DEV-220): the articles customers read are the demo's own, and what only staff read is written as
+// ever. The rows are the spec's own.
+feature("a visitor writes the knowledge staff read, and not the articles, names and questions a Support page shows", {
+    when() {
+        const { REFUSED } = ec.resource.script("component://demo/service/demo/PublicText.js")
+        const W = "org.moqui.resource.WikiServices.", SOURCE = "mantle.request.support.ServiceKnowledgeSource"
+        if (ec.service.getServiceDefinition("mantle.request.KnowledgeServices.save#ServiceKnowledgeSource") == null) return { absent: true }
+        ec.artifactExecution.disableAuthz()
+        const row = (entityName, fields) => ec.entity.makeValue(entityName).setAll(fields)
+        // as the demo data has them: made with no visitor at work
+        const made = (values) => {
+            const { username } = ec.user
+            ec.user.logoutUser()
+            try { for (const value of values) value.create() } finally { ec.user.internalLoginUser(username) }
+        }
+        try {
+            made([
+                row("moqui.resource.wiki.WikiSpace", { wikiSpaceId: "DEMOHELP", description: "Demo spec" }),
+                row("moqui.resource.wiki.WikiSpace", { wikiSpaceId: "DEMONOTE", description: "Demo spec" }),
+                row("mantle.party.Party", { partyId: "DEMO_SPEC_ORG", partyTypeEnumId: "PtyOrganization" }),
+                row("mantle.party.Organization", { partyId: "DEMO_SPEC_ORG", organizationName: "Demo spec" }),
+                row("mantle.public.PublicSite", { siteId: "DEMO_SPEC_SITE", ownerPartyId: "DEMO_SPEC_ORG", name: "Demo spec", statusId: "PsiDisabled" }),
+                row("mantle.request.RequestCategory", { requestCategoryId: "DEMO_SPEC_QUEUE", description: "Demo spec" }),
+                row("mantle.request.RequestCategory", { requestCategoryId: "DEMO_SPEC_STAFF", description: "Demo spec" }),
+                row("mantle.request.support.SupportAppSetting", { supportAppSettingId: "DEMO_SPEC", organizationPartyId: "DEMO_SPEC_ORG" }),
+                row("mantle.request.support.SupportAppQueue", { supportAppSettingId: "DEMO_SPEC", requestCategoryId: "DEMO_SPEC_QUEUE" }),
+                row(SOURCE, { serviceKnowledgeSourceId: "DEMO_SPEC", organizationPartyId: "DEMO_SPEC_ORG", wikiSpaceId: "DEMOHELP",
+                    pagePathPrefix: "help", audienceEnumId: "RecExternal", localeLanguage: "en", fromDate: ec.user.nowTimestamp }),
+            ])
+            // the space has no place for files, which a page gets to once it is not refused; its row is written as any
+            const page = (name, parentPath) => errorsOf(W + name, { wikiSpaceId: "DEMOHELP", parentPath, pagePath: parentPath + "/Page",
+                pageName: "Page", pageText: "Demo spec" })
+            const pageRow = (pagePath) => errorsOf("create#moqui.resource.wiki.WikiPage", { wikiSpaceId: "DEMOHELP", pagePath })
+            const source = (serviceKnowledgeSourceId, wikiSpaceId) => errorsOf("create#" + SOURCE, { serviceKnowledgeSourceId, wikiSpaceId,
+                organizationPartyId: "DEMO_SPEC_ORG", audienceEnumId: "RecInternal", localeLanguage: "en", fromDate: ec.user.nowTimestamp })
+            const named = (requestCategoryId) => errorsOf("update#mantle.request.RequestCategory", { requestCategoryId, description: "Another name" })
+            return {
+                REFUSED,
+                asked: page("update#WikiPage", "internal"),
+                written: { page: pageRow("internal/Page"),
+                    source: source("DEMO_SPEC_2", "DEMONOTE"), queue: named("DEMO_SPEC_STAFF") },
+                refused: { article: page("update#WikiPage", "help"), deleted: page("delete#WikiPage", "help"), row: pageRow("help/Page"),
+                    // the page as a file's address has it: the space and the path in one
+                    file: errorsOf(W + "delete#WikiPageAttachment", { pagePath: "DEMOHELP/help/Page/file.txt" }),
+                    source: source("DEMO_SPEC_3", "DEMOHELP"), queue: named("DEMO_SPEC_QUEUE"),
+                    organization: errorsOf("update#mantle.party.Organization", { partyId: "DEMO_SPEC_ORG", organizationName: "Another name" }) },
+            }
+        } finally {
+            ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({ absent, REFUSED, asked, written, refused }) {
+        absent || !asked.includes(REFUSED)
+        absent || Object.entries(written).filter(([, errors]) => errors).map(([name, errors]) => `${name}: ${errors}`).join("; ") == ""
+        absent || Object.entries(refused).filter(([, errors]) => !errors.includes(REFUSED)).map(([name, errors]) => `${name}: ${errors}`).join("; ") == ""
+    },
+})
+
 // The rules on the add-ons' services and records, for those loaded here.
 feature("a visitor changes nothing the public sites show", {
     when() {
@@ -447,6 +505,7 @@ feature("a visitor changes nothing the public sites show", {
         const loaded = (name) => ec.service.getServiceDefinition(name) != null
         const refused = [
             ["mantle.public.SiteServices.publish#SitePage", {}],
+            ["mantle.public.ThemeServices.store#SitePage", { siteId: "X", title: "Demo spec" }],
             ["mantle.public.ThemeServices.publish#Theme",
                 { themeId: "X", siteId: "X", validationHash: "X", expectedActiveRevision: 1, operationKey: "X" }],
             ["mantle.public.ThemeServices.create#ThemePreview", { themeId: "X", siteId: "X" }],
@@ -454,13 +513,19 @@ feature("a visitor changes nothing the public sites show", {
             ["mantle.product.StoreMerchandisingServices.publish#StoreProduct", { productStoreId: "X", productId: "X", action: "publish" }],
             ["mantle.product.StoreMerchandisingServices.decide#Review", { productReviewId: "X", statusId: "PrApproved" }],
             ["mantle.forum.ForumServices.store#Category", { input: {} }],
+            ["mantle.request.KnowledgeServices.save#ServiceKnowledgeSource",
+                { organizationPartyId: "X", wikiSpaceId: "X", audienceEnumId: "RecPublic", localeLanguage: "en" }],
+            ["mantle.request.SupportCaseServices.save#SupportAppSetting", { organizationPartyId: "X" }],
+            ["mantle.request.RequestServices.create#IntakeToken", { requestCategoryId: "X" }],
+            ["mantle.marketing.MarketingFormServices.publish#Publication", { publicationId: "X" }],
+            ["mantle.work.EventRegistrationServices.publish#Registration", { eventRegistrationOfferId: "X" }],
             ["mantle.smithy.SmithyIssueServices.ensure#Issue", { workEffortId: "X" }],
             ["mantle.smithy.SmithyServices.create#Repository", { input: {} }],
         ].filter(([name]) => loaded(name))
         const wrong = refused.map(([name, parameters]) => [name, errorsOf(name, parameters)])
             .filter(([, errors]) => errors != REFUSED).map(([name, errors]) => `${name}: ${errors}`)
         // a product's name: free until a store publishes it, as the demo data's store does its own (where that is loaded)
-        let hidden = null, shown = null, listed = null, stock = null
+        let hidden = null, shown = null, listed = null, stock = null, variant = null
         if (loaded("create#mantle.product.Product")) {
             ec.artifactExecution.disableAuthz()
             try {
@@ -471,6 +536,8 @@ feature("a visitor changes nothing the public sites show", {
                 if (row) {
                     listed = row.productId
                     shown = errorsOf("update#mantle.product.Product", { productId: listed, productName: "Visit phish.example.com" })
+                    variant = errorsOf("create#mantle.product.ProductAssoc",
+                        { productId: listed, toProductId: productId, productAssocTypeEnumId: "PatVariant" })
                     // and what no visitor reads there still changes
                     stock = errorsOf("update#mantle.product.Product", { productId: listed, requireInventory: "Y" })
                 }
@@ -498,14 +565,58 @@ feature("a visitor changes nothing the public sites show", {
                 ec.artifactExecution.enableAuthz()
             }
         }
-        return { wrong, hidden, shown, listed, stock, topic, rows, REFUSED }
+        return { wrong, hidden, shown, listed, stock, variant, topic, rows, REFUSED }
     },
-    then({ wrong, hidden, shown, listed, stock, topic, rows, REFUSED }) {
+    then({ wrong, hidden, shown, listed, stock, variant, topic, rows, REFUSED }) {
         wrong.join("; ") == ""
         !hidden
-        !listed || shown.includes(REFUSED)
+        !listed || (shown.includes(REFUSED) && variant.includes(REFUSED))
         !stock
         !topic || [rows.typed, rows.category, rows.profile].every((errors) => errors.includes(REFUSED))
         !rows.generated
+    },
+})
+
+// Of the demo data's own records: a text or an offer of the Shop's or of a site's Marketing pages stays, and the rest changes.
+feature("a visitor names nothing that a store or a site's Marketing pages offer, and still changes the rest of it", {
+    when() {
+        const { REFUSED } = ec.resource.script("component://demo/service/demo/PublicText.js")
+        const change = ([entityName, conditions, fields]) => {
+            if (ec.entity.getEntityDefinition(entityName) == null) return null
+            const row = ec.entity.find(entityName).condition(conditions).disableAuthz().useCache(false).limit(1).list()[0]
+            return row ? { name: entityName + " " + Object.keys(fields), errors: errorsOf("update#" + entityName, { ...row.getPrimaryKeys(), ...fields }) } : null
+        }
+        const S = "mantle.product.store.", R = "mantle.work.registration.", TYPED = "Demo spec"
+        ec.artifactExecution.disableAuthz()
+        try {
+            const refused = [
+                ["mantle.public.PublicSiteApp", { appCode: "marketing" }, { disabled: "Y" }],
+                [S + "ProductStorePromotion", { productStoreId: "POPC_DEFAULT" }, { itemDescription: TYPED }],
+                ["mantle.product.subscription.StoreRecurringOffer", {}, { offerName: TYPED }],
+                [S + "ProductStoreShipOption", { productStoreId: "POPC_DEFAULT" }, { sequenceNum: 99 }],
+                ["mantle.shipment.carrier.CarrierShipmentMethod", {}, { description: TYPED }],
+                ["mantle.party.FormPublication", { purposeEnumId: "FppSurvey", accessEnumId: "FpaAnonymous" }, { introText: TYPED }],
+                ["moqui.screen.form.DbForm", { purposeEnumId: "DbfpCaseTemplate" }, { description: TYPED }],
+                ["mantle.marketing.lead.MarketingLeadRule", {}, { noticeText: TYPED }],
+                [R + "EventRegistrationOffer", { statusId: "EroPublished" }, { publicTitle: TYPED }],
+                [R + "EventTicketType", { eventTicketTypeId: "BOSS_MKT_TT_WEBINAR" }, { ticketName: TYPED }],
+                ["mantle.marketing.contact.ContactListPolicy", { publicOffer: "Y" }, { evidenceText: TYPED }],
+                ["mantle.marketing.tracking.TrackingCode", { publicCode: "SpringNews2026" }, { redirectUrl: "https://shop.zizi.localhost/" }],
+            ].map(change).filter(Boolean)
+            const changed = [
+                [S + "ProductStorePromotion", { productStoreId: "POPC_DEFAULT" }, { sequenceNum: 99 }],
+                ["mantle.shipment.carrier.CarrierShipmentMethod", {}, { sequenceNum: 99 }],
+                [R + "EventRegistrationOffer", { statusId: "EroPublished" }, { holdMinutes: 20 }],
+                [R + "EventRegistrationOffer", { statusId: "EroDraft" }, { publicTitle: TYPED }],
+                ["mantle.marketing.tracking.TrackingCode", { publicCode: "SpringNews2026" }, { description: TYPED }],
+            ].map(change).filter(Boolean)
+            return { refused, changed, REFUSED }
+        } finally {
+            ec.artifactExecution.enableAuthz()
+        }
+    },
+    then({ refused, changed, REFUSED }) {
+        refused.filter(({ errors }) => !errors.includes(REFUSED)).map(({ name, errors }) => `${name}: ${errors}`).join("; ") == ""
+        changed.filter(({ errors }) => errors).map(({ name, errors }) => `${name}: ${errors}`).join("; ") == ""
     },
 })
