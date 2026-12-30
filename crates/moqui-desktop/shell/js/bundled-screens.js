@@ -9036,6 +9036,8 @@ const roomTemplate = `
                         </div>
                         <chat-composer :room="self" :placeholder="composerPlaceholder"></chat-composer>
                     </template>
+                    <q-banner v-else-if="access.isMember" dense rounded class="text-caption m-muted m-chat-read-only"><template v-slot:avatar><q-icon name="sym_o_visibility"></q-icon></template>
+                        {{t('You cannot write in this conversation now')}}</q-banner>
                 </div>
             </template>
         </div>
@@ -17667,7 +17669,22 @@ module.exports = {
                                                     placeholder: _ctx.composerPlaceholder
                                                   }, null, 8, ["room", "placeholder"])
                                                 ], 64))
-                                              : _createCommentVNode("", true)
+                                              : (_ctx.access.isMember)
+                                                ? (_openBlock(), _createBlock(_component_q_banner, {
+                                                    key: 8,
+                                                    dense: "",
+                                                    rounded: "",
+                                                    class: "text-caption m-muted m-chat-read-only"
+                                                  }, {
+                                                    avatar: _withCtx(() => [
+                                                      _createVNode(_component_q_icon, { name: "sym_o_visibility" })
+                                                    ]),
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(" " + _toDisplayString(_ctx.t('You cannot write in this conversation now')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }))
+                                                : _createCommentVNode("", true)
                                     ])
                                   ], 64))
                       ], 512), [

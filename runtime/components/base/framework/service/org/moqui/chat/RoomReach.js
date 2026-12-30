@@ -1,6 +1,6 @@
 // Whom somebody reaches by the chat rooms they share, and the rule of a guarded account that stands on it
 // (docs/ai/Guarded-Accounts.md): ChatServices get#RefusedUsers and Calls.js refusedTargets ask here. CC0 plus patent grant.
-const {find, unique} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {find, rowsIn, unique} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const accountPolicy = ec.resource.script("component://framework/service/org/moqui/agent/AccountPolicy.js")
 const ROOM = "moqui.chat.ChatRoom"
 const MEMBER = "moqui.chat.ChatRoomMember"
@@ -41,5 +41,38 @@ function guardedRefused(userId, userIds, allowed) {
     const shared = sharing(userId, strangers)
     return strangers.filter(id => !shared.has(id))
 }
+// Of chat rooms those whose only people are two, or one, as a Map from the room to these people's accounts: rooms that take in only whom a member adds, a direct
+// one, a private one or one of a type that an application adds, and none that is public or of a record. In them are the current members, and in a direct room whoever was
+// in it, as a message brings them back. An agent, a device and a closed account are nobody, and the accounts of one person are one; somebody of another network is a person.
+const MOST = 2
+function roomsOfTwo(chatRoomIds) {
+    const isByMembers = row =>
+        !["CrtPublic", "CrtRecord"].includes(row.roomTypeEnumId) &&
+        (!row.visibilityEnumId || row.visibilityEnumId === "CrvMembers") &&
+        !row.recordEntityName
+    const rooms = new Map(
+        rowsIn(ROOM, "chatRoomId", unique(chatRoomIds))
+            .filter(isByMembers)
+            .map(row => [row.chatRoomId, row])
+    )
+    if (!rooms.size) return new Map()
+    const isIn = row => row.roleEnumId !== "CmrAgent" && (!row.leftDate || rooms.get(row.chatRoomId).roomTypeEnumId === "CrtDirect")
+    const members = rowsIn(MEMBER, "chatRoomId", Array.from(rooms.keys())).filter(isIn)
+    const userIds = unique(members.map(row => row.userId).filter(Boolean))
+    const accounts = new Map(rowsIn("moqui.security.UserAccount", "userId", userIds).map(row => [row.userId, row]))
+    const agents = new Set(rowsIn("moqui.agent.AgentDefinition", "chatUserId", userIds).map(row => row.chatUserId))
+    const personOf = ({userId, chatActorId}) => {
+        if (!userId) return "actor " + chatActorId
+        const account = accounts.get(userId)
+        if (!account || account.disabled === "Y" || account.displayAccount === "Y" || agents.has(userId)) return null
+        return account.partyId ? "party " + account.partyId : "user " + userId
+    }
+    const found = new Map()
+    for (const chatRoomId of rooms.keys()) {
+        const people = members.filter(row => row.chatRoomId === chatRoomId && personOf(row))
+        if (unique(people.map(personOf)).length <= MOST) found.set(chatRoomId, people.map(row => row.userId).filter(Boolean))
+    }
+    return found
+}
 
-;({sharing, guardedRefused})
+;({sharing, guardedRefused, roomsOfTwo})
