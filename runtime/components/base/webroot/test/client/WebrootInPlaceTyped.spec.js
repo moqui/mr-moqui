@@ -198,3 +198,49 @@ feature("a dialog opened while a save is on its way stays open with what is type
         again == "true,because of Third,true,false,/apps/Order?orderId=O1&tab=lines&pageIndex=0&view=list"
     }
 })
+
+feature("what has no place on the page after a save is offered at once, with what is offered already, and nobody is said to have changed it", {
+    expect() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(SHELL)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        const draws = (rows) => {
+            page.evaluate(([rows]) => { window.rows = rows; order.name = "Of " + rows.map((one) => one.hash).join(); moqui.inPlace.reload(vm.activeContainers.Panel); return true }, [rows])
+            page.waitFor(([rows]) => text("Title") === "Of " + rows.map((one) => one.hash).join() && idle(), { arg: [rows] })
+        }
+        const lost = () => page.evaluate(() => { const at = document.querySelector(".q-dialog"); return at ? [document.querySelector(".q-dialog .text-h6, .q-dialog .m-dialog-title, .q-dialog [class*=title]").textContent.trim()].concat(Array.from(at.querySelectorAll(".m-watch-text"), (el) => el.textContent.trim())).join(" | ") : "" })
+        draws([{ repo: "R", hash: "a" }])
+        page.evaluate(() => { const el = document.querySelector('#Row_0 input[name="note"]'); el.focus(); el.value = "one"; el.dispatchEvent(new Event("input", { bubbles: true })); return true })
+        const from = Date.now()
+        draws([{ repo: "R", hash: "b" }])
+        page.waitFor(() => moqui.watch.state.conflictShow && !!document.querySelector(".q-dialog .m-watch-text"))
+        const took = Date.now() - from
+        const first = lost()
+        page.evaluate(() => { const el = document.querySelector('#Row_0 input[name="note"]'); el.focus(); el.value = "two"; el.dispatchEvent(new Event("input", { bubbles: true })); return true })
+        draws([{ repo: "R", hash: "c" }])
+        page.waitFor(() => document.querySelectorAll(".q-dialog .m-watch-text").length > 1)
+        const second = lost()
+        // what waits for its form waits no longer because of what is kept after it
+        const waits = page.evaluate(() => {
+            const [watch, timer, clear] = [moqui.watch, window.setTimeout, window.clearTimeout], timers = []
+            const typed = (text) => ({ form: { fields: {} }, field: "note", name: "note", formName: "Gone", label: "note", mine: text, mineText: text })
+            watch.resolve()
+            Object.assign(watch, { kept: [], loads: null, now: () => 1000 })
+            window.setTimeout = (run, ms) => timers.push([run, ms])
+            window.clearTimeout = () => {}
+            try {
+                watch.keep([typed("early")])
+                watch.now = () => 4000
+                watch.keep([typed("late")])
+                const [run, ms] = timers[timers.length - 1]
+                watch.now = () => 4000 + ms
+                run()
+                return [ms, watch.state.lost.map((item) => item.text).join(), watch.kept.map((item) => item.mineText).join()].join()
+            } finally { Object.assign(window, { setTimeout: timer, clearTimeout: clear }) }
+        })
+        took < 2500
+        waits == "1000,early,late"
+        first == "No longer on the page | note: one"
+        second == "No longer on the page | note: one | note: two"
+    }
+})

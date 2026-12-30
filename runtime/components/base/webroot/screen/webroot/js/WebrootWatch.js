@@ -54,6 +54,8 @@
     const looseText = (el) => String(el.value !== undefined ? el.value : el.textContent || "").trim();
     // what a form made again can be given back: not what was typed in a row that cannot be told from another, or in no form
     const keepable = (item) => !!item.form && (!(item.row || item.inRow) || !!item.key);
+    // whether no form that is still to come can take it
+    const isPlaceless = (item) => !keepable(item) || !!item.out;
     // The name of a row's form, and the id of its dialog, end in the number of the row, which another row may have in the page made again:
     // Name_3 in the list, Name_t3 in a tree, Name_c3 on a card or a step. rowless is the name of all of them, those of a view apart.
     const inRow = (name) => /_[tc]?\d+$/.test(name || "");
@@ -1146,7 +1148,7 @@
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
             const here = moqui.stillHere();
-            watch.kept = watch.kept.filter((item) => item.out).concat(kept.filter(keepable).map((item) => Object.assign(item, { here })));
+            watch.kept = watch.kept.filter((item) => item.out).concat(kept.filter(keepable).map((item) => Object.assign(item, { here, until: watch.now() + KEPT_FOR })));
             watch.keptUntil = watch.now() + KEPT_FOR;
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
             const followed = new Map();
@@ -1168,8 +1170,7 @@
             followed.forEach((paths, follow) => watch.take(follow, paths));
             watch.showNotice();
             watch.putBack(place);
-            clearTimeout(watch.lostTimer);
-            watch.lostTimer = setTimeout(watch.settle, KEPT_FOR);
+            watch.settleLater();
             return true;
         },
 
@@ -1235,14 +1236,11 @@
             watch.merging(vm);
         },
         keep(typed) {
+            typed.forEach((item) => { item.until = watch.now() + KEPT_FOR; });
             watch.kept = watch.kept.filter((item) => item.out || !typed.some((other) => other.form && other.form === item.form)).concat(typed);
-            const wait = () => {
-                watch.keptUntil = watch.now() + KEPT_FOR + SECOND;
-                clearTimeout(watch.lostTimer);
-                // a page that is slow to come has its forms later
-                watch.lostTimer = setTimeout(() => { if (watch.loads && watch.loads.still()) wait(); else watch.settle(); }, KEPT_FOR);
-            };
-            wait();
+            watch.keptUntil = watch.now() + KEPT_FOR + SECOND;
+            watch.settleLater();
+            if (typed.some(isPlaceless)) watch.settleSoon();
         },
         // A dialog is made: whether it was open in the page it was made anew with.
         reopens(vm) { return !!watch.reopen && watch.now() <= watch.keptUntil && watch.reopen.has(dialogKey(vm)) && !hasTwin(vm) && watch.reopen.delete(dialogKey(vm)); },
@@ -1252,7 +1250,7 @@
         carry(form, now) {
             const went = watch.went && watch.now() <= watch.went.until ? watch.went : null;
             if (went && went.vm !== form && went.vm.coEdit === form.coEdit && nameOf(went.vm) === nameOf(form)) {
-                watch.kept = watch.kept.filter((item) => item.form !== went.vm).concat(watch.typedIn(went.vm));
+                watch.kept = watch.kept.filter((item) => item.form !== went.vm).concat(watch.typedIn(went.vm).map((item) => Object.assign(item, { until: watch.now() + KEPT_FOR })));
                 watch.keptUntil = watch.now() + KEPT_FOR;
                 watch.went = went.again ? raw({ vm: form, until: went.until }) : null;
             }
@@ -1270,19 +1268,20 @@
             // what was typed in a row waits until all of them are there: which one it is of is seen then
             if (inRow(name) && watch.kept.some((item) => item.row)) watch.rowsCome(form);
             watch.kept = watch.kept.filter((item) => {
-                if (item.row) return true;
+                if (item.row || item.out) return true;
                 if (now ? item.form !== form : !keepable(item) || twin || (item.twin && item.form !== form) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
                 if (name !== item.formName) return true;
                 let at = item.name;
                 if (item.inRow) {
                     const rows = watch.rowsWith(form, item.name, item.key);
-                    if (rows.length !== 1) return true;
+                    if (rows.length !== 1) { item.out = item.form === form; return true; }
                     at = item.name + rows[0];
                 }
                 if (!own(form.fields, at) && !own(values, at) && item.inRow) return true;
                 watch.put(form, at, item);
                 return false;
             });
+            if (watch.kept.some(isPlaceless)) watch.settleSoon();
         },
         // What was typed is in the form again, or is asked about when another gave the field another value.
         put(form, at, item) {
@@ -1308,6 +1307,7 @@
                     if (came.has(item.form) || !watch.forms().includes(item.form)) item.out = true;
                     return true;
                 });
+                if (watch.kept.some(isPlaceless)) watch.settleSoon();
             });
         },
         came: new Set(),
@@ -1409,13 +1409,32 @@
             watch.state.once = [];
             watch.state.conflictShow = false;
         },
-        // What was typed and has no field any more is shown, to be copied. A form that was not made again has it still.
-        settle() {
-            const lost = watch.kept.filter((item) => !(watch.forms().includes(item.form) && same(item.form.fields[item.field], item.mine)));
-            watch.kept = [];
+        // What was typed and has no field any more is shown, to be copied, with what is shown so already. A form that was not made again has
+        // it still. isDue: of those alone, else of all that wait.
+        settle(isDue) {
+            const due = watch.kept.filter((item) => !isDue || isDue(item));
+            watch.kept = watch.kept.filter((item) => !due.includes(item));
+            const lost = due.filter((item) => !(watch.forms().includes(item.form) && same(item.form.fields[item.field], item.mine)));
             if (!lost.length) return;
-            watch.state.lost = lost.map((item) => ({ label: item.label, text: item.mineText }));
+            watch.state.lost = watch.state.lost.concat(lost.map((item) => ({ label: item.label, text: item.mineText })));
             watch.ask();
+        },
+        // Each waits for its form for a time of its own, which what is kept after it does not make longer. A page that is slow to come has
+        // its forms later.
+        settleLater(ms) {
+            clearTimeout(watch.lostTimer);
+            if (!watch.kept.length) return;
+            const next = Math.min(...watch.kept.map((item) => item.until || 0)) - watch.now();
+            watch.lostTimer = setTimeout(() => {
+                if (watch.loads && watch.loads.still()) { watch.keptUntil = watch.now() + KEPT_FOR + SECOND; watch.settleLater(KEPT_FOR); return; }
+                watch.settle((item) => !(item.until > watch.now()));
+                watch.settleLater();
+            }, Math.max(ms || 0, next, 0));
+        },
+        // one with no form to come is shown once the others with it are there
+        settleSoon() {
+            clearTimeout(watch.soonTimer);
+            watch.soonTimer = setTimeout(() => watch.settle(isPlaceless), watch.ASK);
         },
 
         // What was shown only once and went from the page with changes the user did not ask for (moqui.inPlace, put), to be copied.
@@ -1594,7 +1613,7 @@
                     '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'List changed: refresh\')" @click="refresh"></q-btn></div>' +
-                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="s.conflicts.length || s.lost.length ? t(\'Changed by you and someone else\') : t(\'No longer on the page\')" width="720" @on-hide="closed">' +
+                '<m-dialog v-model="s.conflictShow" id="m-watch-conflicts" :title="s.conflicts.length ? t(\'Changed while you typed\') : t(\'No longer on the page\')" width="720" @on-hide="closed">' +
                     '<div class="q-gutter-y-md">' +
                         '<div v-if="s.conflicts.length > 1" class="row q-gutter-x-sm"><q-btn dense flat no-caps color="primary" data-watch="all-mine" :label="t(\'All mine\')" @click="choose(\'mine\')"></q-btn>' +
                             '<q-btn dense flat no-caps color="primary" data-watch="all-theirs" :label="t(\'All theirs\')" @click="choose(\'theirs\')"></q-btn></div>' +

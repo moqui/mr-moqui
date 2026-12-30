@@ -316,7 +316,8 @@ save adds or removes something before it.
   `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
   are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
   key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
-  list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
+  list that is one form, and what was typed in such a row is offered to be copied. What no form can take any more is offered at once, with
+  what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
   for at the same time as the page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps
