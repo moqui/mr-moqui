@@ -239,6 +239,19 @@ pub struct ScreenMeta {
     /// The screen's `update-in-place`: a save answered with this screen again keeps what is typed elsewhere in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_in_place: bool,
+    /// The paths above this one that open it by their default subscreens, of a screen with `update-in-place`: a save answered with
+    /// one of them is answered with this screen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened_from: Vec<OpenedFrom>,
+}
+
+/// A path that opens a screen below it by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenedFrom {
+    pub path: String,
+    /// A condition had a part in it, so with other parameters it may open another.
+    #[serde(default)]
+    pub conditional: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
