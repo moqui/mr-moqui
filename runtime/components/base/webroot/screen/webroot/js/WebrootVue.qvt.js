@@ -9409,7 +9409,11 @@
             const drawn = this.drawn_;
             const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => {
+                // what is typed in them goes on in those made in their place, which nothing else says by then
+                if (moqui.watch && !inUse()) moqui.watch.draws(this, moqui.stillHere());
+                this.$forceUpdate();
+            }, 500);
             else this.drawn_ = { from: this.from, name: this.name, read: asRead };
             const { from, name, read } = this.drawn_;
             const slot = (from && from[name]) || this.$slots.default;
@@ -10118,8 +10122,8 @@
                 const { ask, coming } = this;
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
-                // the rows of the tree again, after a change of it: what is typed in their forms stays
-                if (((kind === "tree" && ask.done) || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
+                // the rows again, for the tree or the lanes with a change of them or for the page drawn anew: what is typed in their forms stays
+                if ((ask.done || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
                     board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 if (ask.done) { ask.done(true); ask.done = null; }
