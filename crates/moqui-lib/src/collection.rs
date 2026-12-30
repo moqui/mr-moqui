@@ -19,7 +19,7 @@
 use indexmap::IndexMap;
 
 use crate::error::Error;
-use crate::object::{is_empty, to_plain_string, Value};
+use crate::object::{data_entries, is_empty, to_plain_string, Value};
 
 /// The `key` value of each map. A missing key is a null, as in Java, so the values line up
 /// with the maps unless `exclude_null` drops them.
@@ -42,7 +42,7 @@ pub fn flatten_nested_map(map: &crate::object::ValueMap) -> crate::object::Value
 }
 
 fn flatten_into(map: &crate::object::ValueMap, out: &mut crate::object::ValueMap) {
-    for (key, value) in map {
+    for (key, value) in data_entries(map) {
         match value {
             Value::Map(nested) => flatten_into(nested, out),
             Value::List(items) => {

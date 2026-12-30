@@ -56,26 +56,37 @@ feature("a save while a board shows draws the page in place: its cards have what
         page.waitFor(() => text("Title") === "Second")
         const same = page.evaluate(() => [asked.join(), board(), !!document.querySelector(".m-board").mine, went.length])
         same.push(remark(page, "T2"))
-        // the first card is moved and goes from the page: the second has its number then
-        page.evaluate(() => { list().moveCard(0, "done"); return true })
+        // the first card is moved, and the cards are read again for an edit; it goes from the page: the second has its number then
+        page.evaluate(() => { asked.length = 0; order.name = "Moved"; list().moveCard(0, "done"); return true })
         page.waitFor(() => asked.includes("POST /move") && !list().posts)
+        page.evaluate(() => { list().rowsChanged("list"); return true })
+        page.waitFor(() => idle() && board().includes("Two of Moved"))
+        same.push(remark(page, "T2"))
         page.evaluate(() => { asked.length = 0; tasks.shift(); type("Edit", "Third"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => text("Title") === "Third")
-        return { before, same, gone: page.evaluate(() => [asked.join(), board()]).concat(remark(page, "T2")) }
+        const gone = page.evaluate(() => [asked.join(), board()]).concat(remark(page, "T2"))
+        // the cursor is in the second as another card comes before it
+        remark(page, "T2", "half")
+        page.evaluate(() => { asked.length = 0; order.name = "Fourth"; tasks.unshift({ id: "T0", name: "Zero", stage: "todo", at: "" }); moqui.inPlace.reload(vm.activeContainers.Panel); return true })
+        page.waitFor(() => text("Title") === "Fourth" && idle())
+        page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 50)))
+        const cursor = page.evaluate(() => { const card = document.activeElement.closest(".m-board-card"); return [board(), card && card.querySelector(".cell").dataset.task, document.activeElement.value] })
+        return { before, same, gone, cursor }
     },
-    then({ before, same, gone }) {
+    then({ before, same, gone, cursor }) {
+        cursor == ["todo:Zero of Fourth,Two of Fourth done:", "T2", "half"]
         before == "todo:One of First,Two of First done:"
-        same == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:One of Second,Two of Second done:", true, 0, "half a remark"]
+        same == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:One of Second,Two of Second done:", true, 0, "half a remark", "half a remark"]
         gone == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:Two of Third done:", "half a remark"]
     }
 })
 
-feature("a view whose rows were read on their own is read again when the page was drawn in place: a board, and a tree", {
+feature("a view whose rows were read on their own is read again when the page was drawn in place: a tree, and a board, whose cards are their records' and not their numbers'", {
     when() {
         const page = viewsPage("window.shown='list';")
         const seen = []
-        for (const view of ["board", "tree"]) {
+        for (const view of ["tree", "board"]) {
             page.evaluate((view) => { list().setView(view); return true }, view)
             page.waitFor((view) => document.getElementById("Tasks_views").dataset.view === view && idle(), { arg: view })
             remark(page, "T2", "half a remark")
@@ -84,10 +95,16 @@ feature("a view whose rows were read on their own is read again when the page wa
             page.waitFor((view) => idle() && Array.from(document.querySelectorAll(".cell")).every((el) => el.textContent.endsWith("After " + view)), { arg: view })
             seen.push(page.evaluate(() => asked.slice(1).map((one) => one.replace(/\?.*(Tasks)|\?.*/, " $1").trim()).join()), remark(page, "T2"))
         }
-        return { seen }
+        // the cells of a card stay while a dialog is open: with their record, not with its number
+        page.evaluate(() => { asked.length = 0; named("Why").click(); tasks.unshift({ id: "T0", name: "Zero", stage: "todo" }); type("Edit", "Below"); return true })
+        pressed(page, "Save", 4)
+        page.waitFor(() => document.querySelectorAll(".m-board-card").length === 3)
+        const cards = page.evaluate(() => Array.from(document.querySelectorAll(".m-board-card"), (card) => list().boardItems[card.dataset.index].row.id + " " + card.querySelector(".cell").dataset.task).join())
+        return { seen, cards }
     },
-    then({ seen }) {
-        seen == ["Order.qvt,Panel.qvt,Order.qvt Tasks.board", "half a remark", "Order.qvt,Panel.qvt,Order.qvt Tasks.tree", "half a remark"]
+    then({ seen, cards }) {
+        cards == "T0 T0,T1 T1,T2 T2"
+        seen == ["Order.qvt,Panel.qvt,Order.qvt Tasks.tree", "half a remark", "Order.qvt,Panel.qvt,Order.qvt Tasks.board", "half a remark"]
     }
 })
 
@@ -259,18 +276,19 @@ feature("a save while lanes show draws the page in place, with a parameter more 
         // the rows of the lanes are read on their own, or come only with the page
         for (const by of ["rows", "page"]) {
             const page = lanesPage(by === "rows" ? "" : "window.rowsUrl='';")
+            remark(page, "T2", "half a remark")
             page.evaluate(() => { added = "&rootId=R1"; window.hold = new Promise((done) => { window.release = done }); type("Edit", "Second"); named("Save").click(); return true })
             page.waitFor(() => asked.some((one) => one.startsWith("Order")))
             page.evaluate(() => { put("T1", "done", 2); put("T2", "hold", 0); type("Note", "half a note"); return true })
             const waits = page.evaluate(() => [text("Title"), steps(), moves.length].join())
             page.evaluate(() => { hold = null; release(); return true })
             page.waitFor(() => text("Status") === "After 2" && idle() && !list().laneQueue.changes.length, { timeout: 5 })
-            out[by] = page.evaluate((waits) => [waits, steps(), moves.join(" "), document.querySelector(".m-list-lanes").mine === true, went.join(), input("Note").value, document.activeElement === input("Note"), vm.currentParameters.rootId, document.body.innerText.includes("not saved")], waits)
+            out[by] = page.evaluate((waits) => [waits, steps(), moves.join(" "), document.querySelector(".m-list-lanes").mine === true, went.join(), input("Note").value, document.activeElement === input("Note"), vm.currentParameters.rootId, document.body.innerText.includes("not saved")], waits).concat(remark(page, "T2"))
         }
         return out
     },
     then({ rows, page }) {
-        rows == ["First,T2:hold T1:done,0", "T2:hold T1:done", "T1:done:T2:2 T2:hold::3", true, "", "half a note", true, "R1", false]
+        rows == ["First,T2:hold T1:done,0", "T2:hold T1:done", "T1:done:T2:2 T2:hold::3", true, "", "half a note", true, "R1", false, "half a remark"]
         page == rows
     }
 })
@@ -312,26 +330,31 @@ feature("a dialog beside the list opened while a step is saved has the version f
     }
 })
 
-feature("a dialog of the page that is open keeps what it was opened with, though another person saved meanwhile: the page is drawn for a move once it is closed", {
+feature("a dialog of the page that is open keeps the version it was opened with, though the page is drawn under it for a move and has what another person saved meanwhile", {
     when() {
-        const page = lanesPage("window.holding=true;")
+        const page = lanesPage("window.holding=true;window.shown='list';")
         const hold = () => page.evaluate(() => { const form = moqui.screenForms.find((one) => one.$el.isConnected && one.$attrs.name === "Hold"); return form && form.fields.version })
+        remark(page, "T2", "half a remark")
         page.evaluate(() => { put("T1", "done", 2); named("Put on hold").click(); return true })
         page.waitFor(() => held.length === 1 && !!document.querySelector(".q-dialog"))
         const opened = hold()
         // the move is saved, and then what somebody else did
         page.evaluate(() => { held[0](); return true })
         page.waitFor(() => moves.length === 1 && !list().laneQueue.changes.length)
-        page.evaluate(() => { version = 7; order.status = "Theirs"; return new Promise((done) => setTimeout(() => done(true), 700)) })
-        const open = [hold(), page.evaluate(() => text("Status") !== "Theirs")]
-        page.press("Escape")
+        page.evaluate(() => { version = 7; order.status = "Theirs"; order.name = "Now"; return true })
         page.waitFor(() => text("Status") === "Theirs" && idle(), { timeout: 5 })
-        return { opened, open, steps: page.evaluate(() => steps()) }
+        const open = hold()
+        // the cards are made anew once the dialog is closed, long after the page was drawn
+        page.evaluate(() => { moqui.watch.now = () => Date.now() + 10000; return true })
+        page.press("Escape")
+        page.waitFor(() => document.querySelector('.cell[data-task="T2"]').textContent === "Two of Now", { timeout: 5 })
+        return { opened, open, steps: page.evaluate(() => steps()), typed: remark(page, "T2") }
     },
-    then({ opened, open, steps }) {
+    then({ opened, open, steps, typed }) {
         opened == "1"
-        open == ["1", true]
+        open == "1"
         steps == "T2:todo T1:done"
+        typed == "half a remark"
     }
 })
 

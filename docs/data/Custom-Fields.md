@@ -326,7 +326,7 @@ leaves out for everyone it leaves out for them too. **A new way for records to l
 
 The framework spec `SecretAnswers` has a field that a find selected by its key, or a view has an alias of, in a JSON answer.
 
-A saved find may be another user's, by a field that its reader does not see. Its names, values and order are in the context of the
+A saved find that is shared with a group, or that a schedule sends, may be another user's, by a field that its reader does not see. Its names, values and order are in the context of the
 page before the actions run. The rows are found without them, but the screen's links and forms have `orderByField`, and whatever the
 screen itself keeps of its find. So a list's actions first take out of the context each `customFields.` name, and each part of
 `orderByField`, that is of no field in `ec.entity.getCustomFields(entityName)`.

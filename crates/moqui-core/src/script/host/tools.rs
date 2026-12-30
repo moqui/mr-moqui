@@ -22,9 +22,9 @@
 //! (`prettyName`, `activeCount`), which is what a screen reads once it has `set` the object in a field.
 
 use moqui_lib::node::MNode;
-use moqui_lib::object::{HostObject, Value};
+use moqui_lib::object::{HostObject, Value, WrapMark};
 
-use super::{entity_facade, factory, method, with_ec, Call, HostError, Method, Ret, Shim};
+use super::{entity_facade, factory, method, with_ec, Call, HostClass, HostError, Method, Ret, Shim};
 
 macro_rules! tools_js {
     () => {
@@ -54,10 +54,17 @@ macro_rules! tools_js {
         return list;
     };
 
-    // ---- wrappers: a tools object is data with a `__wrap` name; reading it from the stack adds its methods back ----
-    const wrappers = {};
-    const wrap = (name, data) => { if (data == null) return null; data.__wrap = name; return wrappers[name](data); };
-    globalThis.__moquiWrap = (name, data) => (wrappers[name] ? wrappers[name](data) : data);
+    // ---- wrappers: a tools object is data with the host's mark of its wrapper under `__wrap`; reading it from the
+    // stack adds its methods back. The mark is a host object (`host.wrapMark`), which no text or JSON can say, so data
+    // with a key of that name is data. JSON.stringify leaves it out ----
+    const wrappers = {}, marks = {}, known = new Set(), freeze = Object.freeze;
+    const markOf = (name) => {
+        if (!marks[name]) known.add(marks[name] = freeze(host.wrapMark(name)));
+        return marks[name];
+    };
+    const isMarked = (data) => known.has(data.__wrap);
+    const wrap = (name, data) => { if (data == null) return null; data.__wrap = markOf(name); return wrappers[name](data); };
+    globalThis.__moquiWrap = (name, data) => (wrappers[name] ? wrap(name, data) : data);
 
     // An element written as MNode.write_string writes it, for `toString()` of an element below a parsed root.
     const escapeAttr = (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -83,7 +90,7 @@ macro_rules! tools_js {
         if (Array.isArray(node.children)) node.childNodes = node.children;
         const parsed = node.xml != null || node.parsed === true;
         const all = (node.childNodes || []).map((kid) => {
-            if (kid.__wrap) return kid;
+            if (isMarked(kid)) return kid;
             if (parsed) kid.parsed = true;
             return wrap("Node", kid);
         });
@@ -1236,8 +1243,54 @@ pub(super) static SHIM: Shim = Shim {
     ],
 };
 
+/// The wrappers of the tools shim (`tools_js!`, `wrappers`).
+const WRAPPERS: [&str; 11] = [
+    "EntityDefinition",
+    "JobRunner",
+    "MaskFormatter",
+    "Node",
+    "Relationship",
+    "Resource",
+    "ResourceVersion",
+    "ScreenInfo",
+    "ServiceDefinition",
+    "Text",
+    "WorkerPool",
+];
+
+/// The mark of the wrapper `name`, one for the process, so a map compared with a copy of itself is equal; `None` when
+/// the shim has no such wrapper.
+pub(crate) fn wrap_mark(name: &str) -> Option<Value> {
+    static MARKS: std::sync::LazyLock<[HostObject; WRAPPERS.len()]> =
+        std::sync::LazyLock::new(|| WRAPPERS.map(|name| HostObject::new(WrapMark::new(name))));
+    let at = WRAPPERS.iter().position(|known| *known == name)?;
+    MARKS.get(at).cloned().map(Value::Object)
+}
+
+/// A [`WrapMark`] as a script sees it: an object with nothing in it, which `JSON.stringify` leaves out.
+pub(crate) static WRAP_MARK: HostClass = HostClass {
+    name: "host:WrapMark",
+    methods: &[method!("WrapMark", "toJSON", [], None, leaf, mark_to_json)],
+    getters: &[],
+    hidden: &[],
+    shim_js: None,
+    shim_members: &[],
+};
+
+fn mark_to_json(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    Ok(Ret::Undefined)
+}
+
+fn wrap_mark_of(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let name = call.text_or_empty(0);
+    wrap_mark(&name)
+        .map(Ret::Value)
+        .ok_or_else(|| HostError::message(format!("no wrapper named {name}")))
+}
+
 /// The tools functions of the shim.
 static METHODS: &[Method] = &[
+    method!("tools", "wrapMark", [Text], None, leaf, wrap_mark_of),
     method!("tools", "cacheExists", [Text], cache_exists),
     method!("tools", "clearAllCaches", [], clear_all_caches),
     method!("tools", "getAllCachesInfo", [OptValue, OptValue], get_all_caches_info),
@@ -2777,6 +2830,8 @@ fn resource_entries(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .iter()
             .map(|entry| info_value(&entry.location, true, !entry.is_file, entry.is_file))
             .collect(),
+        // storage that is not there now is no empty directory
+        Err(err) if err.kind() == crate::context::ErrorKind::Unavailable => return Err(HostError::Context(err)),
         Err(_) => match resources.get(&location) {
             Ok(resource) if resource.is_directory() => resource
                 .children()
@@ -3781,7 +3836,11 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let count = match mode.as_str() {
         "text" | "userText" => {
             use crate::entity::document::{documents_json, user_documents_json};
-            let of = if mode == "text" { documents_json } else { user_documents_json };
+            let of = if mode == "text" {
+                documents_json
+            } else {
+                user_documents_json
+            };
             let (text, count) = of(&facade, &ids, condition, from, thru, pretty).map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
             count

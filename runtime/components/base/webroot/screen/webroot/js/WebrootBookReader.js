@@ -1,7 +1,7 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
 /*
- * m-book-reader: an e-book to read in a page (docs/ui/Qvt-Client.md, Book reader). The host gives functions for what the book
+ * m-book-reader: an e-book or a PDF to read in a page (docs/ui/Qvt-Client.md, Book reader). The host gives functions for what the book
  * says of itself, for one member of it and for a search in it (org.moqui.media.MediaServices, docs/interfaces/Books.md), and keeps
  * what comes out: the place, the marks, the bookmarks and the settings. WebrootVue.qvt.js loads this file, and
  * css/WebrootBookReader.css, when the first is drawn. It is of render functions, so it needs no template compiler.
@@ -9,9 +9,10 @@
  * A book is a stranger's. Nothing of its markup comes into this page: each page of its spine is shown in a frame of its own
  * (js/WebrootBookFrame.js, js/WebrootBookPage.js), and what a frame says is taken as text and numbers of limited size.
  *
- * moqui.bookReader.engines has what reads a kind of file. epub, below, is the only one; one for PDF has the same methods: open,
- * close, goTo, goShare, goPlace, turn, back, compare, resize, applyView, applyMarks, applyFinds, unselect, focus, showEnded. It asks the host's
- * functions that it needs, tells the component of what happens only while it is the component's engine, and nothing once closed.
+ * moqui.bookReader.engines has what reads a kind of file: epub, below, and pdf (js/WebrootPdfReader.js, loaded with the first PDF). Each has the
+ * methods open, close, goTo, goShare, goPlace, turn, back, compare, isAt, fieldsOf, markOf, resize, applyView, applyMarks, applyFinds, unselect and
+ * focus. It asks the host's functions that it needs, tells the component of what happens only while it is the component's engine, and nothing
+ * once closed.
  */
 (function (root) {
     "use strict";
@@ -38,6 +39,8 @@
         })
     ]).then(() => reader, (err) => { made = null; throw err; }));
 
+    // of a PDF, which has its own letters: how large its pages are, and what is done to them in the dark
+    reader.PDF_SETTINGS = { flow: "scrolled", columns: 0, fit: "width", zoom: 100, theme: "auto", paper: "plain" };
     reader.SETTINGS = { flow: "paged", columns: 0, size: 100, family: "book", line: 0, margin: "normal", theme: "auto", isHyphenated: true };
     const MARKS = { yellow: [255, 213, 79], green: [129, 199, 132], blue: [100, 181, 246], pink: [240, 98, 146] };
     const COLOR_NAMES = { yellow: "Yellow", green: "Green", blue: "Blue", pink: "Pink" };
@@ -65,6 +68,29 @@
         return { reasonCode: status === 401 ? "signedOut" : status === 429 || status === 503 ? "busy" : "failed" };
     };
     const statusOf = (err) => Number(err && (err.status || (err.response && err.response.status))) || 0;
+    // A request may be held for good, by a server or by what is between. run(signal, heard) is given up, and its signal ended, once nothing was heard of it for
+    // MOST_QUIET ms: that is no answer, as of a connection that is lost.
+    const MOST_QUIET = 20000;
+    async function listened(run, signal) {
+        const mine = new root.AbortController(), end = () => mine.abort();
+        let timer = 0, giveUp = null;
+        const quiet = new Promise((resolve, reject) => { giveUp = () => { reject(Object.assign(new Error("no answer"), { isQuiet: true })); end(); }; });
+        const heard = () => { root.clearTimeout(timer); timer = root.setTimeout(giveUp, MOST_QUIET); };
+        if (signal && signal.aborted) end(); else if (signal) signal.addEventListener("abort", end);
+        heard();
+        try { return await Promise.race([run(mine.signal, heard), quiet]); } finally { root.clearTimeout(timer); if (signal) signal.removeEventListener("abort", end); }
+    }
+    // The bytes of a Response, each part of them a sign of life; more than `most` are not taken
+    async function bytesOf(answer, heard, most = Infinity) {
+        if (!answer.body || !answer.body.getReader) return answer.arrayBuffer();
+        const from = answer.body.getReader(), parts = [];
+        let size = 0;
+        for (let one = await from.read(); !one.done; one = await from.read()) { heard(); parts.push(one.value); size += one.value.byteLength; if (size > most) { from.cancel().catch(() => {}); throw Object.assign(new Error("too much"), { isMuch: true }); } }
+        const all = new Uint8Array(size);
+        let at = 0;
+        parts.forEach((part) => { all.set(part, at); at += part.byteLength; });
+        return all.buffer;
+    }
     const SIGNED_OUT = "You are signed out. Sign in again, and then try again here.";
 
     // ---- the contents, as lines ----
@@ -80,12 +106,12 @@
         walk(list, 0);
         return lines;
     };
-    // The line a place is under: the last of its page that was passed, else the last of a page before it
-    const lineAt = (lines, index, ids) => {
+    // The line a place is under: the last of its page that was passed, by the ids there or how far down it is (y), else the last of a page before it
+    const lineAt = (lines, index, ids, y) => {
         let found = null;
         lines.forEach((line) => {
             if (line.spineIndex === null || line.spineIndex > index) return;
-            if (line.spineIndex < index ? !found || line.spineIndex >= found.spineIndex : !line.fragment || ids.includes(line.fragment)) found = line;
+            if (line.spineIndex < index ? !found || line.spineIndex >= found.spineIndex : line.y !== undefined ? line.y <= (y || 0) + 0.02 : !line.fragment || ids.includes(line.fragment)) found = line;
         });
         return found;
     };
@@ -205,8 +231,9 @@
         let running = 0, keptBytes = 0;
         const signal = new root.AbortController();
         // What the host's function gives, as {text} or {bytes, contentType}; null for what is not in the book. A Response of fetch is as good.
-        async function asked(path, what) {
-            let given = await vm.loadMember(path, { what, structureTag: pkg.structureTag, signal: signal.signal });
+        const asked = (path, what) => listened(async (ends, heard) => {
+            let given = await vm.loadMember(path, { what, structureTag: pkg.structureTag, signal: ends });
+            heard();
             const isResponse = given instanceof root.Response;
             if (isResponse) {
                 if (given.status === 429 || given.status === 503) return { isBusy: true, after: Number(given.headers.get("Retry-After")) || 0 };
@@ -215,7 +242,8 @@
                 if (given.status === 422) return { isOver: true };
                 if (!given.ok) return null;
                 const contentType = (given.headers.get("Content-Type") || "").split(";")[0];
-                given = what === "part" ? { contentType, bytes: await given.arrayBuffer() } : { contentType, text: await given.text() };
+                const bytes = await bytesOf(given, heard);
+                given = what === "part" ? { contentType, bytes } : { contentType, text: new root.TextDecoder().decode(bytes) };
             }
             if (!given) return null;
             if (given.reasonCode === "busy") return { isBusy: true, after: 0 };
@@ -229,12 +257,13 @@
             // a buffer of the host's stays the host's: it is copied, as what a frame is given is gone from here
             const bytes = given.bytes instanceof root.ArrayBuffer && !isResponse ? given.bytes.slice(0) : given.bytes instanceof root.Blob ? await given.bytes.arrayBuffer() : given.bytes && given.bytes.buffer ? given.bytes.buffer.slice(given.bytes.byteOffset, given.bytes.byteOffset + given.bytes.byteLength) : given.bytes;
             return bytes ? { bytes, contentType: given.contentType } : null;
-        }
+        }, signal.signal);
         async function fetched(job) {
             for (let tries = 1; tries <= TRIES && !isOver; tries++) {
                 let found = null;
-                try { found = await asked(job.path, job.what); } catch (err) {
+                try { found = await asked(job.path, job.what); if (vm.isOffline && !isOver) vm.isOffline = false; } catch (err) {
                     if (isOver) return null;
+                    if (err.isQuiet) vm.isOffline = true;
                     const status = statusOf(err);
                     if (status === 401) { tells("onSignedOut"); return null; }
                     if (status === 422) return { isOver: true };
@@ -687,7 +716,11 @@
         }
         const each = (run) => frames.forEach((frame, index) => { if (frame.isLaid && !frame.isBad) run(frame, index); });
         self = {
-            open, turn, compare: root.Foliate.compare, goTo: (position) => { remember(); return goTo(position, "go"); }, goShare: (share) => { remember(); return goShare(share); }, goPlace, back, indexOf,
+            open, turn, compare: (a, b) => root.Foliate.compare(a.cfi, b.cfi),
+            isAt: (one, place) => root.Foliate.compare(one.cfi, place.cfi) >= 0 && (!place.until || root.Foliate.compare(one.cfi, place.until) < 0 || one.cfi === place.cfi),
+            fieldsOf: ({ cfi, text: words, memberPath, structureTag, fraction, spineIndex, isEnd, isFixed, screen, screens }) => ({ cfi, text: words, memberPath, structureTag, fraction, spineIndex, isEnd, isFixed, screen, screens }),
+            markOf: ({ cfi }) => ({ cfi }),
+            goTo: (position) => { remember(); return goTo(position, "go"); }, goShare: (share) => { remember(); return goShare(share); }, goPlace, back, indexOf,
             isOwn: (path) => items.some((item) => item.path === path),
             close() {
                 isOver = true;
@@ -740,6 +773,10 @@
         return self;
     }
     reader.engines = { epub };
+    // what the engine in the other file takes from here
+    reader.parts = { L, clamp, wait, versioned, statusOf, listened, bytesOf, notes, silent, LOAD, STILL, BEAT, MOST_SILENT, MARKS, NOTED: noted };
+    const FILES = { pdf: "/js/WebrootPdfReader.js" };
+    reader.engineOf = async (format) => { if (!reader.engines[format] && FILES[format]) await moqui.loadScript(FILES[format], null, () => !!reader.engines[format]); return reader.engines[format] || null; };
 
     // ---- the component ----
 
@@ -753,7 +790,8 @@
         name: "mBookReader",
         props: {
             format: { type: String, default: "epub" },
-            loadPackage: { type: Function, required: true }, loadMember: Function, searchBook: Function,
+            // an EPUB needs the first two, a PDF the second alone
+            loadPackage: Function, loadMember: Function, searchBook: Function,
             // changes when another book is to be shown
             sourceKey: [String, Number],
             position: Object, highlights: { type: Array, default: () => [] }, bookmarks: { type: Array, default: () => [] }, settings: Object,
@@ -762,19 +800,23 @@
         emits: ["ready", "position", "update:settings", "highlight", "highlight-change", "highlight-remove", "bookmark", "bookmark-remove", "error", "close"],
         data() {
             return { phase: "waiting", problem: "", isWaiting: false, isBad: false, bookTitle: "", contents: [], pages: [], landmarks: [], place: null, canGoBack: false,
-                panel: "", isSetting: false, isBare: false, isNarrow: false, isFull: false, isRtlBook: false, stage: { width: 0, height: 0 },
+                panel: "", isSetting: false, isSilent: false, isBare: false, isNarrow: false, isFull: false, isRtlBook: false, stage: { width: 0, height: 0 },
                 selection: null, mark: null, noteText: "", keptNote: "", isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
-                isSignedOut: false, query: "", asked: "", finds: [], found: null, after: null, unread: 0, isSearching: false, searchProblem: "", pageLabel: "", frameKey: 0 };
+                isSignedOut: false, query: "", asked: "", finds: [], found: null, after: null, unread: 0, isSearching: false, searchProblem: "", pageLabel: "", frameKey: 0,
+                canCopy: true, isLocked: false, isWrong: false, password: "", isOffline: false, progress: null };
         },
         computed: {
-            setup() { return Object.assign({}, reader.SETTINGS, this.settings); },
+            isPdf() { return this.format === "pdf"; },
+            // a PDF has its search in itself
+            canSearch() { return this.isPdf || !!this.searchBook; },
+            setup() { return Object.assign({}, this.isPdf ? reader.PDF_SETTINGS : reader.SETTINGS, this.settings); },
             theme() { return this.setup.theme === "auto" ? (this.$q && this.$q.dark && this.$q.dark.isActive ? "dark" : "light") : this.setup.theme; },
-            line() { return this.place ? lineAt(this.contents, this.place.spineIndex, this.place.ids) : null; },
-            printed() { return this.place && this.pages.length ? lineAt(this.pages, this.place.spineIndex, this.place.ids) : null; },
+            line() { return this.place ? lineAt(this.contents, this.place.spineIndex, this.place.ids, this.place.upper) : null; },
+            printed() { return this.isPdf ? this.place && { label: this.place.label } : this.place && this.pages.length ? lineAt(this.pages, this.place.spineIndex, this.place.ids) : null; },
             bookmarked() {
                 const { place } = this;
-                if (!place || !place.cfi || !this.engine) return [];
-                return this.bookmarks.filter((one) => { try { return this.engine.compare(one.cfi, place.cfi) >= 0 && (!place.until || this.engine.compare(one.cfi, place.until) < 0 || one.cfi === place.cfi); } catch (err) { return false; } });
+                if (!place || !this.engine) return [];
+                return this.bookmarks.filter((one) => { try { return this.engine.isAt(one, place); } catch (err) { return false; } });
             }
         },
         watch: {
@@ -804,24 +846,27 @@
                 if (this.engine) this.engine.close();
                 this.engine = null;
                 if (this.asking) this.asking.abort();
-                Object.assign(this, { selection: null, mark: null, footnote: null, outside: "", notice: null, finds: [], found: null, after: null, asked: "", place: null, canGoBack: false, searchProblem: "" });
+                Object.assign(this, { selection: null, mark: null, footnote: null, outside: "", notice: null, finds: [], found: null, after: null, asked: "", place: null, canGoBack: false, searchProblem: "", canCopy: true, isLocked: false, isWrong: false, password: "", isOffline: false, progress: null });
             },
             async start(position) {
                 this.stop();
                 const mine = this.turn = (this.turn || 0) + 1;
                 Object.assign(this, { phase: "waiting", problem: "", isWaiting: true, isBad: false, isSignedOut: false });
                 this.frameKey += 1;
-                let pkg = null;
-                for (let tries = 1; tries <= TRIES; tries++) {
+                let pkg = null, make = null;
+                try { make = await reader.engineOf(this.format); } catch (err) { console.warn("m-book-reader", err); }
+                if (mine !== this.turn) return;
+                if (!make) { this.fail(L("This kind of book cannot be shown here."), "unsupported"); return; }
+                // what a PDF says of itself is in the file
+                if (this.isPdf && !this.loadPackage) pkg = {};
+                else for (let tries = 1; tries <= TRIES; tries++) {
                     pkg = await answerOf(() => this.loadPackage());
                     if (mine !== this.turn) return;
                     if (!pkg || pkg.reasonCode !== "busy") break;
                     await wait(300 * 2 ** tries);
                     if (mine !== this.turn) return;
                 }
-                if (!pkg || pkg.reasonCode || !(pkg.spineList || []).length) { const why = (pkg && pkg.reasonCode) || "failed"; this.fail((pkg && pkg.message) || (why === "signedOut" ? L(SIGNED_OUT) : L("The book could not be read.")), why); return; }
-                const make = reader.engines[this.format];
-                if (!make) { this.fail(L("This kind of book cannot be shown here."), "unsupported"); return; }
+                if (!pkg || pkg.reasonCode || !(this.isPdf || (pkg.spineList || []).length)) { const why = (pkg && pkg.reasonCode) || "failed"; this.fail((pkg && pkg.message) || (why === "signedOut" ? L(SIGNED_OUT) : L("The book could not be read.")), why); return; }
                 Object.assign(this, { bookTitle: String(this.title || pkg.title || "").slice(0, 300), contents: linesOf(pkg.contentsList), pages: linesOf(pkg.pageList), landmarks: linesOf(pkg.landmarkList).filter((one) => one.spineIndex !== null), isRtlBook: pkg.direction === "rtl" });
                 await this.framed;
                 if (mine !== this.turn) return;
@@ -829,7 +874,7 @@
                 const engine = this.engine = root.Vue.markRaw(make(this));
                 let how = "";
                 try { how = await engine.open(pkg, this.$refs.frame, this.stage, position || this.position); } catch (err) {
-                    if (mine === this.turn) { console.warn("m-book-reader: the book was not opened", err); this.fail(L("The book could not be shown."), "failed"); }
+                    if (mine === this.turn) { console.warn("m-book-reader: the book was not opened", err); this.fail(err.said || (err.why === "signedOut" ? L(SIGNED_OUT) : L("The book could not be shown.")), err.why || "failed"); }
                     return;
                 }
                 if (mine !== this.turn) return;
@@ -837,7 +882,7 @@
                 const given = position || this.position;
                 this.tellHow(how, given);
                 if (this.isNarrow) this.bare(false, true);
-                this.$emit("ready", { title: this.bookTitle, how, structureTag: pkg.structureTag });
+                this.$emit("ready", { title: this.bookTitle, how, structureTag: engine.structureTag ? engine.structureTag() : pkg.structureTag });
                 // the keys turn the pages at once, unless the person is somewhere else by now
                 const at = root.document.activeElement;
                 if (!this.panel && !this.isSetting && (!at || at === root.document.body || this.$el.contains(at))) engine.focus();
@@ -864,6 +909,8 @@
             },
             viewOf() {
                 const { setup } = this;
+                if (this.isPdf) return { isPaged: setup.flow === "paged", columns: clamp(Number(setup.columns) || 0, 0, 2), fit: ["width", "page", "zoom"].includes(setup.fit) ? setup.fit : "width", zoom: clamp(Number(setup.zoom) || 100, 25, 500),
+                    paper: this.theme === "dark" && ["dim", "invert"].includes(setup.paper) ? setup.paper : "plain", isMoving: !root.matchMedia("(prefers-reduced-motion: reduce)").matches, colors: Object.assign(colorsOf(this.theme), { marks: colorsOf(this.theme === "dark" && setup.paper === "invert" ? "dark" : "light").marks, ground: { light: "#e4e5e8", sepia: "#e6dcc6", dark: "#101113" }[this.theme] || "#e4e5e8" }) };
                 return { isPaged: setup.flow !== "scrolled", columns: clamp(Number(setup.columns) || 0, 0, 2), size: clamp(Number(setup.size) || 100, 50, 300), family: setup.family, line: Number(setup.line) || 0, margin: setup.margin, isHyphenated: !!setup.isHyphenated,
                     isMoving: !root.matchMedia("(prefers-reduced-motion: reduce)").matches, colors: colorsOf(this.theme) };
             },
@@ -888,21 +935,27 @@
                 const isTurned = reason === "turn" && ["key", "button", "edge"].includes(place.how);
                 this.$nextTick(() => {
                     if (this.line !== before && this.line) this.said = this.line.label + ", " + this.percent();
+                    else if (isTurned && this.isPdf) this.said = this.pageText();
                     else if (isTurned) this.said = [place.screens > 1 ? L("{page} of {pages} in this chapter", { page: place.screen + 1, pages: place.screens }) : "", this.percent()].filter(Boolean).join(", ");
                 });
-                const { cfi, text, memberPath, structureTag, fraction, spineIndex, isEnd, isFixed, screen, screens } = place;
-                this.$emit("position", { cfi, text, memberPath, structureTag, fraction, spineIndex, isEnd, isFixed, screen, screens, chapter: this.line ? this.line.label : "", page: this.printed ? this.printed.label : "", isMoved: reason === "turn" || reason === "go" });
+                this.$emit("position", Object.assign(this.engine.fieldsOf(place), { chapter: this.line ? this.line.label : "", page: this.printed ? this.printed.label : "", isMoved: reason === "turn" || reason === "go" }));
             },
             onHistory(canGoBack) { this.canGoBack = canGoBack; },
             // what is on the page can be read on; the next is not there
             onSignedOut() { this.isSignedOut = true; if (this.phase === "open") this.notice = { text: L(SIGNED_OUT) }; },
+            // a pinch or the wheel; 0 is the width again
+            onZoom(zoom) { this.set(zoom ? { fit: "zoom", zoom } : { fit: "width" }); },
+            onNoCopy() { this.said = L("This file does not allow its text to be copied."); this.notice = { text: this.said }; },
+            askPassword(isWrong) { Object.assign(this, { isLocked: true, isWrong, password: "" }); this.said = isWrong ? L("That password does not open the file.") : ""; this.$nextTick(() => { const el = this.$refs.lock && this.$refs.lock.querySelector("input"); if (el) el.focus(); }); },
+            givePassword() { const { password } = this; if (!password || !this.engine) return; Object.assign(this, { isLocked: false, password: "" }); this.engine.givePassword(password); },
+            pageText() { const { place } = this; return !place || !place.count ? "" : place.label === String(place.pageNumber) ? L("Page {page} of {pages}", { page: place.pageNumber, pages: place.count }) : L("Page {label} ({page} of {pages})", { label: place.label, page: place.pageNumber, pages: place.count }); },
             onEnd() { this.said = L("This is the end of the book."); },
             // the file is another by now: the book is opened anew, at the same place if that is still there
             onChanged() { if (this.isReopening) return; this.isReopening = true; const { place } = this; root.setTimeout(() => { this.isReopening = false; if (this.$el && this.$el.isConnected) this.start(place || undefined); }, 0); },
             // Whether the note that is open has something typed, which goes only when it is saved or left
             isWriting() { return this.isNoting && !!(this.selection || this.mark) && this.noteText.trim() !== this.keptNote; },
             onSelect(selection) { if (this.isWriting()) return; this.isNoting = false; this.mark = null; this.selection = selection; },
-            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, cfi: one.cfi, text: one.text, color: one.color, rect }, noteText: one.note || "", keptNote: (one.note || "").trim(), isNoting: !!one.note }); },
+            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, text: one.text, color: one.color, rect }, noteText: one.note || "", keptNote: (one.note || "").trim(), isNoting: !!one.note }); },
             onNote(note) { this.footnote = note; this.$nextTick(() => { if (this.$refs.footnote) this.$refs.footnote.focus(); }); },
             onOut(href) {
                 href = outside(href);
@@ -947,7 +1000,7 @@
             },
             tellHow(how, position) {
                 if (how === "text") this.notice = { text: L("This book changed since you last read it. This is the place you were at.") };
-                else if (how === "share" && position && position.cfi) {
+                else if (how === "share" && position && (position.cfi || position.pageNumber || position.page)) {
                     this.notice = { text: L("This book changed since you last read it. You were about {percent}% through.", { percent: Math.round((position.fraction || 0) * 100) }) };
                     if (!this.isNarrow) this.panel = "contents";
                 }
@@ -964,7 +1017,7 @@
                     else return false;
                 } else if (ctrlKey && low === "home") this.visit({ spineIndex: 0 });
                 else if (ctrlKey && low === "end") this.engine.goShare(1);
-                else if ((low === "f" && ctrlKey) || (key === "/" && !ctrlKey)) { if (!this.searchBook) return false; this.openPanel("search"); }
+                else if ((low === "f" && ctrlKey) || (key === "/" && !ctrlKey)) { if (!this.canSearch) return false; this.openPanel("search"); }
                 else if (ctrlKey) return false;
                 else if (low === "b") this.toggleBookmark();
                 else if (low === "c") this.togglePanel("contents");
@@ -984,7 +1037,10 @@
                 if (by) { event.preventDefault(); this.step(by); return; }
                 if (this.onKey({ key, ctrlKey })) { event.preventDefault(); event.stopPropagation(); }
             },
-            grow(by) { this.set({ size: clamp(this.setup.size + by, 50, 300) }); this.said = L("Text size {percent}%", { percent: clamp(this.setup.size + by, 50, 300) }); },
+            grow(by) {
+                if (this.isPdf) { const zoom = clamp(Math.round(((this.place ? this.place.percent : this.setup.zoom) + by * 1.5) / 5) * 5, 25, 500); this.set({ fit: "zoom", zoom }); this.said = L("Size {percent}%", { percent: zoom }); return; }
+                this.set({ size: clamp(this.setup.size + by, 50, 300) }); this.said = L("Text size {percent}%", { percent: clamp(this.setup.size + by, 50, 300) });
+            },
             toggleFull() {
                 const { document } = root;
                 if (this.isFull) { this.isFull = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return; }
@@ -998,13 +1054,15 @@
             // ---- marks, bookmarks ----
             paint(color) {
                 if (this.mark) { this.$emit("highlight-change", { id: this.mark.id, color, note: this.noteText.trim() }); this.mark = Object.assign({}, this.mark, { color }); return; }
-                if (this.selection) this.$emit("highlight", { cfi: this.selection.cfi, text: this.selection.text, color, note: "", chapter: this.line ? this.line.label : "" });
+                this.addMark(color, "");
                 this.leaveSelection();
             },
+            // words over two pages of a PDF are a mark in each, the note with the first
+            addMark(color, note) { ((this.selection && this.selection.parts) || [this.selection]).filter(Boolean).forEach((one, n) => this.$emit("highlight", Object.assign(this.engine.markOf(one), { text: one.text, color, note: n ? "" : note, chapter: this.line ? this.line.label : "" }))); },
             saveNote() {
                 const note = this.noteText.trim().slice(0, 10000);
                 if (this.mark) this.$emit("highlight-change", { id: this.mark.id, color: this.mark.color, note });
-                else if (this.selection) this.$emit("highlight", { cfi: this.selection.cfi, text: this.selection.text, color: "yellow", note, chapter: this.line ? this.line.label : "" });
+                else this.addMark("yellow", note);
                 this.leaveSelection();
             },
             leaveSelection() { Object.assign(this, { selection: null, mark: null, isNoting: false, noteText: "" }); if (this.engine) { this.engine.unselect(); this.engine.focus(); } },
@@ -1013,8 +1071,8 @@
             toggleBookmark() {
                 if (this.isReadOnly || !this.place) return;
                 if (this.bookmarked.length) { this.bookmarked.forEach((one) => this.$emit("bookmark-remove", { id: one.id })); this.said = L("The bookmark is removed"); return; }
-                const { cfi, text, memberPath, structureTag, fraction } = this.place;
-                this.$emit("bookmark", { cfi, text, memberPath, structureTag, fraction, chapter: this.line ? this.line.label : "" });
+                const { spineIndex, isEnd, isFixed, screen, screens, ...place } = this.engine.fieldsOf(this.place);
+                this.$emit("bookmark", Object.assign(place, { chapter: this.line ? this.line.label : "" }));
                 this.said = L("The page has a bookmark");
             },
 
@@ -1023,12 +1081,13 @@
             togglePanel(name) { if (this.panel === name) { this.panel = ""; if (this.engine) this.engine.focus(); } else this.openPanel(name); },
             async search(isMore) {
                 const query = this.query.trim();
-                if (!query || !this.searchBook) return;
+                if (!query || !this.canSearch || !this.engine) return;
                 if (!isMore && query === this.asked && this.finds.length) return;
                 if (this.asking) this.asking.abort();
                 const mine = this.asking = new root.AbortController();
-                if (!isMore) Object.assign(this, { finds: [], found: null, after: null, unread: 0 });
+                if (!isMore) Object.assign(this, { finds: [], found: null, after: null, unread: 0, isSilent: false });
                 Object.assign(this, { asked: query, isSearching: true, searchProblem: "" });
+                if (this.isPdf) { await this.searchPages(query, isMore, mine); return; }
                 let answer = null;
                 for (let tries = 1; tries <= TRIES; tries++) {
                     answer = await answerOf(() => this.searchBook({ query, after: isMore ? this.after : undefined, limit: 50, signal: mine.signal }));
@@ -1046,9 +1105,27 @@
                 this.said = this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found");
                 if (this.engine) this.engine.applyFinds();
             },
+            // A PDF is looked through a page at a time, by its engine, until there are so many places more or it is at its end
+            async searchPages(query, isMore, mine) {
+                const most = this.finds.length + 50;
+                let after = isMore ? this.after : null, silent = 0;
+                do {
+                    const answer = await this.engine.search({ query, after, limit: most - this.finds.length, signal: mine.signal });
+                    if (this.asking !== mine) return;
+                    if (answer.reasonCode) { Object.assign(this, { isSearching: false, progress: null, searchProblem: L("The search did not work. Try again.") }); return; }
+                    ({ after } = answer);
+                    silent += answer.silent;
+                    this.finds = this.finds.concat(answer.matchList);
+                    Object.assign(this, { after, unread: this.unread + answer.unreadCount + answer.silent, progress: after ? { read: answer.read, count: answer.count } : null, isSilent: silent === answer.count });
+                    this.engine.applyFinds();
+                } while (after && this.finds.length < most);
+                Object.assign(this, { isSearching: false, progress: null });
+                this.said = this.isSilent ? L("This file is of pictures and has no text to search.") : this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found");
+            },
             endSearch() { Object.assign(this, { query: "", asked: "", finds: [], found: null, after: null }); if (this.engine) this.engine.applyFinds(); },
-            goFind(one) { this.found = one; if (this.engine) this.engine.applyFinds(); this.visit({ cfi: one.cfi }); },
+            goFind(one) { this.found = one; if (this.engine) this.engine.applyFinds(); this.visit(one); },
             goPrinted() {
+                if (this.isPdf) { const to = this.engine && this.engine.pageOf(this.pageLabel.trim()); if (to) this.visit(to); else this.said = L("This book has no page {page}", { page: this.pageLabel }); return; }
                 const wanted = this.pageLabel.trim().toLowerCase(), line = this.pages.find((one) => one.label.toLowerCase() === wanted);
                 if (line) this.visit(line); else this.said = L("This book has no page {page}", { page: this.pageLabel });
             },
@@ -1064,7 +1141,7 @@
                     this.canGoBack ? this.button("undo", L("Back to where you were"), () => this.engine.back(), { "data-book-back": "" }) : null,
                     h("div", { class: "m-book-title ellipsis" }, this.bookTitle),
                     this.$slots.actions ? this.$slots.actions({ place: this.place, isDark: this.theme === "dark" }) : null,
-                    this.searchBook ? panel("search", "search", L("Search in the book")) : null,
+                    this.canSearch ? panel("search", "search", L("Search in the book")) : null,
                     this.isReadOnly ? null : this.button("bookmark", has ? L("Remove the bookmark") : L("Bookmark this page"), () => this.toggleBookmark(), { "aria-pressed": String(has), class: has ? "is-on" : "", "data-book-bookmark": "" }),
                     h(part("q-btn"), { flat: true, round: true, icon: "sym_o_text_format", "aria-label": L("How the text looks"), title: L("How the text looks"), "aria-haspopup": "dialog", "data-book-settings": "" }, { default: () => h(part("q-menu"), { modelValue: this.isSetting, "onUpdate:modelValue": (isOpen) => { this.isSetting = isOpen; }, anchor: "bottom right", self: "top right" }, { default: () => this.drawSettings() }) }),
                     this.button(this.isFull ? "fullscreen_exit" : "fullscreen", this.isFull ? L("Leave full screen") : L("Full screen"), () => this.toggleFull(), { "data-book-full": "" })
@@ -1074,6 +1151,14 @@
                 const { setup } = this;
                 const choice = (label, name, options) => h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, label), h("div", { role: "group", "aria-label": label, class: "m-book-options" }, options.map(([value, text]) =>
                     h("button", { type: "button", class: "m-book-option", "aria-pressed": String(setup[name] === value), ["data-book-set"]: name + ":" + value, onClick: () => this.set({ [name]: value }) }, text)))]);
+                if (this.isPdf) return h("div", { class: "m-book-settings", role: "dialog", "aria-label": L("How the pages look") }, [
+                    h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, L("Size")), h("div", { class: "m-book-size" }, [this.button("zoom_out", L("Smaller"), () => this.grow(-10), { "data-book-smaller": "" }), h("span", { "aria-live": "polite" }, (this.place ? this.place.percent : setup.zoom) + "%"), this.button("zoom_in", L("Larger"), () => this.grow(10), { "data-book-larger": "" })])]),
+                    choice(L("Fit"), "fit", [["width", L("Width")], ["page", L("Whole page")]]),
+                    choice(L("Reading"), "flow", [["scrolled", L("Scrolling")], ["paged", L("Pages")]]),
+                    this.isNarrow ? null : choice(L("Side by side"), "columns", [[0, L("Automatic")], [1, L("One page")], [2, L("Two pages")]]),
+                    choice(L("Color"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["dark", L("Dark")]]),
+                    this.theme === "dark" ? choice(L("Pages in the dark"), "paper", [["plain", L("As they are")], ["dim", L("Dimmed")], ["invert", L("Inverted")]]) : null
+                ]);
                 return h("div", { class: "m-book-settings", role: "dialog", "aria-label": L("How the text looks") }, [
                     h("div", { class: "m-book-choice" }, [h("div", { class: "m-book-choice-name" }, L("Text size")), h("div", { class: "m-book-size" }, [this.button("text_decrease", L("Smaller text"), () => this.grow(-10), { "data-book-smaller": "" }), h("span", { "aria-live": "polite" }, setup.size + "%"), this.button("text_increase", L("Larger text"), () => this.grow(10), { "data-book-larger": "" })])]),
                     choice(L("Color"), "theme", [["auto", L("Automatic")], ["light", L("Light")], ["sepia", L("Sepia")], ["dark", L("Dark")]]),
@@ -1085,29 +1170,29 @@
                     choice(L("Hyphens"), "isHyphenated", [[true, L("On")], [false, L("Off")]])
                 ]);
             },
-            drawLine(line, isNow) { return h("li", { key: line.n }, h("button", { type: "button", class: ["m-book-line", isNow ? "is-now" : ""], style: { paddingInlineStart: 12 + line.depth * 16 + "px" }, disabled: line.spineIndex === null, "aria-current": isNow ? "true" : undefined, onClick: () => this.visit(line) }, line.label || L("Untitled"))); },
+            drawLine(line, isNow) { return h("li", { key: line.n }, h("button", { type: "button", class: ["m-book-line", isNow ? "is-now" : ""], style: { paddingInlineStart: 12 + line.depth * 16 + "px" }, disabled: line.spineIndex === null && !line.href && !Number.isInteger(line.dest), "aria-current": isNow ? "true" : undefined, onClick: () => this.visit(line) }, line.label || L("Untitled"))); },
             drawContents() {
                 const beginning = this.landmarks.find((one) => one.type === "bodymatter" || one.type === "text");
-                return [this.pages.length ? h("form", { class: "m-book-ask", onSubmit: (event) => { event.preventDefault(); this.goPrinted(); } }, [h(part("q-input"), { modelValue: this.pageLabel, "onUpdate:modelValue": (value) => { this.pageLabel = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", label: L("Go to page"), class: "col" }), this.button("arrow_forward", L("Go"), () => this.goPrinted())]) : null,
+                return [this.pages.length || this.isPdf ? h("form", { class: "m-book-ask", onSubmit: (event) => { event.preventDefault(); this.goPrinted(); } }, [h(part("q-input"), { modelValue: this.pageLabel, "onUpdate:modelValue": (value) => { this.pageLabel = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", label: L("Go to page"), class: "col" }), this.button("arrow_forward", L("Go"), () => this.goPrinted())]) : null,
                     beginning ? h("button", { type: "button", class: "m-book-line m-book-start", onClick: () => this.visit(beginning) }, L("Beginning of the text")) : null,
                     this.contents.length ? h("ul", { class: "m-book-lines" }, this.contents.map((line) => this.drawLine(line, line === this.line))) : h("p", { class: "m-book-none" }, L("This book has no list of contents."))];
             },
             drawBookmarks() {
                 if (!this.bookmarks.length) return h("p", { class: "m-book-none" }, L("No bookmarks. The B key puts one on this page."));
-                return h("ul", { class: "m-book-lines" }, this.bookmarks.map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit({ cfi: one.cfi }) }, [one.chapter ? h("div", { class: "m-book-under" }, one.chapter) : null, h("div", {}, one.label || one.text || L("Bookmark"))]), this.isReadOnly ? null : this.button("delete", L("Remove the bookmark"), () => this.$emit("bookmark-remove", { id: one.id }), { dense: true })])));
+                return h("ul", { class: "m-book-lines" }, this.bookmarks.map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit(one) }, [one.chapter ? h("div", { class: "m-book-under" }, one.chapter) : null, h("div", {}, one.label || one.text || L("Bookmark"))]), this.isReadOnly ? null : this.button("delete", L("Remove the bookmark"), () => this.$emit("bookmark-remove", { id: one.id }), { dense: true })])));
             },
             drawNotes() {
                 if (!this.highlights.length) return h("p", { class: "m-book-none" }, L("No notes. Select some words to mark them."));
-                const order = (a, b) => { try { return this.engine.compare(a.cfi, b.cfi); } catch (err) { return 0; } };
-                return h("ul", { class: "m-book-lines" }, this.highlights.slice().sort(order).map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit({ cfi: one.cfi }) }, [h("div", { class: "m-book-quote", "data-book-color": MARKS[one.color] ? one.color : "yellow" }, String(one.text || "").slice(0, 300)), one.note ? h("div", { class: "m-book-note" }, one.note) : null]),
+                const order = (a, b) => { try { return this.engine.compare(a, b); } catch (err) { return 0; } };
+                return h("ul", { class: "m-book-lines" }, this.highlights.slice().sort(order).map((one) => h("li", { key: one.id, class: "m-book-entry" }, [h("button", { type: "button", class: "m-book-line", onClick: () => this.visit(one) }, [h("div", { class: "m-book-quote", "data-book-color": MARKS[one.color] ? one.color : "yellow" }, String(one.text || "").slice(0, 300)), one.note ? h("div", { class: "m-book-note" }, one.note) : null]),
                     this.isReadOnly ? null : this.button("delete", L("Remove the mark"), () => this.$emit("highlight-remove", { id: one.id }), { dense: true })])));
             },
             drawSearch() {
                 return [h("form", { class: "m-book-ask", role: "search", onSubmit: (event) => { event.preventDefault(); this.search(); } }, [h(part("q-input"), { modelValue: this.query, "onUpdate:modelValue": (value) => { this.query = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", type: "search", maxlength: 200, label: L("Words in the book"), class: "col", "data-book-query": "" }), this.button("search", L("Search"), () => this.search())]),
                     this.searchProblem ? h("p", { class: "m-book-none", role: "alert" }, this.searchProblem) : null,
-                    this.asked && !this.isSearching && !this.searchProblem ? h("p", { class: "m-book-none" }, [this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found"), this.unread ? " " + L("{count} pages could not be searched.", { count: this.unread }) : ""]) : null,
+                    this.asked && !this.isSearching && !this.searchProblem ? h("p", { class: "m-book-none" }, [this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : this.isSilent ? L("This file is of pictures and has no text to search.") : L("Nothing was found"), this.unread && !this.isSilent ? " " + L("Pages that could not be searched: {count}", { count: this.unread }) : ""]) : null,
                     h("ul", { class: "m-book-lines" }, this.finds.map((one, n) => h("li", { key: n }, h("button", { type: "button", class: ["m-book-line", one === this.found ? "is-now" : ""], "aria-current": one === this.found ? "true" : undefined, "data-book-find": n, onClick: () => this.goFind(one) }, [one.label && (!n || this.finds[n - 1].label !== one.label) ? h("div", { class: "m-book-under" }, one.label) : null, h("div", {}, ["…" + one.before, h("strong", {}, one.words), one.after + "…"])])))),
-                    this.isSearching ? h("div", { class: "m-book-none" }, h(part("q-spinner"), { size: "24px" })) : this.after ? h(part("q-btn"), { flat: true, noCaps: true, color: "primary", label: L("More"), onClick: () => this.search(true) }) : null];
+                    this.isSearching ? h("div", { class: "m-book-none" }, [h(part("q-spinner"), { size: "24px" }), this.progress ? " " + L("Page {page} of {pages}", { page: this.progress.read, pages: this.progress.count }) : ""]) : this.after ? h(part("q-btn"), { flat: true, noCaps: true, color: "primary", label: L("More"), onClick: () => this.search(true) }) : null];
             },
             drawPanel() {
                 if (!this.panel) return null;
@@ -1131,12 +1216,22 @@
                 const words = String((this.selection || this.mark).text || "");
                 return h("div", { ref: "pop", class: "m-book-pop", style, role: "group", "aria-label": L("The selected words") }, [
                     h("div", { class: "m-book-pop-row" }, (this.isReadOnly ? [] : Object.keys(MARKS).map((color) => h("button", { type: "button", class: "m-book-color", "data-book-color": color, "aria-label": L("Mark in {color}", { color: L(COLOR_NAMES[color]) }), title: L(COLOR_NAMES[color]), "aria-pressed": this.mark ? String(this.mark.color === color) : undefined, onClick: () => this.paint(color) }))
-                        .concat(this.button("edit_note", L("Note"), () => this.startNote(), { dense: true, "data-book-note": "" }))).concat(words ? this.button("content_copy", L("Copy"), () => this.copy(words), { dense: true, "data-book-copy": "" }) : null,
-                        words && this.searchBook && words.length < 100 ? this.button("search", L("Search for these words"), () => { this.query = words; this.selection = this.mark = null; this.openPanel("search"); this.search(); }, { dense: true }) : null,
+                        .concat(this.button("edit_note", L("Note"), () => this.startNote(), { dense: true, "data-book-note": "" }))).concat(words && this.canCopy ? this.button("content_copy", L("Copy"), () => this.copy(words), { dense: true, "data-book-copy": "" }) : null,
+                        words && this.canSearch && words.length < 100 ? this.button("search", L("Search for these words"), () => { this.query = words; this.selection = this.mark = null; this.openPanel("search"); this.search(); }, { dense: true }) : null,
                         this.mark && !this.isReadOnly ? this.button("delete", L("Remove the mark"), () => { this.$emit("highlight-remove", { id: this.mark.id }); this.leaveSelection(); }, { dense: true, "data-book-unmark": "" }) : null)),
                     this.isNoting && !this.isReadOnly ? h("form", { class: "m-book-pop-note", onSubmit: (event) => { event.preventDefault(); this.saveNote(); } }, [h("textarea", { value: this.noteText, rows: 3, maxlength: 10000, "aria-label": L("Note"), onInput: (event) => { this.noteText = event.target.value; }, onKeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this.saveNote(); } } }), h("div", { class: "m-book-pop-row" }, [
                         h(part("q-btn"), { flat: true, dense: true, noCaps: true, label: L("Cancel"), class: "q-px-sm", "data-book-note-cancel": "", onClick: () => this.leaveSelection() }),
                         h(part("q-btn"), { type: "submit", unelevated: true, dense: true, noCaps: true, color: "primary", label: L("Save"), class: "q-px-md" })])]) : null
+                ]);
+            },
+            // The password of a PDF is typed here at each opening, and goes nowhere but into its frame. A browser offers to save what is typed in a field of the
+            // type password, whatever autocomplete says, and to fill in the account's: this is a field of text that is drawn as dots where the browser can.
+            drawLock() {
+                const isMasked = !!(root.CSS && root.CSS.supports && root.CSS.supports("-webkit-text-security", "disc"));
+                return h("form", { ref: "lock", class: "m-book-state", autocomplete: "off", onSubmit: (event) => { event.preventDefault(); this.givePassword(); } }, [
+                    h("p", {}, L("This file is locked with a password.")),
+                    h(part("q-input"), { modelValue: this.password, "onUpdate:modelValue": (value) => { this.password = String(value || ""); }, type: isMasked ? "text" : "password", inputClass: "m-book-secret", outlined: true, dense: true, dark: this.theme === "dark", label: L("Password of the file"), autocomplete: isMasked ? "off" : "new-password", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: 200, error: this.isWrong, errorMessage: L("That password does not open the file."), style: "width:min(300px, 90%)", "data-book-password": "" }),
+                    h(part("q-btn"), { type: "submit", unelevated: true, noCaps: true, color: "primary", label: L("Open") })
                 ]);
             },
             drawFootnote() {
@@ -1156,7 +1251,7 @@
                 const share = this.sliding === null ? (place ? place.fraction : 0) : this.sliding;
                 const inChapter = place && !place.isFixed && place.screens > 1 ? L("{page} of {pages} in this chapter", { page: place.screen + 1, pages: place.screens }) : "";
                 return h("div", { class: "m-book-foot" }, [
-                    h("div", { class: "m-book-foot-line" }, [h("span", { class: "ellipsis m-book-chapter" }, this.line ? this.line.label : ""), h("span", { class: "m-book-count" }, [inChapter, this.printed ? L("Page {page}", { page: this.printed.label }) : "", this.percent()].filter(Boolean).join(" · "))]),
+                    h("div", { class: "m-book-foot-line" }, [h("span", { class: "ellipsis m-book-chapter" }, this.line ? this.line.label : ""), h("span", { class: "m-book-count" }, [inChapter, place && place.hasText === false ? L("No text on this page") : "", this.isPdf ? this.pageText() : this.printed ? L("Page {page}", { page: this.printed.label }) : "", this.percent()].filter(Boolean).join(" · "))]),
                     h("div", { class: "m-book-foot-tools" }, [
                         this.button("chevron_left", L("Page back"), () => this.step(-1), { dense: true, "data-book-step": "-1" }),
                         h(part("q-slider"), { modelValue: Math.round(share * 1000), min: 0, max: 1000, class: "col", dense: true, dark: this.theme === "dark", "aria-label": L("Place in the book"), "aria-valuetext": Math.floor(share * 100) + "%", reverse: this.isRtlBook, "onUpdate:modelValue": (value) => { this.sliding = value / 1000; }, onChange: (value) => { this.sliding = null; if (this.engine) this.engine.goShare(value / 1000); } }),
@@ -1179,11 +1274,12 @@
                         this.isNarrow ? null : edge(-1, "chevron_left", aside > 0 ? L("Page back") : L("Page on")),
                         h("div", { ref: "stage", class: "m-book-stage" }, [
                             this.phase === "failed" ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.problem), h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start() })])
-                                : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: "/bookFrame" + (moqui.assetVersion ? "?v=" + encodeURIComponent(moqui.assetVersion) : ""), title: this.bookTitle || L("Book"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
+                                : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: versioned("/bookFrame") + (this.isPdf ? (moqui.assetVersion ? "&" : "?") + "kind=pdf" : ""), title: this.bookTitle || L("Book"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
                             this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : this.isBad === "ended" ? L("The browser stopped at this chapter last time.") : this.isBad === "complicated" ? L("This page of the book is too complicated to be shown.") : L("This page of the book could not be shown.")),
                                 this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Show it anyway"), "data-book-anyway": "", onClick: () => this.engine.showEnded() }) : null,
                                 this.isBad === "complicated" || this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
-                            this.isWaiting ? h("div", { class: "m-book-state" }, h(part("q-spinner"), { size: "40px" })) : null,
+                            this.isLocked ? this.drawLock() : this.isWaiting ? h("div", { class: "m-book-state" }, h(part("q-spinner"), { size: "40px" })) : null,
+                            this.isOffline && this.phase !== "failed" ? h("div", { class: "m-book-offline", role: "status" }, L("No connection. What is missing comes when there is one again.")) : null,
                             this.drawPop(), this.drawFootnote()
                         ]),
                         this.isNarrow ? null : edge(1, "chevron_right", aside > 0 ? L("Page on") : L("Page back"))

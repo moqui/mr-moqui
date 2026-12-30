@@ -696,6 +696,10 @@ impl MemConn {
                 }],
             ));
         }
+        // it has no foreign keys: its catalog says so
+        if sql == moqui_db::sql::catalog::POSTGRES_FOREIGN_KEYS {
+            return Ok((0, Vec::new()));
+        }
         // a sim's own schema: a test that only asks whether a sim is entered needs none of its tables
         if sql.starts_with("CREATE SCHEMA sim_") || sql.starts_with("DROP SCHEMA IF EXISTS sim_") {
             return Ok((0, Vec::new()));

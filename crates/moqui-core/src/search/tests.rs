@@ -73,6 +73,8 @@ struct EmbedStore {
     failed: Mutex<Vec<String>>,
     /// The stamp each call was made with: `search`, `pending`, `backlog`, `store` or `failed`, a colon, the stamp.
     stamps: Mutex<Vec<String>>,
+    /// The queries and filters of each search, aggregation and delete.
+    queries: Mutex<Vec<Query>>,
 }
 
 impl SearchBackend for EmbedStore {
@@ -105,21 +107,30 @@ impl SearchBackend for EmbedStore {
     fn delete_document(&self, _mapping: &DocumentMapping, _id: &str) -> Result<bool, Error> {
         Ok(false)
     }
-    fn delete_matching(&self, _mapping: &DocumentMapping, _filter: &Query) -> Result<u64, Error> {
+    fn delete_matching(&self, _mapping: &DocumentMapping, filter: &Query) -> Result<u64, Error> {
+        lock(&self.queries).push(filter.clone());
         Ok(0)
     }
     fn get_document(&self, _mapping: &DocumentMapping, _id: &str) -> Result<Option<Document>, Error> {
         Ok(None)
     }
-    fn search(&self, _mappings: &[Arc<DocumentMapping>], _request: &SearchRequest) -> Result<SearchPage, Error> {
+    fn search(&self, _mappings: &[Arc<DocumentMapping>], request: &SearchRequest) -> Result<SearchPage, Error> {
+        lock(&self.queries).push(request.query.clone());
+        lock(&self.queries).extend(request.filter.clone());
         Ok(SearchPage::default())
     }
     fn aggregate(
         &self,
         _mapping: &DocumentMapping,
-        _filter: &Query,
-        _aggs: &IndexMap<String, Agg>,
+        filter: &Query,
+        aggs: &IndexMap<String, Agg>,
     ) -> Result<moqui_lib::object::ValueMap, Error> {
+        lock(&self.queries).push(filter.clone());
+        for agg in aggs.values().filter_map(Agg::sub_aggs).flat_map(IndexMap::values) {
+            if let Agg::NamedFilters { filters, .. } = agg {
+                lock(&self.queries).extend(filters.values().cloned());
+            }
+        }
         Ok(IndexMap::default())
     }
     fn drop_index(&self, _mapping: &DocumentMapping) -> Result<(), Error> {
@@ -209,6 +220,7 @@ fn embed_with(pending: Vec<&'static str>) -> (Result<usize, Error>, Vec<String>,
         stored: Mutex::new(Vec::new()),
         failed: Mutex::new(Vec::new()),
         stamps: Mutex::new(Vec::new()),
+        queries: Mutex::default(),
     });
     let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, crate::testing::open());
     facade.set_embedder(Some(Arc::new(PickyModel)));
@@ -227,6 +239,7 @@ fn a_definition_write_refreshes_the_cached_mappings() {
         stored: Mutex::new(Vec::new()),
         failed: Mutex::new(Vec::new()),
         stamps: Mutex::new(Vec::new()),
+        queries: Mutex::default(),
     });
     let entity = crate::testing::open();
     let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, entity.clone());
@@ -237,6 +250,44 @@ fn a_definition_write_refreshes_the_cached_mappings() {
     document.set("primaryEntityName", Value::string("moqui.basic.Enumeration"));
     document.create(&entity).unwrap();
     assert!(!Arc::ptr_eq(&first, &facade.mapping(telemetry::LOGS).unwrap()));
+}
+
+/// A query string (`{lucene: text}`) is read before the store gets it, in a query, in a filter and in the filters inside
+/// an aggregation, so that it means the same on every store and is held to the clauses of a query string.
+#[test]
+fn a_query_string_is_read_wherever_a_query_is_taken() {
+    let store = Arc::new(EmbedStore {
+        pending: Vec::new(),
+        stored: Mutex::default(),
+        failed: Mutex::default(),
+        stamps: Mutex::default(),
+        queries: Mutex::default(),
+    });
+    let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, crate::testing::open());
+    let target = Target::Documents(vec![telemetry::LOGS.to_string()]);
+    let text = |text: &str| Query::Lucene(text.to_string());
+    let mut request = SearchRequest::new(text("severity:ERROR"));
+    request.filter = Some(text("severity:ERROR"));
+    facade.search(&target, &request).unwrap();
+    let aggs = Agg::map_from_value(&moqui_lib::json::from_json(&serde_json::json!({
+        "service": {"terms": {"field": "source.id"}, "aggs": {
+            "errors": {"filters": {"filters": {"bad": {"lucene": "severity:ERROR"}}}}
+        }}
+    })))
+    .unwrap();
+    facade.aggregate(&target, &text("severity:ERROR"), &aggs).unwrap();
+    facade.delete_matching(&target, &text("severity:ERROR")).unwrap();
+    let budget = std::time::Duration::from_secs(5);
+    facade
+        .delete_matching_in_batches(&target, &text("severity:ERROR"), 10, budget)
+        .unwrap();
+    let read = parse::parse_query_string("severity:ERROR").unwrap();
+    assert_eq!(*lock(&store.queries), vec![read; 6]);
+    assert!(
+        facade.delete_matching(&target, &text("severity:(")).is_err(),
+        "one that cannot be read deletes nothing"
+    );
+    assert_eq!(lock(&store.queries).len(), 6);
 }
 
 #[test]
@@ -323,6 +374,7 @@ fn no_document_is_embedded_outside_while_an_account_is_guarded() {
         stored: Mutex::new(Vec::new()),
         failed: Mutex::new(Vec::new()),
         stamps: Mutex::new(Vec::new()),
+        queries: Mutex::default(),
     });
     let away = Arc::new(AwayModel(KindModel::default()));
     let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, entity.clone());
@@ -380,6 +432,7 @@ fn documents_and_queries_are_embedded_under_one_stamp() {
         stored: Mutex::new(Vec::new()),
         failed: Mutex::new(Vec::new()),
         stamps: Mutex::new(Vec::new()),
+        queries: Mutex::default(),
     });
     let model = Arc::new(KindModel::default());
     let facade = SearchFacade::new(Arc::clone(&store) as Arc<dyn SearchBackend>, crate::testing::open());
@@ -647,6 +700,7 @@ fn only_the_sites_index_is_embedded_without_the_callers_rule() {
             stored: Mutex::new(Vec::new()),
             failed: Mutex::new(Vec::new()),
             stamps: Mutex::new(Vec::new()),
+            queries: Mutex::default(),
         });
         let facade = SearchFacade::new(store as Arc<dyn SearchBackend>, crate::testing::open());
         facade.set_embedder(Some(Arc::clone(&model) as semantic::SharedEmbedder));

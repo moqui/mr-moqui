@@ -1051,11 +1051,15 @@ function rasterCspCheck(layers) {
 }
 
 // ===== room to replace an archive =====
+// The repository of a git:// location, "" for another
+const repositoryOf = location => /^git:\/\/([^/#]*)/i.exec(location)?.[1] || ""
+
 // Registering a new revision keeps the old one while maps move to it (a drive's old content blob until it is collected, the
 // git version a map still reads, the file on disk until it is replaced), so the filesystem an archive is on needs free room
 // for the largest archive on it once more. An archive on disk (runtime://maps/) is on the runtime's filesystem (the status
-// map's row that holds "runtime"; a maps directory mounted apart is not watched, and is taken as the runtime's). A drive's
-// archive and a Git LFS object are content blobs in the database: on the filesystem of runtime/db (the row that holds
+// map's row that holds "runtime"; a maps directory mounted apart is not watched, and is taken as the runtime's), and so is one
+// in a git repository on disk, a Git LFS object too (runtime/git). A drive's archive, and one in a git repository in the
+// database, are content blobs: on the filesystem of runtime/db (the row that holds
 // "database", else the runtime's, which runtime/db is then on) when the database is the embedded one, and not measured when
 // it is external. A local backup of the embedded database copies those blobs again, so when the backups are written on a
 // watched filesystem the next one needs the database's archives once more there.
@@ -1063,22 +1067,23 @@ function rasterCspCheck(layers) {
 // layers: MapLayer rows (each registered location counted once, by its sourceSize); filesystems: the status map's
 // Resources.Filesystems rows ({mountPoint, holds, availableBytes}; none off Unix), or null when the status map could not be
 // read; backup: {embedded: whether the content blobs are in the embedded database, holds: the watched directory the local
-// backups are written under ("database", "runtime", ...), or null when none is written or where cannot be told}. The check
-// row, or null when no archive is registered.
+// backups are written under ("database", "runtime", ...), or null when none is written or where cannot be told}; gitOnDisk:
+// the ids of the git repositories among them that are on disk. The check row, or null when no archive is registered.
 // A layer's registered archive as archiveSpace counts it: {location, where: "disk" or "database", size}, or null for a layer
 // with no registered revision or an archive this server does not hold (a provider's URL)
-function archiveOf(layer) {
+function archiveOf(layer, gitOnDisk = []) {
     const location = text(layer?.resourceLocation)
     if (!location || !text(layer.sourceRevision)) return null
     const scheme = schemeOf(location)
-    const where =
-        scheme === "runtime" || scheme === "file" ? "disk" : scheme === "dbresource" || scheme === "git" ? "database" : ""
+    const onDisk =
+        scheme === "runtime" || scheme === "file" || (scheme === "git" && gitOnDisk.includes(repositoryOf(location)))
+    const where = onDisk ? "disk" : scheme === "dbresource" || scheme === "git" ? "database" : ""
     return where ? {location, where, size: num(layer.sourceSize) || 0} : null
 }
-function archiveSpace(layers, filesystems, backup) {
+function archiveSpace(layers, filesystems, backup, gitOnDisk = []) {
     const archives = new Map()
     for (const layer of Array.from(layers || [])) {
-        const archive = archiveOf(layer)
+        const archive = archiveOf(layer, gitOnDisk)
         if (archive && !archives.has(archive.location)) archives.set(archive.location, archive)
     }
     if (!archives.size) return null
@@ -1193,28 +1198,42 @@ function embeddedOf(sources) {
 function spaceCheck(layers, setup) {
     try {
         const read = setup()
-        return archiveSpace(layers, read.filesystems, read.backup)
+        return archiveSpace(layers, read.filesystems, read.backup, read.gitOnDisk)
     } catch (error) {
         ec.logger.error("Map readiness maps.archive.space could not be checked: " + String(error?.message ?? error))
-        return Array.from(layers || []).some(archiveOf) ? spaceUnread() : null
+        return Array.from(layers || []).some(layer => archiveOf(layer)) ? spaceUnread() : null
     }
 }
 // What archiveSpace reads of this server: the filesystems and the database's kind from the status map (only those), and
-// where the local backups go. The content blobs (drives' files, Git LFS objects) are the content group's
+// where the local backups go, and which of the archives' git repositories are on disk. The content blobs (drives' files, Git
+// LFS objects of repositories in the database) are the content group's
 // (ResourceEntities.xml), whose datasource with no database-conf-name of its own is in the transactional one's database: so
 // they are in the embedded database when the transactional datasource is embedded and the content one is not on another
 // server (a read clone or another group does not count). The backup job's directory and schedule are Backups.js's
 // (scheduledDirectory: a cron expression, not paused, within its dates); a directory inside the runtime is placed by its watched directory;
 // one outside it (or relative) is left out, since no host API names the filesystem of a path and a mount point's prefix
 // would put a separately mounted backup disk on "/".
-function spaceSetup() {
+function spaceSetup(layers) {
+    const repositories = Array.from(new Set(layers.map(layer => repositoryOf(text(layer.resourceLocation))).filter(Boolean)))
+    const gitOnDisk = repositories.length
+        ? Array.from(
+              ec.entity
+                  .find("moqui.resource.GitRepository")
+                  .condition("repositoryId", "in", repositories)
+                  .condition("repositoryKind", "in", ["local", "remote"])
+                  .selectField("repositoryId")
+                  .disableAuthz()
+                  .list(),
+              row => row.repositoryId
+          )
+        : []
     let status
     try {
         // Filesystems is in the plain map too; whether a datasource is embedded only in the sensitive one
         status = ec.factory.getStatusMap(true) || {}
     } catch (error) {
         ec.logger.error("Map readiness maps.archive.space: the status map could not be read: " + String(error?.message ?? error))
-        return {filesystems: null, backup: {embedded: false, holds: null}}
+        return {filesystems: null, backup: {embedded: false, holds: null}, gitOnDisk}
     }
     const filesystems = Array.from(status.Resources?.Filesystems || []).map(row => ({
         mountPoint: row.mountPoint,
@@ -1234,7 +1253,7 @@ function spaceSetup() {
                 holds = labels[path.slice(runtime.length + 1).split("/")[0]] || "runtime"
         }
     }
-    return {filesystems, backup: {embedded, holds}}
+    return {filesystems, backup: {embedded, holds}, gitOnDisk}
 }
 
 // check#ArchiveReadiness: the maps.archives provider, for ADMIN_OVERVIEW_VIEW
@@ -1273,7 +1292,7 @@ function archiveChecks() {
         })
     const csp = rasterCspCheck(layers)
     if (csp) checks.push(csp)
-    const space = spaceCheck(layers, spaceSetup)
+    const space = spaceCheck(layers, () => spaceSetup(layers))
     if (space) checks.push(space)
     if (!checks.length)
         checks.push({

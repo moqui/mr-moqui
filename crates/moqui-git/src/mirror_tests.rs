@@ -279,6 +279,50 @@ fn a_mirror_is_forced_to_match_and_its_gone_refs_are_deleted() {
     assert_eq!(head(&fixture, "dst", "refs/heads/stray"), Some(second));
 }
 
+/// Refs that cannot be read here, or are all gone while the row has a head, say nothing of what is to be deleted there.
+#[test]
+fn a_mirror_deletes_nothing_for_a_repository_that_only_reads_as_empty() {
+    if !crate::server::tests::git_available() {
+        return;
+    }
+    let fixture = fixture("mirror-away", r#"<git-server webhook-private-network="true"/>"#);
+    let base = http_server(fixture.context.factory());
+    for (from, kind, to) in [("disk", "local", "disk-copy"), ("rows", "db", "rows-copy")] {
+        define(&fixture, from, kind);
+        define(&fixture, to, "db");
+        write(&fixture, from, "one\n");
+        settled(&fixture);
+        let main = head(&fixture, from, "refs/heads/main");
+        assert!(main.is_some());
+        let stored = ok(
+            &fixture,
+            WRITER,
+            &git("store#GitRepositoryMirror"),
+            &[
+                ("repositoryId", s(from)),
+                ("url", s(&format!("{base}/git/{to}.git"))),
+                ("username", s(WRITER)),
+                ("credential", s(PASSWORD)),
+                ("deleteRefs", s("Y")),
+            ],
+        );
+        let mirror_id = get(&stored, "mirrorId").to_string();
+        run(&fixture, &mirror_id);
+        assert_eq!(head(&fixture, to, "refs/heads/main"), main);
+
+        let path = fixture.dir.join(format!("{from}.git"));
+        if kind == "local" {
+            std::fs::rename(&path, fixture.dir.join("aside")).unwrap();
+            std::fs::create_dir(&path).unwrap();
+        } else {
+            set_ref(&fixture, from, "refs/heads/main", None);
+        }
+        run(&fixture, &mirror_id);
+        assert!(!field(&mirror(&fixture, &mirror_id), "lastError").is_empty(), "{from}");
+        assert_eq!(head(&fixture, to, "refs/heads/main"), main, "{from}");
+    }
+}
+
 /// A push of a mirror another member runs answers GitMirrorBusy; a failure counts, puts the next try off by the
 /// back-off, keeps the credential out of the row and tells the user who stored the mirror once.
 #[test]

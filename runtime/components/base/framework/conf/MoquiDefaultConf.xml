@@ -1785,7 +1785,7 @@
     <media enabled="true" helper-command="moqui-gpl-helper" require-sandbox="false" workers="2" threads="0" queue="32"
             job-timeout-seconds="1800" memory-limit-mb="4096" max-input-mb="4096" hwaccel="none" web-format="webm"
             variant-location="runtime://tmp/media-variant" variant-days="30" variants-at-upload="false"
-            stream-sessions="4">
+            conversions="1" conversion-idle-minutes="10" stream-sessions="4">
         <derived-pictures location="runtime://tmp/derived-picture" max-mb="5120"/>
         <plain-copies location="runtime://tmp/media-plain" max-mb="20480"/>
         <books max-bytes="2147483648" max-members="20000" max-text-bytes="16777216" max-file-bytes="67108864" max-ratio="200"
@@ -1913,7 +1913,8 @@
         (smart HTTP) and over the SSH server (SSH_GIT), checked against AT_GIT_REPOSITORY (docs/interfaces/Git-Hosting.md).
         http-enabled false answers git over HTTP and Git LFS at /git/ as a path the server does not know, read on each
         request, so it switches while the server runs (System > Conf > Services and ports); git over SSH has the SSH
-        server's git-enabled. public-url: the base URL clone URLs show; from the webapp host and port when empty. The tokens of Git LFS actions
+        server's git-enabled. public-url: the base URL clone URLs and the links of Git LFS show;
+        from the request, else the webapp host and port, when empty. Git LFS over SSH needs it. The tokens of Git LFS actions
         (and of git-lfs-authenticate over SSH) are signed with lfs-token-key (generated into runtime/.env as
         moqui_conf__git_server__lfs_token_key), and lfs-token-key-previous still reads while a key is changed.
         max-concurrent clones and pushes run at once, on threads of their own, with max-queued waiting. max-request
@@ -1933,6 +1934,12 @@
         import) ends with an error after remote-fetch-max-seconds or once its pack passes remote-fetch-max-bytes (0: no
         limit); raise them for the first fetch of a larger repository. The REST find#MergeRequests gives at most merge-requests-max-page a
         page and, naming no repository, looks in the first merge-requests-max-repositories the caller may view, by id.
+        lfs-local-storage: where the content of Git LFS objects of a repository on disk is written, disk (its own
+        directory, lfs/objects) or db (the database, as for a db repository); what is stored stays readable where it is,
+        and move#GitLfsObjects brings to the disk what is in the database. An object is not taken when it would leave the
+        disk fewer than lfs-disk-reserve-bytes free (0: no such limit). The nightly move of large files out of the database
+        leaves lfs-move-reserve-bytes free: empty is a tenth of the disk, at most 100 GB, twice that when runtime/db is on
+        the disk too, and at least twice lfs-disk-reserve-bytes.
         lfs-upload-check-service: a service asked before Git LFS objects new to a
         repository are accepted (the interface org.moqui.git.GitServices.check#GitLfsUpload), for an application's
         quota; its errors refuse the upload. None when empty. get#GitBlame reads a file of at most blame-max-bytes
@@ -1991,6 +1998,7 @@
             fetch-max-lines="1000000" fetch-max-request-bytes="67108864"
             max-object-size="536870912" max-delta-depth="4095" idle-timeout="120" pack-threads="" allow-http="false"
             lfs-max-object-size="5368709120" lfs-max-locks="1000" lfs-locks-max-page="100" lfs-upload-check-service=""
+            lfs-local-storage="disk" lfs-disk-reserve-bytes="1073741824" lfs-move-reserve-bytes=""
             outbound-check-service="" eca-max-commits="10000"
             webhook-private-network="false" max-webhooks="20" max-mirrors="10" queue-pass-seconds="300" queue-pass-gap-seconds="300"
             remote-fetch-max-seconds="7200" remote-fetch-max-bytes="8589934592"

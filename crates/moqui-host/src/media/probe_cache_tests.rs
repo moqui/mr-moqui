@@ -129,7 +129,10 @@ fn jobs<'a>(pool: &'a Pool, base: &'a Path) -> Jobs<'a> {
         queue_wait: Duration::from_secs(5),
         who: None,
         max_output: None,
+        room: 0,
         progress: None,
+        cancel: None,
+        time_limit: None,
         free: |_| None,
     }
 }
@@ -246,12 +249,12 @@ fn a_probe_of_an_older_helper_is_made_again_by_a_newer_one() {
                     .probe_told(input_of(&source))
                     .map(|(info, whole)| (probe_result(&info), whole))
             },
-            || pool.hello().is_some_and(|hello| hello.reads_windows()),
+            || pool.hello().is_some_and(|hello| hello.has_subtitles()),
         )
         .unwrap();
         ran
     };
-    assert_eq!([2, 2, 3, 3, 2].map(ask), [true, false, true, false, false]);
+    assert_eq!([4, 4, 5, 5, 4].map(ask), [true, false, true, false, false]);
 }
 
 #[test]

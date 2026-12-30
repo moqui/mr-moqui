@@ -88,6 +88,10 @@ fn follow_paused(room: &mut Room, rows: &[LogRow], head: &log::Head) -> Result<(
         .map_err(|_| Error::new(REOPEN))?;
     room.saved_through(head.saved_seq);
     if head.saved_version.is_some() {
+        if room.version != head.saved_version {
+            // saved in another room, which opened with the same left out
+            room.left_out.clear();
+        }
         room.version = head.saved_version;
     }
     Ok(())
@@ -452,6 +456,7 @@ pub fn save(
     let saved = saved?;
     room.version = saved.0;
     room.saved_through(saved.1);
+    room.left_out.clear();
     log::announce(facade, &definition_id, saved.1, user_id, "save");
     Ok(saved.0)
 }

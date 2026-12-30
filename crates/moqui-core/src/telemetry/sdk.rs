@@ -1064,7 +1064,9 @@ fn log_value(value: Value) -> opentelemetry::logs::AnyValue {
         Value::Map(values) => opentelemetry::logs::AnyValue::Map(Box::new(
             values
                 .into_iter()
-                .filter(|(key, _)| !super::sensitive_key(key))
+                .filter(|(key, value)| {
+                    !super::sensitive_key(key) && moqui_lib::object::WrapMark::name_of(value).is_none()
+                })
                 .map(|(key, value)| (opentelemetry::Key::new(key), log_value(value)))
                 .collect(),
         )),

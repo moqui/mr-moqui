@@ -99,6 +99,7 @@ pub struct ScreenRender {
     options: RenderOptions,
     /// Answer 404 for a path whose target is a transition: a render that may only show a screen (a home widget's check).
     screens_only: bool,
+    saved_find: Option<String>,
 }
 
 /// A render that needs no socket. Set the root screen and path, then call [`ScreenRender::render`].
@@ -118,6 +119,7 @@ pub fn make_render(factory: &Arc<ExecutionContextFactory>) -> ScreenRender {
         as_request: false,
         options: RenderOptions::default(),
         screens_only: false,
+        saved_find: None,
     }
 }
 
@@ -233,6 +235,14 @@ impl ScreenRender {
         self
     }
 
+    /// The saved find that the server renders with, whoever it is of: a schedule's. One that the parameters name
+    /// (`formListFindId`) is applied only when it is the user's or one of their groups'.
+    #[must_use]
+    pub fn saved_find(mut self, id: impl Into<String>) -> Self {
+        self.saved_find = Some(id.into()).filter(|id| !id.is_empty());
+        self
+    }
+
     /// The origin, gate and fence at once, as the in-process transport passes them on.
     #[must_use]
     pub fn options(mut self, options: RenderOptions) -> Self {
@@ -321,6 +331,7 @@ impl ScreenRender {
             started: Instant::now(),
             options: &self.options,
             screens_only: self.screens_only,
+            saved_find: self.saved_find.as_deref(),
         };
         // A gate means an agent's render: what the gate does not let through (the screens, read-only transitions, the
         // path of a held one) runs fenced too, and an approved transition is lifted out of it.
@@ -376,6 +387,8 @@ pub(crate) struct Job<'a> {
     pub options: &'a RenderOptions,
     /// A path whose target is a transition is refused (404) and runs nothing.
     pub screens_only: bool,
+    /// The saved find that the server's own code renders with ([`ScreenRender::saved_find`]).
+    pub saved_find: Option<&'a str>,
 }
 
 /// A map of this render's own keys, hashed fast (nothing outside the process chooses them).
@@ -424,6 +437,7 @@ pub struct RenderState {
     pub override_def: RefCell<Option<Arc<ScreenDef>>>,
     /// A request for the rows of one view of a form-list.
     pub(crate) list_rows: super::list_rows::ListRows,
+    pub(crate) saved_find: RefCell<super::saved_finds::RenderFind>,
     /// Text for the end of the output, and for a script block after it.
     pub after_text: RefCell<String>,
     pub script_text: RefCell<String>,
@@ -521,6 +535,7 @@ impl RenderState {
             stopped: RefCell::new(Vec::new()),
             override_def: RefCell::new(None),
             list_rows: super::list_rows::ListRows::default(),
+            saved_find: RefCell::default(),
             after_text: RefCell::new(String::new()),
             script_text: RefCell::new(String::new()),
             form_lists: RefCell::new(Vec::new()),
@@ -1087,6 +1102,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     state
         .mode_by_option
         .set(job.render_mode.is_some_and(|mode| !mode.is_empty()));
+    state.saved_find.borrow_mut().given = job.saved_find.map(str::to_string);
     if let Some(page) = page {
         let _ = state.page_path.set(page.full_path.clone());
     }
@@ -1363,13 +1379,7 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     let defs = &info.path_defs;
     let last = defs.len().saturating_sub(1);
     // The saved find of the request or the user's default for the target, before any action reads its parameters.
-    let target_parameters: Vec<String> = info
-        .target_screen
-        .parameters
-        .iter()
-        .map(|parameter| parameter.name.clone())
-        .collect();
-    super::saved_finds::apply_on_render(&info.target_screen.location, &target_parameters, true)?;
+    super::saved_finds::apply_on_render(state)?;
     // before the path's actions run, as a default is chosen for a page asked for
     if state.render_mode == "tui" && info.target_screen.update_in_place {
         *state.opened_from.borrow_mut() = super::url::opened_from(&state.factory, info);
@@ -2405,6 +2415,7 @@ fn run_gated_transition(
         content_type,
         encoding,
     ));
+    state.saved_find.borrow_mut().given = job.saved_find.map(str::to_string);
     let _active = ActiveGuard::install(Rc::clone(&state));
     let json = wants_json(job, info);
     // The REST screen's transitions and the implicit actions transition manage their own transactions. Any other
@@ -2997,6 +3008,9 @@ fn respond(
         // Keep the page and sort a list was on, so a form submit returns to the same view.
         let request_parameters = web::parameters();
         for name in ["pageIndex", "orderByField"] {
+            if again && super::page_values::is_order_of_find(name) {
+                continue;
+            }
             if let Some(value) = request_parameters.get(name) {
                 parameters
                     .entry(name.to_string())
@@ -3027,6 +3041,9 @@ fn respond(
         // a screen with a required parameter redirects back with it.
         for (name, value) in path_parameters(info, &prepared.names, again.then_some(&parameters))? {
             parameters.entry(name).or_insert(value);
+        }
+        if let Some(find) = again.then(super::page_values::find).flatten() {
+            parameters.entry("formListFindId".to_string()).or_insert(find);
         }
         let base = web::base_url();
         let location = format!(

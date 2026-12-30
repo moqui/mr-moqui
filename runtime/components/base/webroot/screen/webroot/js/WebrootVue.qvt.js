@@ -142,16 +142,20 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
-    // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form
+    // What the form of a button (or this form) sends, as text: hidden inputs of a link that posts, or the fields of a form; of a link outside
+    // of a form its address. Not its operation key, the session's token, nor what the page was opened with (moquiPageValues), which say nothing
+    // of the record.
     const postedBy = (control) => {
         // in a list the button may be outside the form it sends
-        const el = control.form || (control.closest && control.closest("form"));
-        if (!el) return "";
+        const el = control.matches("form") ? control : control.form || control.closest("form");
+        if (!el) return String(control.getAttribute("href") || "").replace(/([?&])[^=&#]*(?:operationKey|moquiPageValues)=[^&#]*/gi, "$1");
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
         const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
-        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey/i.test(one[0])));
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey|^moquiPageValues|^moquiSessionToken$/i.test(one[0])));
     };
+    // The page was drawn while the user was asked: the button or the form is of another record or version, or gone, which is not what they agreed to.
+    const tellChanged = () => notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
     qvt.confirmClick = (event, control, message, stillCurrent) => {
@@ -167,11 +171,7 @@
         const posted = postedBy(control);
         moqui.confirmAction(message, control).then((confirmed) => {
             if (!confirmed || (control.isConnected && control.matches(":disabled, [aria-disabled='true']"))) return;
-            // the page was drawn meanwhile: the button is of another record or version, or gone, and that is not what the user agreed to
-            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) {
-                notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
-                return;
-            }
+            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) { tellChanged(); return; }
             const replay = new root.MouseEvent("click", clickOptions);
             if (event.qKeyEvent) replay.qKeyEvent = true;
             confirmedClicks.add(replay);
@@ -582,6 +582,18 @@
     };
     moqui.applyPreferences = (map) => { if (moqui.isPlainObject(map)) Object.keys(map).forEach((key) => moqui.applyPreference(key, map[key])); };
     moqui.onPreferences = moqui.applyPreferences;
+    // An answer said that the saved find it was asked with is not used: it is not there, or is another's, which the words do not tell
+    // apart. Said once for the find that the page's own address names, whichever of its parts, lists and pages answer so; a find
+    // that an embedded part names by itself is not said.
+    let findTold = "";
+    moqui.onSavedFindNotUsed = () => {
+        const vm = rootVm();
+        const findId = vm && vm.currentParameters && vm.currentParameters.formListFindId;
+        const at = findId ? vm.currentPath + "?" + findId : "";
+        if (!at || at === findTold) return;
+        findTold = at;
+        moqui.notifyMessages([{ type: "info", message: locText("The saved find of this link was not used: it is not there, or it is not shared with you.") }]);
+    };
     // SHELL_DENSITY: compact puts m-density-compact on the body (the style sheet tightens the page, lists, fields and cards);
     // comfortable, empty or anything else is the default.
     // A screen's density (the density attribute, in the menu data of the path) wins over the preference: on a handheld screen the
@@ -3716,7 +3728,7 @@
     //   form (also their _op, _not, _ic, _from, _thru and period companions).
     // - selection: {form, ids} or null, the values of the selected rows of the selection-form list (its m-checkbox-set,
     //   or the rows of an m-form-list with selection, as rows).
-    const META_FIELDS = ["moquiFormName", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
+    const META_FIELDS = ["moquiFormName", "moquiPageValues", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
     const FIND_SUFFIXES = ["_op", "_not", "_ic", "_from", "_thru", "_period", "_poffset", "_pdate"];
     moqui.screenFormsContext = (vms, dom, parameters, selectionForm) => {
         const page = dom || { hasTable: () => false, holds: () => false };
@@ -4351,12 +4363,21 @@
                     if (this.mWizard) this.mWizard.stepRefused(this);
                     return;
                 }
+                // What it sends as the user pressed its button. After they were asked for their password it sends the same or nothing: a page
+                // that was drawn in place meanwhile may have another record in this form, that of the row which is now in its place.
+                const posts = () => (this.$refs.qForm && this.$refs.qForm.$el ? postedBy(this.$refs.qForm.$el) : null);
+                const pressed = posts();
+                const isSame = () => pressed !== null && !this.$.isUnmounted && posts() === pressed;
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
                 if (this.recentAuth && !reauthed && !asked && moqui.reauth) {
                     if (this.asking) return;
                     this.asking = true;
-                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => this.submitGo(false, true), (err) => {
+                    moqui.reauth.ensure().finally(() => { this.asking = false; }).then(() => {
+                        if (isSame()) return this.submitGo(false, true);
+                        if (this.mWizard) this.mWizard.stepRefused(this);
+                        tellChanged();
+                    }, (err) => {
                         if (this.mWizard) this.mWizard.stepRefused(this);
                         if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
                     });
@@ -4450,7 +4471,12 @@
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
                     // who they are and the form is sent once more; a cancel shows the refusal
                     if (err && err.reauth && !reauthed && moqui.reauth) {
-                        moqui.reauth.confirm().then(() => this.submitGo(true), () => this.submitRefused(err));
+                        moqui.reauth.confirm().then(() => {
+                            if (isSame()) return this.submitGo(true);
+                            moqui.formAnswered(this, { ok: false, json: null, status: err.status });
+                            if (this.mWizard) this.mWizard.stepRefused(this);
+                            tellChanged();
+                        }, () => this.submitRefused(err));
                         return;
                     }
                     this.submitRefused(err);
@@ -9409,7 +9435,11 @@
             const drawn = this.drawn_;
             const asRead = this.read === undefined ? (!drawn ? 0 : drawn.from === this.from ? drawn.read : drawn.read + 1) : this.read;
             clearTimeout(this.later_);
-            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => this.$forceUpdate(), 500);
+            if (drawn && drawn.read !== asRead && inUse()) this.later_ = setTimeout(() => {
+                // what is typed in them goes on in those made in their place, which nothing else says by then
+                if (moqui.watch && !inUse()) moqui.watch.draws(this, moqui.stillHere());
+                this.$forceUpdate();
+            }, 500);
             else this.drawn_ = { from: this.from, name: this.name, read: asRead };
             const { from, name, read } = this.drawn_;
             const slot = (from && from[name]) || this.$slots.default;
@@ -9487,7 +9517,7 @@
                             '<span v-if="conf.board.sumField" class="m-board-col-sum m-muted">{{sumText(column.sum)}}</span>' +
                         '</div>' +
                         '<div class="m-board-cards col" :data-value="column.value">' +
-                            '<div v-for="item in column.items" :key="item.index" class="m-board-card" :data-index="item.index" @click="openCard($event, item)"' +
+                            '<div v-for="item in column.items" :key="cardKeys[item.index]" class="m-board-card" :data-index="item.index" @click="openCard($event, item)"' +
                                     ' :class="{\'m-board-card--selected\': peekShown && !!peekKey && peekKey === peekKeyOf(item.row)}">' +
                                 '<m-list-view-slot v-if="reads.card" :from="reads.card.slots" :name="\'card_\' + item.index" :with="item"><div class="m-card-title">{{cardTitle(item.row)}}</div></m-list-view-slot>' +
                                 '<slot v-else :name="\'card_\' + item.index" :index="item.index" :row="item.row"><slot name="card" :index="item.index" :row="item.row">' +
@@ -9646,6 +9676,15 @@
             groupLabel() { const found = this.groupOptions.find((option) => option.field === this.boardView.groupField); return found ? found.label : ""; },
             allOn() { return !!(this.conf.board && this.conf.board.allRows && this.conf.board.rowsUrl); },
             boardItems() { return this.allOn && this.all.lists ? moqui.listViews.rangeItems(this.items, this.all.lists, this.conf.board.keyFields) : this.items; },
+            // The keys of the cards by their numbers: a card is its record's, whose number is another once the rows are others, so what is open
+            // over it goes with it. Where the key fields are not known, or two rows have the same, it is the number.
+            cardKeys() {
+                const names = moqui.listViews.list(this.conf.board && this.conf.board.keyFields);
+                const keyOf = ({ row }) => (names.length && names.every((name) => row[name] !== undefined) ? this.rowId(row) : "");
+                const count = {};
+                this.boardItems.forEach((item) => { const key = keyOf(item); count[key] = (count[key] || 0) + 1; });
+                return Object.fromEntries(this.boardItems.map((item) => { const key = keyOf(item); return [item.index, key && count[key] === 1 ? key : item.index]; }));
+            },
             // ---- peek (form-list peek-url): from 1280 px ----
             peekAvailable() { return !!(this.peek && this.peek.url) && !!(this.$q && this.$q.screen && this.$q.screen.width >= 1280); },
             peekShown() { return this.peekAvailable && this.peekOn; },
@@ -9982,8 +10021,6 @@
                 // the queue of the lanes or the tree reads them, with the changes it has
                 const queued = !!this.laneQueue && this.changesShown();
                 if (!keeps || !queued) this.freshen();
-                // what is typed in the cards goes on in those made in their place
-                if (this.ask) this.ask.keeps = true;
                 if (!this.laneQueue) return;
                 const { laneQueue } = this;
                 const page = inPlace.around(this);
@@ -10118,8 +10155,8 @@
                 const { ask, coming } = this;
                 if (!ask || !coming || rows.view !== coming.name) return;
                 const kind = this.kindOf(coming.name);
-                // the rows of the tree again, after a change of it: what is typed in their forms stays
-                if (((kind === "tree" && ask.done) || ask.keeps) && moqui.watch) moqui.watch.draws(this, ask.here);
+                // the rows of the view shown again, after a change or a save: what is typed in their forms stays
+                if (this.kindOf(this.current) === kind && moqui.watch) moqui.watch.draws(this, ask.here);
                 this.reads = Object.assign({}, this.reads, { [kind]: markRaw({ key: coming.key, comp: coming.comp, changes: ask.changes, rows: rows.rows, slots: rows.$slots,
                     board: rows.board, calendar: rows.calendar, tree: rows.tree, lanes: rows.lanes }) });
                 if (ask.done) { ask.done(true); ask.done = null; }
@@ -12306,26 +12343,12 @@
             wanted = null;
             return true;
         };
-        // Whether a dialog of the page itself is open: drawn in place, its form would take the version of now, which may be of a save by another
-        // person that the user has not seen (an approval of what was changed since). Not the one that was refused, nor while a dialog waits for
-        // its address (opened), which this brings.
-        const heldOpen = () => {
-            const again = refused();
-            return !opened.length && moqui.screenForms.some((form) => {
-                if (form === again || !inPage(form)) return false;
-                for (let at = form; at; at = at.$parent) {
-                    if (at.$options.name === "mDynamicDialog") return false;
-                    if (at.$options.name === "mContainerDialog") return !!at.isShown;
-                }
-                return false;
-            });
-        };
         // Whether the page may be made anew: it is not on its way for another list, no form of it is being sent, nothing is open or picked
         // up, no field has the cursor, and what was typed can be put back.
         const free = () => {
             const view = host.changesView();
             if ((view && view.busy) || formsOut() || (rootVm().currentLoadRequest && rootVm().loading > 0)) return false;
-            if (placed()) return !heldOpen() && (!moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE));
+            if (placed()) return !moqui.watch || !(Date.now() - moqui.watch.typedAt < PAUSE);
             if (moqui.watch && !moqui.watch.canKeep(host.pageVm(whole()))) return false;
             // a list that loads only with the dialog it is in has that load while it is open
             const own = dialogsOf(host).length && !host.canReadLanes() && !inField(root.document.activeElement);
@@ -15014,8 +15037,11 @@
             if (!ask) { el.click(); return; }
             if (keymap.asking) return;
             keymap.asking = el;
+            const posted = postedBy(el);
             moqui.confirmAction(ask, el).then((confirmed) => {
-                if (confirmed && el.isConnected && !el.disabled && el.getAttribute("data-shortcut-confirm") === ask) el.click();
+                if (!confirmed || (el.isConnected && el.disabled)) return;
+                if (el.isConnected && el.getAttribute("data-shortcut-confirm") === ask && postedBy(el) === posted) el.click();
+                else tellChanged();
             }).catch((error) => console.error("Confirmation failed; action cancelled", error)).finally(() => { keymap.asking = null; });
         },
         // The screen's keys on now (see above), as bindings of the scope "screen". With menus false an open menu is not a

@@ -243,6 +243,8 @@ module.exports = {
             return this.call('calcOpen', params, 'POST').then((out) => {
                 this.busy = false;
                 if (!out || !out.roomId) return null;
+                // what the document had past what a spreadsheet holds, which its next save is without
+                if (out.messages) moqui.notifyMessages([{ type: 'warning', message: out.messages }]);
                 this.room = out; this.unavailable = '';
                 this.opened = out.definitionId ? { definitionId: out.definitionId } : params;
                 this.documentId = out.definitionId || null;

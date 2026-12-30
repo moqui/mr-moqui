@@ -14,7 +14,7 @@
 
 use serde_json::Value as Json;
 
-use super::traced;
+use super::{plain, traced, MAX_KEYS};
 use crate::context::ExecutionContextFactory;
 use crate::script::runtime::clear_context_stack;
 use crate::script::{generated_source, generated_source_with, run_actions};
@@ -194,4 +194,23 @@ fn a_traced_value_is_bounded_and_an_encrypted_field_hidden_and_a_continue_leaves
     assert_eq!(element(&trace, "6.1")["values"]["seen"], "250", "{trace}");
     assert!(depth <= 3, "the continues left {depth} elements open");
     clear_context_stack();
+}
+
+/// A wrapped object of the scripts (a resource reference here) shows its data, and counts no more keys than that.
+#[test]
+fn a_wrapped_object_shows_its_data_keys() {
+    use moqui_lib::object::{Value, ValueMap, WRAP_KEY};
+    let mut entries: ValueMap = (0..MAX_KEYS)
+        .map(|index| (format!("key{index}"), Value::string("v")))
+        .collect();
+    entries.insert(WRAP_KEY.into(), crate::script::host::wrap_mark("Resource").unwrap());
+    let shown = plain(&Value::Map(entries.clone()), 0);
+    let keys = shown.as_object().unwrap();
+    assert_eq!(keys.len(), MAX_KEYS);
+    assert!(keys.keys().all(|key| key.starts_with("key")), "{shown}");
+    assert_eq!(
+        crate::script::value_items(&Value::Map(entries)).map(|items| items.len()),
+        Some(MAX_KEYS),
+        "the items of the map are its data's"
+    );
 }

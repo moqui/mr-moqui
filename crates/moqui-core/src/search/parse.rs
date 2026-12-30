@@ -60,7 +60,7 @@ pub fn parse_query_string(input: &str) -> Result<Query, Error> {
 
 /// The clauses a query string asks the backend to run, held to `search-facade@query-max-clauses` (SEC-DAT-84): each
 /// word, phrase and range, but a field's list of plain values (`ownerPartyId:(A OR B OR C)`, one `IN` test) is one,
-/// while a wildcard word in it (served by no index) counts on its own.
+/// while a wildcard word in it (served by no index) and a range count each on their own.
 fn clause_count(tokens: &[(Token, usize)]) -> usize {
     let mut count = 0;
     let mut index = 0;
@@ -81,7 +81,8 @@ fn clause_count(tokens: &[(Token, usize)]) -> usize {
                         }
                     }
                     Token::Word { wild, .. } if wild.iter().any(|flag| *flag) => count += 1,
-                    Token::Word { .. } | Token::Range { .. } => plain = true,
+                    Token::Range { .. } => count += 1,
+                    Token::Word { .. } => plain = true,
                     _ => {}
                 }
                 index += 1;
@@ -652,6 +653,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" OR ");
         assert!(parse_query_string(&format!("ownerPartyId:({wild})")).is_err());
+        // and so does a range
+        let ranges = |count: usize| {
+            let list: Vec<String> = (0..count).map(|index| format!("[{index} TO {index}5]")).collect();
+            parse_query_string(&format!("amount:({})", list.join(" OR ")))
+        };
+        ranges(64).unwrap();
+        assert!(ranges(65).is_err());
     }
 
     #[test]

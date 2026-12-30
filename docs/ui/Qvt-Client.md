@@ -282,7 +282,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 | `m-map` | a map (plans/archive/Maps.md §3.2): `js/WebrootMap.js`, the vendored OpenLayers bundle (`libs/openlayers`, ES modules named by their hash: `moqui.map.loadOpenLayers` reads `ol-map.json` for the entries, imports the main one and sets the global `MoquiOl`; the raster and projection entry is imported only by a map with a COG layer or a registered projection) and `ol.css` loaded on first use, then its `m-map-view` drawn; until then, and when it cannot load, the places as a list. `config` (an object or its JSON), `config-url` (a transition answering the effective configuration, asked with `profileId`, `layerIds`, `adapterKey`, `recordKey` and `addressPurpose`; the map-view's own view, places and pick win over it), `height` (`360px`), `pick`. The configuration: `profile` (`profileId`, `basemaps` `[{id, label, kind, url, styleUrl, attribution, attributionUrls, minZoom, maxZoom, raster}]` with `kind` `outline` (a countries TopoJSON), `style` (a MapLibre style through ol-mapbox-style), `xyz` (raster tiles), `pmtiles` (an archive of this server, its style's vector source bound to it) or `cog` (a Cloud Optimized GeoTIFF with its `raster` bands, CRS and band settings, drawn with WebGL), `basemap`, `allowedOrigins`, `notice` `{text, href, linkText}`), `layers` (IDs asked for, or `[{id, label, kind, url, attribution, visible}]` with kind geojson, gpx, kml, topojson, xyz or pmtiles), `center` `[lon, lat]`, `zoom`, `extent` `[west, south, east, north]`, `projection` (EPSG:3857, EPSG:4326 or a code of `projections`, the registered projections `[{code, label, proj4, extent, bounds}]` it registers with proj4, never fetching one; vector tiles are drawn only in EPSG:3857), `points` `[{id, lon, lat, label, precisionEnumId, precision, source}]`, `features` (GeoJSON), `pick` and `pickForm` (the name of a form of the page whose `latitude` and `longitude` fields a choice fills: the local-map dialog's Choose location), a record's `adapter`, `recordKey` and `addressPurpose`, and from the effective configuration `layerErrors` `[{id, label, reasonCode, message}]` (each named under the map with Retry when it came from `config-url`; `id` `record` is the record's place), `featuresTruncated` and `units` (`metric` or `imperial`, the scale line's), and `locationShares` (Maps › Browse's live layer, plans/archive/Location-Sharing.md §3.3: `[{shareId, role, label, ownerName, thruDate, approximate, keepTrail, latest {latitude, longitude, accuracy, ageSeconds}, trail}]`, each with a position drawn as a marker with its label and age as canvas text, its accuracy ring and kept trail, grey and dashed after five minutes without a report, and listed as text under the map; each followed on `locationShare:<shareId>` of the shell's `notificationClient` while it is shown, its `position`, `changed`, `ended` and a viewer's `revoked` pushes applied, its topic let go when it ends or the map unmounts; a configuration whose shares alone changed changes the layer without drawing the map again; so does one whose `features` alone changed, as when a page asks for those of the area that `view-change` gave, and the view stays). Without a basemap it draws the Natural Earth outline of this server. WGS84 degrees, longitude first wherever a pair or list (text shows latitude, longitude). A scale line, the attribution (escaped; links only to http addresses), a coordinate readout, keyboard pan and zoom on the focused map, Locate me (the browser's position when pressed: never automatic, kept or sent), the places as buttons that go to them, each with Copy (its latitude, longitude), a failed layer named with Retry while the others draw, and with `pick` a click, Enter at the crosshair or a typed latitude and longitude; without `pick` a click on a feature of a record or an overlay layer selects it, and so does Enter on the focused map for the feature at its center (within 12 pixels; the crosshair shows while the map has focus), the selection announced. No request outside the page's and the profile's hosts: a `mapbox://` URL is refused, a style is loaded by m-map, checked, its attributions escaped and given the local fonts' absolute template (the page's origin and `/libs/mapfonts/...`) as its `ol:webfonts` metadata and the `webfonts` option, ol-mapbox-style's requests pass a `transformRequest` allow-list (a TileJSON handed on with its attribution escaped), KML is read with an `iconUrlFunction` answering a blank icon, a PMTiles archive must be of this server (plans/archive/Maps.md §3.2). Emits `pick` (`{lon, lat}`, also the bubbling DOM event `m-map-pick`), `select` (`{id, lon, lat, label}`, with `layerId` for a record layer's feature; an overlay layer's is `kind` `overlay` with `layerId`, `layerLabel` and `description`, its label and description plain text, tags and scripts removed, shown as text, never as markup) and `view-change` (`{center, zoom, extent}`), and `live-change` (`{shares, removed}`, the live shares as the map holds them after a change, and the share an `ended` or a viewer's `revoked` push took off; a live marker selected is a `select` of `kind` `liveShare` with its `shareId`; `m-map` passes it on with its other listeners); the `notice` slot replaces the profile's notice. **Package mode** (the apps' offline Maps screen, plans/archive/Maps-Offline.md §2.5): a configuration of `{packageBase, manifest}` (an offline package's path on the shell's origin, `/__moqui-app/maps/<packageId>/`, and its `manifest.json`) is the manifest's frozen configuration with every package-relative URL resolved under that path (one that is absolute, rooted or leaves it is dropped and its layer named as failed), no allowed origin but that path (the page's own origin outside it is refused too), the label fonts and a style's sprite the package's, its PMTiles archives read by range from it, its `outline.json` the outline, and each basemap's attribution the manifest's with its source's own notice (an archive's metadata, often HTML) as plain text: no outside request; the page's view and places still win. `showPlace({lon, lat, label})` marks and shows a place a page found. In XML the `map-view` element (html and print: the places and attribution as text; the text modes: a line a place; tui: the `map` component, the places over a braille land mask). The pure part is `moqui.map` (`normalizeConfig`, `mergeConfig`, `configParameters`, `allowedOrigins`, `urlAllowed`, `refusedStyleUrls`, `localStyle`, `attributionHtml`, `sanitizeSource`, `kmlOptions`, `webfonts`, `safeHref`, `wrapExtent`, `formatCoordinates`, `parseLatLon`, `normalizeLayerErrors`, `scaleUnits`, `fillPickForm`, `plainText`, `normalizeLiveShares`, `applyLiveMessage`, `mergeLiveShares`, `liveAgeText`, `liveStale`, `accuracyRing`, `featureDetails`, `nearestFeature`, `packageBase`, `packageUrl`, `fromManifest`, `packageStyle`, `packageFonts`, `packageSources`, `loadOpenLayers`, `needsRaster`, `loadRaster`, `normalizeRaster`, `rasterStyle`, `normalizeProjections`, `registerProjections`, `drawableIn`) |
 | `m-media-grid`, `m-media-viewer`, `m-media-picture` | photos by month and day or covers in equal cells, in any number, and one at full size with the ones beside it: `js/WebrootMediaViews.js` and its style sheet, loaded on first use. See [Media grid and viewer](#media-grid-and-viewer) |
 | `m-media-ask` | the question when another device was at another place in a video or a book: go there or stay. See [A place that is kept](#a-place-that-is-kept) |
-| `m-book-reader` | an e-book to read, in pages or scrolling, with its contents, marks, notes, bookmarks and a search: `js/WebrootBookReader.js` and its style sheet, loaded on first use. See [Book reader](#book-reader) |
+| `m-book-reader` | an e-book or a PDF to read, in pages or scrolling, with its contents, marks, notes, bookmarks and a search: `js/WebrootBookReader.js` and its style sheet, loaded on first use, and `js/WebrootPdfReader.js` with the first PDF. See [Book reader](#book-reader) |
 | `m-chart`, `m-mermaid` | Chart.js 4 and Mermaid 12, loaded on first use. Mermaid 12 lays diagrams out with ELK by default and needs a browser with ES2024 (Safari 17.4 or later, current Chromium and Firefox). `m-chart` takes `config`; `m-mermaid` takes the diagram in its `text` attribute (the compiler condenses the line breaks of slot content), `height` and `config`. Both it and `m-markdown` draw through `moqui.mermaid.run(nodes, config)` (loads Mermaid, `securityLevel: "strict"` unless the config says otherwise, one call at a time). A diagram asks nothing of another host: before it is drawn a node's `img:` or a participant's `icon` of one is left out, and an `<img>` in a label is a link with its words as in `m-markdown`; pictures of this site are shown. CSS in a diagram (styles, classes, its `init` directive or front matter) names only a part of the drawing, `url(#id)`: with any other `url(...)`, `src(...)`, `image(...)`, `image-set(...)`, `cross-fade(...)` or `@import` in its text, this site's too, it is not drawn and its text stays. A drawn diagram of either opens in `m-diagram-zoom` from the button in its corner (fit) or a click on it (100% where clicked): the cloned SVG in a dialog nearly the window's size on `m-pan-zoom` (`js/WebrootCode.js`, loaded then), where the wheel zooms at the pointer, a drag pans, and buttons zoom out, to 100%, in and to fit. `m-pan-zoom` takes `wheel-zoom` (a plain wheel zooms, Shift+wheel pans) and `controls` (those buttons), as the Artifact Browser uses it |
 | `m-script`, `m-stylesheet` | `<script>` and `<link>` of a screen's text |
 
@@ -317,10 +317,11 @@ save adds or removes something before it.
   key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
   same record (`moqui.watch.rowKey`), else it is offered to be copied. The row is known by the key fields of its view, or by those the list
   has (`data-key-fields`: the form-list's `key-fields`, else the key of the entity its rows are values of) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
-  `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
-  are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
+  `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions, but not an operation key. Two
+  rows that are alike are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
   key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
-  list that is one form, and what was typed in such a row is offered to be copied. What no form can take any more is offered at once, with
+  list that is one form, and what was typed in such a row is offered to be copied. A field that the page empties shows no error before the user
+  has been in it (`moqui.watch.quiet`). What no form can take any more is offered at once, with
   what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.
@@ -345,6 +346,12 @@ save adds or removes something before it.
   answered with the page; the levels above it are drawn in place, and the containers in it load again. The method takes new data as after the page's own saves: an
   `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
+- **What is open over a row stays with its record.** Rows are matched by their place, so a dialog, a menu or a cursor in one may have another record's
+  row under it after the update. It stays only where what tells the record is the same (`moqui.watch.staysOpen`, `focusStays`): the list's key fields where they
+  are known, else all that its forms send or show and the user does not type, and the address they are sent to; where they have none of that, what the row itself
+  has. Else it closes, and what was typed is offered to be copied. A form in a dialog keeps the version it was opened with, so that it is refused once when somebody
+  saved meanwhile. A question (`data-confirm`) and the password for `recent-auth` are answered for what the form would have sent as they were asked: when it is
+  something else by then nothing is sent, and the user is told to look at the page. So give a row's dialog a hidden key, or the list its `key-fields`.
 - **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the
   page in place when it can be, with the dialog around the component closed, else loaded as before. Its own `shellRefresh()` must not call it.
 - **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches
@@ -982,9 +989,9 @@ const { isWhole, items } = await moqui.uploads.add({ url, params, files, target,
 
 ## Book reader
 
-`m-book-reader` shows an EPUB (`js/WebrootBookReader.js` with `css/WebrootBookReader.css`, loaded when the first is drawn). It knows no
+`m-book-reader` shows an EPUB, or with `format="pdf"` a [PDF](#a-pdf) (`js/WebrootBookReader.js` with `css/WebrootBookReader.css`, loaded when the first is drawn). It knows no
 service: the page gives it functions, and keeps what it says. How a book is held apart from the page is in
-[Books, The frames](../interfaces/Books.md#the-frames). The example component's `/qapps/gallery/Book` shows it over made books of text, of pictures, and from right to left.
+[Books, The frames](../interfaces/Books.md#the-frames). The example component's `/qapps/gallery/Book` shows it over made books of text, of pictures, and from right to left, and a made PDF.
 
 ```html
 <m-book-reader :source-key="bookId" :load-package="loadPackage" :load-member="loadMember" :search-book="searchBook"
@@ -1030,7 +1037,27 @@ drawn when the lists change. With `is-read-only` there are none. A selection can
 screen, Escape closes what is open and then goes to the tools. A swipe or a tap at the sides turns on a phone, one in the middle brings the tools. A link in the book is followed, with a way back; a note is shown below the text; an address out of the book (`http`, `https`) is shown whole, as it is opened,
 and opened in a new tab only when the person says so (for a guarded account as the shell asks). Other events: `ready`, `error` (`reasonCode`, `message`), `close` (with `is-closable`). The slot `actions` (`place`, `isDark`) is in the bar.
 
-`format` names what reads the file: `epub`, of `moqui.bookReader.engines`. One for another kind has the same methods, listed at the top of the script.
+`format` names what reads the file: `epub` or `pdf`, of `moqui.bookReader.engines`. One for another kind has the same methods, listed at the top of the script.
+
+### A PDF
+
+`format="pdf"` has the props, events and controls of an EPUB, but for these. How the file is held apart is in [Books, PDF](../interfaces/Books.md#pdf).
+
+```html
+<m-book-reader format="pdf" :source-key="fileId" :load-member="loadMember" :position="position" @position="keepPosition" v-model:settings="settings"></m-book-reader>
+```
+
+- **The file** comes by `loadMember("", {what: "range", range, structureTag, signal})`: `range` is the value of a `Range` header, and the answer a `Response` of 206 with `Content-Range`
+  and, for a file that may change, a strong `ETag`; it may hold less than was asked for. A 200 with the whole file is taken up to 64 MB. 409, 412, or another length or `ETag` than before, says that the file is another by now.
+  Give `cache: "no-store"` to `fetch`: a browser that keeps the parts asks for those of one address one after another. `loadPackage` is not needed (its `title` is used if there is one), `searchBook` neither: the text is looked through in the browser, a page at a time.
+- **Position**: `pageNumber` (from 1), `x` and `y` (shares of the page, from its left and top, at the top of the window), `fraction`, `structureTag` (`pages:<how many>`), `text`, `label` and `page` (both what the file calls the page, `iv` say: no number to save), `isEnd`, `isMoved`. A saved
+  `{page, top}`, as media's record has it, is read too: `page` is `pageNumber` and `top` is `y`. `goTo` takes the same.
+- **Marks** have `pageNumber`, `x`, `y`, `text` and `start` and `end`, which count the characters of the page's text. Without the two a mark is found by its words nearest to `y`. A selection over two pages gives a mark for each.
+- **Settings** are others than an EPUB's, so keep them apart: `flow` (`scrolled`, `paged`), `fit` (`width`, `page`, `zoom`), `zoom` (percent, 25 to 500), `columns` (0 by the width, 1, 2 with the first page alone), `theme` (`auto`, `light`, `dark`), and `paper`, how a page is shown in
+  the dark: `plain` as it is, `dim`, `invert`.
+- **Reading**: `+`, `-`, Ctrl with the wheel and two fingers make it larger, a double tap twice as large and back; what is wider than the window is moved by a finger, and does not turn. A page is gone to by its number or name in the contents. For a screen reader a page has its text, by
+  the structure of the file where it has one. A page without text says that nothing in it can be found, marked or read aloud. A file whose owner does not allow copying has no button to copy; its text can be marked and read aloud.
+- **A password** is asked for at each opening, held while the file is open, and given to nobody: no event has it. A file that is damaged, too large (1.5 GB) or locked in a way that is not known is said to be so, and one of which a page can be read shows that page.
 
 ## Media grid and viewer
 
@@ -1077,7 +1104,7 @@ one, at most 500 at a time, when they come near the view. Functions given anew b
   `favorite`, Escape ends the selection. The strip of months at the edge is a stop of its own (a `slider`): arrows by month, Page up and Page down by year.
 - **After a change** call `refresh({removed: ids})`: the groups are read again, and the items in view of those whose `version` or `count` changed (all,
   with no `version`). What is in view, the active item (the one after it, when it is gone) and the selection stay; `removed` leaves the selection.
-  So does an item whose group is gone, or was read whole again without it (moved to another month that is loaded, it stays). Not known, and so still
+  So does an item whose group is gone, or was read whole again without it (moved to another month that is loaded, it stays), and a notice says how many these are. Not known, and so still
   selected, is one of a group that is read in part, and an id the page gave itself that no group has shown: a service that acts on the ids must allow for one that is gone. `update(items)`
   puts new fields (`{id, isFavorite}`) on items that are loaded.
 - `neighbor(item, by)` answers the item so many places on, or null past the ends; `focusItem(item)` goes to one and focuses it. Both know what
@@ -1100,7 +1127,7 @@ the one before, so it goes on past what the grid has loaded. Escape, Back and Cl
   and stops at the last one.
 - What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download, which is not offered where the server refused the file with its reason; what is only not ready yet, with Try again. A video
   that is being made is said to be, and plays once it is there ([A file that does not play](#a-file-that-does-not-play)).
-- `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
+- `stop()` ends a slideshow: call it as a menu for the item opens, or the slideshow brings another item under it. `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
   the grid's `refresh`. The slots are `title`, `actions` and `details`, each with `item`.
 
 ## The player
@@ -1125,8 +1152,11 @@ moqui.media.add(item, { next: true, source })          // after what plays, or w
   whose values take the place of the item's, but for `start`, before which the item's own goes (`revision`: Progress, below).
   For a group `start` may name the part too, `{id, position}`: it is followed when the book is reached by itself, by its row or by `play` without a part, and not when a part of it was chosen. An address is of this site, `blob:` or `data:`. An error of 401, 408, 425, 429 or 5xx, or none at all, is one to wait for; any other says that the item
   is not there, with the server's own words from `{message}` that a function throws. Of a file that this browser does not play it is asked once more, with `isUnplayed` true beside the id: it answers the
-  address of a copy that plays, or the same one when it has none. **Only a queue whose sources are paths is kept over a reload.**
+  address of a copy that plays, or the same one when it has none. To a source of an item with a `progress` path goes `device` too, the key that its places are posted with. **Only a queue whose sources are paths is kept over a reload.**
   `source` and `progress` are asked with the [page parameters](#page-parameters) of the page that added the item, also from another page.
+- **A film has versions**, and only the browser knows which it plays. In place of `url` its source answers `files: [{url, copyUrl, name, type, video: {codec, width, height, frameRate, bitRate}, sound: {codec, channels, sampleRate, bitRate}}]`, with the codecs
+  as browsers name them (`avc1.640028`, `mp4a.40.2`). The largest plays that this browser has picture and sound for, without a stop as far as it can say, and that the screen can show. When there is none, or it fails, `copyUrl` is taken: a copy that the server makes, asked first with
+  `&keeps=video`, `audio` or both, for what this browser plays as it is. `state.versions` (`{name, height}`), `state.version` (`{index, isCopy}`) and `setVersion(index)` are for a menu; the place stays. Whatever else a page needs to show with it, the source answers as `about`, which is `state.about` while it is the current one.
 - **Where one begins.** A book or a video that comes back goes on where it was in this queue, one that was not here yet at its `start`; music always at 0. The current one, chosen again in the queue or by `play` with the same items and a `start`, just goes on. Previous goes to the start,
   but into another book to its place; a repeat and the next part of a group begin at 0, and a `position` that is given, 0 too, is where it begins. Repeat one repeats all of a group.
 - **Speed** is of a book or a video, and holds for its whole group: what the person set, else what the item or its source says. Music is always at 1.
@@ -1164,6 +1194,7 @@ and `giveBack({pause: true})` stops it too. Call it when the page goes. The elem
 
 **When it cannot play.** It waits for the connection and the sign-in, and tries again by itself, later each time, for ten minutes; then it stops and says so. A copy that is being made is said to be ([A file that does not play](#a-file-that-does-not-play)); music that is not
 ready after a minute is skipped. What is gone or cannot be played is skipped with its name after three seconds, three in a row at most; a part of a book or a video is never skipped by itself. The queue has the reason beside the item (`problem`).
+A film that the server converts says so for as long as it takes, with how far it is (`Preparing a version for this device: 40%`).
 
 **Other sounds and tabs.** It claims the sound ([One sound at a time](#one-sound-at-a-time)), so it comes back after a voice message or a ring, and after a call Go on is in the bar. Another tab of the account that is asked to play takes over; both say so.
 
@@ -1358,7 +1389,9 @@ with the same sizes in `moqui-html.css`; the text and tui modes keep the same fi
 (`ec.user.setPreference`, `set#Preference`) has the header `X-Moqui-Preferences`, the JSON map of what it set (null for a removed
 key) percent-encoded as `encodeURIComponent` encodes; `moqui.request` decodes it and calls `moqui.onPreferences`, which is
 `moqui.applyPreferences`. So a Preferences screen that saves through its own transition, whatever it answers, changes the page
-without a reload; one that saves in the browser alone calls `moqui.applyPreference`. `SHELL_START_APP` applies to the next
+without a reload; one that saves in the browser alone calls `moqui.applyPreference`. In the same way an answer to a request
+whose `formListFindId` was not used has the header `X-Moqui-Saved-Find: not-used`, and the page says so once for the find that
+its own address names (`moqui.onSavedFindNotUsed`). `SHELL_START_APP` applies to the next
 `/qapps` page (`moqui.startPath`): the server sends `startApp` only for an app the user may open (`sri.getShellProviders`).
 
 ## Appearance
@@ -1967,22 +2000,23 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   seconds at most). It follows what the page shows and never what another person saved unseen: a dialog that is open already keeps its
   version, and is refused when that is old. The cells of a row stay as they are, whole, while its menu or a dialog is open, as the row at
   that place may be another record's by then: a dialog opened from that menu has the version from before, and is refused once.
-  While a dialog of the page itself is open with a form (`heldOpen`), the page is not drawn for a change made here. It is drawn once the dialog
-  is closed, or when its form was refused.
 - A form in an open dialog of the page (`m-container-dialog`) keeps the version it was opened with (a hidden field named like a version,
   revision, stamp or hash) when the page around it is drawn, as what is stored by then may be another person's save that the user has not seen.
   The server refuses it once, what was typed stays, the user is told to look at the page, and it is sent again with the version of now. It has
   that at once after a save from the same dialog, and when the user takes the changes with **Refresh** (`moqui.watch.unseen`). So a dialog
   opened between a save of one's own and its answer is refused once too: the client cannot tell whose version came with the page.
 - What is open over a row is known by the number of the row, which another record may have once the page is drawn. When what it sends of the
-  record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`): for a dialog the key
-  fields of the list where they are known, else all hidden values but versions; for a menu with links that post also the versions; for a dialog
-  that loads a screen its address without versions. A question (`confirmation`) that is agreed to is sent only when its button still sends
+  record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`). What a dialog's forms,
+  or the address of one that loads a screen, send is looked at without versions: the key fields of the list and all else that is named as
+  an ID, where every key field is in it, so a status or a name may change; else all of it (`moqui.watch.tells`). Of a menu with links that
+  post, all that they send counts, also the versions. A script's list is known by its key only with `key-fields`. A question (`confirmation`) that is agreed to is sent only when its button still sends
   what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
+- A card of a board, like a step or a row of the tree, is its record's where the key fields are known, so its cells and what is open over it
+  go with it when its number is another.
 - The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with
-  its cursor, so that what is typed on goes there too. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
+  its cursor, so that what is typed on goes there too. The record is known in the same way, or by its IDs where no other row has the same. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
   is closed when the row is another record's (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
@@ -2814,7 +2848,7 @@ const {reason, text} = await moqui.whyNoMedia(el, {signal, onPreparing: () => sa
 ```
 
 The address is asked once more. While the answer is 503, as that of `/apps/mediaFile` is while a copy is made for its first play, `onPreparing` is told and the address asked again
-after 0.3 seconds, as the copy of a song takes a moment, and then after its `Retry-After`, for ten minutes at most. Then `reason` is:
+after 0.3 seconds, as the copy of a song takes a moment, and then after its `Retry-After`, for ten minutes at most. An answer with the header `Media-Progress`, a fraction or `waiting`, is a film under conversion: `onPreparing` has `{fraction, isWaiting}`, and there is no such limit. Then `reason` is:
 
 | `reason` | What a player does |
 |---|---|

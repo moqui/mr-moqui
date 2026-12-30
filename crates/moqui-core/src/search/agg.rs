@@ -16,8 +16,8 @@
 //!
 //! ```text
 //! {filter:         {query: <query>, aggs: {..}}}     or Elastic's {filter: <es query>}
-//! {filters:        {filters: {name: <query>, ..}, aggs: {..}}}
-//! {range:          {field, ranges: [{key?, from?, to?}], aggs: {..}}}     also date_range
+//! {filters:        {filters: {name: <query>, ..} (at most 256), aggs: {..}}}
+//! {range:          {field, ranges: [{key?, from?, to?}] (at most 256), aggs: {..}}}     also date_range
 //! {date_histogram: {field, unit: "minute"|"hour"|"day"|"week"|"month"|"quarter"|"year" (or m h d w M q y, 1w;
 //!                   also calendar_interval or interval), fixed_interval: "5m" (epoch-aligned),
 //!                   time_zone, format: "dd MMM yyyy", offset: "+1d", order: "asc"|"desc",
@@ -202,6 +202,29 @@ pub enum Agg {
     CountDistinct {
         field: String,
     },
+}
+
+/// The filters or ranges of one aggregation at most: Postgres runs a statement for each.
+const MAX_FILTERS: usize = 256;
+
+/// `aggs` with the query strings in their filters read ([`Query::normalized`]).
+pub(super) fn normalized(aggs: &IndexMap<String, Agg>) -> Result<IndexMap<String, Agg>, Error> {
+    let mut out = aggs.clone();
+    for agg in out.values_mut() {
+        match agg {
+            Agg::Filter { query, .. } => *query = query.normalized()?,
+            Agg::NamedFilters { filters, .. } => {
+                for query in filters.values_mut() {
+                    *query = query.normalized()?;
+                }
+            }
+            _ => {}
+        }
+        if let Some(nested) = agg.sub_aggs_mut() {
+            *nested = normalized(nested)?;
+        }
+    }
+    Ok(out)
 }
 
 impl Agg {
@@ -413,7 +436,9 @@ impl Agg {
                     .map(|value| to_plain_string(value).parse::<usize>())
                     .transpose()
                     .map_err(|_| Error::new("terms size must be a whole number"))?
-                    .unwrap_or(10),
+                    .unwrap_or(10)
+                    // a result over the bucket budget is refused: one more is enough to see that it is
+                    .min(super::limits::buckets() + 1),
                 order: terms_order(body.get("order"))?,
                 aggs: nested()?,
                 missing: body.get("missing").map(to_plain_string),
@@ -539,6 +564,11 @@ impl Agg {
                 let Some(Value::Map(values)) = body.get("filters") else {
                     return Err(Error::new("filters aggregation needs named filters"));
                 };
+                if values.len() > MAX_FILTERS {
+                    return Err(Error::new(format!(
+                        "filters aggregation takes at most {MAX_FILTERS} filters"
+                    )));
+                }
                 let filters = values
                     .iter()
                     .map(|(k, v)| {
@@ -557,6 +587,11 @@ impl Agg {
                 let Some(Value::List(ranges)) = body.get("ranges") else {
                     return Err(Error::new("range aggregation requires ranges"));
                 };
+                if ranges.len() > MAX_FILTERS {
+                    return Err(Error::new(format!(
+                        "range aggregation takes at most {MAX_FILTERS} ranges"
+                    )));
+                }
                 let mut filters = IndexMap::new();
                 for (index, range) in ranges.iter().enumerate() {
                     let Value::Map(range) = range else {
@@ -1237,5 +1272,26 @@ mod tests {
             panic!("histogram")
         };
         assert_eq!(histogram.min_doc_count, 0);
+    }
+
+    #[test]
+    fn filters_and_ranges_have_a_limit_and_a_terms_size_the_bucket_budget() {
+        let read = |tree: serde_json::Value| Agg::map_from_value(&moqui_lib::json::from_json(&tree));
+        let ranges = |count: usize| {
+            let ranges: Vec<_> = (0..count)
+                .map(|from| serde_json::json!({"from": from, "to": from + 1}))
+                .collect();
+            read(serde_json::json!({"R": {"range": {"field": "amount", "ranges": ranges}}}))
+        };
+        assert!(matches!(&ranges(256).unwrap()["R"], Agg::NamedFilters { filters, .. } if filters.len() == 256));
+        assert!(ranges(257).unwrap_err().message().contains("at most 256"));
+        let size = |size: usize| {
+            let aggs = read(serde_json::json!({"T": {"terms": {"field": "productId", "size": size}}})).unwrap();
+            let Agg::Terms(terms) = &aggs["T"] else { panic!("terms") };
+            terms.size
+        };
+        assert_eq!(size(5_000), 5_000);
+        // over the budget of buckets the result is refused, which one more than it is enough to tell
+        assert_eq!(size(1_000_000), crate::search::limits::buckets() + 1);
     }
 }

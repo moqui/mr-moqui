@@ -400,6 +400,9 @@ impl GitProvider {
             .into_iter()
             .filter(|(name, _)| name.starts_with("refs/heads/") || name.starts_with("refs/tags/"))
             .collect();
+        if delete {
+            self.may_delete_elsewhere(&repo, &local)?;
+        }
         let refs = push::mapped(&maps, &local);
         let covered = delete.then_some(maps.as_slice());
         let (shown, pushed) = match target {

@@ -327,8 +327,9 @@ feature("a save on a record's default tab that is answered with the record's own
 
 // with a read-only form that has no transition, a drop-down whose options depend on another field, and a container at an address of the record
 const DEPENDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form-link id="Info" action="/apps/Order" :fields-initial="{status:\\''+order.status+'\\',find:\\'\\'}" v-slot="f">'+line('status','Status')+line('find','Find')+'</m-form-link>'+
-            '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null,phone:\\''+phone+'\\'}" v-slot="f">'+line('area','Area')+
+            '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null,kit:'+(area==='A'?'\\'k1\\'':null)+',phone:\\''+phone+'\\'}" v-slot="f">'+line('area','Area')+
                 '<m-text-line name="phone" id="Phone" label="Phone" mask="(###) ###-####" v-model="f.fields.phone"></m-text-line>'+
+                '<m-drop-down name="kit" id="Kit" required-manual-select label="Kit" v-model="f.fields.kit" :fields="f.fields" :options="[{value:\\'k1\\',label:\\'Kit 1\\'},{value:\\'k2\\',label:\\'Kit 2\\'}]"></m-drop-down>'+
                 '<m-drop-down name="way" id="Way" label="Way" v-model="f.fields.way" :fields="f.fields" :options="[{value:\\'air\\',label:\\'By air\\'},{value:\\'sea\\',label:\\'By sea\\'}]"></m-drop-down>'+
                 '<m-drop-down name="spot" id="Spot" allow-empty label="Spot" v-model="f.fields.spot" :fields="f.fields" :options="[{value:\\''+spot+'\\',label:\\'Spot '+spot+'\\'}]" options-url="/spots" :depends-on="{area:\\'area\\'}"></m-drop-down></m-form>'+
             '<m-form id="Yard" name="Yard" action="/yard" :fields-initial="{gate:'+(gate?'\\''+gate+'\\'':null)+',dock:null}" v-slot="f">'+['gate','dock'].map((name)=>'<m-drop-down name="'+name+'" id="'+name+'" allow-empty label="'+name+'" v-model="f.fields.'+name+'" :fields="f.fields" :options="['+(gate?'{value:\\''+gate+'\\',label:\\'Gate '+gate+'\\'}':'')+']" options-url="/gates" server-search></m-drop-down>').join('')+'</m-form>'+
@@ -358,16 +359,18 @@ feature("what is stored comes to a form without a transition too, with what is t
             const place = moqui.watch.forms().find((form) => form.$attrs.id === "Place")
             return { status: document.querySelector('#Info input[name="status"]').value, find: document.querySelector('#Info input[name="find"]').value,
                 place: place.fields.area + place.fields.spot + place.fields.way, phone: [place.fields.phone, document.querySelector("#Phone").value, moqui.watch.typedNames(place).join()].join("|"), shown: document.querySelector("#Place").innerText.includes("Spot b2"),
-                options, asks: asked.filter((one) => one === "spots").length, dock: document.querySelector("#Yard").innerText.includes("Gate g2") }
+                options, asks: asked.filter((one) => one === "spots").length, wrong: [String(place.fields.kit), document.querySelectorAll("#Place .q-field--error").length].join(), dock: document.querySelector("#Yard").innerText.includes("Gate g2") }
         })
     },
-    then({ status, find, place, phone, shown, options, asks, dock }) {
+    then({ status, find, place, phone, shown, options, asks, dock, wrong }) {
         status == "Moved" && find == "what I look for"
         // the first option, which it had before too
         place == "Bb2air" && shown == true
         // a masked text is what is stored, not as it is shown
         phone == "8015551234|(801) 555-1234|"
-        options == { way: "air,sea", spot: "b2", gate: "", dock: "g2" }
+        // one that the page has emptied is not wrong before the user was in it
+        wrong == "null,0"
+        options == { kit: "k1,k2", way: "air,sea", spot: "b2", gate: "", dock: "g2" }
         asks == 0
         dock == true
     }

@@ -26,7 +26,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use moqui_lib::object::Value as HostValue;
+use moqui_lib::object::{Value as HostValue, WrapMark};
 use quickjs_oxide::engine::api::core::{
     CompleteOrdinaryPropertyDescriptor, DataRef, Js, OrdinaryPropertyDescriptor, PropertyKey, Value,
 };
@@ -35,7 +35,7 @@ use super::convert::{key, to_host, to_js, Conv};
 use super::decimal::OxDecimal;
 use super::engine::{current, OxideEngine};
 use crate::script::run::STACK;
-use crate::script::runtime::{converts_with_script, has_special_key, temporal_text, MAX_NESTING, SET_KEY, WRAP_KEY};
+use crate::script::runtime::{converts_with_script, has_special_key, temporal_text, MAX_NESTING, SET_KEY};
 
 /// What a flush does with the tracked values after writing them back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -592,11 +592,9 @@ pub(super) fn kept_matches<J: Js>(
     if depth >= MAX_NESTING {
         return Ok(false);
     }
-    // a map whose `__wrap` is not a name passes through as itself, its members unread (`convert::to_js`)
-    let wrapped = |entries: &moqui_lib::object::ValueMap| {
-        matches!(entries.get(WRAP_KEY), Some(HostValue::String(_))) && engine.tools_wrap().is_some()
-    };
-    let passes_through = matches!(held, HostValue::Map(entries) if entries.contains_key(WRAP_KEY) && !wrapped(entries));
+    // in a runtime still starting a tools map passes through as itself, its members unread (`convert::to_js`)
+    let passes_through =
+        engine.tools_wrap().is_none() && matches!(held, HostValue::Map(entries) if WrapMark::of(entries).is_some());
     if !converts_with_script(held) || passes_through {
         return Ok(to_host(js, engine, value)? == *held);
     }
@@ -693,7 +691,7 @@ fn matches_host<J: Js>(
             true
         }
         HostValue::Map(entries) => {
-            if has_special_key(entries) && (entries.contains_key(SET_KEY) || entries.contains_key(WRAP_KEY)) {
+            if has_special_key(entries) && (entries.contains_key(SET_KEY) || WrapMark::of(entries).is_some()) {
                 return Ok(false);
             }
             let Value::Object(object) = value else {
@@ -823,7 +821,7 @@ fn matches_in_place<J: Js>(
             true
         }
         HostValue::Map(entries) => {
-            if has_special_key(entries) && (entries.contains_key(SET_KEY) || entries.contains_key(WRAP_KEY)) {
+            if has_special_key(entries) && (entries.contains_key(SET_KEY) || WrapMark::of(entries).is_some()) {
                 return Ok(Some(false));
             }
             let Value::Object(object) = value else {
@@ -971,7 +969,7 @@ fn matches_in_place_slow<J: Js>(
             true
         }
         HostValue::Map(entries) => {
-            if has_special_key(entries) && (entries.contains_key(SET_KEY) || entries.contains_key(WRAP_KEY)) {
+            if has_special_key(entries) && (entries.contains_key(SET_KEY) || WrapMark::of(entries).is_some()) {
                 return Ok(Some(false));
             }
             let Value::Object(object) = value else {

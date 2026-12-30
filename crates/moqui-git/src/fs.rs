@@ -35,22 +35,94 @@ fn git_error(what: &str, path: &Path, err: impl std::fmt::Display) -> Error {
     Error::new(format!("{what} {}: {err}", path.display()))
 }
 
+/// What tells a directory from another that has its name later: where a disk is taken away an empty folder is left, or
+/// none.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    device: u64,
+    inode: u64,
+    /// Some file systems number a directory anew while it is in use, and others give a number again at once, so the
+    /// time it was made says more where it is known.
+    made: Option<std::time::SystemTime>,
+}
+
+impl Place {
+    /// The directory at `path`; `None` when nothing is there, or it cannot be looked at.
+    fn of(path: &Path) -> Option<Self> {
+        let found = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_dir)?;
+        #[cfg(unix)]
+        let (device, inode) = {
+            use std::os::unix::fs::MetadataExt as _;
+            (found.dev(), found.ino())
+        };
+        #[cfg(not(unix))]
+        let (device, inode) = (0, 0);
+        Some(Self {
+            device,
+            inode,
+            made: found.created().ok(),
+        })
+    }
+
+    fn is(self, other: Self) -> bool {
+        self.device == other.device
+            && match (self.made, other.made) {
+                (Some(made), Some(other)) => made == other,
+                _ => self.inode == other.inode,
+            }
+    }
+}
+
+/// The objects directories that `objects/info/alternates` of the repository at `path` names, each with its place.
+fn borrowed(path: &Path) -> Vec<(PathBuf, Option<Place>)> {
+    let objects = path.join("objects");
+    std::fs::read_to_string(objects.join("info").join("alternates"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| objects.join(line))
+        .map(|from| (from.clone(), Place::of(&from)))
+        .collect()
+}
+
 /// A bare repository directory. `gix::ThreadSafeRepository` is shared; each call makes a thread-local handle.
+///
+/// gix answers "none" for a directory that is no longer there. So that a disk that goes away under an open repository
+/// does not read as an empty one, each answer that something is not there is given only while the directory is the one
+/// that was opened ([`GitStore::still_there`]), and nothing is written otherwise.
 #[derive(Debug)]
 pub(crate) struct FsStore {
     path: PathBuf,
+    /// As it was opened.
+    place: Option<Place>,
+    /// Where it reads objects of others: a fork its parent's.
+    borrowed: Vec<(PathBuf, Option<Place>)>,
     repo: gix::ThreadSafeRepository,
 }
 
 impl FsStore {
     /// Open the bare repository at `path`.
     pub(crate) fn open(path: &Path) -> Result<Self, Error> {
+        let place = Place::of(path);
+        let borrowed = borrowed(path);
         let repo =
             gix::ThreadSafeRepository::open(path).map_err(|err| git_error("cannot open git repository", path, err))?;
         Ok(Self {
             path: path.to_path_buf(),
+            place,
+            borrowed,
             repo,
         })
+    }
+
+    /// Whether a directory it reads objects from was not there when it was opened.
+    pub(crate) fn lacks_borrowed(&self) -> bool {
+        self.borrowed.iter().any(|(_, place)| place.is_none())
+    }
+
+    /// `answer`, which says that something is not there: true only while the directory is.
+    fn none<T>(&self, answer: T) -> Result<T, Error> {
+        self.still_there().map(|()| answer)
     }
 
     /// Create a bare repository at `path` whose `HEAD` names `branch`, or open the one already there.
@@ -70,6 +142,28 @@ impl FsStore {
         )?;
         above.into_iter().chain(parent).try_for_each(durable::names)?;
         Self::open(path)
+    }
+
+    /// How many refs there are, each read.
+    ///
+    /// # Errors
+    ///
+    /// One cannot be read: [`GitStore::list_refs`] passes it over, which a collection may not.
+    pub(crate) fn readable_refs(&self) -> Result<usize, Error> {
+        let what = "cannot read the refs of";
+        let repo = self.local();
+        let platform = repo.references().map_err(|err| git_error(what, &self.path, err))?;
+        let mut count = 0;
+        for reference in platform.all().map_err(|err| git_error(what, &self.path, err))? {
+            if let Err(err) = reference {
+                return Err(Error::new(format!(
+                    "a ref in {} cannot be read: {err}",
+                    self.path.display()
+                )));
+            }
+            count += 1;
+        }
+        self.none(count)
     }
 
     fn local(&self) -> gix::Repository {
@@ -182,12 +276,38 @@ impl GitStore for FsStore {
                 let kind = data.kind;
                 Ok(Some((kind, buf)))
             }
-            Ok(None) => Ok(None),
+            Ok(None) => self.none(None),
             Err(err) => Err(git_error(&format!("cannot read object {id} of"), &self.path, err)),
         }
     }
 
-    /// Read from the `shallow` file, which gix reads again when it has changed.
+    fn still_there(&self) -> Result<(), Error> {
+        let same = |path: &Path, place: Option<Place>| match (place, Place::of(path)) {
+            (Some(opened), Some(now)) => opened.is(now),
+            (opened, now) => opened.is_none() && now.is_none(),
+        };
+        let gone = if same(&self.path, self.place) && self.path.join("HEAD").is_file() {
+            self.borrowed
+                .iter()
+                .find(|(path, place)| !same(path, *place))
+                .map(|(path, _)| path)
+        } else {
+            Some(&self.path)
+        };
+        let Some(gone) = gone else { return Ok(()) };
+        tracing::warn!(
+            "{} is not the directory that was opened: is the disk mounted?",
+            gone.display()
+        );
+        Err(Error::of_kind(
+            ErrorKind::Unavailable,
+            "the repository's directory on the server's disk went away while it was in use (see Git-Hosting, When a \
+             disk is not there)",
+        ))
+    }
+
+    /// Read from the `shallow` file, which gix reads again when it has changed. Asked of each commit of a walk, so it
+    /// does not look at the directory: the parents that a commit then has are looked up.
     fn is_shallow(&self, id: &ObjectId) -> Result<bool, Error> {
         Ok(self
             .shallow()?
@@ -195,16 +315,18 @@ impl GitStore for FsStore {
     }
 
     fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
-        Ok(self
-            .shallow()?
-            .map_or_else(Vec::new, |commits| commits.iter().copied().collect()))
+        match self.shallow()? {
+            Some(commits) => Ok(commits.iter().copied().collect()),
+            None => self.none(Vec::new()),
+        }
     }
 
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {
-        self.local()
-            .try_find_header(*id)
-            .map(|header| header.map(|header| header.size()))
-            .map_err(|err| git_error(&format!("cannot read object {id} of"), &self.path, err))
+        match self.local().try_find_header(*id) {
+            Ok(Some(header)) => Ok(Some(header.size())),
+            Ok(None) => self.none(None),
+            Err(err) => Err(git_error(&format!("cannot read object {id} of"), &self.path, err)),
+        }
     }
 
     fn find_prefix(&self, prefix: &str, limit: usize) -> Result<Vec<ObjectId>, Error> {
@@ -221,11 +343,15 @@ impl GitStore for FsStore {
         let mut found: Vec<ObjectId> = candidates.into_iter().collect();
         found.sort();
         found.truncate(limit);
+        if found.is_empty() {
+            return self.none(found);
+        }
         Ok(found)
     }
 
     fn write(&self, kind: Kind, data: &[u8]) -> Result<ObjectId, Error> {
         not_fenced()?;
+        self.still_there()?;
         let id = self
             .local()
             .objects
@@ -238,6 +364,7 @@ impl GitStore for FsStore {
     /// Deflated into its file as it is read, never all in memory.
     fn write_stream(&self, kind: Kind, size: u64, input: &mut dyn std::io::Read) -> Result<ObjectId, Error> {
         not_fenced()?;
+        self.still_there()?;
         // the object's header says its size, so it is refused before it has a name when the content is of another
         let mut exact = Exact { input, left: size };
         let id = self
@@ -259,7 +386,7 @@ impl GitStore for FsStore {
                 .peel_to_id()
                 .map(|id| Some(id.detach()))
                 .map_err(|err| git_error(&format!("cannot read ref {name} of"), &self.path, err)),
-            None => Ok(None),
+            None => self.none(None),
         }
     }
 
@@ -302,7 +429,12 @@ impl GitStore for FsStore {
             }
         }
         refs.sort();
-        Ok(refs)
+        // a listing that a disk going away cut short has some of them
+        self.none(refs)
+    }
+
+    fn refs_are_readable(&self) -> Result<(), Error> {
+        self.readable_refs().map(|_| ())
     }
 
     /// An atomic update is one gix transaction (every ref locked, then all written); otherwise each edit is its own.
@@ -310,6 +442,7 @@ impl GitStore for FsStore {
     /// refs moved are on the disk when it returns, after the objects written for them ([`durable`]).
     fn update_refs(&self, edits: &[RefEdit], atomic: bool) -> Result<Vec<RefOutcome>, Error> {
         not_fenced()?;
+        self.still_there()?;
         durable::objects(&self.path)?;
         let groups: Vec<Vec<usize>> = if atomic {
             vec![(0..edits.len()).collect()]
@@ -371,7 +504,7 @@ impl GitStore for FsStore {
         }
         let names: Vec<PathBuf> = moved.iter().map(|edit| self.path.join(&edit.name)).collect();
         durable::places(&self.path, &names)?;
-        Ok(outcomes)
+        self.none(outcomes)
     }
 }
 

@@ -50,6 +50,8 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, transcode_media)?;
     moqui_core::rust_service!(map, get_media_variant)?;
     moqui_core::rust_service!(map, copy_media_without_metadata)?;
+    moqui_core::rust_service!(map, prepare_web_video)?;
+    moqui_core::rust_service!(map, prepare_subtitles)?;
     moqui_core::rust_service!(map, get_media_peaks)?;
     moqui_core::rust_service!(map, get_media_status)?;
     moqui_core::rust_service!(map, check_media_readiness)?;
@@ -384,7 +386,9 @@ fn get_media_variant(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         // what the variant is now, with no job: a player asks before it starts one and while it waits
         return match super::variant_state(&*factory()?, &source, &param(parameters, "preset"), &params) {
             Ok(super::VariantState::Kept(kept)) => Ok(stored(&kept, "variantLocation")),
-            Ok(super::VariantState::Making) => not_yet("preparing", "The media file is being made"),
+            Ok(super::VariantState::Making | super::VariantState::Wanted(_)) => {
+                not_yet("preparing", "The media file is being made")
+            }
             Ok(super::VariantState::Failed(error) | super::VariantState::Absent(Some(error))) | Err(error) => {
                 outcome(&error)
             }
@@ -416,12 +420,61 @@ fn copy_media_without_metadata(parameters: &Parameters, _facade: &EntityFacade) 
             ("copyLocation".to_string(), Value::string(&kept.location)),
             ("contentType".to_string(), Value::string(&kept.content_type)),
         ])),
-        Ok(super::VariantState::Making) => not_yet("preparing", "The copy is being made"),
+        Ok(super::VariantState::Making | super::VariantState::Wanted(_)) => {
+            not_yet("preparing", "The copy is being made")
+        }
         Ok(super::VariantState::Absent(None)) => not_yet("notReady", "The copy is not made yet"),
         Ok(super::VariantState::Failed(error) | super::VariantState::Absent(Some(error))) | Err(error) => {
             outcome(&error)
         }
     }
+}
+
+/// `prepare#WebVideo`.
+fn prepare_web_video(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    let is = |name: &str| flag(parameters, name);
+    let state = super::web_video(&factory()?, &source, is("keepVideo"), is("keepAudio"), is("start"));
+    prepared(state, "videoLocation")
+}
+
+/// `prepare#Subtitles`.
+fn prepare_subtitles(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    prepared(
+        super::subtitles(&factory()?, &source, flag(parameters, "start")),
+        "subtitlesLocation",
+    )
+}
+
+/// What a player is answered of what it waits for.
+fn prepared(state: Result<super::VariantState, JobError>, location_field: &str) -> Out {
+    let wanted = match state {
+        Ok(super::VariantState::Kept(kept)) => {
+            return Ok(BTreeMap::from([
+                (location_field.to_string(), Value::string(&kept.location)),
+                ("contentType".to_string(), Value::string(&kept.content_type)),
+            ]))
+        }
+        Ok(super::VariantState::Wanted(wanted)) => wanted,
+        Ok(super::VariantState::Making) => super::Wanted::default(),
+        Ok(super::VariantState::Absent(None)) => return not_yet("notReady", "It is not made yet"),
+        Ok(super::VariantState::Failed(error) | super::VariantState::Absent(Some(error))) | Err(error) => {
+            return outcome(&error)
+        }
+    };
+    let mut answer = not_yet("preparing", "It is being made")?;
+    answer.insert("isWaiting".to_string(), Value::Bool(wanted.is_waiting));
+    if let Some(fraction) = wanted.fraction {
+        answer.insert("fraction".to_string(), Value::F64(f64::from(fraction.clamp(0.0, 1.0))));
+    }
+    Ok(answer)
 }
 
 fn strings(list: &[String]) -> Value {
@@ -469,6 +522,7 @@ fn status_value(status: &MediaStatus) -> Value {
     }
     map.insert("tags".to_string(), Value::Bool(pool.tags));
     map.insert("strips".to_string(), Value::Bool(pool.strips));
+    map.insert("subtitles".to_string(), Value::Bool(pool.subtitles));
     for (key, value) in [
         ("workers", pool.workers),
         ("readyWorkers", pool.ready_workers),
@@ -501,6 +555,8 @@ fn status_value(status: &MediaStatus) -> Value {
             ("memoryLimitMb", settings.memory_limit_mb),
             ("maxInputMb", settings.max_input_mb),
             ("variantDays", settings.variant_days),
+            ("conversions", settings.conversions as u64),
+            ("conversionIdleMinutes", settings.conversion_idle_minutes),
         ] {
             row.insert(key.to_string(), big(value));
         }

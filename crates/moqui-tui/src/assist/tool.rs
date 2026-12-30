@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::state::{list, text, Change};
+use super::state::{list, shown, text, Change};
 
 /// The most characters of the page's address on a card: each of its parameters has a line of its own.
 const ADDRESS_MAX: usize = 200;
@@ -29,7 +29,8 @@ const ADDRESS_MAX: usize = 200;
 /// document it asks for and who sees it, then what the tool says it would change, each line marked as its words, whether the
 /// page it works on is another than the one shown (`path` with `parameters`), and each value that those words may not say,
 /// with where it comes from. The rest is Details: the values the server folded, and the page when it is the one shown. A
-/// landing has lines of its own ([`super::landing`]). What the words do not say whole is named as the last line.
+/// landing has lines of its own ([`super::landing`]). What the words do not say whole is named as the last line. Details
+/// also has each long value whole, whose line above has its beginning.
 pub fn card_lines(
     card: Option<&Value>,
     changes: &[Change],
@@ -38,9 +39,9 @@ pub fn card_lines(
 ) -> (Vec<String>, Vec<String>) {
     let Some(card) = card else {
         let (details, open): (Vec<&Change>, Vec<&Change>) = changes.iter().partition(|change| change.folded);
-        let mut lines: Vec<String> = open.into_iter().map(change_line).collect();
+        let mut lines: Vec<String> = open.iter().copied().map(change_line).collect();
         lines.extend(more_line(&details));
-        return (lines, details.into_iter().map(change_line).collect());
+        return (lines, detail_lines(&details, &open));
     };
     if card["landing"].is_object() {
         return (super::landing::lines(&card["landing"]), Vec::new());
@@ -62,9 +63,9 @@ pub fn card_lines(
     let (details, open): (Vec<&Change>, Vec<&Change>) = changes
         .iter()
         .partition(|change| change.folded && (elsewhere.is_none() || change.origin.is_empty()));
-    lines.extend(open.into_iter().map(change_line));
+    lines.extend(open.iter().copied().map(change_line));
     let more = more_line(&details);
-    let mut details: Vec<String> = details.into_iter().map(change_line).collect();
+    let mut details = detail_lines(&details, &open);
     if page.is_object() {
         let given: Vec<String> = page["parameters"]
             .as_object()
@@ -88,6 +89,36 @@ pub fn card_lines(
     }
     lines.extend(more);
     (lines, details)
+}
+
+/// The lines of Details: the values it keeps, and of the `open` ones those whose line has only their beginning. A long value
+/// is whole here, each of its lines marked as its text, and beside it the value that it replaces or that replaces it.
+fn detail_lines(details: &[&Change], open: &[&Change]) -> Vec<String> {
+    let long = open.iter().filter(|change| change.is_long());
+    let all = details.iter().chain(long).copied();
+    all.flat_map(|change| {
+        if !change.is_long() {
+            return vec![change_line(change)];
+        }
+        let label = format!("{}{}", change.label, origin_words(change));
+        if change.current.is_empty() {
+            return whole(&label, &change.proposed);
+        }
+        let mut lines = whole(&format!("{label}, now"), &change.current);
+        lines.extend(whole(&format!("{label}, proposed"), &change.proposed));
+        lines
+    })
+    .collect()
+}
+
+/// A value under its name, all of it.
+fn whole(name: &str, value: &str) -> Vec<String> {
+    if value.is_empty() {
+        return vec![format!("{name}: (empty)")];
+    }
+    std::iter::once(format!("{name}:"))
+        .chain(value.lines().map(|line| format!("| {line}")))
+        .collect()
 }
 
 /// What the fold says of the details that the lines above it do not say.
@@ -160,12 +191,12 @@ fn decoded(name: &str) -> String {
     crate::nav::decode(&name.replace('+', "%2B"))
 }
 
-/// A value of the card: what it changes from and to, or of a screen's tool the value alone and where it comes from.
-pub fn change_line(change: &Change) -> String {
+/// Where a value of the card comes from, in words; none for a change of a field.
+fn origin_words(change: &Change) -> &'static str {
     if !change.given {
-        return change.line();
+        return "";
     }
-    let origin = match change.origin.as_str() {
+    match change.origin.as_str() {
         "default" => " (default)",
         "page" => " (from the page)",
         "replaceable" => " (from the page, unless the screen sets another)",
@@ -178,13 +209,15 @@ pub fn change_line(change: &Change) -> String {
         "hidden" => " (posted with it)",
         "asItWas" => " (as the page had it)",
         _ => "",
-    };
-    let value = if change.proposed.is_empty() {
-        "(empty)"
-    } else {
-        &change.proposed
-    };
-    format!("{}{origin}: {value}", change.label)
+    }
+}
+
+/// A value of the card: what it changes from and to, or of a screen's tool the value alone and where it comes from.
+pub fn change_line(change: &Change) -> String {
+    if !change.given {
+        return change.line();
+    }
+    format!("{}{}: {}", change.label, origin_words(change), shown(&change.proposed))
 }
 
 /// The line under the step of a decided call: that it can be taken back, or was, or what stays of one that failed.
@@ -310,6 +343,34 @@ mod tests {
             ..Change::default()
         };
         assert_eq!(change_line(&change(true)), "id (from the page): P1");
+        // a long text has its beginning on the card and is whole in Details
+        let message = Change {
+            label: "message".to_string(),
+            proposed: format!("Dear Ana,\n{}\nBye", "x".repeat(3_000)),
+            ..Change::default()
+        };
+        let (lines, details) = card_lines(None, &[message], "Assist", ("", &none));
+        assert_eq!(lines, ["message: (empty) → Dear Ana, (… 2 more lines, in Details)"]);
+        assert_eq!(
+            details,
+            ["message:", "| Dear Ana,", &format!("| {}", "x".repeat(3_000)), "| Bye"]
+        );
+        // so has the value that a delete takes away, and one that a change replaces
+        let note = |proposed: &str| Change {
+            label: "note".to_string(),
+            current: format!("Call first\n{}", "y".repeat(500)),
+            proposed: proposed.to_string(),
+            ..Change::default()
+        };
+        let (lines, details) = card_lines(None, &[note("")], "Assist", ("", &none));
+        assert_eq!(lines, ["note: Call first (… 1 more lines, in Details) → (empty)"]);
+        let now = format!("| {}", "y".repeat(500));
+        assert_eq!(details, ["note, now:", "| Call first", &now, "note, proposed: (empty)"]);
+        let (_, details) = card_lines(None, &[note("Knock")], "Assist", ("", &none));
+        assert_eq!(
+            details,
+            ["note, now:", "| Call first", &now, "note, proposed:", "| Knock"]
+        );
         assert_eq!(change_line(&change(false)), "id: (empty) → P1");
         assert_eq!(
             step_line(&json!({"takeBack": "open"})).as_deref(),

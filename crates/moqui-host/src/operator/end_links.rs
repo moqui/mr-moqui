@@ -96,7 +96,9 @@ pub(super) fn serving(factory: &Arc<ExecutionContextFactory>, ask: &Ask, uid: u3
 }
 
 /// `body` on a thread with the stack scripts need: a command's own thread declares none.
-fn on_script_thread<T: Send + 'static>(body: impl FnOnce() -> Result<T, Error> + Send + 'static) -> Result<T, Error> {
+pub(super) fn on_script_thread<T: Send + 'static>(
+    body: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
     script::spawn_script_thread("moqui-operator".to_string(), STACK, body)
         .map_err(|err| Error::new("could not start the command's thread").with_source(err))?
         .join()

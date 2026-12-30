@@ -187,16 +187,41 @@ impl UrlInstance {
     }
 
     fn page_values(&self) -> Option<String> {
-        let posts = self.is_transition && self.transition_method != "get";
-        if !posts || self.row_parameters.is_empty() {
+        if self.row_parameters.is_empty() && !script::context_in_row() {
             return None;
         }
-        // a transition of another screen answers with that screen, which is opened for what the link posts
-        let screen = &self.info.as_deref()?.pre_transition_path;
+        self.on_page(|state, info| page_values::of_link(state, info, &self.row_parameters, &self.parameters))
+    }
+
+    /// What a form in a row that posts to this URL says of the page ([`page_values`]), as the value of `moquiPageValues`:
+    /// `names` are the form's own fields and hidden parameters. A form that is in no row says nothing, but for the row form of
+    /// a list (`of_list`), which a renderer writes the common part of before the rows.
+    pub fn form_page_values(&self, names: &[String], of_list: bool) -> Option<String> {
+        if !of_list && !script::context_in_row() {
+            return None;
+        }
+        self.on_page(|state, info| {
+            let declared = info
+                .parameter_items
+                .keys()
+                .filter(|name| !info.has_page_parameter(name));
+            page_values::of_form(state, info, declared, names)
+        })
+    }
+
+    /// `body` for a post to a transition of the page, or of a screen it is in. A transition of another screen answers with
+    /// that screen, which is opened for what is posted.
+    fn on_page(&self, body: impl FnOnce(&RenderState, &ScreenUrlInfo) -> Option<String>) -> Option<String> {
+        if !self.is_transition || self.transition_method == "get" {
+            return None;
+        }
+        let info = self.info.as_deref()?;
         super::with_current_render(|state| {
-            let here = state.url_info.pre_transition_path.starts_with(screen);
-            here.then(|| page_values::of_link(state, &self.row_parameters, &self.parameters))
-                .flatten()
+            let here = state
+                .url_info
+                .pre_transition_path
+                .starts_with(&info.pre_transition_path);
+            here.then(|| body(state, info)).flatten()
         })
         .flatten()
     }
@@ -208,7 +233,11 @@ impl UrlInstance {
             return url;
         };
         let joined = if url.contains('?') { '&' } else { '?' };
-        format!("{url}{joined}{}={}", page_values::PARAMETER, moqui_lib::string::url_encode(&said))
+        format!(
+            "{url}{joined}{}={}",
+            page_values::PARAMETER,
+            moqui_lib::string::url_encode(&said)
+        )
     }
 
     pub fn path_with_params(&self) -> String {
@@ -655,9 +684,9 @@ pub(super) fn resolve_names_at(
             } else {
                 info.minimal_path.clone()
             };
-            let in_row = script::context_in_row();
+            let in_record = script::context_in_record();
             for item in info.parameter_items.values() {
-                if in_row && is_rows(item) && !info.has_page_parameter(&item.name) {
+                if in_record && is_rows(item) && !info.has_page_parameter(&item.name) {
                     url.row_parameters.push(item.name.clone());
                 }
                 if let Some(value) = parameter_value(item)? {

@@ -25,7 +25,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use moqui_lib::json::{from_json, to_json};
+use moqui_lib::json::{from_json, parameters_from_json, to_json};
 use moqui_lib::object::Value;
 
 use super::{DelegateAnswer, DelegateCall, OFFLINE};
@@ -228,9 +228,12 @@ pub fn parameters_json(parameters: &BTreeMap<String, Value>) -> serde_json::Valu
 /// any credentials, caller or `_` name (so nothing it sends can change the user the call runs as), plus the caller
 /// as data.
 pub(crate) fn received_parameters(call: &DelegateCall) -> BTreeMap<String, Value> {
-    let mut parameters = result_map(&call.parameters);
+    let mut parameters: BTreeMap<String, Value> = match parameters_from_json(&call.parameters) {
+        Value::Map(entries) => entries.into_iter().collect(),
+        _ => BTreeMap::new(),
+    };
     parameters.retain(|name, _| crosses(name));
-    parameters.insert(CALLER_PARAMETER.to_string(), from_json(&call.caller));
+    parameters.insert(CALLER_PARAMETER.to_string(), parameters_from_json(&call.caller));
     parameters
 }
 

@@ -279,7 +279,8 @@ impl GitProvider {
     }
 
     /// Check for [`Self::warn_unshared`] once this node has joined its cluster: on a thread of its own, after the
-    /// entity facade is installed and the cluster started (or a while has passed).
+    /// entity facade is installed and the cluster started (or a while has passed). First the key an older database has
+    /// ([`Self::free_lfs_rows`]), with no transaction in its way.
     pub(crate) fn warn_unshared_after_start(&self, factory: &Arc<ExecutionContextFactory>) {
         let weak = Arc::downgrade(factory);
         let provider = self.clone();
@@ -300,6 +301,13 @@ impl GitProvider {
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let context = factory.new_context();
                     let _entered = context.enter();
+                    if let Err(err) = provider.free_lfs_rows() {
+                        tracing::error!(
+                            "the foreign key of GitLfsObject to ContentBlob was not dropped, so large files of git \
+                             repositories on disk are still stored in the database: {}",
+                            err.message()
+                        );
+                    }
                     provider.warn_unshared(&factory);
                 }));
                 if checked.is_err() {

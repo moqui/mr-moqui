@@ -64,6 +64,8 @@ fn transcode() -> Transcode {
             sample_rate: None,
             loudness: false,
             tags: [("comment".to_string(), "Made by an AI model: ë".to_string())].into(),
+            keep_video: true,
+            keep_audio: false,
         },
         output: abs("tmp/media/7/out.webm"),
     }
@@ -139,6 +141,7 @@ fn info() -> MediaInfo {
                 frame_rate: Some(29.97),
                 bit_rate: Some(3_800_000),
                 duration_ms: Some(12_345),
+                codec_string: Some("hvc1.1.6.L93.B0".to_string()),
                 ..StreamInfo::default()
             },
             StreamInfo {
@@ -148,6 +151,8 @@ fn info() -> MediaInfo {
                 sample_rate: Some(48_000),
                 channels: Some(2),
                 language: Some("eng".to_string()),
+                title: Some("Commentary".to_string()),
+                is_default: true,
                 ..StreamInfo::default()
             },
         ],
@@ -222,6 +227,14 @@ fn every_command_round_trips() {
             dirs: dirs(),
             input: abs("drive/files/trip.mov"),
             output: abs("tmp/media/7/copy"),
+        }),
+    ));
+    round_trip(Request::new(
+        7,
+        Command::Subtitles(Subtitles {
+            dirs: dirs(),
+            input: abs("drive/files/film.mkv"),
+            output: abs("tmp/media/7/subtitles"),
         }),
     ));
     let mut in_windows = transcode();

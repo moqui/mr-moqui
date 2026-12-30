@@ -245,14 +245,19 @@ pub fn push_single_form_map_context(map: &Value) {
 
 /// A frame holding the map's fields and `_formMap`, popped when dropped.
 pub(in crate::screen) fn single_form_map_frame(map: &Value) -> ContextFrame {
-    form_map_frame(script::value_map(map).unwrap_or_default())
+    ContextFrame::push_record(form_entries(script::value_map(map).unwrap_or_default()))
 }
 
-fn form_map_frame(fields: moqui_lib::object::ValueMap) -> ContextFrame {
+/// The frame of a list's row.
+fn row_frame(fields: moqui_lib::object::ValueMap) -> ContextFrame {
+    ContextFrame::push_row(form_entries(fields))
+}
+
+fn form_entries(fields: moqui_lib::object::ValueMap) -> moqui_lib::object::ValueMap {
     // the fields and `_formMap`, one copy of them made, as a put of each and then of `_formMap` leaves the frame
     let mut entries = fields.clone();
     entries.insert("_formMap".to_string(), Value::Map(fields));
-    ContextFrame::push_row(entries)
+    entries
 }
 
 /// `sri.openFormList(name, streamed)`: run the form's list and row actions. Returns the handle and the row count.
@@ -388,7 +393,17 @@ fn find_field_of(key: &str) -> &str {
         .unwrap_or(key)
 }
 
-/// The `ai-opt-out` field of a form-list that the request finds or sorts by, if any: in an agent's render such a list
+/// The names of the fields that an `orderByField` sorts by.
+fn ordered_fields(order: &str) -> impl Iterator<Item = &str> {
+    order.split(',').filter_map(|part| {
+        part.trim()
+            .trim_start_matches(['-', '+', '^'])
+            .split_whitespace()
+            .next()
+    })
+}
+
+/// The `ai-opt-out` field of a form-list that the request or its saved find finds or sorts by, if any: in an agent's render such a list
 /// shows no rows, as the rows a find keeps would tell the field's text that the render leaves out (design-people
 /// PE-21). Checked once here, at the list every agent render shows (the `screen` tool, the canvas reads, `data`),
 /// whatever the path's query asked for (plans/archive/Security-Review-Low.md SEC-AI-94).
@@ -408,18 +423,24 @@ fn ai_off_find(form: &FormInstance) -> Result<Option<String>, Error> {
         .get("orderByField")
         .map(moqui_lib::object::to_plain_string)
         .unwrap_or_default();
-    let mut named = parameters
+    let asked = parameters
         .iter()
         .filter(|(_, value)| !moqui_lib::object::to_plain_string(value).trim().is_empty())
-        .map(|(key, _)| find_field_of(key).to_string())
-        .chain(ordered.split(',').filter_map(|part| {
-            part.trim()
-                .trim_start_matches(['-', '+', '^'])
-                .split_whitespace()
-                .next()
-                .map(str::to_string)
-        }));
-    Ok(named.find(|field| off.contains(field)))
+        .map(|(key, _)| find_field_of(key));
+    let mut named = asked.chain(ordered_fields(&ordered));
+    if let Some(field) = named.find(|field| off.iter().any(|name| name == field)) {
+        return Ok(Some(field.to_string()));
+    }
+    // what a saved find brings is in the context alone, beside the names that the screen's actions set there
+    let found = crate::screen::with_current_render(|state| {
+        let find = state.saved_find.borrow();
+        let named = find.parameters.iter().map(|name| find_field_of(name));
+        let mut named = named.chain(ordered_fields(&find.order));
+        named
+            .find(|field| off.iter().any(|name| name == field))
+            .map(str::to_string)
+    });
+    Ok(found.flatten())
 }
 
 /// The list a form-list shows: what its find gives (the cursor variant when `cursor`), else its `list`.
@@ -654,7 +675,7 @@ pub(in crate::screen) fn form_list_sub_row_frame(
         }
         .ok_or_else(|| Error::new("form-list sub-row is not available"))?
     };
-    Ok(form_map_frame(script::value_map(&entry).unwrap_or_default()))
+    Ok(row_frame(script::value_map(&entry).unwrap_or_default()))
 }
 
 /// The rows of a form-list read one at a time ([`open_form_list`] streamed): from a cursor, or from a list whose rows
@@ -761,7 +782,7 @@ pub fn start_form_list_row(state: &RenderState, handle: usize, index: usize) -> 
         }
         return Ok(match row? {
             Some(row) => {
-                form_map_frame(row).keep();
+                row_frame(row).keep();
                 true
             }
             None => false,
@@ -795,7 +816,7 @@ pub(in crate::screen) fn form_list_row_frame(
             .cloned()
             .ok_or_else(|| Error::new("form-list row is not available"))?
     };
-    Ok(form_map_frame(row))
+    Ok(row_frame(row))
 }
 
 /// `sri.safeCloseList`: drop a form-list's rows; a streamed one's cursor closes.

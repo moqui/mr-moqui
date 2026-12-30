@@ -47,7 +47,8 @@ pub(crate) use crate::script::host::entities::{
 pub(crate) use crate::script::host::rounding_strategy_named as rounding_named;
 pub(crate) use crate::script::text::ScriptText;
 pub(crate) use convert::{
-    converts_with_script, has_special_key, temporal_text, MAX_NESTING, SAFE_INTEGER, SET_KEY, TOO_DEEP, WRAP_KEY,
+    converts_with_script, has_special_key, temporal_text, too_many_values, MAX_NESTING, MAX_VALUES, SAFE_INTEGER,
+    SET_KEY, TOO_DEEP,
 };
 pub(crate) use decimal::{arith, decimal_of, decimals_compare, decimals_equal, Arith};
 pub(crate) use encode::{code128_options, encode_html_js_safe, flatten_nested_map, js_safe_map, url_safe_chars};
@@ -184,11 +185,23 @@ impl ContextFrame {
     }
 
     /// [`Self::push_entries`] of a row: its names are not the page's own ([`context_from_row`]).
-    pub fn push_row(mut entries: moqui_lib::object::ValueMap) -> Self {
+    pub fn push_row(entries: moqui_lib::object::ValueMap) -> Self {
+        Self::push_kept(entries, ContextStack::push_row)
+    }
+
+    /// [`Self::push_row`] of a form's record, which makes no row ([`context_in_row`]).
+    pub fn push_record(entries: moqui_lib::object::ValueMap) -> Self {
+        Self::push_kept(entries, ContextStack::push_record)
+    }
+
+    fn push_kept(
+        mut entries: moqui_lib::object::ValueMap,
+        push: fn(&mut ContextStack, moqui_lib::object::ValueMap) -> Result<(), moqui_lib::error::Error>,
+    ) -> Self {
         entries.shift_remove("context");
         STACK.with(|stack| {
             let mut stack = stack.borrow_mut();
-            if stack.push_row(entries).is_err() {
+            if push(&mut stack, entries).is_err() {
                 stack.push();
             }
         });
@@ -807,7 +820,12 @@ pub(crate) fn context_in_row() -> bool {
     STACK.with(|stack| stack.borrow().in_row())
 }
 
-/// Whether `name` in the context is a row's, not the page's own.
+/// Whether what runs now is in a row, or in a form with its record ([`ContextFrame::push_record`]).
+pub(crate) fn context_in_record() -> bool {
+    STACK.with(|stack| stack.borrow().in_record())
+}
+
+/// Whether `name` in the context is a row's or a form's record's, not the page's own.
 pub(crate) fn context_from_row(name: &str) -> bool {
     STACK.with(|stack| stack.borrow().from_row(name))
 }

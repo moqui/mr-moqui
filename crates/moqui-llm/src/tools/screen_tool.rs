@@ -57,7 +57,7 @@ use moqui_core::screen::agent_tools::{self, CheckedCall, RunError, ScreenTool, S
 use moqui_core::screen::agent_words::Words;
 use moqui_core::screen::RenderOrigin;
 use moqui_lib::error::Error;
-use moqui_lib::json::{from_json, to_json};
+use moqui_lib::json::{from_json, parameters_from_json, to_json};
 use moqui_lib::object::Value;
 
 #[path = "screen_tool_said.rs"]
@@ -67,11 +67,11 @@ mod said;
 const OFFERS: usize = 12;
 /// The most bytes of what undoes a call that are kept with it.
 const INVERSE_MAX: usize = 256 * 1024;
-/// The most characters of a preview, and of a value, that the card shows.
+/// The most characters of a preview that the card shows, and of a value in the address of its page.
 const PREVIEW_CHARS: usize = 4_000;
-pub(super) const VALUE_CHARS: usize = 2_000;
+const VALUE_CHARS: usize = 2_000;
 /// In place of a secret-named value on a card.
-pub(super) const HIDDEN: &str = "(hidden)";
+pub(crate) const HIDDEN: &str = "(hidden)";
 
 /// The page a screen's tools are offered on and work on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,7 +469,7 @@ impl Held {
         let arguments = self
             .arguments
             .iter()
-            .map(|(name, value)| (name.clone(), from_json(value)))
+            .map(|(name, value)| (name.clone(), parameters_from_json(value)))
             .collect();
         body(&ToolCall {
             root: &root,
@@ -570,7 +570,7 @@ impl Secrets {
         if self.named(name) {
             return HIDDEN.to_string();
         }
-        super::format::cut(&self.out_of(&lazy::plain(&to_json(value))), VALUE_CHARS)
+        self.out_of(&lazy::plain(&to_json(value)))
     }
 
     /// The page as its card has it: the path, and the parameters, a secret one marked.
@@ -626,8 +626,8 @@ fn shown_hash_is_none(view: &ApprovalView) -> bool {
 /// The rows of the card, each saying where its value comes from (`origin`): what the call gives, the defaults, the page's
 /// values, what the path's screens set (`set`, when the preview told it), and what the page has that is no parameter of the
 /// tool, which the screens may still go by. With a preview that says `all`, what the call gives and the page's own values
-/// are folded; what the screen adds or sets, and a value that is hidden, never is. A value of more than [`VALUE_CHARS`]
-/// characters is cut in its row, with how many more there are.
+/// are folded; what the screen adds or sets, and a value that is hidden, never is. A value is whole in its row, as the
+/// user decides on all of it.
 fn rows(
     checked: &CheckedCall,
     set: Option<&BTreeMap<String, Value>>,
@@ -806,7 +806,11 @@ pub(crate) fn page_state_of(facade: &EntityFacade, run_id: &str) -> Result<BTree
     let follows = kept.filter(|row| crate::text_of(row, "clientId").is_some());
     let text = follows.and_then(|row| crate::text_of(&row, "pageStateJson"));
     if let Some(Json::Object(state)) = text.and_then(|text| serde_json::from_str(&text).ok()) {
-        out.extend(state.iter().map(|(name, value)| (name.clone(), from_json(value))));
+        out.extend(
+            state
+                .iter()
+                .map(|(name, value)| (name.clone(), parameters_from_json(value))),
+        );
     }
     Ok(out)
 }
@@ -1061,7 +1065,7 @@ fn ask(
             .get(&row.field)
             .and_then(|value| value["source"].as_str())
         {
-            row.proposed = super::format::cut(source, VALUE_CHARS);
+            row.proposed = secrets.out_of(source);
         }
     }
     let summary = match &document {
@@ -1251,7 +1255,7 @@ fn execute(
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(name, value)| (name.clone(), from_json(value)))
+        .map(|(name, value)| (name.clone(), parameters_from_json(value)))
         .collect();
     if edited {
         // a value the edit takes out leaves the parameter to a script of the screen, which the card had no row for

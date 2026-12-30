@@ -109,14 +109,16 @@ feature("an open dialog of a row never becomes another record's when the page is
     }
 })
 
-// each row has a menu with a link that posts, a dialog that loads a screen of its own, and a button that asks before it posts
-const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];")
-    .replace("'<m-dynamic-container id=\"Panel\"", `rows.map(([id],at)=>{const link=(name,label,more)=>'<m-form id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
-            return '<div class="tr"><q-btn-dropdown label="More '+id+'"><div>'+link('Pause','Pause')+'</div></q-btn-dropdown><m-dynamic-dialog id="Own_'+at+'" url="/apps/Row?rowId='+id+'&version='+version+'" button-text="Open '+id+'"></m-dynamic-dialog>'+link('Drop','Drop',' data-confirm="Drop this?"')+'</div>';}).join('')+'<m-dynamic-container id="Panel"`)
+// each row has a menu with a link that posts, a dialog that loads a screen of its own, a button that asks before it posts, and one that needs a
+// recent sign-in
+const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';window.keyed='';window.refused=false;")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map(([id,name],at)=>{const link=(name,label,more,needs)=>'<m-form'+(needs||'')+' id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><input type="hidden" name="moquiPageValues" value="tab='+opened+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
+            return '<div class="tr"><q-btn-dropdown label="More '+id+'"><div>'+link('Pause','Pause')+'</div></q-btn-dropdown><m-dynamic-dialog id="Own_'+at+'" url="/apps/Row?rowId='+id+'&version='+version+'&name='+name+'" button-text="Open '+id+'"></m-dynamic-dialog>'+link('Drop','Drop',' data-confirm="Drop this?"')+link('Trust','Trust','',' recent-auth')+'</div>';}).join('')+'</div><m-dynamic-container id="Panel"`)
     .replace("'/apps/Panel.qvt':", "'/apps/Row.qvt':()=>'<m-form id=\"Own\" name=\"Own\" action=\"/own\" :fields-initial=\"{note:\\'\\'}\" v-slot=\"f\">'+line('note','Note')+'</m-form>','/apps/Panel.qvt':")
-    .replace("'/hold':()=>{", "'/pause':()=>{posted.push('pause '+window.body.get('rowId')+' '+window.body.get('version'));return '/apps/Order?orderId=O1';},'/drop':()=>{posted.push('drop '+window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
+    .replace("return new Response(JSON.stringify(to?", "if(to instanceof Response)return to;return new Response(JSON.stringify(to?")
+    .replace("'/hold':()=>{", "'/trust':()=>{if(refused){refused=false;return new Response('{}',{status:401,headers:{'Content-Type':'application/json','X-Moqui-Reauth':'required'}});}posted.push('trust '+window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/pause':()=>{posted.push('pause '+window.body.get('rowId')+' '+window.body.get('version'));return '/apps/Order?orderId=O1';},'/drop':()=>{posted.push('drop '+window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
     .replace(/\['m-form','m-text-line'.*?\]\.forEach\(/, "document.addEventListener('click',moqui.qvt.onConfirmClick,true);Object.keys(moqui.qvt.components).forEach(")
-feature("an open menu of a row, a dialog of a row that loads its own screen, and a question asked before a link posts are never of another record after the page is drawn in place: they close, what was typed is offered, and what was agreed to is sent only for what was asked", {
+feature("an open menu of a row, a dialog of a row that loads its own screen, a question asked before a link posts and the password it needs are never for another record after the page is drawn in place: they close, what was typed is offered, and what was agreed to is sent only for what was asked", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
         page.setContent(MENUS)
@@ -131,13 +133,16 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, and
         }
         const out = {}
         click("More R1", ".q-menu form")
-        out.menuSame = drawn(() => true)
+        // what the page was opened with is another, which says nothing of the row
+        out.menuSame = drawn(() => { opened = "lines"; return true })
         out.menuMoved = drawn(() => { rows.unshift(["R0", "New"]); return true })
         click("More R1", ".q-menu form")
         out.menuVersion = drawn(() => { version = 2; return true })
+        // the list says what its key is: another name is no other record
+        drawn(() => { keyed = "rowId"; return true })
         click("Open R1", ".q-dialog input[name=note]")
         page.evaluate(() => { const el = document.querySelector(".q-dialog input[name=note]"); el.focus(); el.value = "own"; el.dispatchEvent(new Event("input", { bubbles: true })); return true })
-        out.ownSame = drawn(() => { version = 3; return true })
+        out.ownSame = drawn(() => { version = 3; rows[1][1] = "One_renamed"; return true })
         out.ownMoved = drawn(() => { rows.shift(); return true })
         page.evaluate(() => { moqui.watch.state.lost = []; moqui.watch.state.conflictShow = false; return true })
         page.waitFor(() => !document.querySelector(".q-dialog"))
@@ -148,8 +153,25 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, and
         agree()
         out.asked = page.evaluate(() => posted.join() + "|" + document.body.innerText.includes("This page was changed after you opened the dialog."))
         click("Drop R1", ".q-dialog")
+        drawn(() => { opened = "notes"; return true })
         agree()
         out.again = page.evaluate(() => posted.join())
+        // the same while the user gives their password, asked for before the post or after the server refused it
+        page.evaluate(() => { posted.length = 0; const wait = () => new Promise((done) => { window.given = done }); moqui.reauth = { ensure: wait, confirm: wait }; return true })
+        const trusts = (change) => {
+            page.evaluate(() => { window.given = null; named("Trust R1").click(); return true })
+            page.waitFor(() => !!window.given && !moqui.formsSending.size)
+            drawn(change)
+            page.evaluate(() => { given(); return true })
+            pause(page, 200)
+            return page.evaluate(() => posted.join())
+        }
+        out.moved = trusts(() => { rows.shift(); return true })
+        out.stayed = trusts(() => { opened = "lines"; return true })
+        page.evaluate(() => { posted.length = 0; const { confirm } = moqui.reauth; moqui.reauth = { ensure: () => Promise.resolve(), confirm }; refused = true; return true })
+        out.refusedMoved = trusts(() => { rows.unshift(["R0", "New"]); return true })
+        page.evaluate(() => { refused = true; return true })
+        out.refusedStayed = trusts(() => { opened = "notes"; return true })
         return out
     },
     then(out) {
@@ -160,5 +182,9 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, and
         out.ownMoved == "0,0,own"
         out.asked == "|true"
         out.again == "drop R1"
+        out.moved == ""
+        out.stayed == "trust R1"
+        out.refusedMoved == ""
+        out.refusedStayed == "trust R1"
     }
 })
