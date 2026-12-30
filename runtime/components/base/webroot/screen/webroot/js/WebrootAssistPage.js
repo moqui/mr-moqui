@@ -7,7 +7,8 @@
  *     window now. The open dialogs and menus come first, then what Assist may reach of the page (the root's assistReach).
  *     Over its budget the parts are cut evenly, each with how many lines it has more, to be read by its ref.
  *   - refs: an element keeps its number while it stays in the page; an element drawn again has another, and the old one
- *     answers "gone". The numbers go on after a reload, so an old ref never names another element.
+ *     answers "gone", also when the page was drawn in place and the element is the same. The numbers go on after a reload, so an
+ *     old ref never names another element, nor what is another record's by now.
  *   - never read, only named as left out: Assist and terminals (data-assist-self), what is opted out of AI
  *     (data-ai-opt-out: confidential text, encrypted rooms, vaults, a secret shown once), the vault screens, secret fields, and
  *     frames. What the page does not show is not read either. The rule is that what cannot be told is left out: a dialog or a
@@ -102,6 +103,14 @@
         const el = held ? held.deref() : null;
         return el && el.isConnected ? el : null;
     };
+    // A part of the page was drawn in place (WebrootVue.qvt.js, inPlace.put): its elements, and those of the open dialogs and menus, which may be
+    // of it, have other numbers from now on, as if they had been made again.
+    page.redrawn = (part) => elements.forEach((held, id) => {
+        const el = held.deref();
+        if (!el || !((part && part.contains && part.contains(el)) || el.closest(POPUPS))) return;
+        elements.delete(id);
+        numbers.delete(el);
+    });
     const prune = () => elements.forEach((held, id) => { const el = held.deref(); if (!el || !el.isConnected) { elements.delete(id); if (el) numbers.delete(el); } });
 
     // ---- what is out of reach ----

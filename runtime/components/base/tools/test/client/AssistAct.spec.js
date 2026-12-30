@@ -53,6 +53,10 @@ const SCRIPTED = `<div id="ab">
     <q-dialog :model-value="!!open" @update:model-value="open = ''"><q-card><q-btn label="Close it" v-close-popup></q-btn><kid v-if="open" :kind="open"></kid></q-card></q-dialog>
 </div>`
 
+// An XML screen with the author's word for a control
+const VIEWED = `<div id="aa"><m-container-box title="A fold" :initial-open="false"><p>In it</p></m-container-box>
+    <div data-ai-act="view"><q-btn label="Only shows" @click="$q.seen = true"></q-btn></div></div>`
+
 spec({
     setupSpec() {
         page = browser.newPage({ user: "john.doe", password: "moqui", viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", timeout: 30 })
@@ -71,7 +75,7 @@ spec({
             assist.vm.$q.config.ripple = false
             Object.assign(assist.page.pace, { shown: 0, drawn: 0 })
             const kid = { props: { kind: String }, template: "<div>A part of its own</div>", mounted() { if (this.kind !== "user") setTimeout(() => post("kid"), 50) }, beforeUnmount() { post("kid goes") } }
-            const fixtures = {
+            const fixtures = window.fixtures = {
                 declared: Vue.markRaw({ template: declared }),
                 scripted: Vue.markRaw({ template: scripted, components: { kid }, created() { window.screen_ = this }, data: () => ({ tab: "one", open: "", shown: false, free: "", draft: "" }),
                     methods: { save: (value) => post(value), more(index, done) { post("more"); done(true) }, soon() { clearTimeout(this.timer); this.timer = setTimeout(() => post("draft " + this.draft), 300) } } })
@@ -79,8 +83,9 @@ spec({
             // a screen of the page, in the place of the one that shows
             window.show = (name) => {
                 moqui.componentCache.put(assist.vm.currentPath, fixtures[name])
-                assist.vm.setUrl("/qapps/gallery/List?fixture=" + name)
-                return until(() => !!document.getElementById(name === "declared" ? "aa" : "ab")).then(() => assist.page.ready(4000))
+                const now = () => document.getElementById(name === "scripted" ? "ab" : "aa"), before = now()
+                assist.vm.setUrl("/qapps/gallery/List?fixture=" + name + "&shown=" + (window.shows = (window.shows || 0) + 1))
+                return until(() => !!now() && now() !== before).then(() => assist.page.ready(4000))
             }
             window.lineOf = (words, marked) => assist.page.outline({ maxChars: 60000, marked }).text.split("\n").find((line) => line.includes('"' + words)) || ""
             window.act = (words, kind, value) => assist.page.act({ action: "act", kind: kind || "click", ref: lineOf(words).replace(/^.*\[(e\d+)\].*$/, "$1"), value, label: "", maxChars: 3000 })
@@ -170,6 +175,88 @@ feature("in a .qvue screen only what is Quasar's own is worked, and nothing it o
             "Runs a script": "unknown", "Sets the shell": "unknown", "Saves itself": "unknown", "Row 3": "unknown", "Only shows": "unknown", "Shows all": "ok", close: "unknown" }
         found.shown
         [found.wrote, found.stopped] == [[], []]
+    },
+})
+
+feature("a page drawn in place is judged as the same page made anew, by the text it shows now, and by what the shell made", {
+    expect() {
+        const found = page.evaluate(({ declared, viewed }) => {
+            const page = moqui.assist.page, at = () => moqui.assist.vm.activeSubscreens.at(-1)
+            // each control of the page, with what is said of each kind of act on it
+            const told = () => Array.from(document.querySelectorAll("#aa button, #aa a, #aa input, #aa [role]")).map((el) => el.textContent + " " + (el.name || "") + ": " +
+                ["click", "type", "select", "check", "scroll"].map((kind) => { const one = page.tell(el, kind); return [one.how || one.problem, one.detail, one.path, one.asks].join(" ") }).join(" | "))
+            const say = (words) => { const one = page.tell(page.elementOf(lineOf(words).replace(/^.*\[(e\d+)\].*$/, "$1")), "click"); return one.how || one.detail }
+            const both = (text) => {
+                fixtures.declared = Vue.markRaw({ template: text })
+                return show("declared").then(() => { const anew = told(); fixtures.declared = moqui.inPlace.component(text, ""); return show("declared").then(() => ({ anew, placed: told() })) })
+            }
+            const out = {}
+            return both(declared).then((one) => {
+                Object.assign(out, { count: one.anew.length, other: one.anew.filter((line, n) => line !== one.placed[n]), branch: say("Another branch"), menu: say("Open dialog") })
+                return both(viewed)
+            }).then((one) => {
+                out.viewed = one.anew.filter((line, n) => line !== one.placed[n])
+                out.view = [say("Only shows")]
+                // another text comes, with a part that is not known, and goes again; until it is drawn nothing is told by either
+                const step = (text) => { at().activeComponent.mqInPlace.take(text); out.view.push(say("Only shows")); return Vue.nextTick().then(() => { out.view.push(say("Only shows")) }) }
+                return step(viewed.replace(/<\/div>$/, '<component is="b">New</component></div>')).then(() => step(viewed))
+            }).then(() => {
+                // what was told of the page before it was drawn again does not hold, though the element is the same
+                const ref = /\[(e\d+)\]/.exec(lineOf("Expand A fold"))[1], el = page.elementOf(ref)
+                moqui.inPlace.put(at(), viewed.replace("A fold", "Another fold"), false)
+                return Vue.nextTick().then(() => page.perform({ action: "act", kind: "click", ref, label: "", maxChars: 300 })).then((act) => { out.ref = [act.problem, el.isConnected, /Another fold/.test(lineOf("Another fold"))] })
+            }).then(() => {
+                // a script of the screen's own that says it is such a page
+                fixtures.declared = Vue.markRaw({ name: "mInPlace", template: viewed, mqInPlace: { text: () => "<p></p>", take() {} }, mounted() { document.addEventListener("moquiNone", () => post("heard")) } })
+                return show("declared").then(() => { out.own = say("Expand A fold"); return out })
+            }).finally(() => { fixtures.declared = Vue.markRaw({ template: declared }) })
+        }, { declared: DECLARED, viewed: VIEWED })
+        found.count > 20
+        found.other == []
+        found.branch == "what it opens may have a component that is not known here, m-chatter"
+        found.menu == "press"
+        found.viewed == []
+        found.view == ["press", "it may open a part of the screen's own", "it may open a part of the screen's own", "it may open a part of the screen's own", "press"]
+        found.ref == ["gone", true, true]
+        found.own == "the screen's own script may hear it"
+    },
+})
+
+feature("what an act loads into a container that is drawn in place goes with the act, with all that comes up in it", {
+    expect() {
+        const found = page.evaluate(() => {
+            const page = moqui.assist.page, own = window.fetch, sent = []
+            const stays = '<m-dynamic-container id="aa-stays" url="/apps/gallery/BoxStays"></m-dynamic-container>'
+            const more = '<m-form name="BoxForm" action="/apps/setPreference" :fields-initial="{one: \'\'}" v-slot:default="formProps"><m-drop-down name="one" v-model="formProps.fields.one" options-url="/apps/gallery/BoxOptions" ' +
+                ':options-load-init="true" :fields="formProps.fields"></m-drop-down></m-form><m-dynamic-container id="aa-new" url="/apps/gallery/BoxNew"></m-dynamic-container>'
+            window.fetch = (input, init) => {
+                const name = (/gallery\/(Box\w*)/.exec(String(input)) || [])[1]
+                if (!name) return own(input, init)
+                sent.push([name, new Headers((init || {}).headers).get("X-Moqui-Assist-Act") === "1"])
+                const answer = (text, type) => Promise.resolve(new Response(text, { headers: { "Content-Type": type, "X-Moqui-In-Place": "true" } }))
+                return name === "BoxOptions" ? answer("[]", "application/json") : answer(name !== "Box" ? "<p>" + name + "</p>" : "<p>The box</p>" + stays + (/two=/.test(String(input)) ? more : ""), "text/html")
+            }
+            fixtures.boxed = moqui.inPlace.component('<div id="aa"><m-dynamic-container id="aa-box" url="/apps/gallery/Box?one=1"></m-dynamic-container><m-link href="/apps/gallery/Box?two=2" load-id="aa-box">More of it</m-link></div>', "")
+            const names = () => Array.from(new Set(sent.map((one) => one[0]))).sort().join()
+            const quiet = (count) => until(() => sent.length >= count).then(() => wait(100)).then(() => { const now = [names(), sent.filter((one) => one[1]).length === sent.length, sent.some((one) => one[1])]; sent.length = 0; return now })
+            const out = {}
+            return show("boxed").then(() => quiet(2)).then((first) => {
+                out.first = first
+                out.same = document.querySelector("#aa-stays, #aa p")
+                const act = page.belt(() => Array.from(document.querySelectorAll("#aa a")).find((one) => one.textContent.includes("More of it")).click())
+                return quiet(4).then((marked) => { out.marked = marked; act.live = act.open = false })
+            }).then(() => {
+                out.same = out.same.isConnected
+                // what the user asks of it then is theirs
+                moqui.assist.vm.activeContainers["aa-box"].reload()
+                return quiet(2)
+            }).then((after) => { out.after = after; window.fetch = own; return show("scripted") }).then(() => out).finally(() => { window.fetch = own })
+        })
+        found.first == ["Box,BoxStays", false, false]
+        found.same
+        // the box, what was in it and stays, and what came with it: each is asked with the act's mark
+        found.marked == ["Box,BoxNew,BoxOptions,BoxStays", true, true]
+        found.after == ["Box,BoxStays", false, false]
     },
 })
 

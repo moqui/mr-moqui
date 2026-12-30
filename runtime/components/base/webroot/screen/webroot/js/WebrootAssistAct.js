@@ -126,6 +126,9 @@
     try { const own = root.Vue.withCtx; root.Vue.withCtx = (fn, ...rest) => { const made = own(fn, ...rest); if (typeof fn === "function" && typeof made === "function") templates.set(made, fn); return made; }; } catch (err) { /* it cannot be told then */ }
 
     const context = () => (assist.vm && assist.vm.$ ? assist.vm.$.appContext : { components: {}, directives: {} });
+    // The template of a page that is drawn in place, as it is drawn now: "" while another is about to be, null for any other component. By the
+    // object that the shell made, as with the names below (WebrootVue.qvt.js, inPlace.templateOf).
+    const placedTemplate = (type) => (moqui.inPlace && moqui.inPlace.templateOf ? moqui.inPlace.templateOf(type) : null);
     // the framework's name of a component ("m-form"), or "": by what the app registered, not by what one calls itself
     const ownName = (type) => { const all = context().components; return Object.keys(all).find((name) => all[name] === type) || ""; };
     const isQuasar = (type) => !!type && !!type.name && /^Q[A-Z]/.test(type.name) && !!root.Quasar && root.Quasar[type.name] === type;
@@ -136,6 +139,8 @@
     const kindOf = (type) => {
         if (isVue(type)) return "own";
         if (!type || typeof type !== "object") return "other";
+        // an XML screen that is drawn in place: a template too, and no script, whatever its text is by now
+        if (placedTemplate(type) !== null) return "xml";
         if (!kinds.has(type)) {
             const name = ownName(type);
             const bare = Object.keys(type).every((key) => ["template", "render", "name", "inheritAttrs"].indexOf(key) >= 0 || key.indexOf("__") === 0);
@@ -206,7 +211,8 @@
     // Why a slot cannot be told by its template, "" when it can: each component, element and event that any branch of it (v-if, v-else,
     // v-for) may draw. One that Vue made of no template is Quasar's own, and what it draws is looked at as it comes.
     const branches = (slot) => {
-        const own = templates.get(slot);
+        // on a page drawn in place the shell has put another function around it
+        const own = templates.get(moqui.inPlace && moqui.inPlace.slotOf ? moqui.inPlace.slotOf(slot) : slot);
         if (!own) return "";
         const text = Function.prototype.toString.call(own);
         if (/resolveDynamicComponent|innerHTML/.test(text)) return "what it opens has a part of its own";
@@ -292,8 +298,14 @@
     const rollsIn = (vnode) => drawnIn(vnode, (one) => kindIn(one.ctx) !== "own" && (Object.keys(one.props || {}).some((key) => ROLLS.test(key) && !!one.props[key]) || (one.dirs || []).some((dir) => typeof dir.value === "function")));
 
     // Whether the template of a screen has only what is known, so that whatever it shows next is that
-    const plainTemplate = (type) => typeof type.template === "string" && !/<component\b|v-html/i.test(type.template) && (type.template.match(/<([a-zA-Z][\w.-]*)/g) || []).map((tag) => tag.slice(1))
-        .every((tag) => (/^q-/.test(tag) ? true : /^m-/.test(tag) ? KNOWN.indexOf(tag) >= 0 && tag !== "m-dynamic-container" : !QUIET_TAGS.test(tag) && !(type.components || {})[tag] && !(root.document.createElement(tag) instanceof root.HTMLUnknownElement)));
+    // (that of a page in place is read each time, as it is another after each answer)
+    const plainTemplate = (type) => {
+        const placed = placedTemplate(type);
+        const template = placed !== null ? placed : type.template;
+        if (typeof template !== "string" || placed === "") return false;
+        return !/<component\b|v-html/i.test(template) && (template.match(/<([a-zA-Z][\w.-]*)/g) || []).map((tag) => tag.slice(1))
+            .every((tag) => (/^q-/.test(tag) ? true : /^m-/.test(tag) ? KNOWN.indexOf(tag) >= 0 && tag !== "m-dynamic-container" : !QUIET_TAGS.test(tag) && !(type.components || {})[tag] && !(root.document.createElement(tag) instanceof root.HTMLUnknownElement)));
+    };
     // the handlers an element may have by itself, written in its markup or set by a script
     const HANDLERS = ["onclick", "onmousedown", "onmouseup", "onpointerdown", "onpointerup", "onchange", "oninput", "onbeforeinput", "onfocus", "onblur", "onfocusin", "onfocusout", "onscroll",
         "onsubmit", "onreset", "onkeydown", "onkeyup", "ontoggle"];
@@ -512,7 +524,7 @@
     const MOST = 20;
     const noChoice = (labels) => ({ problem: "choice", detail: labels.slice(0, MOST).map((label) => oneLine(label).slice(0, 60)).filter((label) => label).join("; ") + (labels.length > MOST ? "; and " + (labels.length - MOST) + " more" : "") });
     // choose an option of a field by its text or its value; a select of Quasar's may ask for its options as it opens
-    const choose = (el, way, value, stopped) => {
+    const choose = (el, way, value, stopped, there) => {
         if (el.tagName === "SELECT") {
             const options = Array.from(el.options);
             const found = options.find((one) => same(one.textContent, value)) || options.find((one) => one.value === value);
@@ -521,9 +533,11 @@
         const select = comp(way, "QSelect").proxy;
         const label = (one) => String(select.getOptionLabel(one));
         return settled(page.belt(() => select.showPopup())).then((act) => {
-            if (stopped()) over(act);
+            if (stopped() || !there()) over(act);
             // the user's own key or press since it opened is theirs
             if (stopped()) return { problem: "busy" };
+            // drawn in place meanwhile, it may be the field of another record
+            if (!there()) return { problem: "gone" };
             const options = Array.from(select.options || []);
             const found = options.find((one) => same(label(one), value)) || options.find((one) => String(select.getOptionValue(one)) === value);
             if (found === undefined) { select.hidePopup(); return noChoice(options.map(label)); }
@@ -573,7 +587,7 @@
         const el = page.elementOf(p.ref);
         // whether it may be done, looked at before it is shown and again as it is done
         const look = () => {
-            if (!el || !el.isConnected) return { problem: "gone" };
+            if (!el || page.elementOf(p.ref) !== el) return { problem: "gone" };
             if (page.reader().why(el)) return { problem: "closed" };
             if (!page.shown(el) || assist.canvasShown()) return { problem: "hidden" };
             const told = settle(page.tell(el, p.kind));
@@ -611,7 +625,7 @@
         assist.agentNavAt = Date.now();
         const value = p.value === undefined || p.value === null ? "" : String(p.value);
         if (p.kind === "check" && checkedNow(el) === (value !== "false")) return { ok: true, text: "it is " + (value === "false" ? "not checked" : "checked") + " already", elements: 1 };
-        const acted = p.kind === "select" ? choose(el, told.way, value, stopped) : Promise.resolve(page.belt(() => { if (p.kind === "type") put(el, value); else if (p.kind === "scroll") roll(el, value); else pressed(el).click(); }));
+        const acted = p.kind === "select" ? choose(el, told.way, value, stopped, () => page.elementOf(p.ref) === el) : Promise.resolve(page.belt(() => { if (p.kind === "type") put(el, value); else if (p.kind === "scroll") roll(el, value); else pressed(el).click(); }));
         return acted.then((act) => {
             if (act.problem) return { ok: false, problem: act.problem, detail: act.detail };
             return settled(act).then(() => {

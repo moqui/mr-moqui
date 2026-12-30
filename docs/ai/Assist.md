@@ -1969,7 +1969,7 @@ title: List
   the large parts are cut evenly, what is in the window first, each with how to read the rest. Of a list of more than 300
   the first 150 and those in the window are looked at and the others counted. What follows is still read. A page of over
   20,000 elements says where the reading stopped.
-- **A ref** stays with its element while that is in the page. When the page draws it again the old ref answers `gone`.
+- **A ref** stays with its element while that is in the page. When the page draws it again the old ref answers `gone`, also when a page drawn in place keeps the element.
   Numbers go on after a reload, so an old ref never names another element.
 
 **Never read**, and only named as left out: Assist itself and terminals (`data-assist-self`), what is
@@ -2127,9 +2127,16 @@ There are no key acts, no double click and no drag. A `.qvue` screen says of a c
 `data-ai-act="view"` on the element around it. That is taken when the screen's template has only known parts; `data-ai-act="view
 opens"` says the same of all that the control may open. Put either only where it is so.
 
+**A page drawn in place** ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in place) is judged as the same page made anew, and what
+is refused there is refused here. The shell says which component it made for such a page (`moqui.inPlace.templateOf`, by the object: a name or
+a key that a screen's own script gives a component says nothing), from which template it is drawn now, and which slot of the template is
+inside the one it draws (`slotOf`). From an answer on until it is drawn nothing is told by the text, of before or to come. Its elements stay
+while what they show may be another record's, so each gets another number, and an act or a pointer on an old one answers `gone`.
+
 **The fence.** While an act's own event runs, its handlers and the microtasks after them, the act is the page's load (`moqui.actLoad`).
 The shell hands it on with what loads then: `setUrl` to the menu data and the screens, a dialog to its screen, and each screen to the
-lists, options and values it fills itself with (`loadFor` and `drawFor` in `WebrootVue.qvt.js`), until the page is quiet. All
+lists, options and values it fills itself with (`loadFor` and `drawFor` in `WebrootVue.qvt.js`), until the page is quiet. A container
+that is drawn in place hands it on too, to what comes up in it and to what it has that loads again (`askFor`). All
 those requests carry the header `X-Moqui-Assist-Act`, and the server runs them in a read fence that nothing they call lifts: a
 write fails, and so do a notification, mail, a remote call and a sign-out. The model reads that this happened and that
 a part may be missing. The screen is loaded again without the mark only by the user. No timer and no promise is watched, and what

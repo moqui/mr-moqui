@@ -1399,7 +1399,12 @@
         if (rootVm_.rememberHistory) rootVm_.rememberHistory();
     };
 
-    // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen with update-in-place
+    // The components that inPlace.component made, each with what gives the template it is drawn from now, and the slots that inPlace.loose put
+    // others around: for who must tell what a page may do (WebrootAssistAct.js). Known by the object, as a screen's own script may give a
+    // component any name and any key.
+    const madeInPlace = new WeakMap();
+    const slotsWrapped = new WeakMap();
+    // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen that does not say update-in-place="false"
     // (X-Moqui-In-Place) is a component that takes another answer of the same screen (take). Vue then compares the two, so only what
     // differs is drawn, and the components that are in both stay, with what was typed in them. After a save that is answered with the
     // page again (answer) the page is asked for once more, and not made anew.
@@ -1437,6 +1442,7 @@
                     if (typeof slot !== "function" || slot.mLoose) return;
                     // as Vue's withCtx made it
                     children[name] = Object.assign((...args) => inPlace.loose(slot(...args)), { _n: slot._n, _c: slot._c, _d: slot._d, _ctx: slot._ctx, mLoose: true });
+                    slotsWrapped.set(children[name], slot);
                 });
                 // STABLE to DYNAMIC
                 if (children._ === 1) children._ = 2;
@@ -1448,18 +1454,29 @@
             let shown = text;
             let compiled = null;
             const render = function (ctx, cache) {
-                compiled = compiled || { count: drawn.count, render: root.Vue.compile(mergedTemplate(shown, divId)) };
+                if (!compiled) {
+                    const template = mergedTemplate(shown, divId);
+                    compiled = { template, render: root.Vue.compile(template) };
+                }
                 // what the render kept is of the text before
                 if (this.$.mInPlaceOf !== compiled) { cache.length = 0; this.$.mInPlaceOf = compiled; }
                 return drawn.count >= 0 ? inPlace.loose(compiled.render(ctx, cache)) : null;
             };
             // it is called as a compiled template with its names looked up as they are used
             render._rc = true;
-            return markRaw({ name: "mInPlace", render,
+            // it stays as it is made here, so that what is known of it stays true
+            const comp = Object.freeze(markRaw({ name: "mInPlace", render,
                 // count: a component that copies a property as it is made takes it again when this changes (m-editable)
                 provide() { return { mInPlace: drawn }; },
-                mqInPlace: { text: () => shown, take(now) { shown = now; compiled = null; drawn.count++; } } });
+                mqInPlace: Object.freeze({ text: () => shown, take(now) { shown = now; compiled = null; drawn.count++; } }) }));
+            // "" from an answer on until it is drawn, when the page is still that of the text before
+            madeInPlace.set(comp, () => (compiled ? compiled.template : ""));
+            return comp;
         },
+        // the template that a component of component() is drawn from now, "" while another is about to be, and null for any other component
+        templateOf(type) { const template = type && typeof type === "object" ? madeInPlace.get(type) : null; return template ? template() : null; },
+        // the slot that loose put another around, as the template's own function, else the slot itself
+        slotOf(slot) { return slotsWrapped.get(slot) || slot; },
         // what shows a screen in place in vm (a level of the page, a container), or null
         of(vm) { const comp = vm && (vm.activeComponent || vm.curComponent); return (comp && comp.mqInPlace) || null; },
         // whether a level of the page is only the place of those below it (a panel of tabs), so no save changes it
@@ -1550,12 +1567,16 @@
             // a form that comes with it does not take the cursor
             formFocus.reload();
             if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
+            // its elements stay and may be of another record now, so what an agent was told of them does not hold (WebrootAssistPage.js)
+            const told = () => { if (moqui.assist && moqui.assist.page && moqui.assist.page.redrawn) moqui.assist.page.redrawn(vm.$el); };
+            told();
+            vm.$nextTick(told);
             if (once.length) vm.$nextTick(() => { const now = inPlace.shownOnce(); moqui.watch.offer(once.filter((one) => one && !now.includes(one))); });
         },
         // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
         // when a save was answered meanwhile and the screen is asked for once more. unasked: not for a save of the user's in a form or a
-        // field (put).
-        refresh(vm, params, done, again, unasked) {
+        // field (put). load: the act of Assist's this is for, with which what comes up of it goes as in a screen made anew (drawFor).
+        refresh(vm, params, done, again, unasked, load = moqui.loadFor(vm)) {
             const rootVm_ = vm.$root;
             const comp = vm.activeComponent || vm.curComponent;
             const mine = vm.inPlaceAsked_ = { unasked };
@@ -1569,7 +1590,7 @@
                 rootVm_.loading = Math.max(0, rootVm_.loading - 1);
                 if (vm.inPlaceAsked_ === mine) vm.inPlaceAsked_ = null;
                 if (goesOn) return;
-                if (done) done(drawn);
+                if (done) moqui.askFor(load, () => done(drawn));
                 // the changes of a list that waited for the page (laneQueueOf)
                 Array.from(laneQueues.values()).forEach((queue) => queue.run());
             };
@@ -1591,10 +1612,11 @@
                     listViewsShown.forEach((list) => list.waitedFor());
                 }
                 const behind = late || inPlace.saves !== saves;
-                if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, mine.unasked); if (again) again(); return; }
+                if (behind && !once) { over(false, true); inPlace.refresh(vm, params, done, again, mine.unasked, load); if (again) again(); return; }
                 if (next) {
                     vm.inPlaceBehind_ = late || behind;
-                    inPlace.put(vm, next.text(), mine.unasked || late);
+                    vm.load_ = load;
+                    moqui.drawFor(load, vm, () => inPlace.put(vm, next.text(), mine.unasked || late));
                     vm.$nextTick(() => {
                         const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
                         if (dialog && "isShown" in dialog) dialog.isShown = true;
@@ -1604,17 +1626,20 @@
                     if (late && vm.inPlaceAsked_) vm.inPlaceAsked_.unasked = true;
                     else if (behind) {
                         const { _openDialog, ...shown } = params;
-                        inPlace.refresh(vm, shown, null, again, true);
+                        inPlace.refresh(vm, shown, null, again, true, load);
                         if (again) again();
                     }
                     return;
                 }
                 // the user may not see it any more, or it is another page now
-                if (isPage) { rootVm_.activeSubscreens.splice(vm.pathIndex + 1); vm.activeComponent = now || moqui.NotFound; vm.useKey++; } else vm.curComponent = now || moqui.NotFound;
+                vm.load_ = load;
+                moqui.drawFor(load, vm, () => {
+                    if (isPage) { rootVm_.activeSubscreens.splice(vm.pathIndex + 1); vm.activeComponent = now || moqui.NotFound; vm.useKey++; } else vm.curComponent = now || moqui.NotFound;
+                });
                 over(false);
             };
             moqui.loadComponent({ path: at, search: moqui.objToSearch(params), extraPath: isPage && !above ? (rootVm_.extraPathList || []).join("/") : "", pagePath: above ? page : undefined, renderModes: null, failed: () => over(false) }, take,
-                isPage ? undefined : vm.id, moqui.actLoad, vm);
+                isPage ? undefined : vm.id, load, vm);
         },
         // the nearest that shows a screen in place around a component
         around(vm) {
@@ -1804,6 +1829,12 @@
         load.mounting++;
         set();
         vm.$nextTick(() => { load.mounting--; });
+    };
+    // run(), which asks for what such a load has more of (the panels of a container drawn in place), as the act's own event does
+    moqui.askFor = (load, run) => {
+        const was = moqui.actLoad;
+        if (load) moqui.actLoad = load;
+        try { run(); } finally { moqui.actLoad = was; }
     };
     moqui.mobileUi = () => root.innerWidth <= 600 || !!(root.Quasar && root.Quasar.Platform.is.mobile);
     // load: the act of Assist's that this is loaded for (moqui.actLoad), with which all its requests go. part: the component that
