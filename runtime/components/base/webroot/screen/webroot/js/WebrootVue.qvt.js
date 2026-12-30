@@ -138,6 +138,15 @@
         });
     };
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
+    // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form
+    const postedBy = (control) => {
+        const el = control.closest && control.closest("form");
+        if (!el) return "";
+        const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
+        const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
+        const fields = Object.entries((form && form.fields) || {}).map(([name, value]) => [name, moqui.isPlainObject(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)]);
+        return JSON.stringify([form ? form.action : el.getAttribute("action")].concat(inputs, fields).filter((one) => !Array.isArray(one) || !/operationKey/i.test(one[0])));
+    };
     // Pause the original click before a form, link or screen handler sees it. Approval resumes that same action once,
     // including its modifiers and submitter; it never skips validation or calls a submit/network method directly.
     qvt.confirmClick = (event, control, message, stillCurrent) => {
@@ -150,9 +159,14 @@
         const clickOptions = { bubbles: true, cancelable: true, composed: true, view: root, detail: event.detail,
             button: event.button, buttons: event.buttons, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
             shiftKey: event.shiftKey, altKey: event.altKey, clientX: event.clientX, clientY: event.clientY };
+        const posted = postedBy(control);
         moqui.confirmAction(message, control).then((confirmed) => {
-            if (!confirmed || !control.isConnected || control.matches(":disabled, [aria-disabled='true']") ||
-                    (stillCurrent && !stillCurrent())) return;
+            if (!confirmed || (control.isConnected && control.matches(":disabled, [aria-disabled='true']"))) return;
+            // the page was drawn meanwhile: the button is of another record or version, or gone, and that is not what the user agreed to
+            if (!control.isConnected || (stillCurrent && !stillCurrent()) || postedBy(control) !== posted) {
+                notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
+                return;
+            }
             const replay = new root.MouseEvent("click", clickOptions);
             if (event.qKeyEvent) replay.qKeyEvent = true;
             confirmedClicks.add(replay);

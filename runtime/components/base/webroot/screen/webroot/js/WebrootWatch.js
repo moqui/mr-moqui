@@ -1351,36 +1351,61 @@
             form.watchUnseen_ = kept.length ? Object.fromEntries(kept.map((name) => [name, copy(now[name])])) : null;
             return kept;
         },
-        // What an open dialog of a row is of, by what its forms send that the user cannot change: the key fields of its list where they are
-        // known and all there, else all but versions.
-        dialogOfWhat(dialog) {
+        // the open menu that a form is in (a link that posts, of a row or the page), or null
+        menuOf(form) {
+            for (let at = form.$parent; at; at = at.$parent) {
+                const name = at.$options && at.$options.name;
+                if (name === "QMenu") return at;
+                if (name === "mContainerDialog" || name === "mDynamicDialog" || name === "mDynamicContainer") return null;
+            }
+            return null;
+        },
+        // What forms send that the user cannot change: the key fields of their list where they are known and all there, else all but versions;
+        // all: also the versions.
+        sends(forms, keys, all) {
             const is = {};
-            const keys = keyNames(dialog);
-            watch.forms().filter((form) => watch.pageDialog(form) === dialog).forEach((form) => {
+            forms.forEach((form) => {
                 const of = rowless(nameOf(form)) + " ";
-                const inputs = hiddenIn(form).filter((el) => !isVersion(el.name) && !/^moqui|^pageIndex$|^orderByField$|^_|operationKey/i.test(el.name));
-                const has = Object.fromEntries(inputs.map((el) => [el.name, el.value]));
-                watch.rowNames(form, "").forEach((name) => { if (!VERSION.test(name) && !watch.control(form, name)) has[name] = watch.stored(form, name); });
+                const has = {};
+                const put = (name, value) => { if (!/operationKey/i.test(name) && (all || !isVersion(name))) has[name] = value; };
+                hiddenIn(form).forEach((el) => { if (!/^moqui|^pageIndex$|^orderByField$|^_/i.test(el.name)) put(el.name, el.value); });
+                watch.rowNames(form, "").forEach((name) => { if (!watch.control(form, name)) put(name, watch.stored(form, name)); });
                 const names = keys.length && keys.every((name) => has[name]) ? keys : Object.keys(has);
                 names.forEach((name) => { is[of + name] = has[name]; });
+                is[of + "action"] = String(form.action || "");
             });
             return is;
         },
-        // The page is about to be drawn in place: what its open dialogs are of and are sent for. The function it gives is called once that is
-        // done. A row's dialog is known by the number of the row, which another record may have by then: it is closed, and what was typed in it
-        // is offered to be copied, as it would be saved there. The versions that a link's form has as inputs stay, as those of a form (unseen).
-        dialogsStay(vm, drawn, typed) {
+        // The page is about to be drawn in place: what is open over it and is of a row. The function it gives is called once that is done. A row's
+        // dialog or menu is known by the number of the row, which another record may have by then: it is closed, and what was typed in it is
+        // offered to be copied, as it would be saved there. So is a menu whose links would post another version. The versions that a link's form
+        // has as inputs in a dialog stay, as those of a form do (unseen).
+        staysOpen(vm, drawn, typed) {
+            const all = watch.forms().filter((form) => drawn(form) && form.$options.name === "mForm");
+            const inIt = (one, of) => () => watch.forms().filter((form) => of(form) === one);
             const open = watch.openDialogs("mContainerDialog").filter((dialog) => dialog !== vm && drawn(dialog)).map((dialog) => {
-                const forms = watch.forms().filter((form) => watch.pageDialog(form) === dialog);
-                const versions = forms.reduce((all, form) => all.concat(hiddenIn(form).filter((el) => isVersion(el.name)).map((el) => ({ form, el, value: el.value }))), []);
-                return { dialog, is: inRow(dialog.id) ? watch.dialogOfWhat(dialog) : null, versions };
+                const forms = inIt(dialog, watch.pageDialog);
+                const versions = forms().reduce((list, form) => list.concat(hiddenIn(form).filter((el) => isVersion(el.name)).map((el) => ({ form, el, value: el.value }))), []);
+                return { one: dialog, forms, is: inRow(dialog.id) ? () => watch.sends(forms(), keyNames(dialog)) : () => ({}), versions, there: () => dialog.isShown };
             });
-            return () => open.forEach(({ dialog, is, versions }) => {
-                if (!dialog.isShown || dialog.$.isUnmounted) return;
-                const now = is ? watch.dialogOfWhat(dialog) : {};
-                const names = Object.keys(is || {});
-                const shared = names.filter((name) => own(now, name));
-                if (!names.length || (shared.length && shared.every((name) => is[name] === now[name]))) {
+            new Set(all.map(watch.menuOf).filter((menu) => menu)).forEach((menu) => {
+                const forms = inIt(menu, watch.menuOf);
+                open.push({ one: menu, forms, is: () => watch.sends(forms(), [], true), versions: [], there: () => forms().length > 0 });
+            });
+            // one that loads a screen of its own: that stays, but its address, which it loads again, and its title are of the row there now
+            watch.openDialogs("mDynamicDialog").filter((dialog) => dialog !== vm && drawn(dialog) && isRowDialog(dialog)).forEach((dialog) => {
+                const [forms, is] = [() => watch.forms().filter((form) => watch.within(form, dialog)), () => {
+                    const [path, search] = String(dialog.url || "").split("?");
+                    return Object.assign({ path }, Object.fromEntries(Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name))));
+                }];
+                open.push({ one: dialog, forms, is, versions: [], there: () => dialog.isShown });
+            });
+            open.forEach((item) => { item.was = item.is(); });
+            return () => open.forEach(({ one, forms, is, was, versions, there }) => {
+                if (one.$.isUnmounted || !there()) return;
+                const now = is();
+                const shared = Object.keys(was).filter((name) => own(now, name));
+                if (!Object.keys(was).length || (shared.length && shared.every((name) => was[name] === now[name]))) {
                     versions.forEach(({ form, el, value }) => {
                         if (!el.isConnected || el.value === value) return;
                         if (form.watchTakes_) { delete el.watchUnseen_; return; }
@@ -1390,14 +1415,16 @@
                     versions.forEach(({ form }) => { form.watchTakes_ = false; });
                     return;
                 }
-                const forms = watch.forms().filter((form) => watch.pageDialog(form) === dialog);
-                const texts = typed.filter((item) => forms.includes(item.form) && keepable(item)).map((item) => ({ form: null, label: item.label, mineText: item.mineText }));
-                watch.kept = watch.kept.filter((item) => !forms.includes(item.form));
-                watch.state.conflicts = watch.state.conflicts.filter((item) => !forms.includes(item.form.vm));
-                forms.forEach((form) => {
+                const its = forms();
+                const texts = typed.filter((item) => its.includes(item.form) && keepable(item)).map((item) => ({ form: null, label: item.label, mineText: item.mineText }));
+                watch.kept = watch.kept.filter((item) => !its.includes(item.form));
+                watch.state.conflicts = watch.state.conflicts.filter((item) => !its.includes(item.form.vm));
+                its.forEach((form) => {
                     Object.keys(form.fields).forEach((name) => { if (own(form.fieldsOriginal, name)) form.fields[name] = copy(form.fieldsOriginal[name]); else delete form.fields[name]; });
                 });
-                dialog.hide();
+                // a menu that it is in goes with it
+                if (one.$options.name === "QMenu") for (let at = watch.menuOf(one); at; at = watch.menuOf(at)) at.hide();
+                one.hide();
                 if (texts.length) { watch.keep(texts); watch.settleSoon(); }
             });
         },
@@ -1476,7 +1503,7 @@
             const lost = typed.filter((item) => !keepable(item));
             lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
             if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
-            const stay = watch.dialogsStay(vm, drawn, typed);
+            const stay = watch.staysOpen(vm, drawn, typed);
             draw();
             watch.merging(vm);
             vm.$nextTick(stay);
