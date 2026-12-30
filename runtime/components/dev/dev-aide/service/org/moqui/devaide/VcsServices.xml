@@ -592,7 +592,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="clone" noun="Repository" type="rust" location="dev_aide::repo::clone_repository" allow-remote="false">
         <description>Clone a URL into runtime/components/addon/name, runtime/components/dev/name with dev, or
             runtime/components/test/name with test; it can be loaded now
-            when nothing in it waits for a restart (loadable), or it loads after a restart.</description>
+            (loadable), with those it depends on, unless only a restart can (Rust code).</description>
         <in-parameters>
             <parameter name="url" required="true"/>
             <parameter name="name"/>
@@ -607,6 +607,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="loadable" type="Boolean"><description>True when it can be loaded now (load#Component on componentName).</description></parameter>
             <parameter name="componentName"/>
             <parameter name="restartReasons" type="List"/>
+            <parameter name="loadsFirst" type="List"><description>The components it depends on that are not loaded, which its load loads first.</description></parameter>
+            <parameter name="restartNeeded" type="Boolean"><description>Part of its conf waits for a restart; the rest can load now.</description></parameter>
         </out-parameters>
     </service>
     <service verb="cancel" noun="GitOperation" type="rust" location="dev_aide::repo::cancel_git_operation" allow-remote="false">
@@ -658,7 +660,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Component" type="rust" location="dev_aide::repos::get_component" allow-remote="false">
         <description>./moq component-get name (--dev for runtime/components/dev, --test for runtime/components/test): the component and those it depends on; it can
-            be loaded now when nothing in it waits for a restart (loadable), or it loads after a restart.</description>
+            be loaded now (loadable), with those it depends on, unless only a restart can (Rust code).</description>
         <in-parameters>
             <parameter name="name" required="true"/>
             <parameter name="dev" type="Boolean"/>
@@ -670,6 +672,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="loadable" type="Boolean"><description>True when it can be loaded now (load#Component on componentName).</description></parameter>
             <parameter name="componentName"/>
             <parameter name="restartReasons" type="List"/>
+            <parameter name="loadsFirst" type="List"><description>The components it depends on that are not loaded, which its load loads first.</description></parameter>
+            <parameter name="restartNeeded" type="Boolean"><description>Part of its conf waits for a restart; the rest can load now.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="FoundComponents" authz-action="view" type="rust" location="dev_aide::repos::get_found_components" allow-remote="false" read-only="true">
+        <description>The components in the component directories that are not loaded (made or got at the command line, cloned),
+            each with whether it can be loaded now (loadable) or only at the next start (nextStart), the reasons, the components
+            loaded first and whether part of its conf waits for a restart; those whose component.xml could not be read;
+            and whether this user may load them (load#Component, which needs ADMIN).</description>
+        <out-parameters>
+            <parameter name="components" type="List"/>
+            <parameter name="unread" type="List"/>
+            <parameter name="mayLoad" type="Boolean"/>
         </out-parameters>
     </service>
 </services>

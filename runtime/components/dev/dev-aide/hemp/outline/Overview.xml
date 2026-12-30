@@ -73,6 +73,12 @@ along with this software (see the LICENSE.md file). If not, see
             <response>Repositories opens, with its dialogs to create a component</response>
             <link type="designs" ref="story/SetUpInstance#aqewq" pin="e856f098"/>
         </element>
+        <element id="encp4" kind="link" label="New component">
+            <shows>for the full tier</shows>
+            <interaction>clicked</interaction>
+            <response>Repositories opens at its Create component dialog</response>
+            <link type="designs" ref="story/SetUpInstance#auih6" pin="13541c56"/>
+        </element>
     </section>
     <section id="sck28" title="Restart">
         <description>shown only when a change waits for a restart</description>

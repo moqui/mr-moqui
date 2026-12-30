@@ -150,7 +150,7 @@ fn what_a_part_leaves_out_is_in_the_template() {
 /// template's `disabled`, and the template left a template.
 fn made(scratch: &Scratch, name: &str, kind: Kind) -> BTreeMap<String, String> {
     let target = scratch.0.join(format!("{name}-{}", kind.name()));
-    create(&component_template(), &target, name, kind).unwrap();
+    create(&component_template(), &target, name, kind, &[]).unwrap();
     let files = tree(&target);
     for (path, text) in &files {
         assert!(!path.contains('@'), "{path} of {kind:?}");
@@ -228,12 +228,12 @@ fn each_kind_has_its_own_files() {
 fn a_part_leaves_out_the_other() {
     let scratch = Scratch::new("parts");
     let rest = scratch.0.join("my-api");
-    create(&component_template(), &rest, "my-api", Kind::App(Part::Rest)).unwrap();
+    create(&component_template(), &rest, "my-api", Kind::App(Part::Rest), &[]).unwrap();
     assert!(!rest.join("screen").exists());
     assert!(!rest.join("MoquiConf.xml").exists());
     assert!(rest.join("service/my-api.rest.xml").is_file());
     let screens = scratch.0.join("my-ui");
-    create(&component_template(), &screens, "my-ui", Kind::App(Part::Screens)).unwrap();
+    create(&component_template(), &screens, "my-ui", Kind::App(Part::Screens), &[]).unwrap();
     assert!(!screens.join("service/my-ui.rest.xml").exists());
     assert!(!screens.join("data/MyUiApiSecurityData.xml").exists());
     assert!(screens.join("screen/MyUi.xml").is_file());
@@ -414,7 +414,7 @@ fn moq_makes_the_same_component() {
             String::from_utf8_lossy(&output.stderr)
         );
         let ours = scratch.0.join(format!("ours-{name}"));
-        create(&component_template(), &ours, name, *kind).unwrap();
+        create(&component_template(), &ours, name, *kind, &[]).unwrap();
         let set = if kind.dev_only() {
             "components/dev"
         } else {
@@ -422,6 +422,29 @@ fn moq_makes_the_same_component() {
         };
         assert_eq!(tree(&runtime.join(set).join(name)), tree(&ours), "{name}");
     }
+    // the same component.xml for one that depends on others
+    let output = moq(&[
+        "my-lines",
+        "--no-git",
+        "--kind",
+        "data",
+        "--depends",
+        "mr-mantle, tools",
+    ]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let ours = scratch.0.join("ours-my-lines");
+    let depends = ["mr-mantle".to_string(), "tools".to_string()];
+    create(&component_template(), &ours, "my-lines", Kind::Data, &depends).unwrap();
+    assert_eq!(tree(&runtime.join("components/addon/my-lines")), tree(&ours));
+    let manifest = std::fs::read_to_string(ours.join("component.xml")).unwrap();
+    let root = moqui_lib::node::MNode::parse_text("component.xml", &manifest).unwrap();
+    let named: Vec<_> = root
+        .named_iter("depends-on")
+        .filter_map(|on| on.attribute("name"))
+        .collect();
+    assert_eq!(named, ["mr-mantle", "tools"], "{manifest}");
+    assert!(!moq(&["bad-depends", "--no-git", "--depends", "../x"]).status.success());
+    assert!(!runtime.join("components/addon/bad-depends").exists());
     // the parts are an App's, and a dev tool is never a test component
     assert!(!moq(&["bad-kind", "--no-git", "--kind", "native", "--rest"])
         .status

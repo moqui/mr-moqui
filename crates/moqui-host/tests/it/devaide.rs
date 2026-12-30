@@ -3116,6 +3116,145 @@ fn new_components_come_from_the_component_template() {
     assert!(template_manifest.contains(r#"name="@component@""#));
 }
 
+/// Issue #328: `create#Component` and `create#SiteComponent` with `load` make each kind of component and load it on the
+/// running server, with no problem and nothing left for a restart, for a user with `DEV_AIDE` who is not in `ADMIN`; its
+/// app, REST API and theme files answer at once. One with Rust code is left for the next start. Loading a component from
+/// elsewhere stays `load#Component`'s, refused to that user.
+#[test]
+fn a_component_made_from_a_template_loads_at_once() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let users = r#"
+    <moqui.security.UserAccount userId="DEV_FULL" username="full.user" userFullName="Full User" emailAddress="full@example.com"/>
+    <moqui.security.UserGroupMember userGroupId="DEV_AIDE_USERS" userId="DEV_FULL" fromDate="0"/>
+</entity-facade-xml>"#;
+    let security = include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideSecurityData.xml")
+        .replace("</entity-facade-xml>", users);
+    let repo_dir = |path: &str| {
+        std::fs::canonicalize(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    let (dev_aide, template) = (
+        repo_dir("runtime/components/dev/dev-aide"),
+        repo_dir("runtime/components/dev/template"),
+    );
+    let gate = start_with_files_and_links(
+        "dev-aide-create-load",
+        Some(&security),
+        &[("moqui_conf__instance__purpose", "dev")],
+        &[],
+        &[
+            (dev_aide.as_str(), "components/dev/dev-aide"),
+            (template.as_str(), "components/dev/template"),
+        ],
+    );
+    let factory = Arc::clone(gate.server.factory());
+    isolate_git(&gate.runtime);
+    let user = "full.user";
+    let create = |parameters: &[(&str, &str)]| call(&factory, user, &format!("{WS}create#Component"), parameters);
+    let loaded = |name: &str, made: Result<BTreeMap<String, Value>, String>| {
+        let made = made.unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(text(&made, "loaded"), "true", "{name}: {made:?}");
+        assert_eq!(text(&made, "componentName"), name);
+        assert_eq!(text(&made, "restart"), "false", "{name}: {made:?}");
+        assert_eq!(text(&made, "restartNeeded"), "false", "{name}: {made:?}");
+        let report = moqui_lib::json::to_json(&made["report"]);
+        assert_eq!(report["problems"], serde_json::json!([]), "{name}");
+        assert!(factory.components().iter().any(|component| component.name == name));
+    };
+
+    loaded(
+        "demo-shop",
+        create(&[("componentName", "demo-shop"), ("dependsOn", "tools"), ("load", "true")]),
+    );
+    for (name, kind) in [
+        ("demo-api", "rest"),
+        ("demo-ui", "screens"),
+        ("demo-lists", "data"),
+        ("demo-look", "theme"),
+        ("demo-skills", "skills"),
+        ("demo-mocks", "dev-tool"),
+    ] {
+        loaded(
+            name,
+            create(&[("componentName", name), ("kind", kind), ("load", "true")]),
+        );
+    }
+    let site = format!("{WS}create#SiteComponent");
+    let parameters = [
+        ("componentName", "demo-site"),
+        ("dependsOn", "demo-shop"),
+        ("load", "true"),
+    ];
+    loaded("demo-site", call(&factory, user, &site, &parameters));
+    let overview = call(&factory, user, &format!("{WS}get#Overview"), &[]).unwrap();
+    assert_eq!(text(&overview, "restartNeeded"), "false");
+
+    // what they serve, with no restart: the app's screens, the REST API, the theme's style sheet
+    let address = gate.server.address();
+    let get = |path: &str, headers: &[(&str, &str)]| {
+        let (status, _, body) =
+            crate::common::exchange(address, &crate::common::http_request("GET", path, headers, ""));
+        (status, body)
+    };
+    let cookie = crate::common::sign_in(address, "john.doe", "moqui");
+    let html = [("Cookie", cookie.as_str()), ("Accept", "text/html")];
+    for path in ["/apps/demo-shop/FindItem", "/apps/demo-ui/FindItem", "/apps/demo-mocks"] {
+        let (status, page) = get(path, &html);
+        assert_eq!(status, 200, "{path}: {page}");
+    }
+    let john = crate::common::basic("john.doe", "moqui");
+    let api = [("Authorization", john.as_str()), ("Accept", "application/json")];
+    for path in ["/rest/s1/demo-shop/items", "/rest/s1/demo-api/items"] {
+        let (status, answer) = get(path, &api);
+        assert_eq!(status, 200, "{path}: {answer}");
+    }
+    let (status, css) = get("/demo-look/DemoLook.css", &[]);
+    assert_eq!(status, 200, "{css}");
+
+    // Rust code: made, and left for the start after its build
+    let native = create(&[("componentName", "demo-rates"), ("kind", "native"), ("load", "true")]).unwrap();
+    assert_eq!(text(&native, "loaded"), "false", "{native:?}");
+    assert_eq!(text(&native, "pendingRestart"), "true", "{native:?}");
+    assert_eq!(text(&native, "rebuild"), "true");
+
+    // a dependency that is not loaded is refused before anything is made
+    let refused = create(&[
+        ("componentName", "demo-lost"),
+        ("dependsOn", "nowhere"),
+        ("load", "true"),
+    ])
+    .unwrap_err();
+    assert!(refused.contains("nowhere"), "{refused}");
+    assert!(!gate.runtime.join("components/addon/demo-lost").exists());
+
+    // a component put there by other means is listed, and is not this user's to load
+    let other = gate.runtime.join("components/addon/other-app");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("component.xml"), r#"<component name="other-app"/>"#).unwrap();
+    let found = call(&factory, user, &format!("{VCS}get#FoundComponents"), &[]).unwrap();
+    assert_eq!(text(&found, "mayLoad"), "false");
+    let rows = moqui_lib::json::to_json(&found["components"]);
+    let row = |name: &str| {
+        let all = rows.as_array().unwrap();
+        all.iter().find(|row| row["componentName"] == name).cloned().unwrap()
+    };
+    assert_eq!(row("other-app")["loadable"], true, "{rows}");
+    assert_eq!(row("demo-rates")["pending"], true, "{rows}");
+    let name = "org.moqui.dev.ComponentServices.load#Component";
+    let refused = call(&factory, user, name, &[("componentName", "other-app")]).unwrap_err();
+    assert!(
+        !factory
+            .components()
+            .iter()
+            .any(|component| component.name == "other-app"),
+        "{refused}"
+    );
+}
+
 const ENTITY: &str = "org.moqui.devaide.EntityServices.";
 
 /// The entity modeler's save (plans/archive/design-dev-aide.md P5, F5): the entity view of an upstream entity names the site's

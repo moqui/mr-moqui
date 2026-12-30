@@ -241,6 +241,8 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
         // the Create dialogs Home had
         out.includes("DevAideCreateComponent")
         out.includes("Create something new")
+        // a new component is loaded at once unless that is unticked (issue #328)
+        out.includes("Load it now")
     }
 })
 

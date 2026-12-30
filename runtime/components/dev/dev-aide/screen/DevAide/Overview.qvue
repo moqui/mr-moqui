@@ -33,6 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
         <span v-if="loaded && hasSite && !siteRoots.length" class="m-muted" id="OverviewNothingToPublish">{{ t('No unpublished site changes') }}</span>
         <span v-if="loaded && !hasSite" class="m-muted" id="OverviewNoSite">{{ t('No site component yet:') }}
             <a href="/qapps/dev/Repositories" @click.prevent="go('/qapps/dev/Repositories')">{{ t('create one in Repositories') }}</a></span>
+        <q-btn v-if="canCreate" flat no-caps color="primary" icon="sym_o_add" class="q-ml-auto" id="OverviewNewComponent" :label="t('New component')"
+            href="/qapps/dev/Repositories?_openDialog=DevAideCreateComponent" @click.prevent="go('/qapps/dev/Repositories?_openDialog=DevAideCreateComponent')"></q-btn>
     </div>
     <q-banner v-if="restart.needed" dense class="bg-amber-2 text-black q-mb-sm" id="DevAideRestart">
         {{ t('A change needs a restart to apply: sessions and the sim overlay are lost.') }} {{ rebuildNote }}
@@ -245,7 +247,7 @@ module.exports = {
     inject: { mScreen: { default: null } },
     data() {
         return { ready: false, mapReady: false, loaded: false, error: '', busy: '', component: '', hemp: {}, groups: [], phases: [],
-            stateColors: {}, expanded: '', siteRoots: [], hasSite: true, canPublish: false, restart: { needed: false }, map: null, requestNumber: 0 };
+            stateColors: {}, expanded: '', siteRoots: [], hasSite: true, canPublish: false, canCreate: false, restart: { needed: false }, map: null, requestNumber: 0 };
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || '/qapps/dev/Overview'; },
@@ -397,6 +399,7 @@ module.exports = {
                 this.siteRoots = data.siteRoots || [];
                 this.hasSite = !!data.hasSite;
                 this.canPublish = !!data.canPublish;
+                this.canCreate = !!data.canCreate;
                 this.restart = data.restart || { needed: false };
                 this.component = this.hemp.component || '';
                 this.loaded = true;

@@ -295,8 +295,15 @@ impl Kind {
 }
 
 /// A component named `name` in `target` from the component template in `template`: the files of the kind's template
-/// with the placeholders filled in, less what the kind leaves out, and without the template's `disabled="true"`.
-pub(crate) fn create(template: &Path, target: &Path, name: &str, kind: Kind) -> Result<(), LibError> {
+/// with the placeholders filled in, less what the kind leaves out, without the template's `disabled="true"`, and
+/// depending on the components `depends`.
+pub(crate) fn create(
+    template: &Path,
+    target: &Path,
+    name: &str,
+    kind: Kind,
+    depends: &[String],
+) -> Result<(), LibError> {
     let names = Names::of(name);
     let fill = |text: &str| names.fill(text);
     let source = kind.source(template);
@@ -325,8 +332,25 @@ pub(crate) fn create(template: &Path, target: &Path, name: &str, kind: Kind) -> 
         moqui_core::entity::fence::Effect::Resource,
         &manifest.display().to_string(),
     )?;
-    std::fs::write(&manifest, text.replace(" disabled=\"true\"", ""))
-        .map_err(|err| LibError::new(format!("{}: {err}", manifest.display())))
+    let text = with_depends(&text.replace(" disabled=\"true\"", ""), depends)?;
+    std::fs::write(&manifest, text).map_err(|err| LibError::new(format!("{}: {err}", manifest.display())))
+}
+
+/// `manifest`, the text of a new component's `component.xml`, with a `depends-on` for each of `depends`: the root element,
+/// which ends the file closed in its own tag, opened for them. `./moq component-create --depends` writes the same.
+pub(crate) fn with_depends(manifest: &str, depends: &[String]) -> Result<String, LibError> {
+    if depends.is_empty() {
+        return Ok(manifest.to_string());
+    }
+    let head = manifest
+        .trim_end()
+        .strip_suffix("/>")
+        .ok_or_else(|| LibError::new("the template's component.xml does not end with its component element, closed"))?;
+    let lines: String = depends
+        .iter()
+        .map(|depend| format!("\n    <depends-on name=\"{depend}\"/>"))
+        .collect();
+    Ok(format!("{head}>{lines}\n</component>\n"))
 }
 
 /// A copy of the template directory `from` in `to`, each file name through `file_name` and each file's text through

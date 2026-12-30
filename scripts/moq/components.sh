@@ -535,6 +535,35 @@ template_remote() {
     return 1
 }
 
+# Whether a component named $1 (its component.xml name, else its directory's) is in any set of runtime/components.
+component_in_any_set() {
+    local dir
+    while IFS= read -r dir; do
+        if [ "$(component_name_of "$dir")" = "$1" ]; then
+            return 0
+        fi
+    done < <(template_component_dirs)
+    return 1
+}
+
+# Write a depends-on for each of the names $2 into the component.xml $1, whose root element ends the file closed in its
+# own tag; the Dev AIDE writes the same (dev-aide src/template.rs with_depends).
+component_xml_depends() {
+    local file=$1 names=$2 depend
+    case $(tail -n 1 "$file") in
+        *'/>') ;;
+        *) die "$(rel "$file") does not end with its component element, closed: add the depends-on yourself" ;;
+    esac
+    {
+        sed '$ s|/>$|>|' "$file"
+        for depend in $names; do
+            printf '    <depends-on name="%s"/>\n' "$depend"
+        done
+        printf '</component>\n'
+    } >"$file.moq-tmp" && cat "$file.moq-tmp" >"$file"
+    rm -f "$file.moq-tmp"
+}
+
 # The component directories of every set, the component template left out.
 template_component_dirs() {
     local dir
@@ -593,6 +622,7 @@ template_name_refusal() {
 
 task_component_create() {
     local name='' from=template part='' kind=app remote='' no_git='' group='' template source target file dir base new
+    local depends='' depend
     local branch set=''
     local component_base=$RUNTIME_DIR/$ADDON_SET
     while [ $# -gt 0 ]; do
@@ -607,6 +637,11 @@ task_component_create() {
             --from)
                 [ $# -ge 2 ] || die "--from needs a template name"
                 from=$2
+                shift
+                ;;
+            --depends)
+                [ $# -ge 2 ] || die "--depends needs component names, comma separated"
+                depends=$2
                 shift
                 ;;
             --rest) part=rest ;;
@@ -635,6 +670,12 @@ task_component_create() {
     [ -z "$remote" ] || [ -z "$no_git" ] || die "--git-remote and --no-git do not go together"
     [ -z "$remote" ] || template_remote "$remote" \
         || die "--git-remote $remote: https://host/path with no user part, ssh://, git:// or user@host:path"
+    depends=$(printf '%s' "$depends" | tr ',' ' ')
+    for depend in $depends; do
+        template_name "$depend" || die "--depends '$depend' is not a component name"
+        component_in_any_set "$depend" \
+            || warn "$depend is not in runtime/components: $name does not load until it is (./moq component-depends)"
+    done
     template=$(component_template "$from") \
         || die "no template $from in runtime/components/dev or runtime/components/addon (a component.xml named @component@)"
     case " app $TEMPLATE_KINDS " in
@@ -693,6 +734,7 @@ task_component_create() {
     sed 's/ disabled="true"//' "$target/component.xml" >"$target/component.xml.moq-tmp" \
         && cat "$target/component.xml.moq-tmp" >"$target/component.xml"
     rm -f "$target/component.xml.moq-tmp"
+    [ -z "$depends" ] || component_xml_depends "$target/component.xml" "$depends"
     case $kind:$part in
         app:rest) info "REST API only: no screens" ;;
         app:screens) info "Screens only: no REST API" ;;
@@ -715,7 +757,11 @@ task_component_create() {
         add_to_myaddons "$name" "$group" "$branch"
     fi
     info "Created $(rel "$target") from $from${kind:+ ($kind)}"
-    [ "$kind" != native ] || info "Then: ./moq build, and restart"
+    if [ "$kind" = native ]; then
+        info "Then: ./moq build, and restart"
+    else
+        info "It loads at the next start, or now on a running server: Dev AIDE > Repositories or System > Components, Load"
+    fi
     if [ -z "$no_git" ]; then
         info "Next: cd $(rel "$target") && git commit -m 'Initial commit'${remote:+ && git push -u origin $branch}"
     fi
@@ -838,12 +884,14 @@ copies it (or, for another kind than an App, its kinds/<kind>), fills in the pla
 file names and contents, and takes out the template's disabled="true". For the name my-shop the
 placeholders are @component@ my-shop, @Title@ My Shop, @Class@ MyShop, @package@ myshop and
 @ID@ MY_SHOP. A name starts with a letter and has letters, digits, '-' and '_'. The new component
-loads at the next start; a native one after ./moq build. A name whose package another component's
-services or entities are in (org, moqui, mantle), or a theme named as a webroot path (css, apps,
-...), is refused. The rules are in runtime/components/dev/README.md.
+loads at the next start, or without one on a running server: Load in Dev AIDE > Repositories or
+System > Components (docs/tools/Component-Deploy.md). A native one needs ./moq build and a restart.
+A name whose package another component's services or entities are in (org, moqui, mantle), or a theme
+named as a webroot path (css, apps, ...), is refused. The rules are in runtime/components/dev/README.md.
   ./moq component-create my-shop
   ./moq component-create my-api --rest --git-remote git@github.com:me/my-api.git --myaddons me
   ./moq component-create my-rates --kind native
+  ./moq component-create my-orders --depends mr-mantle
   ./moq component-create my-mocks --kind dev-tool
 
 Kinds (--kind):
@@ -862,6 +910,7 @@ Options:
       --from NAME      Another template, in runtime/components/dev or runtime/components/addon (a component.xml
                        named @component@)
       --kind KIND      The kind of component (above); app by default
+      --depends NAMES  The components it depends on, comma separated (component.xml depends-on)
       --rest           An App with its REST API only: no screen/, MoquiConf.xml, or screen security data and spec
       --screens        An App with its screens only: no REST API (service/<name>.rest.xml) or its security data
                        and spec

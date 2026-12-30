@@ -1054,6 +1054,7 @@
             // Notes and failures at the bottom: at the app's top right they would cover the editor's toolbar (Save) while shown.
             fail(error) { this.busy = ""; this.$q.notify({ type: "negative", message: pure.errorText(error), timeout: 8000, position: "bottom-right" }); },
             openSettings() { root.location.assign("/qapps/dev/Settings"); },
+            newComponent() { this.$root.setUrl("/qapps/dev/Repositories?_openDialog=DevAideCreateComponent"); },
             note(message, type) { this.$q.notify({ type: type || "positive", message, timeout: 4000, position: "bottom-right" }); },
             loadRoots() {
                 // a file named by its location (component://…, as an agent names one): the server says its root and path
@@ -2376,6 +2377,7 @@
         <div class="row q-ml-auto">
           <q-btn dense flat round icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
           <q-btn dense flat round icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
+          <q-btn v-if="tier === 'full'" dense flat round icon="sym_o_extension" :aria-label="t('New component')" @click="newComponent" id="DevNewComponent"><q-tooltip>{{ t('New component') }}</q-tooltip></q-btn>
           <q-btn dense flat round icon="sym_o_search" :aria-label="t('Go to file')" @click="openGoto"><q-tooltip>Go to file (Ctrl+P)</q-tooltip></q-btn>
           <q-btn dense flat round icon="sym_o_data_object" aria-label="Go to artifact" @click="openArtifactGoto" id="DevGotoArtifact"><q-tooltip>Go to artifact (Ctrl+Shift+O)</q-tooltip></q-btn>
         </div>

@@ -279,31 +279,50 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="create" noun="SiteComponent" type="rust" location="dev_aide::workspace::create_site_component" allow-remote="false">
-        <description>A component the site owns from the Site template, in runtime/components/addon with a git repository; the site component when none is set. It loads after a restart.</description>
+        <description>A component the site owns from the Site template, in runtime/components/addon with a git repository; the site component when none is set. It loads now with load, else by load#Component or a restart.</description>
         <in-parameters>
             <parameter name="componentName" required="true"/>
             <parameter name="dependsOn"/>
             <parameter name="gitRemote"><description>The remote URL the repository starts with as origin (https with no user part, ssh, git, or user@host:path)</description></parameter>
+            <parameter name="load" type="Boolean" default-value="false"><description>Load it on this server at once, with its seed, seed-initial and install data; one with Rust code is left for the next start. The full tier is enough, as it is this server's own template.</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="location"/>
-            <parameter name="restart" type="Boolean"/>
+            <parameter name="componentName"/>
+            <parameter name="loaded" type="Boolean"><description>It is loaded on this server (load asked for)</description></parameter>
+            <parameter name="pendingRestart" type="Boolean"><description>Left for the next start, which loads its data too (load asked for, where only a restart can)</description></parameter>
+            <parameter name="report" type="Map"><description>What the load did, as load#Component's</description></parameter>
+            <parameter name="restart" type="Boolean"><description>It is not loaded: a load, or a restart, does that</description></parameter>
+            <parameter name="loadable" type="Boolean"><description>It can be loaded now (load#Component on componentName); false once a load failed</description></parameter>
+            <parameter name="restartReasons" type="List"><description>Why it cannot be loaded now, or was not</description></parameter>
+            <parameter name="loadsFirst" type="List"/>
+            <parameter name="restartNeeded" type="Boolean"><description>Part of its conf waits for a restart, loaded or not</description></parameter>
             <parameter name="remoteAdded" type="Boolean"/>
         </out-parameters>
     </service>
     <service verb="create" noun="Component" type="rust" location="dev_aide::workspace::create_component" allow-remote="false">
-        <description>A component from the component template (runtime/components/dev/template), in runtime/components/addon, runtime/components/dev with dev (a dev tool always), or runtime/components/test with test, with a git repository and an optional origin; an App with its screens and REST API, or one of them, or another kind. ./moq component-create makes the same. It loads after a restart, a native one after a rebuild too.</description>
+        <description>A component from the component template (runtime/components/dev/template), in runtime/components/addon, runtime/components/dev with dev (a dev tool always), or runtime/components/test with test, with a git repository and an optional origin; an App with its screens and REST API, or one of them, or another kind. ./moq component-create makes the same. It loads now with load, else by load#Component or a restart; a native one after a rebuild and a restart.</description>
         <in-parameters>
             <parameter name="componentName" required="true"/>
             <parameter name="kind"><description>app (the default, with part), data, native, theme, skills or dev-tool; or all, screens or rest for an App of that part</description></parameter>
             <parameter name="part"><description>An App's: all (the default), screens (no REST API) or rest (no screens)</description></parameter>
+            <parameter name="dependsOn"><description>Component names, comma separated: loaded ones, and only a dev component may name one that loads only on dev</description></parameter>
             <parameter name="gitRemote"><description>The remote URL the repository starts with as origin (https with no user part, ssh, git, or user@host:path)</description></parameter>
+            <parameter name="load" type="Boolean" default-value="false"><description>Load it on this server at once, with its seed, seed-initial and install data; one with Rust code is left for the next start. The full tier is enough, as it is this server's own template.</description></parameter>
             <parameter name="dev" type="Boolean"><description>In runtime/components/dev, loaded only on a dev instance</description></parameter>
             <parameter name="test" type="Boolean"><description>In runtime/components/test, loaded on a dev or test instance only</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="location"/>
-            <parameter name="restart" type="Boolean"/>
+            <parameter name="componentName"/>
+            <parameter name="loaded" type="Boolean"><description>It is loaded on this server (load asked for)</description></parameter>
+            <parameter name="pendingRestart" type="Boolean"><description>Left for the next start, which loads its data too (load asked for, where only a restart can)</description></parameter>
+            <parameter name="report" type="Map"><description>What the load did, as load#Component's</description></parameter>
+            <parameter name="restart" type="Boolean"><description>It is not loaded: a load, or a restart, does that</description></parameter>
+            <parameter name="loadable" type="Boolean"><description>It can be loaded now (load#Component on componentName); false once a load failed</description></parameter>
+            <parameter name="restartReasons" type="List"><description>Why it cannot be loaded now, or was not</description></parameter>
+            <parameter name="loadsFirst" type="List"/>
+            <parameter name="restartNeeded" type="Boolean"><description>Part of its conf waits for a restart, loaded or not</description></parameter>
             <parameter name="rebuild" type="Boolean"><description>A native component: ./moq build before the restart</description></parameter>
             <parameter name="remoteAdded" type="Boolean"/>
         </out-parameters>

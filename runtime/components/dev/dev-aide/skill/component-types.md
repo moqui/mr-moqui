@@ -22,4 +22,8 @@ sections:
   - Dev tool (dev-tool): mock services and a test data screen, purpose="dev", always in runtime/components/dev.
 - Each may start its git repository with a remote as origin (Git remote): https with no user name or token, ssh://,
   git:// or git@host:path.
-A new component loads after a restart; a native one after a rebuild (./moq build, the banner's Rebuild) first.
+- Each may name the components it depends on (Depends on, or --depends): loaded ones. depends-on in component.xml can be
+  added later, but takes a restart.
+Create component loads the new component at once (Load it now), with its seed data and no restart, and links to its app at
+/qapps/<name>. One made or got at the command line, or cloned, is in Repositories' Found, not loaded, with Load (an
+administrator's). A native one needs a rebuild (./moq build, the banner's Rebuild) and a restart.

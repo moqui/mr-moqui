@@ -1992,29 +1992,47 @@ fn delete_root(
     Ok(Parameters::new())
 }
 
-/// Why a site component, which loads on every instance, may not extend `depends`: startup leaves out a component whose
-/// dependency is not loaded, and one that loads on every instance whose dependency loads only on some
+/// The component names of the comma separated `dependsOn`, each of which goes into `component.xml` as an attribute value.
+fn depends_of(parameters: &Parameters) -> Result<Vec<String>, LibError> {
+    let depends: Vec<String> = text(parameters, "dependsOn")
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    match depends.iter().find(|depend| !template::valid_name(depend)) {
+        Some(bad) => Err(LibError::new(format!("{bad} is not a component name"))),
+        None => Ok(depends),
+    }
+}
+
+/// Why a new component, which loads on every instance unless `dev_only`, may not depend on `depends`: startup leaves out a
+/// component whose dependency is not loaded, and one that loads on every instance whose dependency loads only on some
 /// (`moqui_core::context::component`). Refused before anything is written, rather than found missing after the restart
 /// (plans/ui-review-dev-aide-workspace.md DEVW-UI-001).
-fn site_dependency_refusal(loaded: &[moqui_core::context::ComponentInfo], depends: &[String]) -> Option<String> {
+fn dependency_refusal(
+    loaded: &[moqui_core::context::ComponentInfo],
+    depends: &[String],
+    dev_only: bool,
+) -> Option<String> {
     depends.iter().find_map(
         |depend| match loaded.iter().find(|component| &component.name == depend) {
             None => Some(format!(
-                "{depend} is not a component this instance loads, so the site would not load: extend one it loads"
+                "{depend} is not a component this instance loads, so the new one would not load: depend on one it loads"
             )),
-            Some(component) if component.is_restricted() => Some(format!(
-            "{depend} loads only on {} instances and a site component loads on every instance, so the site would not \
-             load: extend a component that loads on every instance",
-            component.purposes.join(", ")
-        )),
+            Some(component) if component.is_restricted() && !dev_only => Some(format!(
+                "{depend} loads only on {} instances and the new component loads on others too, so it would not load \
+                 there: depend on a component that loads on every instance",
+                component.purposes.join(", ")
+            )),
             Some(_) => None,
         },
     )
 }
 
 /// `create#SiteComponent`: a component the site owns, from the dev-aide's Site template (plans/archive/design-dev-aide.md 12), in
-/// runtime/components/addon/<name> with a git repository of its own; the site component when none is set. It loads after a
-/// restart.
+/// runtime/components/addon/<name> with a git repository of its own; the site component when none is set. With `load` it is
+/// loaded as [`create_component`]'s is.
 fn create_site_component(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -2023,23 +2041,13 @@ fn create_site_component(
     let context = Context::of(ec, Tier::Full)?;
     let _authz = ec.disable_authz();
     let name = text(parameters, "componentName");
-    let valid = template::valid_name;
-    if !valid(&name) {
+    if !template::valid_name(&name) {
         return Err(LibError::new(
             "a component name starts with a letter and has letters, digits, - and _",
         ));
     }
-    let depends: Vec<String> = text(parameters, "dependsOn")
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect();
-    // each goes into component.xml as an attribute value
-    if let Some(bad) = depends.iter().find(|depend| !valid(depend)) {
-        return Err(LibError::new(format!("{bad} is not a component name")));
-    }
-    if let Some(refusal) = site_dependency_refusal(&context.factory.components(), &depends) {
+    let depends = depends_of(parameters)?;
+    if let Some(refusal) = dependency_refusal(&context.factory.components(), &depends, false) {
         return Err(LibError::new(refusal));
     }
     let remote = remote_of(parameters)?;
@@ -2072,6 +2080,7 @@ fn create_site_component(
         &|file_name: &str| file_name.replace("Site", &class),
     )?;
     let remote_added = init_repository(&context, &target, remote.as_deref());
+    let mut out = placed_answer(&context, &target, flag(parameters, "load"));
     if context.settings.site_components.is_empty() {
         crate::settings::store(&context.facade, "siteComponents", &name)?;
     }
@@ -2086,25 +2095,45 @@ fn create_site_component(
             ..Write::default()
         },
     );
-    // no reload sees a new component: the report tells Home a restart is needed
+    if !flag(&out, "loaded") {
+        note_not_loaded(&context, &target, &name);
+    }
+    out.insert("remoteAdded".into(), Value::Bool(remote_added));
+    Ok(out)
+}
+
+/// What the answer of a component made at `target` says of where it is and of its load ([`crate::repos::load_made`] with
+/// `load`, else [`crate::repos::offer_load`]): `restart` until it is loaded, by a load or by a restart.
+fn placed_answer(context: &Context, target: &Path, load: bool) -> Parameters {
+    let mut out = Parameters::new();
+    out.insert("location".into(), Value::string(target.display().to_string()));
+    if load {
+        crate::repos::load_made(context, target, &mut out);
+    } else {
+        crate::repos::offer_load(context, target, &mut out);
+        out.insert("loaded".into(), Value::Bool(false));
+        out.insert("restart".into(), Value::Bool(true));
+    }
+    out
+}
+
+/// Tell the Overview of the component `name` made at `target` and not loaded: no reload sees it, so it takes a restart, or
+/// a load, which takes the note back.
+fn note_not_loaded(context: &Context, target: &Path, name: &str) {
     moqui_devkit::note_restart(
         &context.factory,
         &target.join("component.xml"),
-        Some(&name),
-        "new site component: it loads after a restart",
+        Some(name),
+        "new component, not loaded: load it in Repositories, or restart",
     );
-    let mut out = Parameters::new();
-    out.insert("location".into(), Value::string(target.display().to_string()));
-    out.insert("restart".into(), Value::Bool(true));
-    out.insert("remoteAdded".into(), Value::Bool(remote_added));
-    Ok(out)
 }
 
 /// `create#Component`: a component from the component template, `runtime/components/dev/template` (its README), in
 /// runtime/components/addon/<name>, or runtime/components/dev/<name> with `dev` (always for a dev tool), with a git
 /// repository of its own and an optional `origin`: an App with its screens and REST API, or one of them (`part`), or
-/// another kind (`kind`: data, native, theme, skills, dev-tool). `./moq component-create` makes the same. It loads after
-/// a restart, a native one after a rebuild first.
+/// another kind (`kind`: data, native, theme, skills, dev-tool), depending on `dependsOn`. `./moq component-create` makes
+/// the same. With `load` it is loaded on this server at once, a native one left for the restart after its rebuild; without,
+/// it waits for a load or a restart.
 fn create_component(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -2144,6 +2173,11 @@ fn create_component(
             return Err(LibError::new(why));
         }
     }
+    let depends = depends_of(parameters)?;
+    let dev_only = set == moqui_core::context::layout::Set::Dev;
+    if let Some(refusal) = dependency_refusal(&context.factory.components(), &depends, dev_only) {
+        return Err(LibError::new(refusal));
+    }
     let source = moqui_core::context::layout::set_dir(runtime, moqui_core::context::layout::Set::Dev).join("template");
     if !source.join("component.xml").is_file() {
         return Err(LibError::new(format!(
@@ -2151,12 +2185,13 @@ fn create_component(
             source.display()
         )));
     }
-    if let Err(err) = template::create(&source, &target, &name, kind) {
+    if let Err(err) = template::create(&source, &target, &name, kind, &depends) {
         // a component half made would load at the next start
         let _ = std::fs::remove_dir_all(&target);
         return Err(err);
     }
     let remote_added = init_repository(&context, &target, remote.as_deref());
+    let mut out = placed_answer(&context, &target, flag(parameters, "load"));
     let part = match kind {
         template::Kind::App(part) => part.name(),
         _ => "",
@@ -2174,7 +2209,6 @@ fn create_component(
             ..Write::default()
         },
     );
-    // no reload sees a new component: the report tells Home a restart is needed, and a crate a rebuild first
     if kind == template::Kind::Native {
         moqui_devkit::note_rebuild(
             &context.factory,
@@ -2182,17 +2216,9 @@ fn create_component(
             Some(&name),
             "new native component: it loads after a rebuild (./moq build) and a restart",
         );
-    } else {
-        moqui_devkit::note_restart(
-            &context.factory,
-            &target.join("component.xml"),
-            Some(&name),
-            "new component: it loads after a restart",
-        );
+    } else if !flag(&out, "loaded") {
+        note_not_loaded(&context, &target, &name);
     }
-    let mut out = Parameters::new();
-    out.insert("location".into(), Value::string(target.display().to_string()));
-    out.insert("restart".into(), Value::Bool(true));
     out.insert("rebuild".into(), Value::Bool(kind == template::Kind::Native));
     out.insert("remoteAdded".into(), Value::Bool(remote_added));
     Ok(out)
@@ -2413,7 +2439,8 @@ mod tests {
         assert!(ignored(&inside, "b.log"), "{inside:?}");
     }
 
-    /// DEVW-UI-001: a site loads on every instance, so it extends only loaded components that do too.
+    /// DEVW-UI-001: a site loads on every instance, so it extends only loaded components that do too; a component of the
+    /// dev set may depend on another that loads only on dev.
     #[test]
     fn a_site_extends_only_loaded_components_that_load_on_every_instance() {
         let component = |name: &str, purposes: &[&str]| moqui_core::context::ComponentInfo {
@@ -2425,14 +2452,19 @@ mod tests {
         };
         let loaded = [component("tools", &[]), component("example", &["dev"])];
         let depends = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect::<Vec<_>>();
-        assert_eq!(site_dependency_refusal(&loaded, &depends(&["tools"])), None);
-        assert_eq!(site_dependency_refusal(&loaded, &[]), None);
-        let dev_only = site_dependency_refusal(&loaded, &depends(&["tools", "example"])).unwrap();
+        assert_eq!(dependency_refusal(&loaded, &depends(&["tools"]), false), None);
+        assert_eq!(dependency_refusal(&loaded, &[], false), None);
+        let dev_only = dependency_refusal(&loaded, &depends(&["tools", "example"]), false).unwrap();
         assert!(
             dev_only.starts_with("example loads only on dev instances"),
             "{dev_only}"
         );
-        let missing = site_dependency_refusal(&loaded, &depends(&["absent"])).unwrap();
+        assert_eq!(
+            dependency_refusal(&loaded, &depends(&["example"]), true),
+            None,
+            "a dev component's"
+        );
+        let missing = dependency_refusal(&loaded, &depends(&["absent"]), true).unwrap();
         assert!(
             missing.starts_with("absent is not a component this instance loads"),
             "{missing}"

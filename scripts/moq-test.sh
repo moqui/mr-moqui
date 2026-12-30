@@ -2227,6 +2227,12 @@ EOF
     check "create new git repo" 0 'example.com/my-shop.git' -- git -C "$S" remote -v
     check "create myaddons line" 0 'name="my-shop" group="me"' -- cat "$R/myaddons.xml"
     check "create myaddons still closed" 0 '</addons>' -- tail -n 1 "$R/myaddons.xml"
+    check "create with depends" 0 'is not in runtime/components' -- \
+        "$M" component-create my-lines --no-git --kind data --depends "my-shop, nowhere"
+    check "create depends in component.xml" 0 '<depends-on name="my-shop"/>' -- \
+        cat "$R/runtime/components/addon/my-lines/component.xml"
+    check "create depends not a name" 1 'is not a component name' -- \
+        "$M" component-create my-lines2 --no-git --depends '../x'
     check "create exists" 1 'already exists' -- "$M" component-create my-shop
     check "create name starts with a letter" 1 'starts with a letter' -- "$M" component-create 9lives --no-git
     check "create name has no dot" 1 'starts with a letter' -- "$M" component-create my.shop --no-git

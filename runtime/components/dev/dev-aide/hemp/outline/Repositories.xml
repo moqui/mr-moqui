@@ -30,25 +30,34 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/SetUpInstance#a3tds" pin="8aaaaa7f"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#RepositoryList"/>
         </element>
+        <element id="efnd7" kind="table" label="Found, not loaded">
+            <shows>only when there is one: each component in a component directory that is not loaded, with why it cannot be
+                loaded now, what is loaded first and what of it waits for a restart</shows>
+            <interaction>Load, At Next Start, or Load and Restart, by an administrator</interaction>
+            <response>the component and those it depends on load, or are left for the next start with their data</response>
+            <link type="designs" ref="story/SetUpInstance#aszz4" pin="918eb988"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#FoundList"/>
+        </element>
     </section>
     <section id="sn238" title="Add">
         <element id="epq1v" kind="form" label="Create site component">
             <interaction>a name given</interaction>
-            <response>the component is made with its extension files and named as the site component</response>
+            <response>the component is made with its extension files, named as the site component and loaded, unless Load
+                it now is unticked</response>
             <link type="designs" ref="story/SetUpInstance#aqewq" pin="e856f098"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#CreateSiteForm"/>
         </element>
         <element id="eapcn" kind="form" label="Create component">
-            <interaction>a kind (app, data only, native, theme, skill pack, dev tool), a name and a remote
-                given</interaction>
-            <response>the component is made with the first files of its kind, and says whether it needs a restart or
-                a rebuild</response>
+            <interaction>a kind (app, data only, native, theme, skill pack, dev tool), a name, the components it depends
+                on and a remote given</interaction>
+            <response>the component is made with the first files of its kind and loaded, with a link to its app; one with
+                Rust code says it needs a rebuild and a restart</response>
             <link type="designs" ref="story/SetUpInstance#auih6" pin="13541c56"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#CreateComponentForm"/>
         </element>
         <element id="egqcx" kind="form" label="Get a component, Clone a URL">
-            <interaction>a component of the catalog or an address given; Load now chosen</interaction>
-            <response>the repository is there; a component that needs no restart loads</response>
+            <interaction>a component of the catalog or an address given</interaction>
+            <response>the repository is there, and its component in Found, not loaded</response>
             <link type="designs" ref="story/SetUpInstance#aeyhf" pin="9ca85168"/>
             <link type="designs" ref="story/SetUpInstance#aszz4" pin="918eb988"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#GetComponentForm"/>

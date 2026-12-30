@@ -15,7 +15,8 @@
 //! `dev/Repositories` (plans/archive/design-dev-aide.md 4.7): every root as `./moq git-status` lists it (kind, path,
 //! components, branch, upstream, ahead and behind, changes, last fetch), Fetch all and Pull all root by root (one that
 //! fails is reported in its row and the others go on), and Get a component through `moq component-get` (`moq.cmd` on
-//! Windows) from the names of `addons.xml` and `myaddons.xml` when this platform can run that launcher.
+//! Windows) from the names of `addons.xml` and `myaddons.xml` when this platform can run that launcher. A component got,
+//! cloned, made or found that is not loaded is offered to load ([`offer_load`], [`load_made`], `get#FoundComponents`).
 
 // hemp: dev-aide:outline/Repositories
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use std::time::Duration;
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::deploy::load::{self, Mode};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
@@ -39,7 +41,11 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     registry.service_function(moqui_core::service_location!(fetch_all), fetch_all)?;
     registry.service_function(moqui_core::service_location!(pull_all), pull_all)?;
     registry.service_function(moqui_core::service_location!(get_addons), get_addons)?;
-    registry.service_function(moqui_core::service_location!(get_component), get_component)
+    registry.service_function(moqui_core::service_location!(get_component), get_component)?;
+    registry.service_function(
+        moqui_core::service_location!(get_found_components),
+        get_found_components,
+    )
 }
 
 /// When `<git dir>/FETCH_HEAD` was last written, in seconds since the epoch: the root's last fetch.
@@ -303,11 +309,29 @@ fn get_component(
     Ok(out)
 }
 
-/// Whether the component just placed at `location` can be loaded on this server now (plans/archive/design-dev-aide.md 4.7):
-/// the load's preview (`moqui_devkit::deploy::load`) has no refusal and nothing that waits for a restart. Sets
-/// `loadable` and `componentName`, or `restart` with `restartReasons`, in `out`.
+/// What a load of the component `name`, found and not loaded, would be on this server (the load's preview,
+/// `moqui_devkit::deploy::load`): `loadable` now, or at the `nextStart`, the `reasons` it is not loadable now, the
+/// components it depends on that load first, and whether part of its conf waits for a restart (`restartNeeded`), which
+/// does not keep the rest from loading now.
+fn load_offer(context: &Context, name: &str) -> Json {
+    match load::preview(&context.factory, name) {
+        Ok(preview) => {
+            let reasons = preview.blocked(Mode::Now);
+            json!({
+                "loadable": reasons.is_empty(), "nextStart": preview.refusals.is_empty(), "reasons": reasons,
+                "loadsFirst": preview.loads_first, "restartNeeded": preview.restart_needed,
+            })
+        }
+        Err(err) => json!({
+            "loadable": false, "nextStart": false, "reasons": [err.to_string()], "loadsFirst": [], "restartNeeded": false,
+        }),
+    }
+}
+
+/// Whether the component just placed at `location` can be loaded on this server now (plans/archive/design-dev-aide.md 4.7),
+/// in `out`: `loadable`, else `restart` with `restartReasons`; and its `componentName`, `loadsFirst` and `restartNeeded`
+/// ([`load_offer`]).
 pub(crate) fn offer_load(context: &Context, location: &Path, out: &mut Parameters) {
-    use moqui_devkit::deploy::load;
     let same = |other: &Path| match (std::fs::canonicalize(other), std::fs::canonicalize(location)) {
         (Ok(other), Ok(location)) => other == location,
         _ => other == location,
@@ -315,31 +339,109 @@ pub(crate) fn offer_load(context: &Context, location: &Path, out: &mut Parameter
     let found = load::scan(&context.factory)
         .ok()
         .and_then(|found| found.into_iter().find(|component| same(Path::new(&component.location))));
-    let reasons = match &found {
-        None => vec!["it is not in a component directory this server reads".to_string()],
-        Some(component) => match load::preview(&context.factory, &component.name) {
-            Err(err) => vec![err.to_string()],
-            Ok(preview) => {
-                let mut reasons = preview.refusals;
-                if preview.restart_needed {
-                    reasons.push("part of its conf takes effect only at a restart".to_string());
-                }
-                reasons
-            }
-        },
+    let offer = match &found {
+        Some(component) => load_offer(context, &component.name),
+        None => json!({
+            "loadable": false, "loadsFirst": [], "restartNeeded": false,
+            "reasons": ["it is not in a component directory this server reads, or a component it depends on is not there"],
+        }),
     };
-    match found.filter(|_| reasons.is_empty()) {
-        Some(component) => {
-            out.insert("loadable".into(), Value::Bool(true));
-            out.insert("componentName".into(), Value::string(component.name));
+    if let Some(component) = found {
+        out.insert("componentName".into(), Value::string(component.name));
+    }
+    let loadable = offer["loadable"] == true;
+    out.insert("loadable".into(), Value::Bool(loadable));
+    out.insert("restart".into(), Value::Bool(!loadable));
+    out.insert("restartReasons".into(), json_value(&offer["reasons"]));
+    out.insert("loadsFirst".into(), json_value(&offer["loadsFirst"]));
+    out.insert("restartNeeded".into(), json_value(&offer["restartNeeded"]));
+}
+
+/// Load the component this server just made from its own template at `location`, with its seed, seed-initial and install
+/// data: now, or, where only a restart can (Rust code, a cluster), left for the next start. `out` has `loaded`, and
+/// `pendingRestart` and `report`, beside [`offer_load`]'s. The full tier is enough, with no `ADMIN` and no recent sign-in as
+/// `load#Component` asks: nothing in it is from outside, and that tier runs code on the server as it is. One that is
+/// not loaded stays as it was made, with why in `restartReasons`.
+pub(crate) fn load_made(context: &Context, location: &Path, out: &mut Parameters) {
+    offer_load(context, location, out);
+    out.insert("loaded".into(), Value::Bool(false));
+    // a directory has no commit to attest, as load#Component says too
+    if moqui_devkit::deploy::require_passed_run(&context.factory) {
+        return not_loaded(out, &[moqui_devkit::deploy::GATE_REFUSAL.to_string()]);
+    }
+    let name = text(out, "componentName");
+    if name.is_empty() {
+        return;
+    }
+    let mode = if flag(out, "loadable") {
+        Mode::Now
+    } else {
+        Mode::AtRestart
+    };
+    let report = load::load(&context.factory, &name, mode, &[]);
+    match report.status.as_str() {
+        "deployed" => {
+            out.insert("loaded".into(), Value::Bool(true));
             out.insert("restart".into(), Value::Bool(false));
         }
-        None => {
-            out.insert("loadable".into(), Value::Bool(false));
-            out.insert("restart".into(), Value::Bool(true));
-            out.insert("restartReasons".into(), json_value(&reasons));
+        "pending-restart" => {
+            out.insert("pendingRestart".into(), Value::Bool(true));
         }
+        _ => not_loaded(out, &report.problems),
     }
+    out.insert("report".into(), json_value(&report));
+}
+
+/// `out` of a component that was not loaded, and `why`.
+fn not_loaded(out: &mut Parameters, why: &[String]) {
+    out.insert("loadable".into(), Value::Bool(false));
+    out.insert("restart".into(), Value::Bool(true));
+    out.insert("restartReasons".into(), json_value(&why));
+}
+
+/// `get#FoundComponents`: the components in the component directories that are not loaded, each with what a load of it
+/// would be ([`load_offer`]), those whose `component.xml` could not be read, and whether this user may load them: they
+/// may be anyone's code, so that is `load#Component`'s to say (`ADMIN`).
+fn get_found_components(
+    ec: &ExecutionContext,
+    _service: &ServiceInfo<'_>,
+    _parameters: &Parameters,
+) -> Result<Parameters, LibError> {
+    let context = Context::of(ec, Tier::View)?;
+    let _authz = ec.disable_authz();
+    let (found, unread) = load::scan_all(&context.factory).map_err(|err| LibError::new(err.to_string()))?;
+    // those a load left for the next start
+    let pending: Vec<String> = context
+        .facade
+        .find("moqui.server.DeployedComponent")?
+        .condition(moqui_core::entity::Condition::equals(
+            "statusId",
+            Value::string("DcpPendingRestart"),
+        ))
+        .list()?
+        .into_values()
+        .iter()
+        .filter_map(|row| row.get("componentName").map(moqui_lib::object::to_plain_string))
+        .collect();
+    let rows: Vec<Json> = found
+        .iter()
+        .map(|component| {
+            let mut row = load_offer(&context, &component.name);
+            row["componentName"] = json!(component.name);
+            row["pending"] = json!(pending.contains(&component.name));
+            row["version"] = json!(component.version);
+            row["location"] = json!(component.location);
+            row
+        })
+        .collect();
+    let mut out = Parameters::new();
+    out.insert("components".into(), json_value(&rows));
+    out.insert("unread".into(), json_value(&unread));
+    out.insert(
+        "mayLoad".into(),
+        Value::Bool(moqui_core::user::is_in_group("ADMIN").unwrap_or(false)),
+    );
+    Ok(out)
 }
 
 /// Run `command`, killed past `timeout`: whether it succeeded and its output, both streams.
