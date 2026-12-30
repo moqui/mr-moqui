@@ -210,6 +210,9 @@ fn fields_of(index: &Index, list: &str, at: usize) -> BTreeMap<String, String> {
     out
 }
 
+/// A row of a list that came again: the list, where the row was and among which, and where it is now.
+type Move<'a> = (&'a String, usize, Arc<[Record]>, Option<usize>);
+
 /// A field with text typed in a row that is not shown now.
 #[derive(Clone, Debug)]
 pub(super) struct Apart {
@@ -232,7 +235,7 @@ impl Session {
             .map(|key| key.split('#').next().unwrap_or(key).to_string())
             .collect();
         self.rows_apart.retain(|key, _| dirty.contains(key));
-        let mut moves = Vec::new();
+        let mut moves: Vec<Move<'_>> = Vec::new();
         let mut dialogs = BTreeMap::new();
         for list in before.lists.keys() {
             let rows: Vec<usize> = (0..before.lists[list].rows.len())
@@ -403,7 +406,7 @@ impl Session {
     }
 
     /// The focus stays in the field it is in when its row is another's place now.
-    fn follow_focus(&mut self, before: &Index, moves: &[(&String, usize, Arc<[Record]>, Option<usize>)]) {
+    fn follow_focus(&mut self, before: &Index, moves: &[Move<'_>]) {
         let on = self.focus_id().to_string();
         let (node, part) = on.split_at(on.find('#').unwrap_or(on.len()));
         for (list, at, _, to) in moves {
