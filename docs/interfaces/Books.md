@@ -165,7 +165,42 @@ something through in would still reach nothing:
   `adoptedStyleSheets` and marks the CSS Custom Highlight API: neither adds an element to the text.
 - Of [foliate-js](https://github.com/johnfactotum/foliate-js) only `epubcfi.js` is used (`build/libs/assets/foliate-js`, pinned by commit).
 
+## PDF
+
+A PDF is not cleaned on the server: it is pictures of pages, and no page of it is markup. `m-book-reader` reads it in the browser with the vendored
+[pdf.js](https://github.com/mozilla/pdf.js) (`webroot/libs/pdfjs`, without its viewer), in the two frames of an EPUB, with one inner frame for the whole file:
+
+| | Where it comes from | What it may |
+| --- | --- | --- |
+| The reader (`WebrootPdfReader.js`) | the application's page | asks the host page's function for parts of the file, five at a time, and gives the files of pdf.js by name from a list |
+| The outer frame (`WebrootBookFrame.js`) | `GET /bookFrame?kind=pdf` | has the policy: that of an EPUB, with `worker-src blob:` and `'wasm-unsafe-eval'` |
+| The inner frame (`WebrootPdfPage.js`) | `srcdoc`, `sandbox="allow-scripts"` | shows the pages, unseen text over their pictures, and links |
+| Two workers in it | bytes that the reader gave | one parses the file, one draws |
+
+- **Why not in the application's page.** pdf.js handles a stranger's file, and a fault in it once ran scripts of a font. In the frame such a script has no session, no storage and nobody to ask: `connect-src 'none'`.
+  The policy names no host, so it is the same in the desktop and phone apps, whose own page has a policy that lets no worker be made of bytes.
+- **What never happens**: a script of the file runs (the part of pdf.js that would run one is not shipped), a form is made or sent, XFA is read, an attached file is opened, another program is started, or anything is asked of another server: a font, a character map or a file that is
+  elsewhere is not looked for. Of the annotations only links are taken; one that leads out is shown whole and opened only when the person says so.
+- **Files of pdf.js.** Character maps (`cmaps`) for East Asian text without its own, the Foxit fonts for the usual serif, fixed and symbol fonts where the system has none, and the decoders of JPEG 2000 and JBIG2 are asked for one at a time, when a file needs one. Without the
+  Liberation fonts (their license) the usual sans-serif comes from the system; colors by an ICC profile are approximate.
+- **A page that takes long is broken off.** Neither worker holds up the page, and both can be ended: when a page has been worked at for nine seconds without a step, or for 25 in all, the workers are started anew and the page says that it is too complicated. Time in which the
+  reader waits for a part of the file does not count.
+- **The net** is that of the chapters of an EPUB, with the number of a page. The watchdog too.
+
+| What | Limit |
+| --- | --- |
+| Pictures of pages | 16 million pixels for one, 64 for all that are there (5 and 20 on a phone or with little memory); a page that is shown larger is drawn in the part that is seen |
+| Pages there at once | Those that are seen and one row before and after |
+| A picture in the file; a piece of memory of a worker | 120 million pixels (40); four bytes for each |
+| Text of a page | 20,000 pieces, 400,000 characters; more is shown as a picture only |
+| Links of a page, parts of its structure, lines of the contents | 2000, 5000, 5000 |
+| Pages; the file | 100,000; 1.5 GB |
+| Starts of the workers | 8, then the file is closed |
+
+The list of pages of some files has no parts (many scans are so): pdf.js then looks at each page once when it opens the file, with a small request for each in a large one.
+
 ## What is not read
+
 
 A book with a password (`encrypted`) or whose pages are locked by copy protection (`protected`); fonts hidden by the ways of IDPF and Adobe
 are no such lock and are given as they were. Sound, films, spoken text (media overlays) and scripts of a book are not
@@ -193,4 +228,4 @@ package, `tree.rs` markup as a tree and written, `clean.rs` with `lists.rs`, `cs
 `looks.rs`, `sheets.rs` the imports, `refs.rs` the addresses, `search.rs`,
 `limits.rs`. Tests on fragments and books made there: `cargo test -p moqui-core --lib service::book`; the access of the services:
 `./moq test framework --spec BookReading`. The reader's page alone: `moqui test-client webroot --spec WebrootBookPage`; the whole reader:
-`./moq test-client example --spec BookReader`.
+`./moq test-client example --spec BookReader`, and `BookReaderPdf` over a PDF.
