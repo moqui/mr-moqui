@@ -21,6 +21,9 @@
 //! is on the app's own origin, whatever the request that reaches the server says. The scripts run by a nonce, new in
 //! each answer, which nothing in a book can know or read. `frame-src 'none'` stops a frame from going anywhere, since a
 //! browser holds a frame's navigations to the policy of the document around it, and `srcdoc` is no address.
+//!
+//! With `kind=pdf` it is the document for a PDF: its one frame reads the file with pdf.js, whose parser and renderer are
+//! workers made of bytes (`blob:`), and whose decoders of scanned pages are WebAssembly. A worker made so has the policy too.
 
 use std::collections::HashMap;
 
@@ -44,12 +47,17 @@ const HEADERS: &[(&str, &str)] = &[
 ];
 
 /// The policy: the scripts of `nonce`, the styles that are written into the page, pictures and fonts made of bytes, and
-/// nothing else, from here or anywhere.
-fn policy(nonce: &str) -> String {
+/// nothing else, from here or anywhere; for a PDF workers made of bytes and WebAssembly too.
+fn policy(nonce: &str, is_pdf: bool) -> String {
+    let (wasm, workers) = if is_pdf {
+        (" 'wasm-unsafe-eval'", "blob:")
+    } else {
+        ("", "'none'")
+    };
     format!(
-        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src blob: data:; \
+        "default-src 'none'; script-src 'nonce-{nonce}'{wasm}; style-src 'unsafe-inline'; img-src blob: data:; \
          font-src blob: data:; media-src 'none'; connect-src 'none'; object-src 'none'; frame-src 'none'; \
-         child-src 'none'; worker-src 'none'; form-action 'none'; frame-ancestors 'self'; \
+         child-src 'none'; worker-src {workers}; form-action 'none'; frame-ancestors 'self'; \
          base-uri 'none'"
     )
 }
@@ -75,7 +83,8 @@ fn html(nonce: &str, version: &str) -> String {
     )
 }
 
-/// `GET /bookFrame`, public: `v` is the version of the scripts, and nothing else is read of the request.
+/// `GET /bookFrame`, public: `v` is the version of the scripts, `kind=pdf` asks for the frame of a PDF, and nothing else is
+/// read of the request.
 pub(crate) async fn frame(Query(query): Query<HashMap<String, String>>) -> Response {
     let (Ok(first), Ok(second)) = (
         moqui_lib::private_fs::random_suffix(),
@@ -85,9 +94,10 @@ pub(crate) async fn frame(Query(query): Query<HashMap<String, String>>) -> Respo
     };
     let nonce = first + &second;
     let version = query.get("v").map(String::as_str).unwrap_or_default();
+    let is_pdf = query.get("kind").is_some_and(|kind| kind == "pdf");
     let mut builder = Response::builder()
         .status(200)
-        .header("content-security-policy", policy(&nonce));
+        .header("content-security-policy", policy(&nonce, is_pdf));
     for (name, value) in HEADERS {
         builder = builder.header(*name, *value);
     }
@@ -137,6 +147,31 @@ mod tests {
         );
         // each answer has a nonce of its own
         assert!(!header_of(&answer("").await).contains(nonce));
+    }
+
+    #[tokio::test]
+    async fn the_policy_for_a_pdf_adds_workers_of_bytes_and_webassembly_and_nothing_else() {
+        let policy_of = |kind: &str| {
+            let query = HashMap::from([("kind".to_string(), kind.to_string())]);
+            async { header_of(&frame(Query(query)).await) }
+        };
+        let without_nonce = |csp: String| {
+            let (before, rest) = csp.split_once("'nonce-").unwrap();
+            format!("{before}{}", rest.split_once('\'').unwrap().1)
+        };
+        let (pdf, epub) = (
+            without_nonce(policy_of("pdf").await),
+            without_nonce(policy_of("epub").await),
+        );
+        assert!(
+            pdf.contains("connect-src 'none'") && !pdf.contains("'unsafe-eval'"),
+            "{pdf}"
+        );
+        assert_eq!(
+            pdf.replace(" 'wasm-unsafe-eval'", "")
+                .replace("worker-src blob:", "worker-src 'none'"),
+            epub
+        );
     }
 
     fn header_of(response: &Response) -> String {

@@ -933,21 +933,25 @@ licenses/Unicode-3.0.txt, from ${UNICODE_URL}.
     produce: (ctx) => [['openui/lang-core.min.js', ctx.esbuildLangCore()]],
   },
   {
-    // PDF previews in Files: the PDF engine's Chromium page imports the two modules (crates/moqui-host/src/pdf.rs).
+    // PDF previews in Files: the PDF engine's Chromium page imports the display and worker modules (crates/moqui-host/src/pdf.rs). The
+    // PDF reader (js/WebrootPdfReader.js, js/WebrootPdfPage.js) takes these files too, each when a document needs it.
     // Pinned Oct 21, 2026; 6.4.299 was published Oct 3 and has the CVE-2024-4367 fix (4.2.67 and later).
     id: 'pdfjs', name: 'PDF.js', npm: 'pdfjs-dist', license: 'Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause',
-    licenseNote: 'The display and worker modules, and of the wasm directory the two decoders of scans: JPEG 2000 ' +
-      '(OpenJPEG, BSD-2-Clause) and JBIG2 (of PDFium, BSD-3-Clause and Apache-2.0). The standard_fonts (Foxit fonts ' +
-      'under a BSD license, Liberation fonts under GPL-2.0 with a font exception), cmaps, iccs and the rest of wasm are ' +
-      'not shipped.',
+    licenseNote: 'The display, worker and renderer modules; of the wasm directory the two decoders of scans: JPEG 2000 ' +
+      '(OpenJPEG, BSD-2-Clause) and JBIG2 (of PDFium, BSD-3-Clause and Apache-2.0); the character maps (cmaps, of Adobe, ' +
+      'BSD-3-Clause) and the Foxit fonts of standard_fonts (of PDFium, BSD-3-Clause). The Liberation fonts of standard_fonts ' +
+      '(GPL-2.0 with a font exception), the viewer, the sandbox for scripts, iccs and the rest of wasm are not shipped.',
     copy: [
       ['build/pdf.min.mjs', 'pdfjs/pdf.min.mjs'],
       ['build/pdf.worker.min.mjs', 'pdfjs/pdf.worker.min.mjs'],
+      ['build/pdf.renderer.min.mjs', 'pdfjs/pdf.renderer.min.mjs'],
       ['wasm/openjpeg.wasm', 'pdfjs/openjpeg.wasm'],
       ['wasm/jbig2.wasm', 'pdfjs/jbig2.wasm'],
+      ['cmaps/*.bcmap', 'pdfjs/cmaps/'],
+      ['standard_fonts/Foxit*.pfb', 'pdfjs/standard_fonts/'],
     ],
     licenseFiles: ['LICENSE', 'wasm/LICENSE_OPENJPEG', 'wasm/LICENSE_PDFJS_OPENJPEG', 'wasm/LICENSE_JBIG2',
-      'wasm/LICENSE_PDFJS_JBIG2'],
+      'wasm/LICENSE_PDFJS_JBIG2', 'cmaps/LICENSE', 'standard_fonts/LICENSE_FOXIT'],
   },
   {
     // The e-book reader's positions, EPUB CFI (js/WebrootBookPage.js, js/WebrootBookReader.js).
@@ -1361,7 +1365,7 @@ process.stdout.write(JSON.stringify(out));`;
     status(publishing ? 'Bundling' : 'Checking', `${lib.id} v${lib.version} (${lib.npm || lib.git.repository})`);
     const root = packages[lib.id].root;
     const files = [];
-    for (const [from, to] of lib.copy) {
+    for (const [from, to] of lib.copy.flatMap((one) => filesOf(root, one))) {
       outputs.set(to, readFileSync(join(root, from)));
       files.push({ path: to, from });
     }
@@ -1455,6 +1459,15 @@ process.stdout.write(JSON.stringify(out));`;
   }
   summary({ build: publishing, component: componentName() || 'webroot', files: outputs.size, output: outputLabel(here),
     libraries: libMeta.filter((lib) => lib.id !== 'license-texts').length });
+}
+
+// A pair of a library's copy: a file, or the files of a directory by a name with one star, into a directory.
+function filesOf(root, [from, to]) {
+  if (!from.includes('*')) return [[from, to]];
+  const dir = dirname(from), [start, end] = from.slice(dir.length + 1).split('*');
+  const names = readdirSync(join(root, dir)).filter((name) => name.startsWith(start) && name.endsWith(end)).sort();
+  if (!names.length) throw new Error(`no file is ${from}`);
+  return names.map((name) => [`${dir}/${name}`, to + name]);
 }
 
 function renderNotices(notices) {

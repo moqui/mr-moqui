@@ -139,4 +139,4 @@ function locationOf(kind) {
     return target
 }
 
-;({locationOf})
+;({locationOf, WORDS})
