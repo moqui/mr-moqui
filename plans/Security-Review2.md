@@ -12,7 +12,7 @@
 > done units and of findings that are all closed is of the other seven.
 >
 > **2026-12-30: the Low findings are in files of their own**, [Low1](Security-Review2-Low1.md) of this review (none open), and [Low2](Security-Review2-Low2.md)
-> (122 open) and [Low3](Security-Review2-Low3.md) (101 open) of an outside scan, all of whose entries have now been read.
+> (122 open) and [Low3](Security-Review2-Low3.md) (100 open) of an outside scan, all of whose entries have now been read.
 >
 > The scripted runs of December 20 and 21 found one High (fixed the day it was found), 8 Medium and 7 Low, all fixed.
 > Their reports, tables and scripts are in
@@ -604,6 +604,7 @@ Decided on 2026-12-29, with the check of an outside scan of the code of December
 | 24 | A drop-ship facility that several organizations use | Its integration is not changed while an organization outside the user's own uses it | SEC-BAP-238 |
 | 25 | The 20 open Low findings that asked for a decision (2026-12-30) | 17 are fixed as their entries say, 3 are accepted | [Security-Review2-Low2](Security-Review2-Low2.md) |
 | 26 | A renewal payment sent before a refund cancelled the subscription, and approved after it (2026-12-30) | The charge and the access stay; the store's staff are told, and the customer's mail says it | mr-mantle `4b38ddc30`, `1ac34e463` |
+| 27 | Whom a purchase order may be mailed to (2026-12-30) | An address of the supplier or of its current contacts, no other | SEC-BAP-271 |
 
 ### How two of the answers fit the rest
 
