@@ -8,6 +8,7 @@
 const {find, uncheckedCall} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const ROOM = "moqui.chat.ChatRoom"
 const MEMBER = "moqui.chat.ChatRoomMember"
+const INVITE = "moqui.chat.ChatRoomInvite"
 const CHAT = "org.moqui.chat.ChatServices."
 const ROLES = ["CmrOwner", "CmrModerator", "CmrMember"]
 
@@ -116,12 +117,21 @@ function setRole(row, roleEnumId) {
     return "role"
 }
 
+/** Ends the personal invites to the room that somebody has not answered, as they are taken out of it (remove#Member, leave): it takes
+ * a new invite, or a member who adds them, to be back. */
+const endInvites = ({chatRoomId, userId}) =>
+    find(INVITE)
+        .condition({chatRoomId, userId, statusId: "CriPending"})
+        .updateAll({statusId: "CriExpired", decidedDate: ec.user.nowTimestamp})
+
 /** As remove#Member has a member taken out: of the room, of its call that goes on, of its boards and of the live locations others
- * share in it. One who is out already is out by the application from now on, and comes in again as it says. */
+ * share in it, with the invites to it that they have not answered. One who is out already is out by the application from now
+ * on, and comes in again as it says. */
 function leave({chatRoomId}, row) {
     if (!row || keptOut(row)) return null
     const {userId} = row
     const wasIn = !row.leftDate
+    endInvites({chatRoomId, userId})
     if (wasIn) row.set("leftDate", ec.user.nowTimestamp)
     row.set("removedByUserId", userId)
     row.update()
@@ -147,4 +157,4 @@ function leave({chatRoomId}, row) {
     return "out"
 }
 
-;({make, keep})
+;({make, keep, endInvites})

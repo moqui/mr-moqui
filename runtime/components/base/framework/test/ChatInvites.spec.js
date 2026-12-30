@@ -2,7 +2,7 @@
 // link in which room; the token check and its states; a straight join and its event; a link with approval and the
 // moderators' queue (approve through add#Member, deny and the wait after it); a request is a use; a person taken out comes
 // back only by a request; the maker's block answers as not found and a blocking moderator does not see the request; an
-// external user and a public room; a room listed in Browse; the links' limit; revoke.
+// external user and a public room; a room listed in Browse; the links' limit; revoke; the personal invites of a person taken out.
 // Run: ./moq test framework --spec ChatInvites
 const A = "CHAT_INVITES_A" // owner of the private room
 const B = "CHAT_INVITES_B" // member, then moderator
@@ -363,5 +363,34 @@ feature("a request's limits: 10 waiting a person, 100 a room, 30 joins and reque
         tooMany.reasonCode == "tooManyRequests"
         full.reasonCode == "queueFull"
         limited.reasonCode == "rateLimited"
+    }
+})
+
+feature("a person taken out loses the personal invite they have not answered and comes back by a new one; one who leaves keeps it", {
+    when() {
+        const { chatRoomId } = as(A, CHAT + "create#Room", { roomTypeEnumId: "CrtPrivate", roomName: "Personal invites" })
+        const invited = (userId) => as(A, INVITES + "invite#Person", { chatRoomId, userId })
+        const inviteRow = (invite) => sys(() => ec.entity.find("moqui.chat.ChatRoomInvite").condition("chatRoomInviteId", invite.chatRoomInviteId).one())
+        const accept = (userId, invite) => as(userId, INVITES + "accept#RoomInvite", { chatRoomInviteId: invite.chatRoomInviteId })
+        // each is invited, and in before they answer
+        const invites = [C, D].map(invited)
+        const added = [C, D].map((userId) => as(A, CHAT + "add#Member", { chatRoomId, userId }).errors)
+        const out = [as(A, CHAT + "remove#Member", { chatRoomId, userId: C }).errors, as(D, CHAT + "remove#Member", { chatRoomId }).errors]
+        const after = invites.map(inviteRow)
+        const old = accept(C, invites[0])
+        const afterOld = member(chatRoomId, C)
+        const again = invited(C)
+        return { invites, added, out, after, old, afterOld, again, accepted: accept(C, again), afterNew: member(chatRoomId, C),
+            back: accept(D, invites[1]), backRow: member(chatRoomId, D) }
+    },
+    then({ invites, added, out, after, old, afterOld, again, accepted, afterNew, back, backRow }) {
+        invites.every((invite) => invite.errors == "")
+        added.join("") == "" && out.join("") == ""
+        after.map((row) => row.statusId).join() == "CriExpired,CriPending"
+        after[0].decidedDate != null && after[1].decidedDate == null
+        old.reasonCode == "notFound" && afterOld.leftDate != null
+        again.errors == "" && again.chatRoomInviteId != invites[0].chatRoomInviteId
+        accepted.errors == "" && afterNew.leftDate == null
+        back.errors == "" && backRow.leftDate == null
     }
 })
