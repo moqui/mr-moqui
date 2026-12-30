@@ -771,9 +771,9 @@ archived plan:
     have to be asked for by itself.
   - **Opted out** are 23 screens. Nineteen show something once and stay so. Three were not tried drawn in place, and could be:
     basic-comms' `JmpCommands` (needs a JMP number), tools' `EdgeNode/Pair/Connect` (needs two servers) and mr-boss's
-    `ProductionCostClose` (needs a work order with a cost close). mr-home's `Household/Settings` can be drawn in place once the next is done.
-  - **A row's action that asks for the password** (`recent-auth`) sends what the row's form has after the password was given. Drawn again
-    meanwhile with other rows, that is another record. A confirmation compares the two and sends nothing (`qvt.confirmClick`).
+    `ProductionCostClose` (needs a work order with a cost close). mr-home's `Household/Settings` is
+    opted out only for what a row's action sent after the password was given, which is compared now; it can be drawn in place once it is
+    tried so.
   - **Not checked** against the page loaded anew, for want of a record or an outside service: about 30 screens. Another 280 were compared
     with other data put in them, and not with a save of their own.
   - **A `.qvue` page or panel** with no `shellRefresh()` loads anew (mr-boss's "Post update" over the Backlog and the Timeline).
