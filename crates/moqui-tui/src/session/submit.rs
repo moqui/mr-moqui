@@ -428,10 +428,10 @@ impl Session {
         }
     }
 
-    /// The answer of a save that is the same record again, on a screen that is not opted out (`update-in-place="false"`): the screen is read again as F5
-    /// reads it, keeping the other edits, the rows picked and the focus. False when it is another screen or record, by the
-    /// browser's rule (`moqui.inPlace.samePage`): another path that does not open this one by default, or a parameter with
-    /// another value. One the answer names with nothing in it is taken away.
+    /// The answer of a save that is the same record again, on a screen that is not opted out (`update-in-place="false"`): the
+    /// screen is read again as F5 reads it, keeping the other edits, the rows picked and the focus. False when it is another
+    /// screen or record, by the browser's rule (`moqui.inPlace.samePage`): another path that does not open this one by default,
+    /// or a parameter with another value. One the answer names with nothing in it is taken away.
     fn update_in_place(&mut self, submitted: Option<&Submitted>, outcome: &TransitionOutcome) -> bool {
         if !self.model().screen.update_in_place || outcome.screen_url.is_empty() {
             return false;

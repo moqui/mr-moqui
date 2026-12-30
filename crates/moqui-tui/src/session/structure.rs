@@ -1008,14 +1008,22 @@ impl Session {
     /// The code editors bound to a form field show what the field holds ([`crate::components::code::follow`]): after a
     /// reload, whose edits stay in the fields, and after an answer that keeps, takes or gives up a field's text.
     pub(super) fn follow_editors(&mut self) {
-        // after a save the fields have the text from before it until the screen comes again, which its parents may do first
-        let is_coming = self.lanes.busy(&Purpose::Level);
+        // after a save the fields have the text from before it until the screen comes again, which its parents may do first, or
+        // until the body of the container they are in does
+        let is_level_coming = self.lanes.busy(&Purpose::Level);
         for (id, info) in &self.index.components {
             let Some(key) = self.editor_field(info) else {
                 continue;
             };
             let edited = self.edits.is_dirty(&key).then(|| self.edits.get(&key));
             let text = info.props["text"].as_str().unwrap_or("");
+            let is_around = |body: &str| id.strip_prefix(body).is_some_and(|rest| rest.starts_with('/'));
+            let mut dynamic = self.index.dynamic.iter();
+            let is_coming = is_level_coming
+                || (self.bodies_before && dynamic.any(|(body, info)| !info.dialog && is_around(body)))
+                || self
+                    .lanes
+                    .any_waiting(|purpose| matches!(purpose, Purpose::Fragment(body) if is_around(body)));
             // a field that came without the editor's text, or was saved while the screen stayed, says nothing of the props'
             if edited.is_none() && (is_coming || self.edits.get(&key) != text.replace("\r\n", "\n")) {
                 continue;

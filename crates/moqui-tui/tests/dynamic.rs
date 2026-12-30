@@ -1196,7 +1196,11 @@ fn a_screen_updated_in_place_keeps_the_other_edits() {
 /// `update-in-place="false"`: the save's screen is made anew, so nothing typed before it stays, as a one-time value on it must not.
 #[test]
 fn a_screen_that_opts_out_is_made_anew_after_a_save() {
-    let opted_out = IN_PLACE_JSON.replacen(r#""title": "Task" }"#, r#""title": "Task", "updateInPlace": false }"#, 1);
+    let opted_out = IN_PLACE_JSON.replacen(
+        r#""title": "Task" }"#,
+        r#""title": "Task", "updateInPlace": false }"#,
+        1,
+    );
     let (mut session, link) = started("/task?id=1", &[&opted_out]);
     let mut saved = TransitionOutcome::saved("Task saved");
     saved.screen_url = "/task?id=1".to_string();
@@ -1236,11 +1240,7 @@ fn a_save_answered_with_the_screen_over_a_default_tab_is_in_place() {
         let screen = format!(
             r#""screen": {{ "path": "/apps/app/Task/{name}", "pathList": ["apps", "app", "Task", "{name}"]{opened_from} }}"#
         );
-        IN_PLACE_JSON.replacen(
-            r#""screen": { "path": "/task", "title": "Task" }"#,
-            &screen,
-            1,
-        )
+        IN_PLACE_JSON.replacen(r#""screen": { "path": "/task", "title": "Task" }"#, &screen, 1)
     };
     let main = tab("Main", r#", "openedFrom": [{ "path": "/apps/app/Task" }]"#);
     let own = tab(
