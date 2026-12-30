@@ -165,7 +165,10 @@ pub(super) fn jobs<'a>(pool: &'a Pool, scratch: &'a Path) -> Jobs<'a> {
         queue_wait: Duration::from_secs(5),
         who: None,
         max_output: None,
+        room: 0,
         progress: None,
+        cancel: None,
+        time_limit: None,
         free: |_| None,
     }
 }
@@ -1295,6 +1298,7 @@ fn the_settings_take_their_defaults_and_bounds() {
     assert!(defaults.hwaccel.is_empty());
     assert_eq!(defaults.variant_location, "runtime://tmp/media-variant");
     assert_eq!(defaults.variant_days, 30);
+    assert_eq!((defaults.films_at_once(), defaults.conversion_idle), (1, Duration::from_secs(600)));
     let set = |name: &str| {
         match name {
             "enabled" => "false",

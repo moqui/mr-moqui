@@ -163,9 +163,16 @@ test("nothing stays selected that the source has no more, and other filters star
     await settled();
     assert.deepEqual(vm.selected, ids);
     data.list[0].ids = data.list[0].ids.filter((id) => id !== ids[1]);
+    const said = [], notify = moqui.notifyMessages;
+    moqui.notifyMessages = (list) => said.push(...list.map((one) => one.message));
     await grid().refresh();
     await settled();
     assert.deepEqual(vm.selected, [ids[0], ids[2]]);
+    // which is said, but not of what the page itself took out
+    data.list[0].ids = data.list[0].ids.filter((id) => id !== ids[2]);
+    await grid().refresh({ removed: [ids[2]] });
+    moqui.notifyMessages = notify;
+    assert.deepEqual([vm.selected, said], [[ids[0]], ["One of the chosen is not there any more, and is chosen no longer."]]);
     vm.filter = "favorites";
     await until(() => !vm.selected.length && $(".m-media-cell"), "nothing selected");
 });

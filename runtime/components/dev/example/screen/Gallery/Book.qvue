@@ -11,27 +11,32 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The book reader over a book made on the server: what a page gives it and what it keeps of what comes out. -->
+<!-- The book reader over a book or a PDF made on the server: what a page gives it and what it keeps of what comes out. -->
 <template><div class="m-page-fill">
-    <m-book-reader ref="reader" :source-key="kind" :load-package="loadPackage" :load-member="loadMember" :search-book="searchBook" v-model:settings="settings"
+    <m-book-reader ref="reader" :source-key="kind" :format="isPdf ? 'pdf' : 'epub'" :load-package="isPdf ? undefined : loadPackage" :load-member="loadMember" :search-book="searchBook" :settings="settings[isPdf ? 'pdf' : 'epub']" @update:settings="settings[isPdf ? 'pdf' : 'epub'] = $event"
             :position="positions[kind]" :highlights="marks" :bookmarks="bookmarks" height="calc(100vh - var(--m-foot, 0px) - 110px)"
             @position="positions[kind] = $event" @highlight="mark" @highlight-change="change" @highlight-remove="marks = marks.filter((one) => one.id !== $event.id)"
             @bookmark="bookmarks.push(Object.assign({id: ++last}, $event))" @bookmark-remove="bookmarks = bookmarks.filter((one) => one.id !== $event.id)">
-        <template #actions="{ isDark }"><q-select :dark="isDark" :model-value="kind" @update:model-value="open" dense borderless options-dense emit-value map-options :options="kinds" label="Book" style="min-width:110px"></q-select></template>
+        <template #actions="{ isDark }"><q-select :dark="isDark" :model-value="kind" @update:model-value="open" dense borderless options-dense emit-value map-options :options="kinds" label="Book" transition-duration="0" style="min-width:110px"></q-select></template>
     </m-book-reader>
 </div></template>
 
 <script>
 module.exports = {
     data() {
-        return { kind: 'text', kinds: [{label: 'Text', value: 'text'}, {label: 'Pictures', value: 'pictures'}, {label: 'Right to left', value: 'right'}],
+        return { kind: 'text', kinds: [{label: 'Text', value: 'text'}, {label: 'Pictures', value: 'pictures'}, {label: 'Right to left', value: 'right'}, {label: 'PDF', value: 'pdf'}],
             positions: {}, marks: [], bookmarks: [], settings: {}, last: 0 };
     },
+    computed: { isPdf() { return this.kind === 'pdf'; } },
     methods: {
+        // the page again after a save: the places and marks are the page's own, so there is nothing to read, and the reader stays as it is
+        shellRefresh() {},
         open(kind) { this.marks = []; this.bookmarks = []; this.kind = kind; },
         address(name, more) { return '/apps/gallery/Book/' + name + '?' + new URLSearchParams(Object.assign({kind: this.kind}, more)); },
         loadPackage() { return fetch(this.address('book')); },
-        loadMember(memberPath, { structureTag, signal }) { return fetch(this.address('member', {memberPath, structureTag}), {signal}); },
+        // of a PDF the reader asks for ranges of the file
+        // a browser asks for the parts of one address one after another, unless it keeps none of them
+        loadMember(memberPath, { what, range, structureTag, signal }) { return what === 'range' ? fetch('/apps/gallery/Book/file?v=1', {headers: {Range: range}, cache: 'no-store', signal}) : fetch(this.address('member', {memberPath, structureTag}), {signal}); },
         searchBook({ query, after, signal }) { return fetch(this.address('search', after ? {query, after} : {query}), {signal}); },
         mark(one) { this.marks.push(Object.assign({id: ++this.last}, one)); },
         change(one) { this.marks = this.marks.map((mark) => mark.id === one.id ? Object.assign({}, mark, one) : mark); }
