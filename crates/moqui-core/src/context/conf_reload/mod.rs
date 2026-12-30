@@ -787,8 +787,18 @@ fn put_in_running(factory: &ExecutionContextFactory, item: &Planned, files: &mut
         Some(live) => target.node.set_attribute(target.attribute.clone(), live),
         None => {
             target.node.remove_attribute(&target.attribute);
-            // an element a set made, empty again, goes with its attribute
-            if made_here && target.node.attributes().is_empty() && target.node.child_count() == 0 {
+            // an element a set made, empty again but for the key it is named by, goes with its attribute
+            let path: Vec<&str> = target.path.steps.iter().map(|step| step.element.as_str()).collect();
+            let keys = match catalog::keying(&path) {
+                moqui_lib::node::path::Keying::By(keys) => keys,
+                _ => &[],
+            };
+            let only_keys = target
+                .node
+                .attributes()
+                .iter()
+                .all(|(name, _)| keys.contains(&name.as_str()));
+            if made_here && only_keys && target.node.child_count() == 0 {
                 if let Some(parent) = target.node.parent() {
                     parent.remove_where(|child| child.same_node(&target.node));
                     lock(&created.0).remove(&element_key);
