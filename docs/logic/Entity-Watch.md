@@ -417,7 +417,9 @@ as it is in the end. It is told as any other change: that the page may have chan
   rows they were. It is told to the lists with no entity filter, and to the pages that show a record of the entity, also when the filter of their
   user hides all the rows written: they learn that something of the entity changed. So a row that is made or deleted counts as a change of
   the record that owns it (an order and its lines) also for one who may not see the row.
-- **What is no list:** `one` and `count` finds, distinct and grouped ones, those of a view with an aggregate or made in a script, or with a `having` condition,
+- **Distinct finds** are lists too. Where their rows do not have the key of a record, a change of a field that they show is told as a row that comes. A
+  row that only doubles one that is there costs a look that finds nothing.
+- **What is no list:** `one` and `count` finds, those of groups (a view with an aggregate, a `having` condition or `distinct` in its own condition), of a view made in a script,
   nearest-vector finds, and any that is not made with the user's own authorization. Those of a request that is no page of a tab (REST,
   an export) leave nothing behind, nor do those of a page that fails.
 - **On this server only.** The lists of tabs on another member of a cluster are not told yet, nor are those of a page that another

@@ -142,6 +142,7 @@ fn filtered(facade: &EntityFacade, name: &str, own: Option<Condition>, filter: O
         own,
         filter,
         order: vec!["label"],
+        distinct: None,
         behind: false,
     };
     read::show_list(read::list(facade, listed));
@@ -529,11 +530,111 @@ fn equal_lists_are_held_once_and_go_with_their_pages() {
         let open = || find(&facade, TASK).eq("statusId", text("Open"));
         open().one().unwrap();
         open().count().unwrap();
-        open().select_field("statusId").distinct(true).list().unwrap();
         let _paused = read::pause();
         open().list().unwrap();
     });
     assert_eq!((held(), seen.lists.len()), (0, 0));
+}
+
+/// Change a thing as a service does: read and written in one transaction.
+fn change_thing(facade: &EntityFacade, id: &str, field: &str, value: Value) {
+    let tx = facade.transactions_for(THING).unwrap();
+    let done = tx.run(TransactionAttribute::ForceNew, None, || {
+        let mut thing = find(facade, THING).eq("thingId", text(id)).one()?.unwrap();
+        thing.set(field, value);
+        thing.update(facade)
+    });
+    done.unwrap();
+}
+
+/// A distinct find is a list as any other. Its rows do not name their records where the key is not selected: then what they
+/// show is what the list goes by too.
+#[test]
+fn a_distinct_find_is_a_list_and_goes_by_what_it_shows() {
+    let facade = open();
+    let watches = facade.watches();
+    let distinct = |name: &str, fields: &[&str]| {
+        page(&facade, "ann", || {
+            let find = find(&facade, name).eq("statusId", text("Open")).distinct(true);
+            let find = fields.iter().fold(find, |find, field| find.select_field(field));
+            find.list().unwrap();
+        });
+        watches.stats().lists
+    };
+    task(&facade, "K1", "Open");
+    let as_one_more = |fields: &[&str], id: &str| {
+        assert_eq!(distinct(TASK, fields), 1, "{fields:?}");
+        task(&facade, &format!("{id}-done"), "Done");
+        assert_eq!(told(&facade), nobody(), "{fields:?}");
+        task(&facade, id, "Open");
+        assert_eq!(told(&facade), ["ann"], "{fields:?}");
+        assert_eq!(distinct(TASK, fields), 1);
+        change_task(&facade, "K1", "thingId", text(id));
+        assert_eq!(told(&facade), nobody(), "of no row it shows and no field: {fields:?}");
+        change_task(&facade, "K1", "label", text(id));
+        assert_eq!(told(&facade), ["ann"], "{fields:?}");
+    };
+    as_one_more(&["label"], "K2");
+    distinct(TASK, &["label", "taskId"]);
+    change_task(&facade, "K1", "label", text("three"));
+    assert_eq!(told(&facade), ["ann"], "a record that is shown");
+    distinct(TASK, &["label", "taskId"]);
+    task(&facade, "K4", "Open");
+    assert_eq!(told(&facade), ["ann"]);
+    let first = |fields: &[&str]| {
+        page(&facade, "ann", || {
+            let find = find(&facade, TASK).eq("statusId", text("Open")).distinct(true);
+            let find = fields.iter().fold(find, |find, field| find.select_field(field));
+            find.order_by("taskId", false).limit(1).list().unwrap();
+        });
+        change_task(&facade, "K4", "label", text(&format!("four of {}", fields.len())));
+        told(&facade)
+    };
+    assert_eq!(
+        first(&["taskId", "label"]),
+        nobody(),
+        "a record further down, known by its key"
+    );
+
+    // of a view, what it shows of each member
+    grounds::thing(&facade, "T1", "bob");
+    assert_eq!(distinct(TASK_THING, &["thingLabel"]), 1);
+    change_thing(&facade, "T1", "ownerId", text("cid"));
+    assert_eq!(told(&facade), nobody());
+    change_thing(&facade, "T1", "label", text("another"));
+    assert_eq!(told(&facade), ["ann"]);
+}
+
+/// Of a row that the user may not see a distinct find says no more than another.
+#[test]
+fn a_distinct_find_keeps_to_the_filter() {
+    let facade = open();
+    let distinct = || {
+        page(&facade, "ann", || {
+            let listed = Listed {
+                name: TASK,
+                own: None,
+                filter: Some(through_thing(&facade, "ann")),
+                order: Vec::new(),
+                distinct: Some(vec!["label"]),
+                behind: false,
+            };
+            read::show_list(read::list(&facade, listed));
+        });
+    };
+    grounds::thing(&facade, "T1", "bob");
+    distinct();
+    task(&facade, "K1", "Open");
+    let asked = || {
+        facade.watches().answer_asks(&facade);
+        told(&facade)
+    };
+    assert_eq!(asked(), nobody());
+    change_task(&facade, "K1", "label", text("two"));
+    assert_eq!(asked(), nobody());
+    change_thing(&facade, "T1", "ownerId", text("ann"));
+    change_task(&facade, "K1", "label", text("three"));
+    assert_eq!(asked(), ["ann"]);
 }
 
 #[test]
@@ -628,6 +729,7 @@ fn a_view_is_judged_by_the_member_that_is_written() {
             own: Some(own),
             filter,
             order: vec!["taskId"],
+            distinct: None,
             behind: false,
         };
         page(&facade, "ann", || read::show_list(read::list(&facade, listed)));
@@ -696,6 +798,7 @@ fn a_list_read_from_a_replica_is_told_of_what_that_may_not_have() {
             own: Some(Condition::equals("statusId", text(status))),
             filter,
             order: Vec::new(),
+            distinct: None,
             behind: true,
         };
         page(&facade, "ann", || read::show_list(read::list(&facade, listed)));
