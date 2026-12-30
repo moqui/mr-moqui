@@ -342,7 +342,8 @@ fn every_use_of_cryptography_is_in_the_inventory() {
     assert!(
         wrong.is_empty(),
         "{INVENTORY} is not what the code calls. Read each use, then list it (UPDATE_GOLDEN=1 cargo test -p moqui-release \
-         crypto_inventory, and write what a new row is for):\n{}",
+         crypto_inventory, write what a new row is for, and put back the rows of hash or random alone that it took from the \
+         first table):\n{}",
         wrong.join("\n")
     );
 }

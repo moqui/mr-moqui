@@ -5498,6 +5498,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
+ "winapi-util",
  "zeroize",
  "zip",
 ]

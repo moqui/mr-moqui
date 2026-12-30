@@ -24,9 +24,12 @@
 //! - **Not here.** A root the conf of this server does not name, or whose folder is not there, answers an error of
 //!   [`ErrorKind::Unavailable`] to everything, where a file that is not there is `None` or
 //!   [`ErrorKind::NotFound`]; [`crate::context::ResourceFacade::storage_status`] asks it alone.
-//! - **No versions.** A file's tag is its size and its modification time, as fine as the file system keeps it, so a
-//!   response can be pinned to it. An open file is compared with its tag at each window that is read. A program that
-//!   writes a file and puts back its time and size is not seen.
+//! - **No versions.** A file's tag is its size, its modification time and, where the file system keeps one, the time its
+//!   status changed (on Windows its number on the volume), as fine as they are kept, so a response can be pinned to it and
+//!   two files of one size and time that swap their names are seen. New rights or a link give another tag to the same
+//!   content too: who keeps tags compares the content then. Not seen is a swap on a file system that says no more (FAT,
+//!   and FUSE and SMB on Linux, whose status time is not to be relied on), and one in the same tick of the file system's
+//!   clock as the look before it. An open file is compared with its size and time at each window that is read.
 //! - **Writes** go to a new hidden file in the same folder, which then takes the name, so a write that fails leaves the
 //!   file as it was. They are no part of a transaction: a rollback does not take them back. What a server that ended in
 //!   the middle of a write left is taken away a day later, by the next write in that folder.
@@ -244,10 +247,26 @@ fn millis(modified: i128) -> Option<i64> {
 /// How the tag of a file of this storage begins.
 const TAG: &str = "disk-";
 
-/// The strong tag of a file: the same size and time are the same content here. It is for the server's own records; a
-/// response and an address have [`public_tag`] of it.
+/// What names the content of a file here: its size, its time and its mark ([`Meta::mark`]).
+fn id_of(meta: &Meta) -> String {
+    let mut id = format!("{}-{}", meta.len, meta.modified);
+    if meta.mark != 0 {
+        id.push_str(&format!("-{}", meta.mark));
+    }
+    id
+}
+
+/// Whether the tag of a file of this storage has a mark, by which two files of one size and time are told apart.
+pub fn is_marked(tag: &str) -> bool {
+    // a time before 1970 begins with a -
+    tag.strip_prefix(TAG)
+        .and_then(|id| id.split_once('-'))
+        .is_some_and(|(_, rest)| rest.trim_start_matches('-').contains('-'))
+}
+
+/// The strong tag of a file. It is for the server's own records; a response and an address have [`public_tag`] of it.
 fn tag_of(meta: &Meta) -> String {
-    format!("{TAG}{}-{}", meta.len, meta.modified)
+    format!("{TAG}{}", id_of(meta))
 }
 
 /// What a browser is told in place of a content's tag, in an `ETag` or an address: for a file of this storage, or what was
@@ -330,7 +349,7 @@ impl ByteSource for DiskSource {
                 Err(err) => return Err(io(err)),
             }
         }
-        if Folder::file_meta(&self.file).map_err(io)? != self.meta {
+        if !Folder::file_meta(&self.file).map_err(io)?.is_as_written(&self.meta) {
             return Err(changed());
         }
         Ok(buf)
@@ -1113,7 +1132,7 @@ impl ResourceProvider for DiskProvider {
             .filter(|meta| meta.kind == Kind::File)
             .map(|meta| ContentAddress {
                 kind: ContentKind::FileTime,
-                id: format!("{}-{}", meta.len, meta.modified),
+                id: id_of(&meta),
                 size: meta.len,
                 tag: tag_of(&meta),
             }))

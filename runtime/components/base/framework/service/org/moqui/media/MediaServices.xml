@@ -56,6 +56,20 @@ along with this software (see the LICENSE.md file). If not, see
                 variant of a large video) is run asynchronously by its caller rather than waited for.</description></parameter>
         </in-parameters>
     </service>
+    <service verb="define" noun="KnownContent" type="interface">
+        <description>What a caller with authorization disabled, who gives a location, knows the source's content by. What is made
+            is then kept by that name and not by the location, so a file that moved keeps its copies and equal files share
+            them. All three say of one content; without contentName or contentTag, and for another caller, they are passed over.</description>
+        <in-parameters>
+            <parameter name="contentName"><description>A name that no other content has, wherever it is. A copy is answered by it,
+                so it is never taken from who asked</description></parameter>
+            <parameter name="contentTag"><description>The tag (ec.resource.getContentAddress) that the source has with that content.
+                With another one the content is not known, and what is made is named by the location and its version</description></parameter>
+            <parameter name="quickTag"><description>The SHA-256 of the content's size in digits and a line feed, its first 64 KiB
+                and its last, where it is longer. A job compares it with what it reads, for storage whose tag may not tell two
+                files apart</description></parameter>
+        </in-parameters>
+    </service>
     <service verb="define" noun="MediaParameters" type="interface">
         <description>The typed parameters of a transcode or a variant; each left out takes the preset's own.</description>
         <in-parameters>
@@ -150,14 +164,15 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="MediaVariant" type="rust" location="moqui_host::media::services::get_media_variant" transaction="ignore">
         <description>A file derived from the source by a preset (a web-video of a .mov, a web-audio of a recording), made
             once and kept under media@variant-location for media@variant-days, named by a hash of the source's location,
-            its version (the version name, else its size and time) and the preset with its parameters: a new version gets
-            a new variant, and requests for one being made share its job. A variant kept is answered without a helper.
+            its version (the version name, else its size and time), or the name of its content where the caller knows one
+            (define#KnownContent), and the preset with its parameters: a new version gets a new variant, and requests for one being made share its job. A variant kept is answered without a helper.
             variantLocation, its contentType, and made (this call made it), with width, height and durationMs when it
             did. A job that failed in a way a retry would not mend (badInput, unsupported) is answered so again for six
             hours with no job. With keptOnly no job runs: the variant kept, or reasonCode preparing (this server is
             making it), notReady (not made, a helper there to make it), or the reason it cannot be made (notAvailable,
             badInput, unsupported), with no error. No transaction.</description>
         <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <implements service="org.moqui.media.MediaServices.define#KnownContent"/>
         <implements service="org.moqui.media.MediaServices.define#MediaParameters"/>
         <in-parameters>
             <parameter name="keptOnly" type="Boolean" default="false"><description>Answer what the variant is now and
@@ -185,8 +200,9 @@ along with this software (see the LICENSE.md file). If not, see
             notAvailable (no helper, or an older one), refused (the file is over the store's limit), badInput, unsupported (its
             picture is of a kind that is not looked into, or no container takes it), noSpace, failed. The file itself says the place,
             so with a reason nothing is sent. A failure is answered again for a while without another try. For photos see
-            copy#ImageWithoutMetadata. No transaction.</description>
+            copy#ImageWithoutMetadata. It is kept by the source and its version, or by its content (define#KnownContent). No transaction.</description>
         <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <implements service="org.moqui.media.MediaServices.define#KnownContent"/>
         <in-parameters>
             <parameter name="start" type="Boolean" default="true"><description>Have the copy made when it is not there</description></parameter>
         </in-parameters>
@@ -447,7 +463,8 @@ along with this software (see the LICENSE.md file). If not, see
             upright, in sRGB, without metadata, never larger than the file's own; a JPEG, or a lossless WebP where some of it is
             transparent. Made at the first request, with the smaller sizes, and kept (media/derived-pictures) until
             the room is needed: under the content, so a moved file keeps its pictures and equal files share them. The size and
-            time of a file on a disk name it for its own path only, as two files may have the same.
+            time of a file on a disk name it for its own path only, as two files may have the same; where the disk has no
+            mark of a file (FAT, and FUSE and SMB on Linux) its first and last 64 KiB are read too.
 
             pictureLocation is where it is now. The store checks no access, so it is sent at once and not kept in a row or told
             to a page. width and height are the picture's, sourceWidth and sourceHeight the file's as shown (a video's: its

@@ -31,7 +31,7 @@ pub(crate) mod types;
 use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
-    JobError, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
+    JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
     StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
