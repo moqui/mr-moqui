@@ -774,11 +774,13 @@
             return text.slice(1, -1).replace(/\\(u[0-9a-f]{4}|.)/gi, (match, ch) => (ch === "n" ? "\n" : ch === "r" ? "\r" : ch.length > 1 ? String.fromCharCode(parseInt(ch.slice(1), 16)) : ch));
         },
         // A merged screen's text as what the user can see of it: without the values of the fields no control shows (stamps, keys made
-        // anew), without what is marked data-volatile or m-volatile. all: with its lists, page: without; hidden: those values by form and field.
+        // anew), without what is marked data-volatile or m-volatile. all: with its lists, page: without; hidden: those values by form and field;
+        // forms: each with its name and both kinds of values.
         read(text) {
             // the browser keeps a template's content apart
             const doc = new root.DOMParser().parseFromString("<body>" + String(text || "").replace(/<(\/?)template\b/g, "<$1m-template"), "text/html");
             const hidden = {};
+            const forms = [];
             doc.querySelectorAll("m-form, m-form-link").forEach((form) => {
                 const shown = new Set();
                 const inner = form.innerHTML;
@@ -788,6 +790,7 @@
                 const values = {};
                 form.setAttribute(":fields-initial", JSON.stringify(entries.filter(([name, value]) => shown.has(name) || (values[name] = value, false))));
                 hidden[form.getAttribute("name") || ""] = values;
+                forms.push({ name: form.getAttribute("name") || "", hidden: values, shown: Object.fromEntries(entries.filter(([name]) => shown.has(name))) });
             });
             doc.querySelectorAll('[data-volatile], .m-volatile, input[type="hidden"]').forEach((el) => el.remove());
             const all = watch.timeless(doc.body.innerHTML);
@@ -797,7 +800,7 @@
                 [":rows", ":board", ":calendar", ":tree"].forEach((name) => el.removeAttribute(name));
                 Array.from(el.children).filter((kid) => kid.localName === "m-template").forEach((kid) => kid.remove());
             });
-            return { all, page: watch.timeless(doc.body.innerHTML), hidden };
+            return { all, page: watch.timeless(doc.body.innerHTML), hidden, forms };
         },
         // Nothing the user sees changed, but a stamp or a key a form will send did.
         takeHidden(part, was, now) {
@@ -811,6 +814,36 @@
                     form.fields[name] = value;
                     form.fieldsOriginal[name] = value;
                 });
+            });
+        },
+
+        // The names of a version that a save checks: not that of a version chosen, compared or restored.
+        VERSION: /^(?:expected\w*|lastUpdated)(?:Stamp|Version|Revision|Hash)$|^(?:(?:record|order|agreement|schedule)R|r)evision$/,
+        // A form is about to be sent from a page (text) that is kept for what it shows once, while a newer answer of it (now) waits
+        // (moqui.inPlace, hold). It sends what the user sees in it, with the version that the newer has for the same record; but only
+        // when no other save changed what they see: a field may differ that was filled with what is given once, so that the page before
+        // (before) has the value of now. Else, and for a button with no field, it keeps the version of what they see, by which the
+        // server tells them.
+        renews(form, text, now, before) {
+            const name = nameOf(form);
+            const mine = watch.read(text).forms.filter((one) => one.name === name);
+            if (mine.length !== 1 || !Object.keys(mine[0].shown).length) return;
+            const [{ shown, hidden }] = mine;
+            const record = (one) => JSON.stringify(Object.entries(one.hidden).filter(([field]) => !watch.VERSION.test(field) && !/^operationKey$|^moqui/.test(field)).sort());
+            // the form of the same record there, when it is the only one: a row may have another number
+            const same_ = (html) => {
+                const bare = (one) => (inRow(one) ? rowless(one) : one);
+                const all = html ? watch.read(html).forms.filter((one) => bare(one.name) === bare(name) && record(one) === record(mine[0])) : [];
+                return all.length === 1 ? all[0] : null;
+            };
+            const newer = same_(now);
+            const older = same_(before);
+            if (!newer || !Object.keys(shown).every((field) => newer.shown[field] === shown[field] || (older && older.shown[field] === newer.shown[field]))) return;
+            Object.keys(hidden).filter((field) => watch.VERSION.test(field)).forEach((field) => {
+                const value = newer.hidden[field] === undefined ? null : watch.literal(newer.hidden[field]);
+                if (value === null || form.fields[field] !== watch.literal(hidden[field])) return;
+                form.fields[field] = value;
+                form.fieldsOriginal[field] = value;
             });
         },
 

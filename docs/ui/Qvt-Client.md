@@ -324,8 +324,10 @@ save adds or removes something before it.
 - **What is given once** (a link just made, a code): an answer with the class `m-shown-once` in it, or the header `X-Moqui-Watch: once`, is
   drawn whatever was saved since it was asked for. While it shows, a newer answer that no save of the user's asked for since (another save
   that crossed it, `moqui.inPlace.reload`, a panel's or a list's own reload) is held (`inPlace.hold`). It is drawn when the user applies it
-  in Entity Watch's notice, when the marked value is gone (its dialog closed), or as a form of the page is sent, before that, so the form
-  posts the versions of now; and the next save's page takes its place. A screen that takes a value from the session as it is drawn has to
+  in Entity Watch's notice or when the marked value is gone (its dialog closed), and the next save's page takes its place. A form sent
+  meanwhile goes as the user sees it, a draft in its fields too, with the held page's version (`expectedRevision`, `lastUpdatedStamp`, ...:
+  `moqui.watch.VERSION`) when that has the form for the same record and no other save changed what the form shows; else, and for a button
+  with no field, with the version the page was shown with, so the server refuses it when the record was changed. A screen that takes a value from the session as it is drawn has to
   mark it: the header does not tell of `ec.web.sessionAttributes`.
 - **A `.qvue` page** (the page's own screen) with a `shellRefresh()` method reads its data again by that, called once for a save that is
   answered with the page; the levels above it are drawn in place, and the containers in it load again. The method takes new data as after the page's own saves: an

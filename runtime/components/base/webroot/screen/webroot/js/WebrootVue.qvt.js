@@ -1308,9 +1308,11 @@
                 // count: a component that copies a property as it is made takes it again when this changes (m-editable)
                 provide() { return { mInPlace: drawn }; },
                 // once: it shows what is given once. from: which time of asking it is the answer of, at: how often was asked when it was
-                // drawn. held: a newer one, which waits (hold)
-                mqInPlace: { text: () => shown, once: !!gives, from: 0, at: inPlace.asks, seen: false, held: null,
+                // drawn. held: a newer one, which waits (hold), before: the page there was before
+                mqInPlace: { text: () => shown, once: !!gives, from: 0, at: inPlace.asks, seen: false, held: null, before: null,
                     take(now, once, from) {
+                        // two that crossed: the one before both
+                        if (!(from < this.from)) this.before = shown;
                         shown = now;
                         compiled = null;
                         Object.assign(this, { once: !!once, from: from || inPlace.asks, at: inPlace.asks, seen: false, held: null });
@@ -1380,28 +1382,23 @@
             return marked || !place.seen;
         },
         // A newer answer than the one vm shows ({text, once, from}), which would take away what was given once. It is drawn when the user
-        // sends a form of the page (so that has the versions of now), applies it in Entity Watch's notice, or that value is gone; and the
-        // answer of the user's next save takes its place.
+        // applies it in Entity Watch's notice, or that value is gone; and the answer of the user's next save takes its place.
         hold(vm, held) {
             const place = inPlace.of(vm);
             place.held = held;
             if (moqui.watch) moqui.watch.offers(vm, place.text(), held.text);
             const timer = setInterval(() => {
                 if (place.held !== held || inPlace.of(vm) !== place || vm.$.isUnmounted) clearInterval(timer);
-                else if (!inPlace.keeps(vm)) inPlace.catchUp(vm);
+                else if (!inPlace.keeps(vm)) {
+                    if (moqui.watch) moqui.watch.offers(vm, held.text);
+                    inPlace.put(vm, held.text, held.once, held.from);
+                }
             }, inPlace.LOOK);
         },
-        // What is held for the screens around a component, itself one of them, is drawn. True when there was something.
-        catchUp(vm) {
-            let some = false;
-            for (let at = vm; at; at = at.$parent) {
-                const { held } = inPlace.of(at) || {};
-                if (!held) continue;
-                some = true;
-                if (moqui.watch) moqui.watch.offers(at, held.text);
-                inPlace.put(at, held.text, held.once, held.from);
-            }
-            return some;
+        // A form is about to be sent: from a page that is held back it goes as the user sees it, with the version of now where that is right.
+        sends(form) {
+            const place = inPlace.of(inPlace.around(form));
+            if (place && place.held && moqui.watch) moqui.watch.renews(form, place.text(), place.held.text, place.before);
         },
         // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
         // when a save was answered meanwhile and the screen is asked for once more. unasked: not for a save of the user's in a form or a
@@ -4145,8 +4142,7 @@
         methods: {
             submitForm() {
                 if (this.disable) return;
-                // the page may be behind for something it shows once: the form is sent as it is by now, when it is still there
-                if (inPlace.catchUp(this)) { this.$nextTick(() => { if (!this.$.isUnmounted) this.submitForm(); }); return; }
+                inPlace.sends(this);
                 if (this.noValidate) this.submitGo();
                 else this.$refs.qForm.validate().then((success) => {
                     if (success) this.submitGo();
