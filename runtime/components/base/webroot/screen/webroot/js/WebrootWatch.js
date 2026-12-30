@@ -1075,6 +1075,30 @@
             .map((one) => one.slice(field.length)).filter((suffix) => watch.holds(form, suffix, key)),
         // the forms of rows of that name and place that have them
         rowForms: (formName, box, key) => watch.forms().filter((one) => inRow(nameOf(one)) && rowless(nameOf(one)) === formName && boxOf(one) === box && watch.holds(one, "", key)),
+        // The names of the forms that are of another record in the text now than in the one shown before, by parameters that came to the address or
+        // went from it (values: what is or was in them): one that no control shows is another there, and is an ID or was or is such a value.
+        // Versions say nothing of it, and the forms and values of a row go by the row (rowKey).
+        formsOfOthers(shown, now, values) {
+            const [before, after] = [shown, now].map((text) => watch.read(text).hidden);
+            const of = (form, name) => {
+                const value = own(form, name) ? form[name] : "null";
+                const text = watch.literal(value);
+                return text === null ? value.replace(/^(?:null|undefined)$/, "") : text;
+            };
+            return Object.keys(before).filter((form) => !inRow(form) && own(after, form) && Object.keys(Object.assign({}, before[form], after[form])).some((name) => {
+                if (VERSION.test(name) || /^_|_\d+$/.test(name)) return false;
+                const [was, is] = [of(before[form], name), of(after[form], name)];
+                return was !== is && (isId(name) || values.has(was) || values.has(is));
+            }));
+        },
+        // What was typed in those forms of vm is offered to be copied, and they go on with what is stored.
+        letGo(vm, names) {
+            const forms = watch.forms().filter((form) => names.includes(nameOf(form)) && watch.within(form, vm));
+            const typed = forms.reduce((all, form) => all.concat(watch.typedIn(form)), []);
+            typed.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
+            watch.kept = watch.kept.filter((item) => !forms.includes(item.form));
+            if (typed.length) watch.keep(typed.map((item) => ({ form: null, label: item.label, mineText: item.mineText })));
+        },
         // What the user typed in the forms of a part, to be put in the forms made in their place.
         keepOf(part) {
             const out = [];

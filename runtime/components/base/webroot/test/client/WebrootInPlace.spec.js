@@ -469,6 +469,57 @@ feature("a container that is sent to another record and on from there, or read a
     }
 })
 
+// a page and its panel, each with a form of the record that its address names, or of none, and one that is of no record
+const RECORDS = PAGE.replace("inPlace&&at.pathname==='/apps/Order.qvt'", "at.pathname!=='/none'")
+    .replace("window.asked=[];", "window.asked=[];window.goes={};window.asks=(name)=>{const value=new URLSearchParams(asked[asked.length-1].split('?')[1]||'').get(name);return value?'\\''+value+'\\'':'null';};")
+    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+asked[asked.length-1]+'</i><input id="Box"><m-form id="Ask" name="Ask" action="/note" :fields-initial="{\\'part\\':'+asks('rec')+',\\'ask\\':\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form>'+
+        '<m-form id="Find" name="Find" action="/note" :fields-initial="{\\'list\\':'+asks('list')+',\\'find\\':\\'\\'}" v-slot="f">'+line('find','Find')+line('list','List')+'</m-form>'`)
+    .replace(":fields-initial=\"{note:\\'\\'}\"", ":fields-initial=\"{\\'ownerId\\':'+asks('orderId')+',\\'note\\':\\'\\'}\"")
+    .replace("JSON.stringify(to?{screenUrl:to}:{valueText:order.due})", "JSON.stringify(goes)")
+feature("a link or a save that adds a record to the address, or takes it away, puts nothing that was typed for the one in the form of the other: it is offered to be copied; with a filter added, what is typed stays", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(RECORDS)
+        page.waitFor(() => text("PanelText") === "Panel.qvt" && idle())
+        return page.evaluate(() => {
+            const wait = (left = 100) => new Promise((resolve) => setTimeout(resolve, 10)).then(() => (left && !idle() ? wait(left - 1) : new Promise((resolve) => setTimeout(resolve, 60))))
+            const { state, ASK } = moqui.watch
+            const form = (id) => moqui.watch.forms().find((one) => one.$attrs.id === id)
+            const offered = () => new Promise((resolve) => setTimeout(resolve, ASK + 60)).then(() => { const texts = state.lost.map((one) => one.text).join(); moqui.watch.state.lost = []; moqui.watch.state.conflictShow = false; return texts })
+            const out = {}
+            // name: what is typed for the record of before, what the forms are of and have then, whether it was drawn in place, and what is offered
+            const link = (name, url, again) => () => {
+                const box = document.getElementById("Box")
+                type("Ask", name); type("Find", "found")
+                vm.activeContainers.Panel.load(url)
+                if (again) vm.activeContainers.Panel.load(again)
+                return wait().then(offered).then((texts) => { out[name] = [form("Ask").fields.part, input("Ask").value, input("Find").value, box.isConnected, texts].join("|") })
+            }
+            const save = (name, answer) => () => {
+                const title = document.getElementById("Title")
+                goes = answer; type("Note", name); type("Edit", name); named("Save").click()
+                return wait().then(offered).then((texts) => { out[name] = [form("Note").fields.ownerId, input("Note").value, title.isConnected, vm.currentSearch, texts].join("|") })
+            }
+            const at = "/apps/Order"
+            return link("list", "/apps/Panel?list=all")().then(link("one", "/apps/Panel?list=all&rec=1")).then(link("more", "/apps/Panel?list=all&rec=1&page=2")).then(link("none", "/apps/Panel?list=all&rec=&page=2")).then(link("two", "/apps/Panel?list=all&rec=2&page=2", "/apps/Panel?list=all&rec=2&page=2&size=9"))
+                .then(save("lines", { screenUrl: at + "?orderId=O1&lines=20" })).then(save("gone", { screenUrl: at, screenParameters: { orderId: "" } })).then(save("new", { screenUrl: at + "?orderId=O5" })).then(() => out)
+        })
+    },
+    then(found) {
+        // the filter's own form has it, which says nothing of a record
+        found.list == "|list|found|true|"
+        found.one == "1||found|false|one"
+        found.more == "1|more|found|true|"
+        // one that is named with nothing in it is taken away, and made anew as for any other record
+        found.none == "|||false|"
+        // also when it goes on from there before that has come
+        found.two == "2||found|false|two"
+        found.lines == "O1|lines|true|orderId=O1&tab=lines&lines=20|"
+        found.gone == "||true|tab=lines&lines=20|gone"
+        found.new == "O5||true|tab=lines&lines=20&orderId=O5|new"
+    }
+})
+
 // a form that adds a page of a space, whose pages are fetched for the space, and one that adds to a list, of which there is none yet
 const ADDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form id="Add" name="Add" action="/note" :fields-initial="{space:null,page:null}" v-slot="f">'+
                 '<m-drop-down name="space" id="space" label="Space" v-model="f.fields.space" :fields="f.fields" :options="[{value:\\'S1\\',label:\\'One\\'},{value:\\'S2\\',label:\\'Two\\'}]"></m-drop-down>'+
