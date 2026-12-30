@@ -1144,6 +1144,8 @@
                 else { watch.state.notice = { by: "", typed: true, blocked, lists: true }; watch.state.postponed = false; watch.drawNotice(); }
                 return false;
             }
+            // the user asked for them, and looks at them
+            if (!opts.part) watch.forms().filter((form) => watch.pageDialog(form) && parts.some((part) => watch.within(form, part.vm))).forEach((form) => { form.watchTakes_ = true; });
             const place = watch.place();
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
@@ -1322,6 +1324,46 @@
             clearTimeout(watch.conflictTimer);
             watch.conflictTimer = setTimeout(watch.ask, watch.ASK);
         },
+        // The open dialog whose content is the page's own (mContainerDialog) that a form is in, or null
+        pageDialog(form) {
+            for (let at = form; at; at = at.$parent) {
+                const name = at.$options && at.$options.name;
+                if (name === "mContainerDialog") return at.isShown ? at : null;
+                if (name === "mDynamicDialog" || name === "mDynamicContainer") return null;
+            }
+            return null;
+        },
+        besides: (form) => { const dialog = watch.pageDialog(form); return dialog ? watch.forms().filter((one) => watch.pageDialog(one) === dialog) : []; },
+        // The versions (VERSION) that a form in an open dialog keeps as it was opened with, while the page around it is drawn with what is
+        // stored now: that may be of another person's save that the user has not seen, and the form would be posted over it without a word (a
+        // deal closed at another amount, a change approved that nobody looked at). The server refuses it once instead. It takes those of now
+        // after its own save or that of another form in the dialog, when it was refused (sent), and when the user asked for the changes (apply).
+        // One the user sees in a field is no such version, and an operation key says nothing of what is stored.
+        unseen(form, now) {
+            const takes = form.watchTakes_;
+            form.watchTakes_ = false;
+            const kept = takes || form.$options.name !== "mForm" || !watch.pageDialog(form) ? [] : Object.keys(now).filter((name) => VERSION.test(name) && !/operationKey/i.test(name) &&
+                own(form.fieldsOriginal, name) && !same(form.fieldsOriginal[name], now[name]) && !watch.control(form, name));
+            form.watchUnseen_ = kept.length ? Object.fromEntries(kept.map((name) => [name, copy(now[name])])) : null;
+            return kept;
+        },
+        // m-form: it has its answer (moqui.formAnswered)
+        sent({ form, ok, json }) {
+            const some = (value) => (Array.isArray(value) ? value.length > 0 : !!value);
+            const forms = watch.besides(form);
+            if (!forms.length || !json) return;
+            if (ok) { if (json.screenUrl) forms.forEach((one) => { one.watchTakes_ = true; }); return; }
+            // only what was typed was wrong: it is sent with the same version again
+            if (!some(json.errors) && !(Array.isArray(json.validationErrors) ? json.validationErrors : []).some((one) => one && VERSION.test(one.field || ""))) return;
+            const behind = forms.filter((one) => one.watchUnseen_);
+            if (!behind.length) { forms.forEach((one) => { one.watchTakes_ = true; }); return; }
+            behind.forEach((one) => {
+                Object.keys(one.watchUnseen_).forEach((name) => { one.fields[name] = copy(one.watchUnseen_[name]); one.fieldsOriginal[name] = copy(one.watchUnseen_[name]); });
+                one.watchUnseen_ = null;
+            });
+            // whatever it was refused for, the next one is sent for what the page shows now
+            moqui.notifyMessages([{ type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }]);
+        },
         // m-form: its first values are others now, in a server-static screen that took the changes without being made again.
         merge(form, now) {
             if (watch.now() > (watch.mergeUntil || 0) || (watch.spared && watch.spared.has(form))) return;
@@ -1330,6 +1372,7 @@
             watch.taken.add(fields);
             root.Vue.nextTick(() => watch.taken.delete(fields));
             const typed = new Set(watch.typedNames(form));
+            const unseen = watch.unseen(form, now || {});
             // A field that is not there now would still be posted: a row that left a list saved again as it was, over what it is by now. All
             // of such a row goes, also what its controls set. What was typed in it waits (kept), to be copied.
             const row = (name) => (/_\d+$/.exec(name) || [""])[0];
@@ -1344,6 +1387,7 @@
                 delete form.fieldsOriginal[name];
             });
             Object.keys(now || {}).forEach((name) => {
+                if (unseen.includes(name)) return;
                 if (!typed.has(name)) form.fields[name] = copy(now[name]);
                 form.fieldsOriginal[name] = copy(now[name]);
             });

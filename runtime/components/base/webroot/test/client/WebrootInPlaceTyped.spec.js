@@ -203,6 +203,62 @@ feature("a dialog opened while a save is on its way stays open with what is type
     }
 })
 
+// the dialog posts a version, which the server refuses when it is not that of now, and has a field for one that the user sees
+const VERSIONS = PAGE.replace("window.asked=[];", "window.asked=[];window.version=1;window.posted=[];window.told=[];window.wrong=null;")
+    .replace('<m-form id="Hold" name="Hold" action="/hold" v-slot="f">', `<m-form id="Hold" name="Hold" action="/hold" :fields-initial="{expectedRevision:\\''+version+'\\',planRevision:\\'p'+version+'\\',reason:\\'\\'}" v-slot="f">'+line('reason','Reason')+line('planRevision','Plan')+'`)
+    .replace("'/hold':()=>{", "'/hold':()=>{const sent=['expectedRevision','planRevision','reason'].map((name)=>window.body.get(name));posted.push(sent.join());if(wrong)return wrong;if(sent[0]!==String(version))return {errors:['Someone saved a change']};")
+    .replace("'/save':()=>{", "'/save':()=>{version++;").replace("JSON.stringify(to?{screenUrl:to}", "JSON.stringify(to&&!to.big?to:to?{screenUrl:to}")
+    .replace("window.vm=moqui", "const notified=moqui.notifyMessages;moqui.notifyMessages=(messages,...rest)=>{told.push(...(Array.isArray(messages)?messages:[]).map((one)=>one.message||one));return notified(messages,...rest);};window.vm=moqui")
+feature("a form in an open dialog of the page keeps the version it was opened with when the page is drawn with what another person saved: it is refused once, with what was typed kept, and then the user is told to look and it is sent with the one of now", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.allowProblems(/Someone saved a change|Reason is too short/)
+        page.setContent(VERSIONS)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        // the page of a save is on its way as the dialog is opened, and another person saves
+        page.evaluate(() => { window.hold = new Promise((done) => { window.release = done }); type("Edit", "Second"); named("Save").click(); return true })
+        page.waitFor(() => asked.some((one) => one.startsWith("Order")))
+        page.evaluate(() => { named("Put on hold").click(); return true })
+        page.waitFor(() => !!document.querySelector("#Hold input"))
+        page.evaluate(() => { type("Hold", "late"); version = 9; order.status = "Theirs"; hold = null; release(); return true })
+        page.waitFor(() => text("Title") === "Second" && idle())
+        page.evaluate(() => { asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
+        page.waitFor(() => text("Status") === "Theirs" && idle())
+        const sends = (count, answer) => {
+            page.evaluate((answer) => { window.wrong = answer; named("Hold it").click(); return true }, answer)
+            page.waitFor((count) => posted.length === count && !moqui.formsSending.size, { arg: count })
+            page.waitFor(100)
+        }
+        // refused for what was typed alone: with the same version again
+        sends(1, { validationErrors: [{ field: "reason", message: "Reason is too short" }] })
+        sends(2, null)
+        const told = page.evaluate(() => told.join())
+        sends(3, null)
+        // the user takes what another person saved (Entity Watch, Refresh) while the dialog is open: that is what they send it for
+        page.evaluate(() => { order.held = false; asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
+        page.waitFor(() => !!named("Put on hold") && idle())
+        page.evaluate(() => { vm.activeContainers.WhyDialog.isShown = false; named("Put on hold").click(); return true })
+        page.waitFor(() => !!document.querySelector("#Hold input"))
+        page.evaluate(() => {
+            version = 20
+            const level = vm.activeSubscreens[0]
+            const part = { id: "Page", kind: "screen", vm: level, text: "", pending: { what: "page", told: { records: [] }, text: pages["/apps/Order.qvt"](), textAt: 1, result: { headers: new Headers() } } }
+            moqui.watch.parts.set("Page", part)
+            window.took = moqui.watch.apply()
+            moqui.watch.parts.delete("Page")
+            return true
+        })
+        page.waitFor(100)
+        sends(4, null)
+        return { posted: page.evaluate(() => posted), told, took: page.evaluate(() => took) }
+    },
+    then({ posted, told, took }) {
+        posted == ["1,p9,late", "1,p9,late", "9,p9,late", "20,p20,"]
+        took == true
+        told == "This page was changed after you opened the dialog. Look at it before you send again."
+    }
+})
+
 feature("what has no place on the page after a save is offered at once, with what is offered already, and nobody is said to have changed it", {
     expect() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })

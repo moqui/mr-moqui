@@ -3917,6 +3917,7 @@
         if (!vm || vm.answerTold) return;
         vm.answerTold = true;
         const answer = Object.assign({ form: vm }, info);
+        if (moqui.watch && moqui.watch.sent) moqui.watch.sent(answer);
         moqui.formAnswerListeners.slice().forEach((fn) => {
             try { fn(answer); } catch (err) { console.error("form answer listener failed", err); }
         });
