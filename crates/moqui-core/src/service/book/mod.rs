@@ -37,6 +37,7 @@ mod looks;
 mod opf;
 mod package;
 mod pages;
+mod pdf;
 mod refs;
 mod search;
 mod selectors;
@@ -66,6 +67,8 @@ use crate::entity::EntityFacade;
 use crate::resource::source::ByteSource;
 
 pub(crate) use away::{work_apart, APART};
+#[cfg(feature = "image")]
+pub(in crate::service) use pdf::first_page;
 
 /// The end of the name that a book's package is kept by. Raise the number when what is read of one changes.
 const KEPT: &str = ".book-6.json";
@@ -85,7 +88,7 @@ pub(in crate::service) fn register(
     rust_service!(map, read_book_package)?;
     rust_service!(map, get_book_member)?;
     rust_service!(map, search_book)?;
-    Ok(())
+    pdf::register(map)
 }
 
 /// Why a book or a member of it is not read.
@@ -361,6 +364,29 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
         ("viewportHeight", size.and_then(|(_, height)| side(height))),
         ("structureTag", Some(Value::string(&book.tag))),
     ]))
+}
+
+/// The bytes of the picture that the book at `location` has as its cover, not looked at.
+#[cfg(feature = "image")]
+pub(in crate::service) fn cover(location: &str) -> Result<Vec<u8>, Why> {
+    let read = || {
+        let _place = place()?;
+        let limits = Limits::now();
+        let Opened { source, book, .. } = opened(location, &limits)?;
+        let member = book.cover_member().ok_or(Fault::Unsupported)?;
+        book.bytes(&*source, member, &limits)
+    };
+    read().map_err(|fault| match fault {
+        Fault::Failed(why) => Why::failed(why),
+        Fault::Storage(why) => why,
+        // the time or the memory, which another try may have
+        Fault::TooMuch | Fault::Busy => Why::new("busy", "The server is reading other books; try again in a moment"),
+        Fault::Unsupported | Fault::NoMember => Why::new("unsupported", "There is no cover in the book"),
+        fault => Why::new(
+            if fault == Fault::Damaged { "badInput" } else { "refused" },
+            fault.message(),
+        ),
+    })
 }
 
 /// Where a search goes on: a page of the spine, and how many finds of it were given; none for what no answer gave.

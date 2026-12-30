@@ -761,7 +761,9 @@ error (`fs::fetch_error_kind`).
 ### Branch rules
 
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full
-ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
+ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`,
+`allowDelete` (the branch may be deleted: by who has the delete right and may push to it, so with `pushUserGroupId` by
+its members, whatever `requireMergeRequest` says; a merge request's source branch, once merged, by whoever merges it),
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
 to requested), `excludePusherApprovals` (off by default: the approval of a user who pushed commits the merge would bring
 counts only once another reviewer whose approval counts has approved a head that holds these commits; use it with

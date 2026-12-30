@@ -316,6 +316,48 @@ fn a_merge_request_merges_the_head_it_counted_and_a_forks_branch_goes_only_by_ri
     );
 }
 
+/// SEC-GIT-225: a branch whose rule allows deletes and names a push group is deleted by who may push to it; as the source of a
+/// merge request it goes with the merge, by whoever merges it.
+#[test]
+fn a_merged_source_branch_goes_whatever_its_push_group() {
+    let fixture = fixture_in("gate-source-branch", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    framework_rules(&fixture);
+    define(&fixture, "site", "db");
+    commit(&fixture, WRITER, "site", None, "a.txt");
+    settled(&fixture);
+    commit(&fixture, WRITER, "site", Some("feat"), "f.txt");
+    settled(&fixture);
+    ok(
+        &fixture,
+        WRITER,
+        &git("store#GitBranchRule"),
+        &[
+            ("repositoryId", s("site")),
+            ("refPattern", s("feat")),
+            ("allowDelete", s("Y")),
+            ("pushUserGroupId", s("GIT_READERS")),
+        ],
+    );
+    let there = || head_of(&fixture, "site", "refs/heads/feat").is_some();
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        &git("delete#GitRef"),
+        &[("repositoryId", s("site")), ("refName", s("feat"))],
+    );
+    assert!(errors.contains("only members of the group"), "{errors}");
+    assert!(there());
+    let request = open_request(&fixture, WRITER, None, "feat");
+    ok(
+        &fixture,
+        WRITER,
+        &review("merge#MergeRequest"),
+        &[("mergeRequestId", s(&request)), ("deleteSourceBranch", s("true"))],
+    );
+    assert!(!there(), "merged and gone");
+}
+
 #[test]
 fn a_webhook_event_is_queued_only_by_who_may_update() {
     let fixture = fixture_in("gate-webhook", moqui_core::context::framework_dir());

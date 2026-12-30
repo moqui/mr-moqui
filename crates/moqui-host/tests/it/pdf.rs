@@ -117,7 +117,7 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
     let engine = ChromiumPdf::new(binary, temp.clone());
     let pdf = engine
         .render(
-            "<!DOCTYPE html><html><head><style>@page { size: 8.5in 11in; margin: 0.5in }</style></head>\
+            "<!DOCTYPE html><html lang=\"en\"><head><title>Invoice 100</title><style>@page { size: 8.5in 11in; margin: 0.5in }</style></head>\
              <body><h1>Preview Invoice 100</h1><p>Widget, two each</p></body></html>",
         )
         .expect("PDF bytes");
@@ -134,6 +134,7 @@ fn a_pdf_previews_as_a_png_with_its_text_and_page_count() {
     };
     // The modules are imported from data: URLs while every request of the page is failed.
     let preview = engine.preview(&request).expect("a preview");
+    assert_eq!(preview.title, "Invoice 100");
     assert!(
         preview.png.starts_with(b"\x89PNG\r\n\x1a\n"),
         "{:?}",

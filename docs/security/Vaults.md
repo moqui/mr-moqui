@@ -92,7 +92,9 @@ A generated key is 256 random bits, so its wrap is HKDF, not Argon2id (`vault_ke
 in the module and answers it once to print, and `vault_key_generated_open`); a password's wrap is Argon2id at the
 target. When an open finds a password's wrap under the target it answers a new wrap, which the owner stores with
 `update#VaultSecretWrap` (`PUT /rest/s1/vault/vaults/{id}/secretWrap`): a strong, recent sign-in, the floor and
-ceiling checked; the same call changes the password or moves the vault to a generated key.
+ceiling checked; the same call changes the password or moves the vault to a generated key. The wrap itself is given to
+the vault's owner in any valid session, with no recent sign-in asked: the vault's password or generated key is its
+protection, so choose a password that holds against someone who has the wrap.
 
 ### What a client keeps, and what a rotation carries
 

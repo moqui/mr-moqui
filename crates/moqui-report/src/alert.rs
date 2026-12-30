@@ -500,9 +500,35 @@ pub(super) fn validate_contacts(body: &Json) -> Result<(), Error> {
             {
                 return Err(fail("webhook URL must be HTTP(S) without embedded credentials or query values; use urlProperty for credential-bearing URLs"));
             }
+            require_https_with_headers(contact, url)?;
         }
     }
     Ok(())
+}
+
+/// A webhook's `headerProperties` carry credentials, so its `url` is https; one with none may be plain http.
+fn require_https_with_headers(contact: &Json, url: &str) -> Result<(), Error> {
+    let has_headers = contact["headerProperties"]
+        .as_object()
+        .is_some_and(|headers| !headers.is_empty());
+    let https = url.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("https://"));
+    if has_headers && !https {
+        return Err(fail(
+            "a webhook with headerProperties needs an https URL, as its headers carry credentials",
+        ));
+    }
+    Ok(())
+}
+
+/// Where a webhook contact is sent: its `url`, or the value of its `urlProperty`, which is known only here.
+fn webhook_url(contact: &Json) -> Result<String, Error> {
+    let url = match contact["urlProperty"].as_str() {
+        Some(property) => moqui_lib::env::get_property(property)
+            .ok_or_else(|| fail(format!("webhook URL property {property} is not configured")))?,
+        None => text(contact, "url", "").into(),
+    };
+    require_https_with_headers(contact, &url)?;
+    Ok(url)
 }
 
 /// Old/imported rows are still protected on group reads; only property names may be shared.
@@ -743,12 +769,7 @@ pub(crate) fn send_contact(contact: &Json, payload: &Json) -> Result<(), Error> 
             validate_contacts(&json!({"contactPoints":[contact]}))?;
             moqui_core::user::authorize_own("AT_SERVICE", "org.moqui.report.contact.webhook", "update")
                 .map_err(fail)?;
-            let url = if let Some(property) = contact["urlProperty"].as_str() {
-                moqui_lib::env::get_property(property)
-                    .ok_or_else(|| fail(format!("webhook URL property {property} is not configured")))?
-            } else {
-                text(contact, "url", "").into()
-            };
+            let url = webhook_url(contact)?;
             let mut headers = vec![("content-type".into(), "application/json".into())];
             for (header, property) in contact["headerProperties"]
                 .as_object()

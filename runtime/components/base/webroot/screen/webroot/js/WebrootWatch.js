@@ -1137,11 +1137,17 @@
 
         // The control of a field, its label and the text it shows. Not one of a form in it: a link of a row (Remove) posts the row's key.
         control(form, name) {
+            return watch.controls(form, '[name="' + String(name).replace(/["\\]/g, "\\$&") + '"]').get(String(name)) || null;
+        },
+        // the controls of all its fields, by their names
+        controls(form, selector) {
             const el = form.$el;
-            if (!el || !el.querySelectorAll) return null;
+            const out = new Map();
+            if (!el || !el.querySelectorAll) return out;
             const own = (form.$refs && form.$refs.qForm && form.$refs.qForm.$el) || el;
             const isOwn = (one) => { const at = one.closest("form"); return !at || at === own || !el.contains(at) || at === el; };
-            return Array.from(el.querySelectorAll('[name="' + String(name).replace(/["\\]/g, "\\$&") + '"]')).find(isOwn) || null;
+            el.querySelectorAll(selector || "[name]").forEach((one) => { const name = one.getAttribute("name"); if (!out.has(name) && isOwn(one)) out.set(name, one); });
+            return out;
         },
         labelOf(form, name) {
             const control = watch.control(form, name);
@@ -1590,7 +1596,8 @@
                 const of = unnumbered(nameOf(form)) + " ";
                 const put = (name, value) => { if (keys.includes(name) || (!moqui.isOneTime(name) && (all || !isVersion(name)))) sent.push({ of, name, value }); };
                 hiddenIn(form).forEach((el) => { if (!/^moqui|^pageIndex$|^orderByField$|^_/i.test(el.name)) put(el.name, el.value); });
-                watch.rowNames(form, "", null, keys).forEach((name) => { if (!watch.isTyped(watch.control(form, name))) put(name, watch.stored(form, name)); });
+                const controls = watch.controls(form);
+                watch.rowNames(form, "", null, keys).forEach((name) => { if (!watch.isTyped(controls.get(name))) put(name, watch.stored(form, name)); });
                 sent.push({ of, name: ACTION, value: String(form.action || "") });
                 return sent;
             }, []);

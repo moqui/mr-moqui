@@ -367,7 +367,9 @@ is its first child element only.
 **Entity ECA** (`service/eca.rs` `run_matched_eca`).
 
 - `entityValue` is the value being written. A field set on it in a `run-before="true"` rule is written.
-- `originalValue` is the database row before an update or delete, with `get-original-value="true"`; else null.
+- `originalValue` is the database row before an update or delete, with `get-original-value="true"`; else null. A rule that runs before the
+  write reads it, and what `get-entire-entity="true"` fills in, as the user may: a row that an entity filter hides from them gives null also for
+  an update. So go by `eecaOperation === 'create'`, not by `!originalValue`, and have a rule that guards something read what it needs itself.
 - `get-entire-entity="true"` fills the fields the write does not set from the database row, for an update or delete.
 - `set-results="true"` copies the non-primary-key field names the actions set in the rule's frame onto the value.
 - A failure is reported as "entity ECA `<id>` on `<operation>` of `<entity>`: ...", and a refusal the actions throw (an

@@ -2762,7 +2762,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 expected: Some(head),
                 new: None,
             }],
-            RefRules::Direct,
+            RefRules::MergedSource,
             None,
             None,
         );

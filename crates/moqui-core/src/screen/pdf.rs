@@ -141,6 +141,10 @@ pub struct PdfPreview {
     pub text: String,
     /// The pages of the request's `range`, when it has one.
     pub list: Vec<PdfPage>,
+    /// What the file says of itself, at most 1,000 characters each; empty for nothing.
+    pub title: String,
+    pub author: String,
+    pub language: String,
 }
 
 /// One page of a PDF.

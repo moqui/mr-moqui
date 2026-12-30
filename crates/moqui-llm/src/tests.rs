@@ -493,7 +493,51 @@ fn a_row_that_moves_an_endpoint_to_another_host_does_not_get_the_conf_key() {
     // a row cannot name a property for the key: the entity has no such field
     let entities = std::fs::read_to_string(testing::framework_dir().join("entity/LlmEntities.xml")).unwrap();
     assert!(!entities.contains("name=\"apiKeyEnv\""));
-    assert_eq!(registry::origin("HTTP://user:pw@Box:80/v1"), "http://box");
+    assert_eq!(
+        registry::origin("HTTP://user:pw@Box:80/v1").as_deref(),
+        Some("http://box")
+    );
+}
+
+/// SEC-AI-245: an endpoint's origin is read as the HTTP client reads its URL, and an address that is no URL has none, so a row
+/// that gives one is sent no key of the conf's.
+#[test]
+fn an_endpoints_origin_is_the_url_parsers() {
+    for url in [
+        "https://api.example.com",
+        "https://API.example.com:443/v1?x=1#y",
+        " https://api.example.com./v1 ",
+        "https:api.example.com/v1",
+    ] {
+        let (host, port) = moqui_lib::http::host_and_port(url.trim()).unwrap();
+        assert_eq!(registry::origin(url), Some(format!("https://{host}")), "{url}");
+        assert_eq!(port, 443);
+    }
+    assert_eq!(
+        registry::origin("http://[::1]:8080/v1").as_deref(),
+        Some("http://[::1]:8080")
+    );
+    for none in ["", "api.example.com", "https://", "not a url"] {
+        assert_eq!(registry::origin(none), None, "{none}");
+    }
+
+    let facade = facade();
+    let conf = LlmConf::from_conf_text(CONF).unwrap();
+    row(
+        &facade,
+        "moqui.llm.LlmEndpoint",
+        &[("llmEndpointId", "hosted"), ("baseUrl", "api.anthropic.com")],
+    );
+    let registry = Registry::load(&conf, &facade).unwrap();
+    assert!(registry.endpoints["hosted"].conf.auth().is_none());
+    assert!(
+        registry
+            .problems
+            .iter()
+            .any(|problem| problem.contains("an address that is no URL")),
+        "{:?}",
+        registry.problems
+    );
 }
 
 #[test]

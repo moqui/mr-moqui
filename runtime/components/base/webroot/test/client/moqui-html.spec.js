@@ -420,6 +420,32 @@ feature("in the qvt mode a form that needs a recent sign-in asks before it sends
     },
 })
 
+const htmlMeanwhile = htmlForm.replace('<input type="file"', '<input type="hidden" name="rowId" value="R1"><input type="file"').replace("<body>", '<body><a id="link" href="#first" data-recent-auth>Download</a>')
+feature("in the html mode what was changed on the page while the user confirmed who they are is not sent, nor a link followed that leads elsewhere, and the user is told", {
+    when() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.setContent(htmlMeanwhile)
+        page.waitFor(() => document.querySelector("#file"))
+        const { answer } = confirmStep(page, "dialog[aria-label]")
+        const meanwhile = (press, change) => {
+            page.evaluate(() => { window.age = 1000 })
+            page.evaluate(press)
+            page.waitFor(() => !!document.querySelector("dialog[aria-label] input[type=password]"))
+            page.evaluate(change)
+            answer("right")
+            page.waitFor(() => (document.querySelector("#toasts") || { textContent: "" }).textContent.includes("This page was changed after you opened the dialog."))
+            return page.evaluate(() => { document.querySelector("#toasts").replaceChildren(); return window.sent.length + location.hash })
+        }
+        const out = [meanwhile(() => { window.choose(); document.querySelector("#submit").click() }, () => { document.querySelector("[name=rowId]").value = "R2" }),
+            meanwhile(() => document.querySelector("#link").click(), () => { document.querySelector("#link").href = "#second" })]
+        page.close()
+        return { out: out.join() }
+    },
+    then({ out }) {
+        out == "0,0"
+    },
+})
+
 // A link to a download that needs a recent sign-in (link @recent-auth): followed once the user confirmed, and at once while
 // that holds.
 const guardedLink = '<a id="link" href="#saved" data-recent-auth>Download</a>'
@@ -486,7 +512,7 @@ feature("a pushed notification's toast has its link when it is one a page may fo
 
 // A page's own request with `reauth` (moqui.request: the SQL Runner, the data grid, ETL, the conf editor), which no form asks for:
 // an answer refused for want of a recent sign-in asks, and the request is sent once more; a cancel gives the page the refusal.
-const qvtRequest = qvtForm.replace("take(init.body);", () => `sent.push(url);
+const qvtRequest = qvtForm.replace("take(init.body);", () => `sent.push(url); (window.said = window.said || []).push(String(init.body));
         if (age > 300) return Promise.resolve(new Response('{"errors": "Confirm it is you"}', {status: 401, headers: {"Content-Type": "application/json", "X-Moqui-Reauth": "required"}}));`)
 feature("a page's request that is refused for want of a recent sign-in asks and is sent once more, a cancel giving the refusal", {
     when() {
@@ -496,8 +522,11 @@ feature("a page's request that is refused for want of a recent sign-in asks and 
         const { answer, cancel } = confirmStep(page, ".q-dialog")
         const run = () => page.evaluate(() => {
             window.outcome = ""
-            moqui.request("/run", { method: "POST", params: { a: "b" }, reauth: true })
+            const params = { a: "b" }
+            moqui.request("/run", { method: "POST", params, reauth: true })
                 .then((response) => { window.outcome = "ran " + response.status }, (refusal) => { window.outcome = "refused " + refusal.json.errors })
+            // the page goes on meanwhile: what is sent again is what was asked for
+            params.a = "c"
         })
         const outcome = () => page.waitFor(() => window.outcome || null)
         run()
@@ -508,10 +537,12 @@ feature("a page's request that is refused for want of a recent sign-in asks and 
         const confirmed = outcome() + ", sent " + page.evaluate(() => window.sent.length)
         run()
         const recent = outcome() + ", sent " + page.evaluate(() => window.sent.length)
+        const said = page.evaluate(() => window.said)
         page.close()
-        return { cancelled, confirmed, recent }
+        return { cancelled, confirmed, recent, said }
     },
-    then({ cancelled, confirmed, recent }) {
+    then({ cancelled, confirmed, recent, said }) {
+        said == ["a=b", "a=b", "a=b", "a=b"]
         cancelled == "refused Confirm it is you, sent 1"
         confirmed == "ran 200, sent 3"
         recent == "ran 200, sent 4"

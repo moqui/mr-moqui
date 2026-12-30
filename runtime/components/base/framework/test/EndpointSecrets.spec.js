@@ -162,6 +162,33 @@ feature("through the screens' services a new address clears the key or password 
     }
 })
 
+feature("a new model endpoint row over one of the conf that has a key is ADMIN's when it changes the address", {
+    when() {
+        const out = {}
+        const store = (username, fields) => {
+            find(ENDPOINT, {llmEndpointId: "default"}).deleteAll()
+            const {error} = service(username, "store#" + ENDPOINT, {llmEndpointId: "default", ...fields})
+            const written = row(ENDPOINT, {llmEndpointId: "default"}) != null
+            find(ENDPOINT, {llmEndpointId: "default"}).deleteAll()
+            return {error, written}
+        }
+        const elsewhere = {baseUrl: "https://models.example.org"}
+        out.keyless = store(editor, elsewhere)
+        withConf("llm-facade/endpoint[default]@api-key", "spec-conf-key", () => {
+            out.editor = store(editor, elsewhere)
+            out.sameAddress = store(editor, {baseUrl: ec.factory.getConfValue("llm-facade/endpoint[default]@url"), description: "Spec"})
+            out.ownKey = store(editor, {...elsewhere, apiKey: "spec-key-own"})
+            out.admin = store("john.doe", elsewhere)
+        })
+        return out
+    },
+    then(out) {
+        out.editor.error.includes("ADMIN")
+        !out.editor.written
+        ;[out.keyless, out.sameAddress, out.ownKey, out.admin].every(found => found.error == "" && found.written)
+    }
+})
+
 feature("a message remote, a scrape target, a mail server and an MCP server lose their secret to a new address on a plain entity write", {
     when() {
         const out = {}

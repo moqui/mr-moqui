@@ -7,7 +7,7 @@
  *
  *   - moqui.media: play, add, pause, resume, next, previous, seek and the rest, its reactive state, and watch(fn) for progress;
  *   - m-media-bar, the shell's footer: what plays, with its buttons, over the page's foot and never over the page;
- *   - m-media-queue: the queue, in the bar's panel and on a page of its own.
+ *   - m-media-queue: the queue, in the bar's panel and on a page of its own; m-media-chapters, m-media-left and m-media-tools, for a page of a book.
  *
  * The elements that sound are the page's, not a component's: two <audio>, so that the next track is loaded before the one that plays
  * is over, and one <video>, which a page takes in place (showVideo) and which the bar shows small otherwise. They are always in the
@@ -17,7 +17,9 @@
  * page, or by the path of a transition. Only a queue of the second kind can be kept over a reload.
  *
  * Entries of one group, as the files of an audiobook, are one length for the person (the whole: wholePosition, wholeLength), and stay
- * together in the queue. The position of an event is always that in the entry's own file.
+ * together in the queue. The position of an event is always that in the entry's own file. The chapters are those of the whole too.
+ *
+ * A film or a book that is played over music sets the queue aside (aside), and it is there again, paused, when that ends or is closed.
  */
 (function (root) {
     "use strict";
@@ -52,6 +54,8 @@
         prepareMs: 60000,
         // what cannot be played is said for so long before the next one begins
         skipMs: 3000,
+        // a word that is not of what plays is there for so long
+        briefMs: 5000,
         // the source of an address answers within this
         askMs: 30000
     };
@@ -70,7 +74,10 @@
         // "failed", "ended" or none; message has it in words
         isPlaying: false, status: "", message: "", pausedBy: "",
         position: 0, length: 0, wholePosition: 0, wholeLength: 0, chapters: [], chapter: -1, conflict: null,
-        repeat: "off", isShuffled: false, volume: 1, isMuted: false, speed: 1, sleep: null,
+        // slept: how the sleep timer was set that stopped it, until it plays again
+        repeat: "off", isShuffled: false, volume: 1, isMuted: false, speed: 1, sleep: null, slept: null,
+        // what kind of queue is set aside for this one, or none
+        aside: "",
         isVideoTaken: false, isQueueShown: false,
         // what the source of a film says for its page alone, the versions of it, and which one plays: { index, isCopy }
         about: null, versions: [], version: null
@@ -80,7 +87,7 @@
 
     let els = null;
     // the element of the current entry, and the key of the entry whose file it has
-    const now = { el: null, key: 0, at: null, details: null, isTold: false, toldAt: 0, fresh: 0 };
+    const now = { el: null, key: 0, at: null, isPast: false, details: null, isTold: false, toldAt: 0, fresh: 0 };
     // where the current entry is to begin once its file is known: null for where its source says
     let wanted = null;
     // the next one, loaded ahead: { key, el, details, at, isReady, tries }
@@ -109,8 +116,9 @@
             on("waiting", onWaiting);
             on("ended", () => advance());
             on("error", onError);
-            // the Android app, another tab's call or the picture in picture paused it, not this script, whose state is ahead of its events
-            on("pause", () => { if (el.paused && state.isPlaying && !el.ended && !state.status && !el.error) halt("outside"); });
+            // Headphones that were pulled out, another app that took the sound, the Android app or the picture in picture paused it, not this script, whose state
+            // is ahead of its events: it is paused also while it waits for more of its file, or it would go on by itself when that comes
+            on("pause", () => { if (el.paused && state.isPlaying && !el.ended && !el.error) halt("outside"); });
             on("play", () => { if (!el.paused && !state.isPlaying && !el.ended && !go()) el.pause(); });
             el.addEventListener("loadedmetadata", () => { if (standby && standby.el === el && standby.at) el.currentTime = standby.at; });
             el.addEventListener("canplay", () => { if (standby && standby.el === el) standby.isReady = true; });
@@ -159,8 +167,8 @@
     const isSpeech = (entry) => !!entry && entry.kind !== "music";
     const entryOf = (given, options) => ({
         key: ++lastKey, id: String(given.id), kind: KINDS.includes(given.kind) ? given.kind : "music", title: String(given.title || ""), line: String(given.line || ""),
-        artwork: pictureOf(given.artwork), length: number(given.length), chapters: chaptersOf(given.chapters), start: placeOf(given.start), group: groupOf(given.group),
-        source: given.source || options.source || null, progress: pathOf(given.progress || options.progress), page: pathOf(given.page || options.page),
+        artwork: pictureOf(given.artwork), length: number(given.length), chapters: chaptersOf(given.chapters), areTold: Array.isArray(given.chapters), start: placeOf(given.start), group: groupOf(given.group),
+        source: given.source || options.source || null, progress: pathOf(given.progress || options.progress), page: pathOf(given.page || options.page), bookmark: pathOf(given.bookmark || options.bookmark),
         // what the page is of whose entry it is (its household): another page may be open when it is asked
         parameters: given.parameters || moqui.pageParametersFor(pathOf(given.source || options.source) || pathOf(given.progress || options.progress)),
         speed: speedIn(given.speed || options.speed), isSpeedByHand: !!given.isSpeedByHand, isMeasured: false, problem: "", isBegun: false, at: 0
@@ -286,13 +294,15 @@
         if (details.artwork) known.artwork = pictureOf(details.artwork);
         if (number(details.length) && !entry.isMeasured) known.length = details.length;
         if (details.chapters) known.chapters = chaptersOf(details.chapters);
+        // that it has none is known now too
+        known.areTold = true;
         replace(entry.key, known);
         return known;
     };
     const replace = (key, entry) => {
         const at = state.items.findIndex((one) => one.key === key);
         if (at >= 0) state.items = state.items.map((one, i) => (i === at ? entry : one));
-        if (state.current && state.current.key === key) { state.current = entry; if (entry.chapters !== state.chapters) { state.chapters = entry.chapters; findChapter(); } }
+        if (state.current && state.current.key === key) { state.current = entry; findChapters(); findSleepEnd(); }
     };
     // where an entry goes on that was here before: a book or a film where it was, music at its start
     const cameTo = (entry) => (entry.isBegun ? (isSpeech(entry) ? entry.at : 0) : null);
@@ -350,8 +360,7 @@
         state.speed = speedOf(entry);
         setLength(entry.length);
         setPosition(wanted || 0);
-        state.chapters = entry.chapters;
-        findChapter();
+        findChapters();
         findSleepEnd();
         placeVideo();
     };
@@ -410,6 +419,7 @@
         state.versions = (details.files || []).map(({ name, video }) => ({ name: String(name || ""), height: (video && number(video.height)) || 0 }));
         state.version = details.version || null;
         now.at = ready && el.readyState > 0 ? null : start;
+        now.isPast = false;
         setPosition(start);
         if (!ready) el.src = details.url;
         else if (el.readyState > 0) {
@@ -446,8 +456,20 @@
         });
     };
 
+    // so many seconds over the end are none: a length is told a little otherwise by each who measures it
+    const PAST = 5;
     const onLoaded = (el) => {
         measured(el.duration);
+        // A place in a book past the end of its file, as that says it: the person says how to go on, and the place stays until then
+        if (now.at > el.duration + PAST && isSpeech(state.current)) {
+            const at = now.at;
+            halt("length");
+            now.isPast = true;
+            setPosition(at);
+            keepPlace();
+            say(L("Your place is past the end of this part. Play begins the part again"));
+            return;
+        }
         if (now.at) el.currentTime = Math.min(now.at, Math.max(0, (el.duration || Infinity) - 1));
         now.at = null;
         toSystem();
@@ -461,7 +483,7 @@
         entry.isMeasured = true;
         if (isNew) {
             entry.length = seconds;
-            if (entry.group) { lay(state.index); setPosition(state.position); }
+            if (entry.group) { lay(state.index); setPosition(state.position); findChapters(); }
             state.items = state.items.slice();
             keepList();
         }
@@ -495,15 +517,24 @@
         if (now.isTold && Date.now() - now.toldAt >= TIMES.tell * 1000) { now.toldAt = Date.now(); tell("progress"); keepPlace(); }
         if (doSleep(el)) return;
         const left = (state.length - at) / el.playbackRate;
-        if (!state.length || (state.sleep && state.sleep.at === "track")) return;
+        if (!state.length || (state.sleep && state.sleep.at !== "time" && endsWithFile(state.sleep))) return;
         // the element for it still has the last moment of the one before
         if (left <= TIMES.ahead && now.fresh > 0.5) loadAhead();
         if (left < 1.2 && standby && standby.isReady && !timers.swap) later("swap", Math.max(0, left * 1000 - TIMES.leadMs), () => { if (standby && state.isPlaying) advance(); });
     };
+    const partHere = () => state.index - unitAt(state.index)[0];
+    // The chapters of all that is one with the current entry: { title, start, part, at, areTold }, start in the whole, and at in the file of the part of that
+    // number. A part that has none goes on with the chapter of the one before it. Where no part has any, each is a chapter, as is one that did not say yet
+    const findChapters = () => {
+        const parts = state.current.group ? state.items.slice(...unitAt(state.index)) : [state.current], isByParts = !parts.some((one) => one.chapters.length);
+        state.chapters = parts.flatMap(({ title, chapters, areTold, group }, part) => (chapters.length || parts.length === 1 || (areTold && !isByParts) ? chapters : [{ title, start: 0 }])
+            .map((one) => ({ title: one.title, start: (group ? group.offset : 0) + one.start, part, at: one.start, areTold })));
+        findChapter();
+    };
     const findChapter = () => {
-        const list = state.chapters, at = state.position + 0.05;
+        const list = state.chapters, at = state.position + 0.05, part = partHere();
         let found = -1;
-        for (let i = 0; i < list.length && list[i].start <= at; i++) found = i;
+        for (let i = 0; i < list.length && (list[i].part < part || (list[i].part === part && list[i].at <= at)); i++) found = i;
         if (state.chapter === found) return;
         state.chapter = found;
         toSystem();
@@ -513,8 +544,11 @@
 
     const nextIndex = (isByItself) => {
         // a book is repeated from its first part
-        if (isByItself && state.repeat === "one") { const [from, to] = unitAt(state.index); return state.index + 1 < to ? state.index + 1 : from; }
-        if (state.index + 1 < state.items.length) return state.index + 1;
+        const [from, to] = unitAt(state.index);
+        if (isByItself && state.repeat === "one") return state.index + 1 < to ? state.index + 1 : from;
+        // by the person it goes over the chapters of a book, and then past all of its parts
+        const next = isByItself || !isSpeech(state.current) ? state.index + 1 : to;
+        if (next < state.items.length) return next;
         return state.repeat === "all" ? 0 : -1;
     };
     // What follows by itself, or null: again, and the next part of a book, at 0; another book where it was or its source says
@@ -529,10 +563,10 @@
         overKey = state.current.key;
         if (now.isTold) { now.isTold = false; tell("end", { position: state.length || state.position }); }
         const next = following();
-        if (state.sleep && state.sleep.at !== "time") {
+        if (state.sleep && state.sleep.at !== "time" && endsWithFile(state.sleep)) {
             // Play goes on with what comes after it
             asleep();
-            if (!next) { state.status = "ended"; return; }
+            if (!next) { state.slept = null; state.status = "ended"; bringBackAtEnd(); return; }
             const words = state.message;
             turnTo(next.index, next.at, next.by);
             say(words);
@@ -545,6 +579,7 @@
         stopHere();
         toSystem();
         keepPlace();
+        bringBackAtEnd();
     };
     // Load the next one into the other element, so that it can begin at once. A copy that has to be made for it is asked for here too.
     const loadAhead = async () => {
@@ -665,6 +700,7 @@
         later("skip", TIMES.skipMs, () => { if (state.isPlaying) open(landing(next), { by: { isWhole: true } }).then(null, (err) => console.error(err)); });
     };
     const say = (words) => { state.message = words; };
+    const brief = (words) => { say(words); later("word", TIMES.briefMs, () => { if (state.message === words) say(""); }); };
 
     // ---- to sound or not ----
 
@@ -690,12 +726,23 @@
     };
     // It is not to sound any more
     const stopHere = () => {
+        // the time of a sleep timer passes while it plays alone, also over a call of an hour
+        const { sleep } = state;
+        if (state.isPlaying && sleep && sleep.at === "time" && sleep.held == null) state.sleep = media.sleepLeft() > 0 ? Object.assign({}, sleep, { held: media.sleepLeft() }) : null;
         state.isPlaying = false;
         never("retry", "swap", "stall", "skip", "nap");
+        feel(false);
         if (now.el && !now.el.paused) now.el.pause();
         if (now.el) now.el.volume = state.volume;
     };
+    // A pause always pauses, from whatever side, and each comes here:
+    //   - a button of a headset, a lock screen or a keyboard: the Media Session's pause or stop, or that of moquiDesktop.media (ACTIONS), as the bar's (media.pause);
+    //   - headphones that are pulled out, and another app that takes the sound: a browser, and the Android app, pause the element, whose own event comes here;
+    //     the app says pause and audio-output-lost too, and whichever comes first pauses;
+    //   - a call, a ring, a voice message, a film of a page and another tab: the claim on the sound (onTaken), and the message of the tab.
+    // None of them is taken for a wish for more time alone. In the last minute of the sleep timer it is that as well. What is left of the timer waits until it plays again (stopHere)
     const halt = (by) => {
+        if (isLastMinute()) media.sleepMore();
         if (["preparing", "waiting", "signin", "failed"].includes(state.status)) { settle(); now.key = 0; }
         stopHere();
         state.status = "";
@@ -711,11 +758,14 @@
         const entry = state.current;
         if (!entry) return false;
         if (!isClaimed && !take()) return false;
-        if (state.sleep && state.sleep.at === "time" && state.sleep.until <= Date.now()) state.sleep = null;
+        const { sleep } = state;
+        if (sleep && sleep.held != null) state.sleep = Object.assign({}, sleep, { until: Date.now() + sleep.held * 1000, held: null });
+        if (now.isPast) { now.isPast = false; now.at = null; now.el.currentTime = 0; setPosition(0); }
         const wasOver = state.status === "ended", status = state.status;
         state.isPlaying = true;
         state.pausedBy = "";
         state.message = "";
+        state.slept = null;
         isOwner = true;
         tellTabs({ plays: true });
         if (status === "failed") { failures = 0; tries = freshTries(); }
@@ -737,7 +787,7 @@
         if (entry.progress && moqui.mediaProgress.knows(wholeOf(entry))) send(entry, type, position, moved);
     };
     const hear = (given) => {
-        const { id, kind, title, line, group } = state.current;
+        const { id, kind, title, line, group } = state.current || {};
         const event = Object.assign({ item: { id, kind, title, line, group }, details: now.details, position: state.position, length: state.length, chapter: state.chapter, speed: state.speed, moved: false }, given);
         listeners.forEach((fn) => { try { fn(event); } catch (err) { console.error("What a page does with the player's progress failed", err); } });
     };
@@ -775,24 +825,34 @@
     // time that a late event says so
     const findSleepEnd = () => {
         const next = state.chapters[state.chapter + 1];
-        if (state.sleep && state.sleep.at === "chapter") state.sleep = { at: "chapter", end: next ? next.start : 0 };
+        if (state.sleep && state.sleep.at === "chapter") state.sleep = { at: "chapter", end: next ? { part: next.part, at: next.at } : null };
+    };
+    // whether what such a timer waits for ends with the file that plays: a chapter may go on in the parts after it
+    const endsWithFile = ({ at, end }) => {
+        if (at === "track") return true;
+        if (!end) return unitAt(state.index)[1] === state.index + 1;
+        return end.part <= partHere() || (end.part === partHere() + 1 && end.at < 0.1);
     };
     // the seconds until it stops, or null
     media.sleepLeft = () => {
-        const sleep = state.sleep, position = state.position;
+        const { sleep, position } = state;
         if (!sleep) return null;
-        if (sleep.at === "time") return Math.max(0, (sleep.until - Date.now()) / 1000);
-        return Math.max(0, ((sleep.end || state.length) - position) / state.speed);
+        if (sleep.at === "time") return sleep.held != null ? sleep.held : Math.max(0, (sleep.until - Date.now()) / 1000);
+        const { end } = sleep, isHere = !!end && end.part === partHere();
+        if (isHere || endsWithFile(sleep)) return Math.max(0, ((isHere ? end.at : state.length) - position) / state.speed);
+        const other = end && state.items[unitAt(state.index)[0] + end.part];
+        return Math.max(0, ((other ? other.group.offset + end.at : state.wholeLength) - state.wholePosition) / state.speed);
     };
     const doSleep = (el) => {
         const sleep = state.sleep;
         if (!sleep || sleep.at === "track") return false;
         const left = media.sleepLeft();
         if (sleep.at === "chapter") {
-            // the last chapter ends with its file
-            if (sleep.end && left < 0.5 && !timers.nap) later("nap", left * 1000, () => { if (state.isPlaying && state.sleep === sleep) asleep(sleep.end); });
+            // one that ends with its file is stopped by that (advance)
+            if (sleep.end && sleep.end.part === partHere() && left < 0.5 && !timers.nap) later("nap", left * 1000, () => { if (state.isPlaying && state.sleep === sleep) asleep(sleep.end.at); });
             return false;
         }
+        feel(left <= LAST);
         if (left <= 0) {
             const [index, at] = placeInWhole(state.wholePosition - TIMES.sleepBack);
             if (isSpeech(state.current) && index !== state.index) { asleep(); const words = state.message; turnTo(index, at); say(words); tell("seek"); toSystem(); keepPlace(); }
@@ -802,10 +862,32 @@
         el.volume = volumeNow();
         return false;
     };
+    // the last minute of the timer, in which any button of the page, a headset or a lock screen, and a phone that is moved, ask for more
+    const LAST = 60, MOVED = 3;
+    const isLastMinute = () => state.isPlaying && !!state.sleep && state.sleep.at === "time" && media.sleepLeft() <= LAST;
+    // by a button that does not pause; those that do: halt
+    const pressed = () => { if (isLastMinute()) media.sleepMore(); };
+    let felt = null;
+    // by how much gravity comes from another side than at first, in m/s²
+    const onMotion = ({ accelerationIncludingGravity: by }) => {
+        if (!by || by.x == null) return;
+        const at = [by.x, by.y, by.z];
+        if (!felt) felt = at;
+        else if (Math.hypot(...at.map((value, n) => value - felt[n])) > MOVED && isLastMinute()) { media.sleepMore(); feel(false); }
+    };
+    let isFeeling = false;
+    const feel = (isOn) => {
+        if (isOn === isFeeling) return;
+        isFeeling = isOn;
+        felt = null;
+        if (isOn) root.addEventListener("devicemotion", onMotion); else root.removeEventListener("devicemotion", onMotion);
+    };
     const asleep = (to) => {
+        const { at, minutes } = state.sleep;
         state.sleep = null;
         if (to != null && now.el) { now.el.currentTime = to; setPosition(to); }
         halt("person");
+        state.slept = { at, minutes };
         say(L("The sleep timer stopped it"));
     };
 
@@ -854,11 +936,17 @@
     };
     const canNext = () => (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) || nextIndex(false) >= 0;
     media.canNext = canNext;
+    const chapterEnd = () => { const next = state.chapters[state.chapter + 1]; return next ? next.start : state.wholeLength; };
+    /** The seconds until all of it is over, and until its chapter is, at the speed of now; null for what is not known */
+    media.timeLeft = () => {
+        const leftTo = (end) => (state.wholeLength ? Math.max(0, end - state.wholePosition) / state.speed : null);
+        return { whole: leftTo(state.wholeLength), chapter: state.chapter < 0 ? null : leftTo(chapterEnd()) };
+    };
 
     // ---- what a page calls ----
 
     let order = null;
-    const changed = () => { checkStandby(); toSystem(); keepList(); };
+    const changed = () => { if (state.current) findChapters(); checkStandby(); toSystem(); keepList(); };
     // Another entry is the current one, not loaded yet
     const turnTo = (index, at = null, by = null) => {
         leave();
@@ -897,6 +985,7 @@
         wanted = at;
         setPosition(at);
         if (now.key === state.current.key) { if (now.el.readyState > 0) now.el.currentTime = at; else now.at = at; }
+        if (now.isPast) { now.isPast = false; now.at = null; }
         findChapter();
         findSleepEnd();
         tellSeek(moved);
@@ -928,12 +1017,59 @@
         if (els) els.audio.concat(els.video).forEach(release);
         order = null;
         failures = 0;
-        state.items.forEach((entry) => places.unknown(wholeOf(entry)));
+        const kept = new Set(aside ? aside.items : []);
+        setAside(null);
+        state.items.filter((entry) => !kept.has(entry)).forEach((entry) => places.unknown(wholeOf(entry)));
         lastParts.clear();
         dropTracks();
-        Object.assign(state, { items: [], index: -1, current: null, status: "", message: "", pausedBy: "", position: 0, length: 0, wholePosition: 0, wholeLength: 0, conflict: null, speed: 1, chapters: [], chapter: -1, isShuffled: false, sleep: null, on: false, isQueueShown: false });
+        Object.assign(state, { items: [], index: -1, current: null, status: "", message: "", pausedBy: "", position: 0, length: 0, wholePosition: 0, wholeLength: 0, conflict: null, speed: 1, chapters: [], chapter: -1, isShuffled: false, sleep: null, slept: null, on: false, isQueueShown: false });
         placeVideo();
         toSystem();
+    };
+
+    // ---- a queue that is set aside ----
+
+    // Music, while a book or a film plays, or the book that a film was played over, as it was: { items, index, at, order, isShuffled, repeat, lasts }. There is
+    // one at the most, and what is set aside for it is that which played just before
+    let aside = null;
+    const rankOf = (entry) => KINDS.indexOf(entry.kind);
+    const setAside = (queue) => { aside = queue; state.aside = queue ? queue.items[queue.index].kind : ""; };
+    // The queue as it is now, of which the current one was left
+    const queueNow = () => {
+        const isOver = state.status === "ended", index = isOver ? 0 : state.index;
+        return { items: state.items, index, at: isOver ? null : here(), order, isShuffled: state.isShuffled, repeat: state.repeat, lasts: new Map(lastParts) };
+    };
+    // It is there again in the place of what ended or is closed, and stays paused. False when there is none
+    const bringBack = () => {
+        const queue = aside;
+        if (!queue) return false;
+        const words = state.status === "ended" ? state.message : "";
+        clearAll();
+        ({ order } = queue);
+        queue.lasts.forEach((key, first) => lastParts.set(first, key));
+        Object.assign(state, { items: queue.items, isShuffled: queue.isShuffled, repeat: queue.repeat, on: true });
+        tries = freshTries();
+        arrival = { isWhole: queue.at == null };
+        show(queue.index, queue.at);
+        say(words);
+        toSystem();
+        keepList();
+        look(state.current);
+        return true;
+    };
+    // A film that a page shows is over there until the page gives it back, as the page asks what comes after it
+    const bringBackAtEnd = () => { if (!state.isVideoTaken) bringBack(); };
+    // Of the current one, paused, what its source says: its picture and line, and whether it is still theirs. One that is not is taken out
+    const look = async (entry) => {
+        try {
+            const details = await ask(entry);
+            if (!state.items.includes(entry)) return;
+            const known = describe(entry, details), whole = wholeOf(entry);
+            if (entry.group) { lay(state.items.indexOf(known)); setLength(state.current.length); setPosition(state.position); }
+            if (state.current.key !== entry.key || state.isPlaying) return;
+            if (here() == null) setPosition(startOf(known, details));
+            if (!places.knows(whole)) places.known(whole, details.revision);
+        } catch (err) { if (err && err.status === 404 && state.items.includes(entry) && !state.isPlaying) drop([entry.key]); }
     };
 
     // Play another entry of the queue
@@ -968,7 +1104,10 @@
                 return state.isPlaying;
             }
             leave();
+            // a book or a film over what is less than it sets that aside. What was aside already stays there under another one of its own kind
+            const queue = state.items.length ? queueNow() : null, rank = rankOf(items[index]), isAbove = !!queue && rank > rankOf(state.current);
             leaveAt();
+            if (isAbove) setAside(queue); else if (aside && rankOf(aside.items[aside.index]) >= rank) setAside(null);
             // a book or a film that was here before keeps its place, and the speed that the person gave it
             const last = new Set(state.items.filter((entry) => lastParts.get(firstKey(entry)) === entry.key && !(overKey === entry.key)).map((entry) => entry.id));
             items.filter(isSpeech).forEach((entry) => {
@@ -980,9 +1119,9 @@
             order = null;
             failures = 0;
             tries = freshTries();
-            if (options.repeat) state.repeat = options.repeat;
+            if (options.repeat) state.repeat = options.repeat; else if (isAbove) state.repeat = "off";
             lastParts.clear();
-            Object.assign(state, { items, isShuffled: false, sleep: null, on: true, isPlaying: false });
+            Object.assign(state, { items, isShuffled: false, sleep: null, slept: null, on: true, isPlaying: false });
             layAll();
             items.forEach((entry) => { if (entry.group && last.has(entry.id)) lastParts.set(firstKey(entry), entry.key); });
             turnTo(isWhole && at == null ? landing(index) : index, at, { isWhole, moved: at != null });
@@ -995,6 +1134,14 @@
         add(given, options = {}) {
             const items = entriesOf(Array.isArray(given) ? given : [given], options);
             if (!items.length) return 0;
+            // songs for the music that is set aside, and not to follow the book or the film by themselves
+            if (aside && rankOf(aside.items[0]) === 0 && isSpeech(state.current) && !items.some(isSpeech)) {
+                const all = aside.items, at = options.next ? aside.index + 1 : all.length, keys = items.map((entry) => entry.key);
+                if (aside.order) aside.order.splice(options.next ? aside.order.indexOf(all[aside.index].key) + 1 : aside.order.length, 0, ...keys);
+                aside.items = all.slice(0, at).concat(items, all.slice(at));
+                keepList();
+                return items.length;
+            }
             const isFirst = !state.items.length, after = options.next && !isFirst ? unitAt(state.index)[1] : state.items.length;
             if (order) {
                 const at = options.next && !isFirst ? order.indexOf(state.items[after - 1].key) + 1 : order.length;
@@ -1007,7 +1154,7 @@
             changed();
             return items.length;
         },
-        resume: () => go(),
+        resume() { pressed(); return go(); },
         pause() { if (state.isPlaying) halt("person"); else if (claim) { dropClaim(); state.pausedBy = ""; state.message = ""; } },
         toggle() { if (state.isPlaying) media.pause(); else media.resume(); },
         /** Play a group of the queue, by the place of its first entry: from the part that was the last to play here */
@@ -1025,27 +1172,51 @@
         },
         next() {
             if (!state.current) return;
-            if (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) { seekIn(state.index, state.chapters[state.chapter + 1].start); return; }
+            pressed();
+            if (isSpeech(state.current) && state.chapter + 1 < state.chapters.length) { media.toChapter(state.chapter + 1); return; }
             const next = nextIndex(false);
             if (next < 0) return;
             if (next === state.index || isSameUnit(state.index, next)) seekIn(next, 0); else { failures = 0; open(landing(next), { by: { isWhole: true } }); }
         },
         previous() {
             if (!state.current) return;
-            const chapter = isSpeech(state.current) ? state.chapters[state.chapter] : null, begin = chapter ? chapter.start : 0;
-            if (state.position - begin > TIMES.previous) { seekIn(state.index, begin); return; }
-            if (chapter && state.chapter > 0) { seekIn(state.index, state.chapters[state.chapter - 1].start); return; }
+            pressed();
+            const chapter = isSpeech(state.current) ? state.chapters[state.chapter] : null, isHere = !!chapter && chapter.part === partHere();
+            if ((isHere ? state.position - chapter.at : chapter ? Math.max(state.position, state.wholePosition - chapter.start) : state.position) > TIMES.previous) {
+                if (chapter) media.toChapter(state.chapter); else seekIn(state.index, 0);
+                return;
+            }
+            if (chapter && state.chapter > 0) {
+                const last = state.chapters[state.chapter - 1], index = unitAt(state.index)[0] + last.part;
+                if (last.areTold) { media.toChapter(state.chapter - 1); return; }
+                // the last chapter of the part before, which its source has still to say
+                failures = 0;
+                state.items[index].isBegun = false;
+                open(index, { by: { isSeek: true, moved: true, isLastChapter: true } });
+                return;
+            }
             const before = state.index > 0 ? state.index - 1 : state.repeat === "all" ? state.items.length - 1 : state.index;
-            if (before === state.index || !isSpeech(state.items[before])) { seekIn(before, 0); return; }
+            if (before === state.index || !isSpeech(state.items[before]) || isSameUnit(state.index, before)) { seekIn(before, 0); return; }
             // another book or film
-            if (!isSameUnit(state.index, before)) { failures = 0; open(landing(before), { by: { isWhole: true } }); return; }
-            // the last chapter of the part before, which its source may still have to say
-            const { chapters } = state.items[before];
-            if (chapters.length) seekIn(before, chapters[chapters.length - 1].start);
-            else { failures = 0; state.items[before].isBegun = false; open(before, { by: { isSeek: true, moved: true, isLastChapter: true } }); }
+            failures = 0;
+            open(landing(before), { by: { isWhole: true } });
+        },
+        /** To the beginning of a chapter, by its place in state.chapters */
+        toChapter(number) { const chapter = state.chapters[number]; if (!chapter) return; pressed(); seekIn(unitAt(state.index)[0] + chapter.part, chapter.at); },
+        /** Keep a bookmark at this place, by the path that the entry has for it; sent later when there is no connection. False for one without it */
+        bookmark() {
+            const entry = state.current;
+            if (!entry || !entry.bookmark || isSignedOut) return false;
+            const { device, at } = places.device(), chapter = state.chapters[state.chapter], fraction = state.wholeLength > 0 ? clamp(state.wholePosition / state.wholeLength, 0, 1) : "";
+            // clientRef is this bookmark's own, so that one which is sent twice is one
+            const clientRef = device + "-" + at, { id, kind, title, line, group } = entry, { position } = state;
+            places.send({ key: "b:" + clientRef, path: entry.bookmark, parameters: entry.parameters, isEnd: true, onAnswer: () => hear({ type: "bookmark", item: { id, kind, title, line, group }, position }), onRefused: () => brief(L("The bookmark could not be kept")),
+                params: { id: entry.id, kind: entry.kind, groupId: entry.group ? entry.group.id : "", position: state.position, fraction, chapter: (chapter && chapter.title) || "", clientRef } });
+            brief(L("Bookmark at {at}", { at: media.timeText(state.wholePosition) }));
+            return true;
         },
         /** To a place in what plays, of a group in all of it */
-        seek(seconds) { if (state.current) seekIn(...placeInWhole(seconds)); },
+        seek(seconds) { if (!state.current) return; pressed(); seekIn(...placeInWhole(seconds)); },
         /** To a place in the file of an entry of the queue, as an event or a bookmark has it. False when it is not in the queue */
         seekEntry(id, position, moved = true) {
             // of two copies that which plays
@@ -1078,6 +1249,7 @@
             keepList();
         },
         setVolume(volume, isMuted = false) {
+            pressed();
             state.volume = clamp(Number(volume) || 0, 0, 1);
             state.isMuted = !!isMuted;
             if (els) els.audio.concat(els.video).forEach((el) => { el.volume = volumeNow(); el.muted = state.isMuted; });
@@ -1118,18 +1290,22 @@
         },
         /** Take the entry at a place out, with all of its group */
         remove(index) { if (state.items[index]) drop(state.items.slice(...unitAt(index)).map((entry) => entry.key)); },
-        /** The player ends, and nothing of it is kept */
-        clear() { places.free(); leave(); clearAll(); forget(); },
+        /** The player ends, and nothing of it is kept. Where a queue is set aside for this one, that is there again, paused */
+        clear() { places.free(); leave(); if (bringBack()) return; clearAll(); forget(); },
         /** {minutes}, {at: "chapter"} or {at: "track"}, or null for none */
         setSleep(given) {
-            state.sleep = !given ? null : given.minutes ? { at: "time", until: Date.now() + given.minutes * 60000 } : { at: given.at === "chapter" ? "chapter" : "track" };
+            state.sleep = !given ? null : given.minutes ? { at: "time", minutes: given.minutes, until: Date.now() + given.minutes * 60000, held: state.isPlaying ? null : given.minutes * 60 } : { at: given.at === "chapter" ? "chapter" : "track" };
             findSleepEnd();
             never("nap");
+            feel(false);
+            state.slept = null;
             if (state.sleep && state.sleep.at === "track") dropStandby();
             if (now.el) now.el.volume = volumeNow();
         },
         /** Minutes more on a sleep timer that counts them */
-        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { state.sleep = { at: "time", until: Math.max(Date.now(), state.sleep.until) + minutes * 60000 }; if (now.el) now.el.volume = volumeNow(); } },
+        sleepMore(minutes = 5) { if (state.sleep && state.sleep.at === "time") { const left = media.sleepLeft() + minutes * 60; state.sleep = Object.assign({}, state.sleep, state.sleep.held != null ? { held: left } : { until: Date.now() + left * 1000 }); if (now.el) now.el.volume = volumeNow(); } },
+        /** Go on after the sleep timer stopped it, with the same timer once more */
+        sleepAgain() { const { slept } = state; if (slept && go()) media.setSleep(slept.minutes ? { minutes: slept.minutes } : { at: slept.at }); },
         /** Play that one of the versions of the film (state.versions), from where it is; it is made for this browser when it does not play here. */
         setVersion(index) {
             const entry = state.current;
@@ -1149,6 +1325,7 @@
                 boxes.page = null;
                 dropTracks();
                 placeVideo();
+                if (state.status === "ended" && state.current && state.current.kind === "video") bringBack();
             };
         },
         /** The <video> itself, for full screen, picture in picture and its text tracks */
@@ -1173,17 +1350,33 @@
             if (text) root.localStorage.setItem(keyOf(name), text); else root.localStorage.removeItem(keyOf(name));
         } catch (err) { /* no storage, or full: nothing is kept */ }
     };
+    // A queue, or the part of a long one that is near its place, as it is kept; null for one that an address alone cannot say
+    const packed = ({ items: all, index, order: mixed, repeat }) => {
+        const from = Math.max(0, index - 50), items = all.slice(from, from + KEPT_MOST);
+        if (!items.length || !items.every((entry) => isPath(entry.source))) return null;
+        const at = mixed && from === 0 && items.length === all.length ? new Map(mixed.map((key, n) => [key, n])) : null;
+        return { from, order: at ? items.map((entry) => at.get(entry.key)) : null, repeat, items: items.map(({ id, kind, title, length, group, chapters, areTold, source, progress, page, bookmark, parameters, speed, isSpeedByHand }) =>
+            ({ id, kind, title, length, group, chapters: group && areTold ? chapters : undefined, source, progress, page, bookmark, parameters, speed, isSpeedByHand })) };
+    };
+    // and as it is here again, with the place that it had: { items, index, isIt, order, isShuffled, repeat }, isIt when that is still of the same entry
+    const unpacked = (kept, place) => {
+        const items = entriesOf(kept.items, {}).filter((entry) => isPath(entry.source));
+        if (!items.length) return null;
+        const index = clamp((Number(place.index) || 0) - (Number(kept.from) || 0), 0, items.length - 1), isIt = items[index].id === String(place.id);
+        const mixed = Array.isArray(kept.order) && kept.order.length === items.length ? items.map((entry, at) => [Number(kept.order[at]), entry.key]).sort((a, b) => a[0] - b[0]).map((one) => one[1]) : null;
+        if (isIt && place.revision != null) places.known(wholeOf(items[index]), place.revision);
+        return { items, index, isIt, order: mixed, isShuffled: !!mixed, repeat: ["all", "one"].includes(kept.repeat) ? kept.repeat : "off" };
+    };
     let keptTurn = 0;
     const keepList = () => { if (!timers.keep) later("keep", 200, writeList); };
     // the list, sealed as drafts are, since a title says something of the person
     const writeList = async () => {
         if (!mayKeep()) return;
         const mine = ++keptTurn, account = media.account;
-        const from = Math.max(0, state.index - 50), items = state.items.slice(from, from + KEPT_MOST);
-        if (!items.length || !items.every((entry) => isPath(entry.source))) { forget(); return; }
-        const places = order && from === 0 && items.length === state.items.length ? new Map(order.map((key, at) => [key, at])) : null;
-        const text = JSON.stringify({ from, items: items.map(({ id, kind, title, length, group, source, progress, page, parameters, speed, isSpeedByHand }) => ({ id, kind, title, length, group, source, progress, page, parameters, speed, isSpeedByHand })),
-            order: places ? items.map((entry) => places.get(entry.key)) : null, repeat: state.repeat });
+        const list = packed({ items: state.items, index: state.index, order, repeat: state.repeat }), under = aside && packed(aside);
+        if (!list) { forget(); return; }
+        if (under) Object.assign(under, { index: aside.index, id: aside.items[aside.index].id, position: aside.at, revision: places.revisionOf(wholeOf(aside.items[aside.index])) });
+        const { from } = list, text = JSON.stringify(Object.assign(list, under ? { aside: under } : {}));
         let sealed = null;
         try { sealed = await moqui.sealUnsent(text); } catch (err) { return; }
         // cleared, changed or signed out while it was sealed
@@ -1215,29 +1408,20 @@
         if (!moqui.keepsUnsent()) return;
         const [kept, place] = await read();
         if (!kept || !Array.isArray(kept.items) || state.items.length || (await askTabs()) || state.items.length || account !== media.account || !moqui.keepsUnsent()) return;
-        const items = entriesOf(kept.items, {}).filter((entry) => isPath(entry.source));
-        if (!items.length) return;
-        const index = clamp((Number(place.index) || 0) - (Number(kept.from) || 0), 0, items.length - 1), isIt = items[index].id === String(place.id);
-        if (Array.isArray(kept.order) && kept.order.length === items.length) order = items.map((entry, at) => [Number(kept.order[at]), entry.key]).sort((a, b) => a[0] - b[0]).map((one) => one[1]);
-        Object.assign(state, { items, isShuffled: !!order, repeat: ["all", "one"].includes(kept.repeat) ? kept.repeat : "off", on: true });
+        const queue = unpacked(kept, place), under = kept.aside && Array.isArray(kept.aside.items) ? unpacked(kept.aside, kept.aside) : null;
+        if (!queue) return;
+        const { items, index, isIt, isShuffled, repeat } = queue;
+        ({ order } = queue);
+        Object.assign(state, { items, isShuffled, repeat, on: true });
         isOwner = true;
         tries = freshTries();
         layAll();
+        // the lengths of its parts were laid as it was kept
+        if (under) setAside(Object.assign(under, { at: under.isIt ? placeOf(kept.aside.position) : null, lasts: new Map() }));
         arrival = { isWhole: !isIt };
         show(index, isIt ? placeOf(place.position) : null);
-        if (isIt && place.revision != null) places.known(wholeOf(state.current), place.revision);
         keepList();
-        // its picture and line, and whether it is still theirs
-        const entry = state.current;
-        try {
-            const details = await ask(entry);
-            if (!state.items.includes(entry)) return;
-            const known = describe(entry, details), whole = wholeOf(entry);
-            if (entry.group) { lay(state.items.indexOf(known)); setLength(state.current.length); setPosition(state.position); }
-            if (state.current.key !== entry.key || state.isPlaying) return;
-            if (here() == null) setPosition(startOf(known, details));
-            if (!places.knows(whole)) places.known(whole, details.revision);
-        } catch (err) { if (err && err.status === 404 && state.items.includes(entry) && !state.isPlaying) drop([entry.key]); }
+        await look(state.current);
     };
 
     // ---- the account's other tabs ----
@@ -1261,8 +1445,7 @@
         else if (data.has) { if (heard) heard(); }
         else if (data.paused) {
             // a word for a moment, once this one is heard
-            const words = L("What played in your other tab is paused");
-            later("word", 300, () => { say(words); later("word", 5000, () => { if (state.message === words) say(""); }); });
+            later("word", 300, () => brief(L("What played in your other tab is paused")));
         }
         else if (data.plays && state.items.length) {
             // moqui.sound paused it here, before or after this message
@@ -1329,11 +1512,20 @@
             // sound runs from the left to the right in every language
             return h("div", { class: "m-media-place", dir: "ltr" }, [
                 h("span", { "aria-hidden": "true" }, media.timeText(at)),
-                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !length, "aria-label": L("Position"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
+                h("input", { type: "range", min: 0, max: Math.max(1, all), step: "any", value: at, disabled: !length, "aria-label": L("Position##Time"), "aria-valuetext": (chapter && chapter.title ? chapter.title + ", " : "") + words,
                     style: { "--m-media-share": (all ? at / all * 100 : 0) + "%" }, "data-media-seek": "", onKeydown: this.onKeydown,
                     onInput: (event) => { this.dragged = Number(event.target.value); }, onChange: (event) => { this.dragged = null; media.seek(Number(event.target.value)); } }),
                 h("span", { "aria-hidden": "true" }, length ? media.timeText(length) : "–:––")
             ]);
+        }
+    };
+    // what is left of the chapter and of the book, at the speed of now
+    const Left = {
+        name: "mMediaLeft",
+        render() {
+            const { whole, chapter } = media.timeLeft(), hasMore = state.chapters.length > 1;
+            if (whole == null || !state.current || state.current.kind !== "book") return null;
+            return h("div", { class: "m-media-left", "data-media-left": "" }, [hasMore && chapter != null ? h("span", null, L("{time} left in the chapter", { time: media.timeText(chapter) })) : null, h("span", null, L("{time} left in the book", { time: media.timeText(whole) }))]);
         }
     };
     const Line = { name: "mMediaLine", render: () => h("div", { class: "m-media-progress", "aria-hidden": "true", dir: "ltr" }, [h("div", { style: { width: (state.wholeLength ? clamp(state.wholePosition / state.wholeLength, 0, 1) * 100 : 0) + "%" } })]) };
@@ -1341,8 +1533,10 @@
         name: "mMediaSleep",
         render() {
             const sleep = state.sleep, left = sleep ? media.sleepLeft() : null, isLast = !!sleep && sleep.at === "time" && left <= 60;
-            const isAt = (at) => !!sleep && sleep.at === at, text = !sleep ? "" : sleep.at === "time" ? (left > 60 ? L("{count} min", { count: Math.ceil(left / 60) }) : media.timeText(Math.ceil(left))) : sleep.at === "chapter" ? L("Chapter") : L("Track");
+            const isAt = (at) => !!sleep && sleep.at === at, text = !sleep ? "" : sleep.at === "time" ? (left > 60 ? L("{count} min", { count: Math.ceil(left / 60) }) : media.timeText(Math.ceil(left))) : sleep.at === "chapter" ? L("Chapter") : L("Track##Music");
             return h("div", { class: "row no-wrap items-center" }, [
+                state.slept ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, color: "primary", noWrap: true, "data-media-sleep-again": "", onClick: () => media.sleepAgain(),
+                    label: state.slept.minutes ? L("Once more: {time}", { time: minutesText(state.slept.minutes) }) : state.slept.at === "chapter" ? L("One more chapter") : L("One more") }) : null,
                 isLast ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, color: "primary", noWrap: true, label: L("5 more minutes"), "data-media-sleep-more": "", onClick: () => media.sleepMore(5) }) : null,
                 h(part("q-btn"), { flat: true, dense: true, noCaps: true, round: !sleep, icon: "sym_o_bedtime", label: text || undefined, color: sleep ? "primary" : undefined, "aria-label": L("Sleep timer") + (text ? ": " + text : ""), title: L("Sleep timer"), "aria-haspopup": "menu", "data-media-sleep": "" },
                     { default: () => menu(() => [choice("off", L("Off"), !sleep, () => media.setSleep(null))].concat([5, 15, 30, 60].map((minutes) => choice(minutes, minutesText(minutes), false, () => media.setSleep({ minutes }))),
@@ -1350,6 +1544,7 @@
             ]);
         }
     };
+    const endText = () => (state.aside === "music" ? L("Close, and back to your music") : state.aside ? L("Close, and back to your book") : L("End the player"));
     const drawPlay = (more) => {
         const isBusy = state.isPlaying && ["loading", "preparing", "waiting"].includes(state.status);
         return button(state.isPlaying ? "pause" : "play_arrow", state.isPlaying ? L("Pause") : ["call", "voice", "ring", "tab"].includes(state.pausedBy) ? L("Go on") : L("Play"), () => media.toggle(),
@@ -1358,11 +1553,11 @@
     const drawTransport = () => {
         const isByChapters = isSpeech(state.current) && state.chapters.length, by = media.skipSeconds();
         return h("div", { class: "m-media-transport", dir: "ltr" }, [
-            button("skip_previous", isByChapters ? L("Previous chapter") : L("Previous"), () => media.previous(), { "data-media-previous": "" }),
+            button("skip_previous", isByChapters ? L("Previous chapter") : L("Previous##Item"), () => media.previous(), { "data-media-previous": "" }),
             isSpeech(state.current) ? button(by === 30 ? "replay_30" : "replay_10", L("Back {count} seconds", { count: by }), () => media.skip(-by), { "data-media-back": "" }) : null,
             drawPlay(),
             isSpeech(state.current) ? button(by === 30 ? "forward_30" : "forward_10", L("Forward {count} seconds", { count: by }), () => media.skip(by), { "data-media-forward": "" }) : null,
-            button("skip_next", isByChapters ? L("Next chapter") : L("Next"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" })
+            button("skip_next", isByChapters ? L("Next chapter") : L("Next##Item"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" })
         ]);
     };
     const drawOrder = () => {
@@ -1374,9 +1569,13 @@
     };
     const drawSpeed = () => (isSpeech(state.current) ? h(part("q-btn"), { flat: true, dense: true, noCaps: true, dir: "ltr", label: speedText(state.speed), "aria-label": L("Speed") + ": " + speedText(state.speed), title: L("Speed"), "aria-haspopup": "menu", "data-media-speed": "" },
         { default: () => menu(() => SPEEDS.map((speed) => choice(speed, speedText(speed), speed === state.speed, () => media.setSpeed(speed)))) }) : null);
+    // where a book or a film has more than one, the button that shows them, and the one that keeps a bookmark
+    const drawChapters = () => (isSpeech(state.current) && state.chapters.length > 1 ? h(part("q-btn"), { flat: true, round: true, icon: "sym_o_toc", "aria-label": L("Chapters"), title: L("Chapters"), "aria-haspopup": "dialog", "data-media-chapters-button": "" },
+        { default: () => h(part("q-menu"), { class: "m-media-chapters-menu" }, { default: () => closing(h("div", { class: "m-media-chapters-box", style: { "--m-media-chapters-height": Math.min(420, state.chapters.length * 52) + "px" } }, [h(Chapters)])) }) }) : null);
+    const drawBookmark = () => (state.current.bookmark ? button("bookmark_add", L("Bookmark"), () => media.bookmark(), { "data-media-bookmark": "" }) : null);
     const drawVolume = () => h("div", { class: "m-media-volume", dir: "ltr" }, [
         button(state.isMuted || !state.volume ? "volume_off" : "volume_up", state.isMuted ? L("Sound on") : L("Sound off"), () => media.setVolume(state.volume || 1, !state.isMuted && state.volume > 0), { "data-media-mute": "" }),
-        h("input", { type: "range", min: 0, max: 100, step: 5, value: Math.round((state.isMuted ? 0 : state.volume) * 100), "aria-label": L("Volume"), style: { "--m-media-share": (state.isMuted ? 0 : state.volume) * 100 + "%" }, onInput: (event) => media.setVolume(event.target.value / 100) })
+        h("input", { type: "range", min: 0, max: 100, step: 5, value: Math.round((state.isMuted ? 0 : state.volume) * 100), "aria-label": L("Volume##Sound"), style: { "--m-media-share": (state.isMuted ? 0 : state.volume) * 100 + "%" }, onInput: (event) => media.setVolume(event.target.value / 100) })
     ]);
     const artOf = (entry, size) => h("span", { class: "m-media-art", style: { width: size + "px", height: size + "px" }, "aria-hidden": "true" },
         [entry.artwork ? h("img", { src: entry.artwork, alt: "", loading: "lazy", onError: (event) => { event.target.hidden = true; }, onLoad: (event) => { event.target.hidden = false; } }) : null, icon({ book: "menu_book", video: "movie" }[entry.kind] || "music_note")]);
@@ -1477,6 +1676,26 @@
         }
     };
 
+    // The chapters of the whole, each a button that goes to it
+    const Chapters = {
+        name: "mMediaChapters",
+        data: () => ({ s: state }),
+        methods: {
+            drawRow({ title, start }, n) {
+                const isCurrent = n === this.s.chapter, next = this.s.chapters[n + 1], length = (next ? next.start : this.s.wholeLength) - start;
+                return h("div", { key: n, class: ["m-media-row is-part", isCurrent ? "is-current" : ""], role: "listitem" }, [
+                    h("button", { type: "button", class: "m-media-row-name", "aria-current": isCurrent ? "true" : undefined, "data-media-chapter": n, onClick: () => media.toChapter(n) }, [
+                        h("span", { class: "ellipsis" }, title || L("Chapter {number}", { number: n + 1 })), h("span", { class: "m-media-row-line" }, media.timeText(start))]),
+                    isCurrent ? icon("equalizer", "text-primary") : length > 0 ? h("span", { class: "m-media-row-line" }, media.timeText(length)) : null]);
+            }
+        },
+        mounted() { this.$nextTick(() => { if (this.$refs.list && this.s.chapter > 3) this.$refs.list.scrollTo(this.s.chapter, "center-force"); }); },
+        render() {
+            return h("div", { class: "m-media-chapters" }, [h(part("q-virtual-scroll"), { ref: "list", items: this.s.chapters, virtualScrollItemSize: 52, class: "m-media-queue-list", role: "list", "aria-label": L("Chapters") },
+                { default: ({ item, index }) => this.drawRow(item, index) })]);
+        }
+    };
+
     const Bar = {
         name: "mMediaBar",
         data: () => ({ s: state }),
@@ -1495,7 +1714,7 @@
                 this.offs.push(() => { sized.disconnect(); moqui.setFootHeight(0); });
             }
             if (moqui.back && moqui.back.track) this.offs.push(moqui.back.track(this, () => state.isQueueShown, () => { state.isQueueShown = false; }));
-            const words = { mediaPlay: [L("Play or pause"), media.toggle], mediaNext: [L("Next"), media.next], mediaPrevious: [L("Previous"), media.previous], mediaQueue: [L("Show the queue"), () => { state.isQueueShown = true; }] };
+            const words = { mediaPlay: [L("Play or pause"), media.toggle], mediaNext: [L("Next##Item"), media.next], mediaPrevious: [L("Previous##Item"), media.previous], mediaQueue: [L("Show the queue"), () => { state.isQueueShown = true; }] };
             // no keys of their own: a KEYMAP preference gives them some, as those of the floating windows
             const own = (moqui.keymap && moqui.keymap.overrides && moqui.keymap.overrides.global) || {};
             if (moqui.keymap) this.offs.push(moqui.keymap.registerScope("global", Object.keys(words).map((action) => ({ keys: own[action] || "", action, label: words[action][0], run: () => { words[action][1](); return true; } }))));
@@ -1532,10 +1751,10 @@
                     h("div", { class: "m-media-panel-head row items-center no-wrap" }, [h("div", { class: "col text-subtitle1 ellipsis" }, L("Queue") + " · " + units().length),
                         button("close", L("Close"), () => { state.isQueueShown = false; }, { "data-media-panel-close": "" })]),
                     this.drawAsk(),
-                    h("div", { class: "m-media-panel-now" }, [h("div", { class: "row items-center no-wrap" }, [artOf(entry, 56), this.drawName(entry)]), h(Place), drawTransport(),
-                        h("div", { class: "row items-center justify-center" }, [drawOrder(), drawSpeed(), h(Sleep), drawVolume()])]),
+                    h("div", { class: "m-media-panel-now" }, [h("div", { class: "row items-center no-wrap" }, [artOf(entry, 56), this.drawName(entry)]), h(Place), h(Left), drawTransport(),
+                        h("div", { class: "row items-center justify-center" }, [drawOrder(), drawChapters(), drawBookmark(), drawSpeed(), h(Sleep), drawVolume()])]),
                     h(Queue, { class: "col" }),
-                    h("div", { class: "row q-pa-sm" }, [h(part("q-btn"), { flat: true, noCaps: true, dense: true, class: "q-px-sm", icon: "sym_o_stop_circle", label: L("End the player"), "data-media-end": "", onClick: () => media.clear() })])
+                    h("div", { class: "row q-pa-sm" }, [h(part("q-btn"), { flat: true, noCaps: true, dense: true, class: "q-px-sm", icon: "sym_o_stop_circle", label: endText(), "data-media-end": "", onClick: () => media.clear() })])
                 ] });
             }
         },
@@ -1550,9 +1769,9 @@
                 this.drawName(entry)
             ];
             if (this.isNarrow) parts.push(isSpeech(entry) ? button("replay_" + media.skipSeconds(), L("Back {count} seconds", { count: media.skipSeconds() }), () => media.skip(-media.skipSeconds())) : null, drawPlay(),
-                isSpeech(entry) ? null : button("skip_next", L("Next"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" }), this.queueButton());
+                isSpeech(entry) ? null : button("skip_next", L("Next##Item"), () => media.next(), { disable: !media.canNext(), "data-media-next": "" }), this.queueButton());
             else parts.push(h("div", { class: "m-media-middle" }, [drawTransport(), h(Place)]),
-                h("div", { class: "m-media-more" }, [this.isWide ? drawOrder() : null, drawSpeed(), h(Sleep), this.isWide ? drawVolume() : null, this.queueButton(), button("close", L("End the player"), () => media.clear(), { "data-media-close": "" })]));
+                h("div", { class: "m-media-more" }, [this.isWide ? drawOrder() : null, drawChapters(), this.isWide ? drawBookmark() : null, drawSpeed(), h(Sleep), this.isWide ? drawVolume() : null, this.queueButton(), button("close", endText(), () => media.clear(), { "data-media-close": "" })]));
             return h(part("q-footer"), { class: ["m-media-foot", this.isNarrow ? "m-media-foot--narrow" : ""], role: "region", "aria-label": L("Player"), "data-page-foot": "", "data-media-bar": "", "data-assist-self": "" }, { default: () => [
                 this.isNarrow ? h(Line) : null,
                 s.isQueueShown ? null : this.drawAsk(),
@@ -1563,6 +1782,12 @@
         }
     };
 
-    media.components = { "m-media-bar": Bar, "m-media-queue": Queue };
+    // the speed, the bookmark and the sleep timer of what plays, as the bar has them
+    const Tools = {
+        name: "mMediaTools",
+        render: () => (state.on && isSpeech(state.current) ? h("div", { class: "m-media-tools", "data-media-tools": "" }, [drawSpeed(), drawBookmark(), h(Sleep)]) : null)
+    };
+
+    media.components = { "m-media-bar": Bar, "m-media-queue": Queue, "m-media-chapters": Chapters, "m-media-left": Left, "m-media-tools": Tools };
     if (typeof module !== "undefined" && module.exports) module.exports = media;
 })(globalThis);

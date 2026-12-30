@@ -466,7 +466,7 @@ fn target(llm: &LlmFacade, facade: &EntityFacade, remote_origin: &str) -> Result
 fn remote_host(origin: &str) -> Option<String> {
     let bare = origin.strip_suffix('/').unwrap_or(origin);
     let bare = bare.strip_suffix(":443").unwrap_or(bare);
-    let named = registry::origin(bare);
+    let named = registry::origin(bare)?;
     let host = named.strip_prefix("https://").filter(|host| !host.is_empty())?;
     (bare.eq_ignore_ascii_case(&named) && moqui_lib::http::host_and_port(bare).is_some()).then(|| host.to_string())
 }
@@ -474,7 +474,7 @@ fn remote_host(origin: &str) -> Option<String> {
 /// Whether a request to `endpoint` goes to `origin`: as its URL is written, and as the client reads it.
 fn at_origin(endpoint: &crate::conf::EndpointConf, origin: &str) -> bool {
     !endpoint.protocol.in_process()
-        && registry::origin(&endpoint.url) == registry::origin(origin)
+        && registry::origin(origin).is_some_and(|origin| registry::origin(&endpoint.url) == Some(origin))
         && moqui_lib::http::url_under_base(&endpoint.request_url(), origin)
 }
 
