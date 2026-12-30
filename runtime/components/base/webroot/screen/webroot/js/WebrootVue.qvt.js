@@ -5547,6 +5547,7 @@
     // from a transition when the fields it depends on change.
     component("m-display", {
         name: "mDisplay",
+        inject: { mInPlace: { default: null } },
         props: { modelValue: [String, Number], display: String, valueUrl: String, valueParameters: Object, dependsOn: Object, dependsOptional: Boolean, valueLoadInit: Boolean,
             fields: Object, tooltip: String, label: String, labelWrapper: Boolean, compactText: Boolean, name: String, id: String },
         emits: ["update:modelValue"],
@@ -5571,19 +5572,24 @@
         },
         watch: {
             display(value) { this.curDisplay = value; },
-            modelValue() { if (this.valueLoadInit && storedNow(this.fields)) this.populateFromUrl(); }
+            modelValue() { if (this.valueLoadInit && storedNow(this.fields)) this.populateFromUrl(); },
+            // The page was drawn in place: what the server answered goes by the page's data of before, as the price for a product that is typed.
+            "mInPlace.count": { flush: "post", handler() { if (this.asked_) this.populateFromUrl(); } }
         },
         methods: {
             populateFromUrl() {
                 if (!this.valueUrl || !this.valueUrl.length) return;
                 const { reqData, hasAllParms } = dependsValues(this, this.dependsOn, this.valueParameters);
-                if (!hasAllParms && !this.dependsOptional) {
+                const asked = this.asked_ = hasAllParms || this.dependsOptional ? {} : null;
+                if (!asked) {
+                    this.loading = false;
                     this.$emit("update:modelValue", null);
                     this.curDisplay = null;
                     return;
                 }
                 this.loading = true;
                 moqui.request(this.valueUrl, { method: "POST", params: reqData, accept: "application/json,text/plain", load: moqui.loadFor(this) }).then((result) => {
+                    if (this.asked_ !== asked) return;
                     this.loading = false;
                     let newLabel = "";
                     let newValue = "";
@@ -5599,7 +5605,7 @@
                     this.$emit("update:modelValue", String(newValue));
                     if (this.fields && this.name) this.fields[this.name + "_display"] = newLabel;
                     this.curDisplay = newLabel;
-                }, (err) => { this.loading = false; moqui.handleAjaxError(err); });
+                }, (err) => { if (this.asked_ === asked) this.loading = false; moqui.handleAjaxError(err); });
             }
         },
         mounted() {
