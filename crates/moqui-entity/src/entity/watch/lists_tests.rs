@@ -28,6 +28,8 @@ use crate::hooks::viewer::{as_user, without_authz};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
 
+#[path = "lists_away_tests.rs"]
+mod away;
 #[path = "lists_elsewhere_tests.rs"]
 mod elsewhere;
 #[path = "lists_grounds_tests.rs"]

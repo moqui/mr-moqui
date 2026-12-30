@@ -17,6 +17,9 @@
 //! there. No message holds a record's values, but for the key of a row, sealed, where the member that has a list of it may have to
 //! ask its database whether a user may see it.
 //!
+//! The lists of such a part stay with the member that rendered it ([`super::away`]): it says to the one with the socket that the part
+//! is to look, and hears from it when the page has moved on. It has tabs too, for that.
+//!
 //! With its word that it has tabs a member says what the lists of their pages go by ([`Wanted`]): the names of fields, whose keyed
 //! hashes the others then send with each row they write.
 
@@ -30,8 +33,8 @@ use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
 use super::{
-    Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Person, Present, Shared, SharedChange,
-    SharedRow, SharedRows, TabKey, Wanted, Watches,
+    AwayNews, AwayPart, Change, Credential, Focus, Form, Interest, Origin, Part, PeopleNews, Person, Present, Renderer,
+    Shared, SharedChange, SharedRow, SharedRows, TabKey, Wanted, Watches,
 };
 use crate::cluster;
 use crate::context::ExecutionContextFactory;
@@ -55,6 +58,8 @@ struct Others {
     said: Option<(bool, Instant)>,
     /// The addresses of the live members as of the last turn.
     peers: Vec<String>,
+    /// The members that have lists of tabs with sockets here, each with when it was last heard.
+    renderers: HashMap<String, Instant>,
     /// Those of `with_tabs` whose last word this member may have missed.
     unheard: HashSet<String>,
 }
@@ -110,7 +115,7 @@ fn answer(facade: &EntityFacade, member: &str, mut body: Json) {
 }
 
 /// Send `body` to the member `member` alone, once.
-fn send(facade: &EntityFacade, member: &str, mut body: Json) {
+fn send(facade: &EntityFacade, member: &str, mut body: Json) -> bool {
     body["target"] = json!(member);
     let message = TopicMessage {
         origin_id: notify::origin_id().to_string(),
@@ -118,9 +123,11 @@ fn send(facade: &EntityFacade, member: &str, mut body: Json) {
         body,
     };
     // one that is not there: the tab's next socket is with another member, which finds the part missing
-    if let Err(err) = cluster::send_to(facade, member, ENTITY_WATCH, &message) {
+    let sent = cluster::send_to(facade, member, ENTITY_WATCH, &message);
+    if let Err(err) = &sent {
         tracing::debug!("Entity Watch: not sent to {member}: {}", err.message());
     }
+    sent.is_ok()
 }
 
 /// Tell the other members what there is to tell. For the host's turn, each time something waits and every few seconds.
@@ -132,10 +139,13 @@ pub fn turn(factory: &ExecutionContextFactory) {
     let peers = cluster::peer_addresses(factory);
     let Some(own) = cluster::member_id(&facade).filter(|_| !peers.is_empty()) else {
         let mut others = lock(&sharing.others);
-        if others.said.is_some() || !others.with_tabs.is_empty() {
+        if others.said.is_some() || !others.with_tabs.is_empty() || !others.renderers.is_empty() {
             let gone = std::mem::take(&mut *others);
             watches.share(false);
             left(watches, gone.with_tabs.keys(), true);
+            gone.renderers
+                .keys()
+                .for_each(|member| watches.renderer_gone(member, None));
         }
         watches.among_others(false);
         return;
@@ -155,6 +165,13 @@ pub fn turn(factory: &ExecutionContextFactory) {
         others.with_tabs.retain(|member, _| !gone.contains(member));
         watches.share(!others.with_tabs.is_empty());
         left(watches, gone.iter(), others.with_tabs.is_empty());
+        others.renderers.retain(|member, heard| {
+            let is_gone = unheard(heard);
+            if is_gone {
+                watches.renderer_gone(member, None);
+            }
+            !is_gone
+        });
         // one that came, or came back, does not know of the tabs here
         let came = peers.iter().any(|peer| !others.peers.contains(peer));
         others.peers = peers;
@@ -283,12 +300,22 @@ fn present(list: &[Json]) -> Vec<Present> {
         .collect()
 }
 
-/// Send what a render here read to the member `member`, which has the tab's socket. False when it is this one, or the
-/// factory is in no cluster: then it is registered here.
-pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: &super::read::Seen) -> bool {
-    if member.is_empty() || cluster::member_id(facade).is_none_or(|own| own == member) {
-        return false;
-    }
+/// Whether the socket of the tab of `part` is with the member `member`, and that is another. Not when the factory is in no cluster,
+/// and not of a terminal client's link, whose channel is in this process, whatever the member it was told before.
+pub(super) fn is_elsewhere(facade: &EntityFacade, member: &str, part: &Part) -> bool {
+    let is_link = matches!(part.credential, Credential::Link(_));
+    !is_link && !member.is_empty() && cluster::member_id(facade).is_some_and(|own| own != member)
+}
+
+/// Send what a render here read to the member `member`, which has the tab's socket ([`is_elsewhere`]); `holds` is whether lists of
+/// it are held here. False when that member is not there.
+pub(super) fn send_part(
+    facade: &EntityFacade,
+    member: &str,
+    part: &Part,
+    seen: &super::read::Seen,
+    holds: bool,
+) -> bool {
     let watches = facade.watches();
     let mut records: HashMap<u32, Vec<u64>> = HashMap::new();
     for (key, entity) in seen.records() {
@@ -301,7 +328,6 @@ pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: 
     let (session, key) = match &part.credential {
         Credential::Session(id) => (Some(&**id), None),
         Credential::LoginKey(hash) => (None, Some(&**hash)),
-        // its channel is in this process, whatever the member it was told before
         Credential::Link(_) => return false,
     };
     let body = json!({
@@ -311,9 +337,77 @@ pub(super) fn send_part(facade: &EntityFacade, member: &str, part: &Part, seen: 
             .map(|focus| json!([&*focus.entity, &*focus.id, focus.key, focus.viewers, focus.read]))
             .collect::<Vec<Json>>(),
         "forms": seen.forms().iter().map(|form| form_json(form)).collect::<Vec<Json>>(),
+        "from": cluster::member_id(facade), "holds": holds,
     });
-    send(facade, member, body);
-    true
+    send(facade, member, body)
+}
+
+/// Tell the members with the sockets of tabs whose lists are here what there is to say of those, and the members with lists of the
+/// tabs here which parts are gone. For the host's turn, after [`Watches::take_news`].
+pub fn tell_away(factory: &ExecutionContextFactory) {
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    let word = facade.watches().take_away();
+    let Some(own) = cluster::member_id(&facade).filter(|_| !word.is_empty()) else {
+        return;
+    };
+    for (home, news) in by_member(word.news) {
+        for news in news.chunks(RECORDS) {
+            let looks: Vec<Json> = news.iter().map(look_json).collect();
+            answer(&facade, &home, json!({ "from": own, "looks": looks }));
+        }
+    }
+    for (member, parts) in by_member(word.left) {
+        for parts in parts.chunks(RECORDS) {
+            // when it is lost they go at their time
+            let left: Vec<Json> = parts.iter().map(away_json).collect();
+            send(&facade, &member, json!({ "from": own, "left": left }));
+        }
+    }
+}
+
+fn by_member<T>(said: Vec<(Arc<str>, T)>) -> HashMap<Arc<str>, Vec<T>> {
+    let mut out: HashMap<Arc<str>, Vec<T>> = HashMap::new();
+    for (member, one) in said {
+        out.entry(member).or_default().push(one);
+    }
+    out
+}
+
+fn away_json(part: &AwayPart) -> Json {
+    json!([&*part.key.user, &*part.key.tab, &*part.scope, part.load])
+}
+
+fn away_of(part: &Json) -> Option<AwayPart> {
+    let text = |at: usize| part.get(at).and_then(Json::as_str).map(Arc::from);
+    Some(AwayPart {
+        key: TabKey {
+            user: text(0)?,
+            tab: text(1)?,
+        },
+        scope: text(2)?,
+        load: part.get(3)?.as_u64()?,
+    })
+}
+
+/// The part, what there is to say of it (1 changed, 2 by the tab itself, 4 watched no more) and the documents that were saved.
+fn look_json(news: &AwayNews) -> Json {
+    let said = u8::from(news.changed) | (u8::from(news.own) << 1) | (u8::from(news.lapsed) << 2);
+    let documents: Vec<Json> = news.documents.iter().map(|name| Json::from(&**name)).collect();
+    json!([away_json(&news.part), said, documents])
+}
+
+fn look_of(look: &Json) -> Option<AwayNews> {
+    let said = look.get(1)?.as_u64()?;
+    let documents = look.get(2).and_then(Json::as_array).into_iter().flatten();
+    Some(AwayNews {
+        part: away_of(look.get(0)?)?,
+        changed: said & 1 != 0,
+        own: said & 2 != 0,
+        lapsed: said & 4 != 0,
+        documents: documents.filter_map(Json::as_str).map(Arc::from).collect(),
+    })
 }
 
 pub(crate) fn form_json(form: &Form) -> Json {
@@ -478,17 +572,49 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
     if body.get("target").is_some() && !cluster::for_this_member(factory, message) {
         return;
     }
+    // a member that was started again is another one to the lists that it had
+    let renderer = text(body, "from").map(|member| Renderer {
+        member,
+        run: Arc::from(&*message.origin_id),
+    });
     if body.get("scope").is_some() {
-        take_part(watches, body);
+        let holds = body.get("holds").and_then(Json::as_bool).unwrap_or_default();
+        let renderer = renderer.filter(|_| holds);
+        if let (Some(renderer), Some(sharing)) = (&renderer, sharing(factory)) {
+            let member = renderer.member.to_string();
+            lock(&sharing.others).renderers.insert(member, Instant::now());
+        }
+        take_part(watches, body, renderer);
         return;
     }
-    let Some(from) = text(body, "from") else {
+    let Some(renderer) = renderer else {
         return;
     };
+    if body.get("looks").is_some() {
+        let looks = list(body, "looks").iter().filter_map(look_of).collect();
+        let refused = watches.hear_away(&renderer, looks);
+        if refused > 0 {
+            tracing::warn!(
+                "Entity Watch: refused what {} says of {refused} parts of pages that it did not render",
+                renderer.member
+            );
+        }
+        return;
+    }
+    if body.get("left").is_some() {
+        let left: Vec<AwayPart> = list(body, "left").iter().filter_map(away_of).collect();
+        watches.let_go(&renderer.member, &left);
+        return;
+    }
+    let from = Arc::clone(&renderer.member);
     if let (Some(tabs), Some(sharing)) = (body.get("tabs").and_then(Json::as_bool), sharing(factory)) {
         let asks = body.get("asks").and_then(Json::as_bool).unwrap_or_default();
+        watches.renderer_gone(&from, Some(&renderer.run));
         let new = {
             let mut others = lock(&sharing.others);
+            if let Some(heard) = others.renderers.get_mut(&*from) {
+                *heard = Instant::now();
+            }
             if tabs {
                 let heard = (Instant::now(), watches.take_interest());
                 let is_unheard = others.unheard.remove(&*from);
@@ -550,8 +676,8 @@ fn take(factory: &ExecutionContextFactory, facade: &EntityFacade, message: &Topi
     watches.receive(facade, &shared);
 }
 
-/// Register what a render on another member read for a tab whose socket is here.
-fn take_part(watches: &Watches, body: &Json) {
+/// Register what a render on another member read for a tab whose socket is here; `renderer` is that member when it has lists of it.
+fn take_part(watches: &Watches, body: &Json, renderer: Option<Renderer>) {
     let number = |name: &str| body.get(name).and_then(Json::as_u64);
     let credential = match (text(body, "session"), text(body, "key")) {
         (Some(id), _) => Credential::Session(id),
@@ -587,5 +713,8 @@ fn take_part(watches: &Watches, body: &Json) {
         scope,
         load: number("load").unwrap_or_default(),
     };
-    watches.register(part, seen);
+    match renderer {
+        Some(renderer) => watches.register_from(renderer, part, seen),
+        None => watches.register(part, seen),
+    };
 }

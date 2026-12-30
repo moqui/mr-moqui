@@ -2452,12 +2452,24 @@ fn members_tell_each_other_what_their_lists_go_by() {
     let of = &told[0]["changes"][0];
     let rows = &of["rows"][0];
     assert_eq!(rows["entity"], JOB);
-    assert_eq!((&rows["fields"], &rows["written"]), (&serde_json::json!(["jobName"]), &serde_json::Value::Null));
+    assert_eq!(
+        (&rows["fields"], &rows["written"]),
+        (&serde_json::json!(["jobName"]), &serde_json::Value::Null)
+    );
     let row = rows["rows"][0].as_array().unwrap();
     let hash = row[2][0].as_u64().unwrap();
-    assert_eq!((row.len(), &row[0], &row[1], &row[3]), (4, &of["keys"][0], &serde_json::json!(1), &serde_json::json!([])));
-    assert_eq!(write("J2", "one")[0]["changes"][0]["rows"][0]["rows"][0][2][0].as_u64(), Some(hash));
-    assert_ne!(write("J3", "two")[0]["changes"][0]["rows"][0]["rows"][0][2][0].as_u64(), Some(hash));
+    assert_eq!(
+        (row.len(), &row[0], &row[1], &row[3]),
+        (4, &of["keys"][0], &serde_json::json!(1), &serde_json::json!([]))
+    );
+    assert_eq!(
+        write("J2", "one")[0]["changes"][0]["rows"][0]["rows"][0][2][0].as_u64(),
+        Some(hash)
+    );
+    assert_ne!(
+        write("J3", "two")[0]["changes"][0]["rows"][0]["rows"][0][2][0].as_u64(),
+        Some(hash)
+    );
 
     // a filter that hashes do not decide: the key goes along, unless a member is reached over the database
     hear(serde_json::json!({ "from": "inst-lists-peer", "tabs": true, "lists": [[JOB, ["jobName"], [], true]] }));
@@ -2473,6 +2485,159 @@ fn members_tell_each_other_what_their_lists_go_by() {
     let before = facade.watches().stats().of_lists;
     hear(told[0].clone());
     assert_eq!(facade.watches().stats().of_lists, before, "no page here has a list");
+}
+
+/// Entity Watch: the lists of a page stay with the member that rendered it. That says to the one with the tab's socket only that the
+/// part is to look, and hears when the page has moved on; what a member says of a part that it did not render is refused; and
+/// when it was started again its parts are to be read again.
+#[test]
+fn a_member_says_of_a_part_that_it_rendered_that_it_is_to_look() {
+    use crate::watch::{self, read, Credential, Live, Part, TabKey};
+    const JOB: &str = "moqui.basic.print.PrintJob";
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-away");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let create = |name: &str, fields: &[(&str, &str)]| {
+        let _authz = ctx.disable_authz();
+        let mut row = facade.make_value(name).unwrap();
+        for (field, value) in fields {
+            row.set(*field, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    // anybody may see the jobs
+    create("moqui.security.ArtifactGroup", &[("artifactGroupId", "JOBS")]);
+    let of_jobs = [
+        ("artifactGroupId", "JOBS"),
+        ("artifactName", JOB),
+        ("artifactTypeEnumId", "AT_ENTITY"),
+    ];
+    create("moqui.security.ArtifactGroupMember", &of_jobs);
+    let of_all = [
+        ("artifactAuthzId", "JOBS_ALL"),
+        ("userGroupId", "ALL_USERS"),
+        ("artifactGroupId", "JOBS"),
+        ("authzTypeEnumId", "AUTHZT_ALWAYS"),
+        ("authzActionEnumId", "AUTHZA_VIEW"),
+    ];
+    create("moqui.security.ArtifactAuthz", &of_all);
+    super::start(ctx.factory()).unwrap();
+    put_member(
+        &facade,
+        "inst-away-peer",
+        "https://away-peer.example:8444/",
+        now_value(),
+        &fingerprints.session,
+        &fingerprints.cert,
+    );
+    super::heartbeat(ctx.factory());
+    let watches = facade.watches();
+    // the host's turn, with the news of the tabs here
+    let turn = || {
+        watch::cluster::turn(ctx.factory());
+        let news = watches.take_news();
+        watch::cluster::tell_away(ctx.factory());
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let sent = std::mem::take(&mut *sync::lock(&recording.calls));
+        let of_watch = sent.iter().filter(|call| call.topic == notify::ENTITY_WATCH);
+        let bodies =
+            of_watch.map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"].clone());
+        let told = bodies.filter(|body| body.get("looks").or(body.get("left")).is_some());
+        (news, told.collect::<Vec<_>>())
+    };
+    let hear = |run: &str, body: serde_json::Value| {
+        let message = TopicMessage {
+            origin_id: run.to_string(),
+            message_id: crate::entity::uuid_v4().unwrap(),
+            body,
+        };
+        super::apply_remote(&facade, notify::ENTITY_WATCH, &message).unwrap();
+    };
+    let part = |load: u64| Part {
+        key: TabKey {
+            user: Arc::from("ada"),
+            tab: Arc::from("t1"),
+        },
+        credential: Credential::Session(Arc::from("S1")),
+        scope: Arc::from("s1"),
+        load,
+    };
+
+    // rendered here for a tab of the peer's
+    crate::user::session::set_user("ada", "ada");
+    let reader = read::start_page(&facade).unwrap();
+    facade.find(JOB).unwrap().use_cache(false).list().unwrap();
+    let lists = reader.finish().split_lists();
+    assert!(watches.register_for("inst-away-peer", part(3), lists));
+    create(JOB, &[("printJobId", "A1")]);
+    let look = |load: u64| serde_json::json!([["ada", "t1", "s1", load], 1, []]);
+    let looks = |target: &str, from: &str, load: u64| serde_json::json!({ "target": target, "from": from, "looks": [look(load)] });
+    let (news, told) = turn();
+    assert_eq!((news.len(), told), (0, vec![looks("inst-away-peer", "inst-away", 3)]));
+    let left = |target: &str, from: &str, load: u64| serde_json::json!({ "target": target, "from": from, "left": [["ada", "t1", "s1", load]] });
+    hear("run-1", left("inst-away", "inst-away-peer", 2));
+    assert_eq!(watches.stats().lists, 1, "another load of it");
+    hear("run-1", left("inst-away", "inst-away-peer", 3));
+    assert_eq!(watches.stats().lists, 0);
+
+    // and the other way
+    let live = |load: u64| Live {
+        visible: true,
+        scopes: vec![(Arc::from("s1"), load)],
+        up_to: load,
+        ..Live::default()
+    };
+    let shows = |load: u64| watches.show(part(load).key, part(load).credential, 1, live(load));
+    let rendered = |load: u64, holds: bool| {
+        let body = serde_json::json!({ "target": "inst-away", "from": "inst-away-peer", "user": "ada", "tab": "t1", "session": "S1",
+            "scope": "s1", "load": load, "age": 50, "records": [], "focus": [], "forms": [], "holds": holds });
+        hear("run-1", body);
+        assert!(shows(load).is_empty());
+    };
+    // joining, this member forgot what it knew of rights: a page read before that is only to be read again
+    std::thread::sleep(Duration::from_millis(100));
+    shows(4);
+    rendered(4, true);
+    // what was missed before the join may be of the last half minute
+    turn();
+    hear("run-1", looks("inst-away", "inst-away-other", 4));
+    assert!(turn().0.is_empty(), "another member did not render it");
+    hear("run-1", looks("inst-away", "inst-away-peer", 4));
+    let (news, _) = turn();
+    assert!(
+        news.len() == 1 && news[0].scopes[0].changed && news[0].scopes[0].load == 4,
+        "{news:?}"
+    );
+    shows(5);
+    // that goes to the one member alone, by a thread of its own
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let mut told = turn().1;
+    while told.is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        told = turn().1;
+    }
+    assert_eq!(told, [left("inst-away-peer", "inst-away", 4)], "the page has moved on");
+    rendered(5, false);
+    shows(6);
+    assert!(turn().1.is_empty(), "no lists of it were there");
+    rendered(6, true);
+    let word = serde_json::json!({ "from": "inst-away-peer", "tabs": true, "lists": [] });
+    hear("run-1", word.clone());
+    turn();
+    assert!(watches
+        .take_news_after(60_001)
+        .iter()
+        .all(|news| !news.scopes[0].lapsed));
+    hear("run-2", word);
+    assert!(
+        watches.take_news_after(60_001)[0].scopes[0].lapsed,
+        "it has none of them any more"
+    );
+    crate::user::session::reset_session();
 }
 
 /// Entity Watch: a member that joins asks who has tabs, and one says when it has them; one that hears of another's has it
@@ -2559,7 +2724,10 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         ..Live::default()
     };
     assert!(watches.show(key.clone(), session(), 1, live(1)).is_empty());
-    assert_eq!(turn(), [serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [] })]);
+    assert_eq!(
+        turn(),
+        [serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [] })]
+    );
     write("W2");
     assert!(turn().is_empty(), "said a moment ago, and the peer has no tabs");
 

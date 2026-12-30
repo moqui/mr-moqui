@@ -114,6 +114,22 @@ impl Seen {
         HeldLists::of(self)
     }
 
+    /// Take the lists that it shows and what they were read by, for the member that has the tab's socket is told of its records
+    /// alone ([`super::Watches::register_for`]).
+    #[must_use]
+    pub fn split_lists(&mut self) -> Self {
+        Self {
+            records: Vec::new(),
+            focus: Vec::new(),
+            forms: Vec::new(),
+            mark: self.mark,
+            replica: self.replica,
+            lists: std::mem::take(&mut self.lists),
+            basis: self.basis.take(),
+            _interest: self._interest.take(),
+        }
+    }
+
     #[must_use]
     pub fn with_forms(mut self, forms: Vec<Arc<Form>>) -> Self {
         self.forms = forms;

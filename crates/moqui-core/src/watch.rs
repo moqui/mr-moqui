@@ -422,12 +422,20 @@ impl Reading {
 
     /// Register what was read, once the answer is whole. A refused or failed one, and a redirect, watches nothing.
     pub(crate) fn done(self) {
-        let seen = self.reader.finish();
+        let mut seen = self.reader.finish();
         if web::output_status() != 200 || check::refused() {
             return;
         }
-        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen) {
-            self.facade.watches().register(self.part, seen);
+        let watches = self.facade.watches();
+        if !cluster::is_elsewhere(&self.facade, &self.member, &self.part) {
+            watches.register(self.part, seen);
+            return;
+        }
+        // its lists stay here, as a condition and the filter of a user leave no server
+        let lists = seen.split_lists();
+        let holds = watches.register_for(&self.member, self.part.clone(), lists);
+        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen, holds) && holds {
+            watches.let_go(&self.member, &[AwayPart::of(&self.part)]);
         }
     }
 }

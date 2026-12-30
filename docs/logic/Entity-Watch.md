@@ -307,8 +307,8 @@ Each server holds the watches of the tabs whose sockets it has. While it has any
 `entity-watch`, and they send it the keys of what is committed on them, joined into one message twice a second. With no
 tab open on any other server nothing is sent. What a server committed before it heard that another has tabs was kept for nobody,
 so it tells that one to have its tabs look at everything once. A server that starts asks the others whether they have tabs, and
-they say so again when one comes. A request that another server answers sends what it read to the one with the
-tab's socket. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
+they say so again when one comes. A request that another server answers sends the records it read to the one with the
+tab's socket, and keeps the lists. After a gap in the messages every tab looks again. The servers with tabs also tell each other the ids of the
 users at each record, and forget those of a server they have not heard for a minute and a half.
 
 The servers name a record to each other by a hash, which is the same on all of them as each makes it with the key it derives
@@ -340,7 +340,13 @@ The key is never sent of an entity whose key is a secret (its name says token, s
 - **A server of another version**, or one that missed messages, costs looks that find nothing.
 - **Rights.** A right that is taken away on one server ends the pages on the others up to a second later, and in that time news may still go to them. They say only that
   something changed: what the page then shows is by the rights of that moment.
-- **A page that another server rendered** than the one with the tab's socket is not told of its lists, only of its records.
+- **A page that another server rendered** than the one with the tab's socket has its lists on the one that rendered it: neither a condition nor the filter
+  of a user leaves a server. That one judges them, by the rights of the user as they are then and within its own limits and memory, and says to the
+  other only that this part of this tab is to look. It lets them go when the page has moved on or the tab is gone, which the server with the socket says,
+  and when the session ends or a right is taken away; if nobody says anything, after `expire-minutes` (15). When it is gone itself (a deploy, a crash),
+  each of its parts is read again at a random moment of the minute after that is known, which is at once when it was started again and else a minute and a
+  half after its last word: so what came into such a list may show two and a half minutes later. A server that names a part it did not render is refused, and
+  that is logged.
 
 A form edited together has its draft on each server with one of its editors. What is typed goes between them on a topic of its
 own, `form-draft`, and of two values set at once all servers take the same one; of a text area each takes the changes of all,
@@ -436,8 +442,7 @@ as it is in the end. It is told as any other change: that the page may have chan
   until the page is read again: only the service knows who may see it. Read the list with `checkedFind` or `checkedRows`, where the user has the
   right to the entity, and it is followed as any other. How many such lists pages had is in the system status (`EntityWatch`, `ListsWithoutAuthz`, and by
   entity `ListsWithoutAuthzBy`), apart from those that a limit left out.
-- **In a cluster** lists are told of what every server wrote ([how](#in-a-cluster)), but for those of a page that another server rendered than the one
-  that has the tab's socket.
+- **In a cluster** lists are told of what every server wrote, on whichever server the page was rendered ([how](#in-a-cluster)).
 
 Equal conditions of equal filters are held once, however many tabs show them, and "now" in a date filter is the same condition at any time.
 One takes about 3 KB with a short condition. The filter of a user is held once for all of their lists of an entity: one that names what they

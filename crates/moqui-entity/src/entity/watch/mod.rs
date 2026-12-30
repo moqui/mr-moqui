@@ -32,6 +32,7 @@
 
 mod answer;
 mod ask;
+mod away;
 mod column;
 mod facet;
 mod forms;
@@ -66,6 +67,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
 use moqui_vault::keys::Key32;
 
+pub use away::{AwayNews, AwayPart, AwayWord, Renderer};
 pub use forms::{Form, Shown};
 pub use key::HashKey;
 pub use lists::{LeftOut, ListCounters, Silent};
@@ -448,6 +450,12 @@ impl Watches {
     /// Register what a render read as the watches of `part`, in the place of what it had. False when the tab left that
     /// part meanwhile, or watching is off. What was committed since the render began is news at once.
     pub fn register(&self, part: Part, seen: read::Seen) -> bool {
+        self.register_as(part, seen, None, None)
+    }
+
+    /// So for the tab of `part` here, or with `home` at the member with that id, which has its socket; `renderer` is the member that
+    /// rendered it and has its lists, when that is another ([`away`]).
+    fn register_as(&self, part: Part, seen: read::Seen, home: Option<Arc<str>>, renderer: Option<Renderer>) -> bool {
         let in_force = Arc::clone(&read_lock(&self.in_force));
         if !in_force.settings.enabled {
             return false;
@@ -483,6 +491,8 @@ impl Watches {
                     made: seen.mark.at,
                     lists: seen.lists,
                     basis,
+                    home,
+                    renderer,
                 },
                 now,
                 &in_force.limits,
@@ -746,7 +756,7 @@ impl Watches {
             let ready: Vec<u32> = tabs
                 .tabs
                 .iter()
-                .filter(|(_, tab)| tab.socket.is_some() && !(tab.news.is_empty() && tab.waits.is_empty()))
+                .filter(|(_, tab)| tab.is_heard_by_any() && !(tab.news.is_empty() && tab.waits.is_empty()))
                 .map(|(place, _)| place)
                 .collect();
             let news = ready
@@ -757,6 +767,10 @@ impl Watches {
                         return None;
                     }
                     let tab = tabs.tabs.get_mut(place)?;
+                    if let Some(home) = &tab.home {
+                        tabs.away.say(home, &tab.key, scopes);
+                        return None;
+                    }
                     tab.may_check(scopes.iter().map(|scope| &scope.scope));
                     tab.sent += 1;
                     Some(TabNews {
@@ -939,7 +953,7 @@ impl Watches {
         }
         self.with_tabs(|tabs| {
             let now = now();
-            let place = tabs.tab(key, credential, now, &in_force.limits, &self.index);
+            let place = tabs.tab(key, credential, None, now, &in_force.limits, &self.index);
             tabs.show(place, socket, live, now, &self.index)
         })
     }
