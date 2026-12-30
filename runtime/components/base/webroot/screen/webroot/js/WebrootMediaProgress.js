@@ -6,7 +6,8 @@
  * first sent, or when some were kept here before a reload.
  *
  * One post is under way at a time, and of those that wait the newest of each thing, but the end of one always. Each says which device and when it was
- * by this browser's clock, so that the server knows one that comes twice or late, and the revision of the place that this page last read or wrote.
+ * by this browser's clock, so that the server knows one that comes twice or late, and the revision of the place that this page had read or written
+ * when it was made: what the page reads while it waits says nothing of it.
  *
  * What was not sent for want of a connection is kept in localStorage, sealed as drafts are, one record of each tab, until it is sent. A sign-out
  * removes it, and another account's sign-in. In the desktop and phone apps, whose pages of all servers share one storage, it is in the page alone.
@@ -74,7 +75,7 @@
         if (isLeaving) progress.flush(); else if (!timer) sendNext();
     };
     const post = async (one, keepalive) => {
-        const revision = revisions.has(one.key) ? revisions.get(one.key) : one.revision, stop = one.stop = new root.AbortController();
+        const { revision } = one, stop = one.stop = new root.AbortController();
         let ends = 0, json = null;
         const late = new Promise((resolve, reject) => {
             stop.signal.addEventListener("abort", () => reject({ status: 0, aborted: true }));
@@ -129,7 +130,7 @@
         try {
             if (!waiting.length) { hasKept = false; root.localStorage.removeItem(own()); return; }
             const name = own();
-            const sealed = await moqui.sealUnsent(JSON.stringify(waiting.map(({ key, path, parameters, params, isEnd, revision }) => ({ key, path, parameters, params, isEnd, revision: revisions.has(key) ? revisions.get(key) : revision }))));
+            const sealed = await moqui.sealUnsent(JSON.stringify(waiting.map(({ key, path, parameters, params, isEnd, revision }) => ({ key, path, parameters, params, isEnd, revision }))));
             // sent, changed or signed out while it was sealed
             if (mine !== turn || !mayKeep()) return;
             root.localStorage.setItem(name, sealed);

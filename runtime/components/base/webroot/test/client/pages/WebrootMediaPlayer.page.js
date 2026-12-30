@@ -276,6 +276,8 @@ test("a place that was not sent is kept for the account, one of each thing, sent
         localStorage.setItem(moqui.scopedKey("moqui.mediaProgress.BOB/tab.old"), await moqui.sealUnsent(JSON.stringify(other)));
         await places.restore();
         assert.equal(kept().length, 1);
+        // what the page reads meanwhile is of another device, and not what these went on from
+        places.known("emma", 6);
         isGone = false;
         window.dispatchEvent(new Event("online"));
         await until(() => sent.length === 3 && !kept().length, "all to be sent");
