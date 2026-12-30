@@ -108,7 +108,7 @@ along with this software (see the LICENSE.md file). If not, see
             name-is-pattern="true" when="pre-service">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
     </seca>
-    <!-- a source of the articles its Support pages show, and those articles; what only staff read stays a visitor's to write, -->
+    <!-- a source of the articles its Support pages show, and those articles; what only staff read, in a space of its own, stays a visitor's to write, -->
     <!-- hemp: demo:process/KeepPublicSites -->
     <seca id="DemoRefusedKnowledgeSource" service="mantle\.request\.KnowledgeServices\.save#ServiceKnowledgeSource" name-is-pattern="true" when="pre-service">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuseSource(parameters)</script></actions>
@@ -126,6 +126,13 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: demo:process/KeepPublicSites -->
     <seca id="DemoRefusedQueueForm" service="mantle\.request\.RequestServices\.create#IntakeToken" name-is-pattern="true" when="pre-service">
         <condition><expression>requestCategoryId</expression></condition>
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- a form or an event's registration opened on a site's Marketing pages (their other texts show once it is, and the records' rules
+        refuse a change of them then), -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedMarketing" service="mantle\.marketing\.MarketingFormServices\.publish#Publication|mantle\.work\.EventRegistrationServices\.publish#Registration"
+            name-is-pattern="true" when="pre-service">
         <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
     </seca>
     <!-- and the community's groups, repositories, releases, issues made of a task and merge requests. The ones the framework

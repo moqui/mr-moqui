@@ -147,11 +147,25 @@ const pageOf = (wikiPageId) => wikiPageId ? list(PAGE, "wikiPageId", wikiPageId)
 // the queues a customer chooses from, by name
 const queuePublic = (requestCategoryId) => has(SUPPORT + "SupportAppQueue", {requestCategoryId}) ||
     has(SUPPORT + "ServicePolicy", {defaultCategoryId: requestCategoryId})
-// a question of a case template that the customer answers
-const questionPublic = (row, audienceEnumId) => audienceEnumId === "RecExternal" && has("moqui.screen.form.DbForm",
-    {formId: row.formId, purposeEnumId: "DbfpCaseTemplate"})
+// a form that a customer answers: a case template, the feedback on a case, and one with a publication in force
+const formPublic = (formId) => list("moqui.screen.form.DbForm", "formId", formId)
+    .some((row) => ["DbfpCaseTemplate", "DbfpCaseFeedback"].includes(row.purposeEnumId)) || (known(PUBLICATION) &&
+        list(PUBLICATION, "formId", formId).some((row) => row.fromDate && inForce(row)))
+const questionPublic = (row, audienceEnumId) => audienceEnumId === "RecExternal" && formPublic(row.formId)
 const optionPublic = (row) => list("moqui.screen.form.DbFormField", "formId", row.formId)
     .some((field) => field.fieldName === row.fieldName && questionPublic(row, field.audienceEnumId))
+
+// ===== a site's Marketing pages, where one is mounted =====
+const PUBLICATION = "mantle.party.FormPublication"
+const REGISTRATION = "mantle.work.registration."
+const LIST_POLICY = "mantle.marketing.contact.ContactListPolicy"
+const LEAD_RULE = "mantle.marketing.lead.MarketingLeadRule"
+const offerPublic = (fields) => has(REGISTRATION + "EventRegistrationOffer", {...fields, statusId: "EroPublished"})
+
+// a store that a site shows, or would once it is published
+const storePublic = (productStoreId) => !!productStoreId && has("mantle.public.PublicSiteApp", {appCode: "shop", targetId: productStoreId})
+const RECURRING = "mantle.product.subscription.StoreRecurringOffer"
+const METHOD = "mantle.shipment.carrier.CarrierShipmentMethod"
 
 // by entity: the fields that show (none: every write is refused) when a row is updated, or created too with `create`, whether
 // the row's record is public, and `generated` where a generated text may be put in them
@@ -163,13 +177,25 @@ const guarded = {
     "mantle.product.category.ProductCategory": {fields: ["categoryName", "description"], isPublic: (row) => categoryPublic(row.productCategoryId)},
     "mantle.product.category.ProductCategoryContent": {isPublic: (row) => categoryPublic(row.productCategoryId)},
     "mantle.product.category.ProductCategoryRollup": {isPublic: (row) => categoryPublic(row.parentProductCategoryId)},
+    // the variants of a published product, which show with it
+    "mantle.product.ProductAssoc": {isPublic: (row) => row.productAssocTypeEnumId === "PatVariant" &&
+        has(STORE + "ProductStoreProduct", {productId: row.productId})},
     "mantle.product.store.ProductStoreProduct": {isPublic: () => true},
     "mantle.product.store.ProductStoreCategory": {isPublic: () => true},
     "mantle.product.store.ProductStore": {fields: ["storeName"], isPublic: () => true},
+    // a promotion's line in a cart, a subscription's name (a change makes a new row, which may keep it), and the delivery that a
+    // checkout offers
+    [STORE + "ProductStorePromotion"]: {fields: ["itemDescription"], create: true, isPublic: (row) => storePublic(row.productStoreId)},
+    [RECURRING]: {fields: ["offerName"], create: true, isPublic: (row) => storePublic(row.productStoreId) &&
+        !has(RECURRING, {productStoreId: row.productStoreId, offerName: row.offerName})},
+    [STORE + "ProductStoreShipOption"]: {isPublic: (row) => storePublic(row.productStoreId)},
+    [METHOD]: {fields: ["description", "carrierPartyId"], create: true, isPublic: () => true},
     "mantle.product.ProductReview": {fields: ["statusId", "productReview", "displayName"], isPublic: () => true},
     // not its generation, which a change anywhere in the store advances
     "mantle.public.PublicSite": {fields: ["name", "theme", "statusId", "subscriptionUrl"], isPublic: () => true},
     "mantle.public.PublicSiteHost": {isPublic: () => true},
+    // the apps it serves, and of what
+    "mantle.public.PublicSiteApp": {isPublic: () => true},
     // a site's page: what its visitors and a search engine read of it, its address, and the text it shows
     "mantle.public.PublicSitePage": {fields: ["title", "seoTitle", "seoDescription", "socialImageUrl", "routePath", "wikiPageId", "versionName"],
         create: true, isPublic: () => true},
@@ -178,9 +204,11 @@ const guarded = {
     "mantle.party.communication.CommunicationEvent": {fields: ["subject", "body"], generated: true,
         isPublic: (row) => has("mantle.forum.ForumPostState", {communicationEventId: row.communicationEventId})},
     "mantle.marketing.contact.ContactList": {fields: ["contactListName", "description", "comments"],
-        isPublic: (row) => has("mantle.forum.ForumCategory", {contactListId: row.contactListId})},
+        isPublic: (row) => has("mantle.forum.ForumCategory", {contactListId: row.contactListId}) ||
+            has(LIST_POLICY, {contactListId: row.contactListId, publicOffer: "Y"})},
     "mantle.public.PublicSiteProfile": {fields: ["handle", "displayName", "avatarId", "bio"], create: true, isPublic: (row) => community(row.siteId)},
-    "mantle.work.effort.WorkEffort": {fields: ["workEffortName"], isPublic: (row) => issue(row.workEffortId)},
+    "mantle.work.effort.WorkEffort": {fields: ["workEffortName", "location"],
+        isPublic: (row) => issue(row.workEffortId) || offerPublic({workEffortId: row.workEffortId})},
     // the articles of a Support page, a source of them and what an unsaved one would show; what only staff read is free
     [SOURCE]: {isPublic: (row, original) => sourcePublic(row) || sourcePublic(original)},
     [PAGE]: {fields: ["publishedVersionName", "pagePath", "wikiSpaceId"], create: true,
@@ -192,14 +220,27 @@ const guarded = {
     [SUPPORT + "ServicePolicy"]: {fields: ["defaultCategoryId"], create: true, isPublic: (row) => !!row.defaultCategoryId &&
         !has(SUPPORT + "ServicePolicy", {organizationPartyId: row.organizationPartyId, defaultCategoryId: row.defaultCategoryId})},
     "mantle.request.RequestCategory": {fields: ["description"], isPublic: (row) => queuePublic(row.requestCategoryId)},
+    "moqui.screen.form.DbForm": {fields: ["description"], isPublic: (row) => formPublic(row.formId)},
     "moqui.screen.form.DbFormField": {fields: ["title", "tooltip", "audienceEnumId"], create: true,
         isPublic: (row) => questionPublic(row, row.audienceEnumId)},
     "moqui.screen.form.DbFormFieldOption": {fields: ["text"], create: true, isPublic: optionPublic},
     [SUPPORT + "CaseStatusMapping"]: {fields: ["customerLabel"], create: true, isPublic: (row) => !!row.customerLabel &&
         !has(SUPPORT + "CaseStatusMapping", {statusId: row.statusId, customerLabel: row.customerLabel})},
-    // the name of the organization a site is of
+    // what a Marketing page shows: a form open to answer and its notice, an event's registration, and a list offered there; and
+    // where a site's tracking link leads
+    [PUBLICATION]: {fields: ["fromDate", "titleText", "introText", "completionMessage", "formId"], create: true,
+        isPublic: (row) => !!row.fromDate && ["FppSurvey", "FppLead", "FppRegistration"].includes(row.purposeEnumId)},
+    [LEAD_RULE]: {fields: ["noticeText"], create: true, isPublic: (row) => !has(LEAD_RULE, {recordId: row.recordId, noticeText: row.noticeText}) &&
+        list(PUBLICATION, "formPublicationId", row.recordId).some(({fromDate}) => !!fromDate)},
+    [REGISTRATION + "EventRegistrationOffer"]: {fields: ["statusId", "publicTitle", "publicDescription", "termsText", "cancellationTerms", "consentText"],
+        create: true, isPublic: (row) => row.statusId === "EroPublished"},
+    [REGISTRATION + "EventTicketType"]: {fields: ["ticketName"], create: true,
+        isPublic: (row) => offerPublic({eventRegistrationOfferId: row.eventRegistrationOfferId})},
+    [LIST_POLICY]: {fields: ["publicOffer", "evidenceText", "siteId"], create: true, isPublic: (row) => row.publicOffer === "Y"},
+    "mantle.marketing.tracking.TrackingCode": {fields: ["redirectUrl", "safeUrl", "siteId"], create: true, isPublic: (row) => !!row.siteId},
+    // the name of the organization a site is of, and of a carrier a checkout offers
     "mantle.party.Organization": {fields: ["organizationName"], isPublic: (row) => has("mantle.public.PublicSite", {ownerPartyId: row.partyId}) ||
-        has("mantle.public.PublicSiteApp", {targetId: row.partyId})},
+        has("mantle.public.PublicSiteApp", {targetId: row.partyId}) || has(METHOD, {carrierPartyId: row.partyId})},
 }
 // An entity rule's refusal of a visitor's write (thrown, so that nothing is written whoever makes the write).
 function guard(entityName, operation, value, original) {
@@ -232,9 +273,30 @@ function refuseSource(p) {
     if (sourcePublic(saved) || sourcePublic({audienceEnumId: p.audienceEnumId, wikiSpaceId: p.wikiSpaceId})) refuse()
 }
 function refuseArticle(p) {
+    if (articlePlaces(p).some(pagePublic)) refuse()
+}
+// Each place that a wiki service may find its page at (WikiServices.xml: get#WikiPageReference, get#WikiPageAttachment): the page of
+// the id, the path in the space, a path that begins with a space's or a page's id, and the page an alias stands for; and where a save
+// puts it. The empty path is the space's own page.
+function articlePlaces(p) {
+    const {normalPath} = ec.resource.script("component://framework/service/org/moqui/resource/WikiPageName.js")
+    const places = []
+    const add = (wikiSpaceId, path) => wikiSpaceId && places.push({wikiSpaceId, pagePath: normalPath(path)})
+    const addPage = (page) => page && add(page.wikiSpaceId, page.pagePath)
     const page = pageOf(p.wikiPageId), wikiSpaceId = page?.wikiSpaceId || p.wikiSpaceId
-    const paths = [page?.pagePath, p.pagePath, p.pageName && [p.parentPath, p.pageName].filter(Boolean).join("/")]
-    if (paths.filter(Boolean).some((pagePath) => pagePublic({wikiSpaceId, pagePath}))) refuse()
+    addPage(page)
+    add(wikiSpaceId, p.pagePath)
+    const parts = normalPath(p.pagePath).split("/")
+    const within = parts[0] && has("moqui.resource.wiki.WikiSpace", {wikiSpaceId: parts[0]}) ? parts.shift() : wikiSpaceId
+    add(within, parts.join("/"))
+    addPage(pageOf(parts[0]))
+    for (const alias of list("moqui.resource.wiki.WikiPageAlias", "aliasPath", parts.join("/")))
+        if (alias.wikiSpaceId === within) addPage(pageOf(alias.wikiPageId))
+    if (p.pageName) {
+        const own = (name) => name && name !== wikiSpaceId ? name : ""
+        add(wikiSpaceId, [p.parentWikiPageId ? pageOf(p.parentWikiPageId)?.pagePath : own(p.parentPath), own(p.pageName)].filter(Boolean).join("/"))
+    }
+    return places
 }
 
 ;({post, shown, generated, seedOf, newSeed, generate, refuse, guard, guarded, refuseRepository, refuseSource, refuseArticle, REFUSED})

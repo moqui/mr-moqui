@@ -30,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedArticle"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedSupport"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedQueueForm"/>
+    <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedMarketing"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedSmithy"/>
     <link type="implements" artifact="seca:component://demo/service/Demo.secas.xml#DemoRefusedMergeRequest"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProduct"/>
@@ -61,6 +62,19 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicDbFormFieldOption"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicCaseStatusMapping"/>
     <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicOrganization"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductAssoc"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductStorePromotion"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicStoreRecurringOffer"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicProductStoreShipOption"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicCarrierShipmentMethod"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicSiteApp"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicDbForm"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicFormPublication"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicMarketingLeadRule"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicEventRegistrationOffer"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicEventTicketType"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicContactListPolicy"/>
+    <link type="implements" artifact="eeca:component://demo/entity/Demo.eecas.xml#DemoPublicTrackingCode"/>
     <link type="code" file="service/demo/PublicText.js"/>
     <trigger>A signed-in user calls a service that writes for a public site, or a record such a site shows is
         written.</trigger>
