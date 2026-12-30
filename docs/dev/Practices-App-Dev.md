@@ -616,14 +616,24 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   one, no rounding); and the form posts no version of its record or key of the operation (`lastUpdatedStamp`, `expectedRevision`,
   `operationKey`), which the next save would send again. Settings and preferences are the usual case. When what changes is in one
   `dynamic-container`, name it in `background-reload-id`: it loads, and not the page.
-- **A page people stay on while they save** (a record's page with comments, dialogs and fields edited in place; a list with a Peek pane):
-  `update-in-place="true"` on the `screen`. A save answered with the page draws what changed and keeps the rest, with what is typed
-  ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in place). It is per screen so that each is looked at. Before setting it: do each
-  kind of save the page has and compare the page with a fresh load of it in another tab, its text, the values in its fields and what its
-  forms would post (`moqui.watch.forms()`, the `fields` of each); do it with half a comment typed and a box open, which must stay (a
-  part that is made anew as a section appears before it needs an `id`); give a `.qvue` panel that shows something the saves change
-  a `shellRefresh()` method that reads its data again; and save twice in a row with each form that posts a version or an operation key,
-  and in a list that is one form after a row has left it. A record's parent screen that shows something of it needs the attribute too. The transitions need no change: their answer stays `url="."`.
+- **After a save that is answered with its page, only what changed is drawn** ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in
+  place): what is typed elsewhere, open boxes, comments being written and the place on the page stay. Every screen does so with nothing set,
+  but for a server-static one. The transition's answer stays `url="."`. What a screen has to do for it:
+  - What a save ends (the row that was chosen, a preview, a scan, a review) goes from the address with it: name its parameter in the
+    response with `from="null"`. One that the answer does not name stays.
+  - A part that a section may come before (a message, a list with its first row) needs an `id` on its box or container, or it is made anew
+    then, with what is typed in it.
+  - A `.qvue` panel that shows something the saves change has a `shellRefresh()` method that reads its data again. One that posts by
+    itself calls `moqui.inPlace.reload(this)`.
+  - A list with fields in its rows whose rows are not values of one entity names its `key-fields`, by which typed text finds its row again.
+  - A picture or file that a save replaces has an address that changes with it (`&v=<its id>`).
+- **Opt out with `update-in-place="false"`** on the `screen`, with the reason in a comment, where the page must be made anew after each
+  save: it shows something once (a new token, a code, an invitation link, the results of a run), or it cannot be made the same as when it is
+  loaded anew. It is for the whole page, so not for one part that could have an `id`. What is shown once has the class `m-shown-once` either way.
+- **Check a new page with saves once**: do each kind of save it has, with half a comment typed and a box open, which must stay, and
+  compare it with a fresh load of it in another tab: its text, the values in its fields and what its forms would post
+  (`moqui.watch.forms()`, the `fields` of each). Save twice in a row with each form that posts a version or an operation key, and in a
+  list that is one form after a row has left it.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.

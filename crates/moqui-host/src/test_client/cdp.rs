@@ -1167,7 +1167,8 @@ impl Browser {
     }
 
     /// Press a key with its modifiers, as Playwright names them: `Enter`, `Tab`, `ArrowDown`, `a`, `Control+a`,
-    /// `Shift+Tab`. A printable key with no Control, Alt or Meta types its text.
+    /// `Shift+Tab`. A printable key with no Control, Alt or Meta types its text. The editing shortcuts are the machine's own
+    /// ([`editing_shortcut`]), so a spec's `Control+A` selects all on a Mac too.
     ///
     /// # Errors
     ///
@@ -1195,6 +1196,10 @@ impl Browser {
                 }
             };
         }
+        let shortcut = editing_shortcut(key, modifiers, cfg!(target_os = "macos"));
+        if let Some((sent, _)) = shortcut {
+            modifiers = sent;
+        }
         let KeyCodes { key, code, key_code } = key_codes(key);
         let typed = key.chars().count() == 1 && modifiers & 7 == 0;
         let down = if typed { "keyDown" } else { "rawKeyDown" };
@@ -1205,6 +1210,9 @@ impl Browser {
         } else if key == "Enter" {
             event["text"] = Value::String("\r".to_string());
             event["type"] = Value::String("keyDown".to_string());
+        }
+        if let Some((_, command)) = shortcut {
+            event["commands"] = json!([command]);
         }
         self.call("Input.dispatchKeyEvent", event)?;
         self.call(
@@ -1266,6 +1274,28 @@ impl KeyCodes {
             key_code,
         }
     }
+}
+
+const CONTROL: u32 = 2;
+const META: u32 = 4;
+const SHIFT: u32 = 8;
+
+/// An editing shortcut as a Mac sends it: the modifiers, with Meta for Control, and the command to run, as Chrome runs none
+/// there for a key event of the DevTools protocol by itself. None on other systems, where the key event is enough, and for
+/// any other chord.
+fn editing_shortcut(key: &str, modifiers: u32, is_mac: bool) -> Option<(u32, &'static str)> {
+    let is_plain = modifiers == CONTROL || modifiers == META;
+    let is_shifted = modifiers == CONTROL | SHIFT || modifiers == META | SHIFT;
+    let command = match key.to_ascii_lowercase().as_str() {
+        "a" if is_plain => "selectAll",
+        "c" if is_plain => "copy",
+        "x" if is_plain => "cut",
+        "v" if is_plain => "paste",
+        "z" if is_plain => "undo",
+        "z" if is_shifted => "redo",
+        _ => return None,
+    };
+    is_mac.then_some(((modifiers & SHIFT) | META, command))
 }
 
 /// The DOM key, code and Windows key code of a Playwright key name.
@@ -1528,8 +1558,29 @@ impl Drop for ChildGuard {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_codes, lower_case_headers, KeyCodes};
+    use super::{editing_shortcut, key_codes, lower_case_headers, KeyCodes, CONTROL, META, SHIFT};
     use serde_json::json;
+
+    #[test]
+    fn an_editing_shortcut_of_a_spec_is_the_machines_own() {
+        for (key, modifiers, on_mac) in [
+            ("A", CONTROL, Some((META, "selectAll"))),
+            ("a", META, Some((META, "selectAll"))),
+            ("c", CONTROL, Some((META, "copy"))),
+            ("X", META, Some((META, "cut"))),
+            ("v", CONTROL, Some((META, "paste"))),
+            ("z", CONTROL, Some((META, "undo"))),
+            ("z", CONTROL | SHIFT, Some((META | SHIFT, "redo"))),
+            // a page's own shortcuts, and keys that are typed
+            ("k", CONTROL, None),
+            ("a", CONTROL | SHIFT, None),
+            ("a", CONTROL | META, None),
+            ("a", 0, None),
+        ] {
+            assert_eq!(editing_shortcut(key, modifiers, true), on_mac, "{key} with {modifiers}");
+            assert_eq!(editing_shortcut(key, modifiers, false), None, "{key} with {modifiers}");
+        }
+    }
 
     #[test]
     fn response_headers_are_named_in_lower_case() {

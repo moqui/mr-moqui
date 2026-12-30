@@ -17,30 +17,32 @@
 use indexmap::IndexMap;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
-use super::NodeLit;
+use super::{refused, NodeLit};
 use crate::context::{Error, ExecutionContext};
 use crate::screen::render::RenderState;
 use crate::screen::{custom_fields, form};
 use crate::script::ContextFrame;
-use crate::{l10n, script, web};
+use crate::{l10n, script};
 
-/// `sri.getFieldValue(field, default)`: the form's error parameters, the field's `from`, the form's
-/// map, then the context, then the expanded default.
+/// `sri.getFieldValue(field, default)`: what a refused submit of this form and record had ([`refused`]), the field's `from`,
+/// the form's map, then the context, then the expanded default.
 ///
 /// # Errors
 ///
 /// Returns an error when an expression in the form does not evaluate.
 pub fn get_field_value(field: &NodeLit, default_value: &str) -> Result<Value, Error> {
+    if let Some(refused) = refused::value(field) {
+        return Ok(Value::String(refused));
+    }
+    own_field_value(field, default_value)
+}
+
+/// The value of the form's record, whatever a refused submit had ([`refused`]).
+pub(super) fn own_field_value(field: &NodeLit, default_value: &str) -> Result<Value, Error> {
     let field_name = field.attr("name");
     let mut value = Value::Null;
     if let Some(form) = field.parent.as_deref() {
         if form.name == "form-single" {
-            let errors = web::saved_for_page().error_parameters;
-            if errors.get("moquiFormName").map(String::as_str) == Some(form.attr("name")) {
-                if let Some(found) = errors.get(field_name).filter(|text| !text.is_empty()) {
-                    return Ok(Value::string(found));
-                }
-            }
             let from = if field.attr("from").is_empty() {
                 field.attr("entry-name")
             } else {

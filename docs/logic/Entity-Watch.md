@@ -279,6 +279,10 @@ News are joined and sent at most twice a second. A message names the part, wheth
 records the screen is about their id and whether it was the user, another user or the system; no value, no name and no
 field. Of the people at a record a message says only that they changed; the tab asks `/watchPeople` who they are.
 
+While others' changes go on, a tab looks at a part ever later: at once, then after 5, 15 and 60 seconds. It begins at once again after two
+minutes without one, and after a save, a link or an Apply of the user's own, also where the page is drawn in place. The news of that save
+itself does not count.
+
 An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it shows something the session gives only once
 (a saved message, the values of a failed form), which reading it again would lose.
 

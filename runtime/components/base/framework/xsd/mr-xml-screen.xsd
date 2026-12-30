@@ -129,14 +129,15 @@ along with this software (see the LICENSE.md file). If not, see
                 modes include: text, html, html-print (alias xsl-fo), xml, csv, qvt, qjs, qvue and tui. Values can be comma separated to apply to multiple render modes.
             </xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="update-in-place" type="boolean" default="false">
+        <xs:attribute name="update-in-place" type="boolean" default="true">
             <xs:annotation><xs:documentation>
                 After a save whose answer is this screen again (a transition's url=".", or a dialog's url=".."), the client asks for the
                 screen once more and draws only what changed: what was typed elsewhere, open boxes, the place on the page and the panels
-                that load their own data (chatter, record-files) stay. Without it the page is made anew. A parent screen that shows
-                something of the record over its tabs needs it too. For qvt screens that are
-                not server-static, and in the terminal, where the other edits of the screen stay. A component that copies a
-                property once as it is made does not see the new one: look at each screen that gets this
+                that load their own data (chatter, record-files) stay. So it is on every qvt screen that is not server-static, and in the
+                terminal, where the other edits of the screen stay. Set it to false, with the reason in a comment, on a screen that
+                shows something once after a save (a new token, a code, a link with one), or whose page drawn in place could not be
+                made the same as the page loaded anew: the page is then made anew after a save. The page's own screen decides, and each screen
+                above it that shows more than its tabs. The screen of a dynamic-container decides for what is in the container
                 (docs/ui/Qvt-Client.md, Pages updated in place).
             </xs:documentation></xs:annotation>
         </xs:attribute>

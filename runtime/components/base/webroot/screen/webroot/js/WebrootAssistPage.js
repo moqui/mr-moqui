@@ -7,7 +7,8 @@
  *     window now. The open dialogs and menus come first, then what Assist may reach of the page (the root's assistReach).
  *     Over its budget the parts are cut evenly, each with how many lines it has more, to be read by its ref.
  *   - refs: an element keeps its number while it stays in the page; an element drawn again has another, and the old one
- *     answers "gone". The numbers go on after a reload, so an old ref never names another element.
+ *     answers "gone", also when the page was drawn in place and the element is the same. The numbers go on after a reload, so an
+ *     old ref never names another element, nor what is another record's by now.
  *   - never read, only named as left out: Assist and terminals (data-assist-self), what is opted out of AI
  *     (data-ai-opt-out: confidential text, encrypted rooms, vaults, a secret shown once), the vault screens, secret fields, and
  *     frames. What the page does not show is not read either. The rule is that what cannot be told is left out: a dialog or a
@@ -101,6 +102,26 @@
         const held = match ? elements.get(Number(match[1])) : null;
         const el = held ? held.deref() : null;
         return el && el.isConnected ? el : null;
+    };
+    // A part of the page was drawn in place (WebrootVue.qvt.js, inPlace.put): its elements, and those of the open dialogs and menus, which may be
+    // of it, are the same and may show another record. All that is held here by an element or a form goes, as if they had been made again: the
+    // numbers, the pointer and its rings, the marks on fields and buttons, and what Assist filled in, which counts as the user's then.
+    page.draws = 0;
+    page.redrawn = (part) => {
+        const of = (el) => !!el && !!((part && part.contains && part.contains(el)) || (el.closest && el.closest(POPUPS)));
+        page.draws++;
+        elements.forEach((held, id) => {
+            const el = held.deref();
+            if (!of(el)) return;
+            elements.delete(id);
+            numbers.delete(el);
+        });
+        fills.forEach((put, form) => { if (of(form.$el)) fills.delete(form); });
+        docOf().querySelectorAll(TOUCHED.map((name) => "[" + name + "]").join(", ")).forEach((el) => { if (of(el)) TOUCHED.forEach((name) => el.removeAttribute(name)); });
+        marks.list.filter((mark) => of(mark.el)).forEach((mark) => page.unmark(mark.el));
+        if (marks.layer && !marks.list.length) page.clear();
+        // the pointer goes to what is still marked
+        else if (marks.layer && !marks.list.includes(marks.at)) { marks.at = marks.list[marks.list.length - 1]; Object.assign(marks.at, { key: "", was: "" }); }
     };
     const prune = () => elements.forEach((held, id) => { const el = held.deref(); if (!el || !el.isConnected) { elements.delete(id); if (el) numbers.delete(el); } });
 
@@ -765,8 +786,11 @@
     // ---- what the user has not saved ----
 
     // the values Assist put in fields, by form: they are not the user's to lose
-    const fills = new WeakMap();
+    const fills = new Map();
+    // the marks that WebrootAssist.js sets on elements of the page (markField, markSave)
+    const TOUCHED = ["data-assist-touched", "data-assist-highlight", "data-assist-save"];
     page.filled = (form, name) => {
+        fills.forEach((put, one) => { if (one.$ && one.$.isUnmounted) fills.delete(one); });
         if (!fills.has(form)) fills.set(form, {});
         fills.get(form)[name] = assist.valueText(form.fields[name]);
     };
@@ -924,6 +948,8 @@
         const line = lineOf(node, false);
         return broughtIn(el).then((there) => {
             if (!there) return { ok: false, problem: "busy" };
+            // drawn in place on the way to it, it may be another record's
+            if (page.elementOf(ref) !== el) return { ok: false, problem: "gone" };
             begun();
             const first = !marks.pointer;
             if (first) {
@@ -947,7 +973,7 @@
             root.cancelAnimationFrame(marks.frame);
             place();
             const live = marks.live;
-            setTimeout(() => { live.textContent = T("{name} points at {what}").replace("{name}", agent).replace("{what}", clip(node.name || node.role, 120)) + (words ? ": " + words : ""); }, 60);
+            setTimeout(() => { if (marks.list.includes(mark)) live.textContent = T("{name} points at {what}").replace("{name}", agent).replace("{what}", clip(node.name || node.role, 120)) + (words ? ": " + words : ""); }, 60);
             clearTimeout(marks.timer);
             marks.timer = setTimeout(page.clear, SHOWN_FOR);
             return new Promise((resolve) => setTimeout(() => resolve({ ok: true, text: "shown to the user: " + line, elements: 1 }), reduced() ? 0 : 450));

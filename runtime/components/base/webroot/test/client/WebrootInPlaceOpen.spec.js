@@ -41,6 +41,8 @@ feature("a form in an open dialog of the page keeps the version it was opened wi
         // the user takes what another person saved (Entity Watch, Refresh) while the dialog is open: that is what they send it for
         page.evaluate(() => { order.held = false; asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
         page.waitFor(() => !!named("Put on hold") && idle())
+        // Vue passes over a click in the millisecond in which the button was made
+        pause(page, 20)
         page.evaluate(() => { vm.activeContainers.WhyDialog.isShown = false; named("Put on hold").click(); return true })
         page.waitFor(() => !!document.querySelector("#Hold input"))
         page.evaluate(() => {
@@ -109,10 +111,121 @@ feature("an open dialog of a row never becomes another record's when the page is
     }
 })
 
+// a list of roles that names the party alone as its key: each row has a dialog with a form that has the row's number, two with a form that has the
+// same name in all rows, as the server gives a form-single in a row, one with a link that posts, one that loads its screen, and one of text alone, which goes by the row
+const ROLES = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.keyed='partyId';")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="tbody" data-key-fields="'+keyed+'">'+rows.map(([party,role],at)=>'<div class="tr"><m-container-dialog id="Edit_'+at+'" button-text="Edit"><m-form id="EditRole_'+at+'" name="EditRole_'+at+'" action="/role" :fields-initial="{\\'partyId\\':\\''+party+'\\',\\'roleTypeId\\':\\''+role+'\\',\\'note\\':\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form></m-container-dialog>'+
+            '<m-container-dialog id="One_'+at+'" button-text="Edit"><m-form id="Role" name="Role" action="/role" :fields-initial="{\\'partyId\\':\\''+party+'\\',\\'roleTypeId\\':\\''+role+'\\',\\'note\\':\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form></m-container-dialog>'+
+            '<m-container-dialog id="Copy_'+at+'" button-text="Copy"><m-form id="Role" name="Role" action="/role" :fields-initial="{\\'partyId\\':\\''+party+'\\',\\'roleTypeId\\':\\''+role+'\\',\\'note\\':\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form></m-container-dialog>'+
+            '<m-container-dialog id="Text_'+at+'" button-text="Text"><p>'+role+'</p></m-container-dialog><m-form id="Del_'+at+'" name="Del_'+at+'" action="/del"><input type="hidden" name="partyId" value="'+party+'"><input type="hidden" name="roleTypeId" value="'+role+'"></m-form>'+
+            '<m-container-dialog id="Drop_'+at+'" button-text="Drop"><m-form id="DropRole_'+at+'" name="DropRole_'+at+'" action="/drop"><input type="hidden" name="partyId" value="'+party+'"><input type="hidden" name="roleTypeId" value="'+role+'"></m-form></m-container-dialog>'+
+            '<m-dynamic-dialog id="Own_'+at+'" url="/apps/Role?partyId='+party+'&amp;roleTypeId='+role+'" button-text="Open"></m-dynamic-dialog></div>').join('')+'</div><m-dynamic-container id="Panel"`)
+    .replace("'/apps/Panel.qvt':", "'/apps/Role.qvt':()=>'<p>Role</p>','/apps/Panel.qvt':").replace("'m-dynamic-container','m-subscreens-active'", "'m-dynamic-container','m-dynamic-dialog','m-subscreens-active'")
+feature("a dialog open over a row closes when another of the same party is there, where the list names the party alone as its key and has two rows of it; where the party tells, it stays for another role", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ROLES)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            let turn = 0
+            const drawn = async (now) => { rows = now; const name = "Turn " + ++turn; order.name = name; moqui.inPlace.reload(vm.activeContainers.Panel); while (text("Title") !== name || !idle()) await wait(5); await wait(20) }
+            // the dialogs of the first row that stay open, as the rows that were become those that are
+            const stay = async (was, now) => {
+                await drawn(was)
+                const dialogs = ["Edit_0", "One_0", "Drop_0", "Own_0", "Text_0"].map((id) => vm.activeContainers[id])
+                dialogs.forEach((one) => { one.isShown = true })
+                await wait(20)
+                await drawn(now)
+                const left = dialogs.filter((one) => one.isShown).map((one) => one.id).join()
+                dialogs.forEach((one) => { one.isShown = false })
+                await wait(5)
+                return left
+            }
+            const [customer, agent, other] = [["P1", "Customer"], ["P1", "Agent"], ["P2", "Agent"]]
+            return { turned: await stay([customer, agent], [agent, customer]), gone: await stay([customer, agent], [agent]), added: await stay([customer, other], [agent, customer]),
+                changed: await stay([customer, other], [agent, other]), same: await stay([customer, agent], [customer, agent]) }
+        })
+    },
+    then({ turned, gone, added, changed, same }) {
+        turned == ""
+        gone == ""
+        // the two are only in the page that comes
+        added == ""
+        changed == "Edit_0,One_0,Drop_0,Own_0,Text_0"
+        same == "Edit_0,One_0,Drop_0,Own_0,Text_0"
+    }
+})
+
+// a list with no forms in it, whose rows are told by their links alone: the user, and the entry that the dialog shows
+const ENTRIES = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.version=1;window.linked=true;")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="tbody">'+rows.map(([user,entry],at)=>'<div class="tr">'+(user?'<a href="/apps/User?userId='+user+'">'+user+'</a> <a href="/apps/Entry?id='+entry+'">'+entry+'</a>':'')+'<m-container-dialog id="Text_'+at+'" button-text="Text"><p>'+entry+'</p></m-container-dialog><q-btn-dropdown label="More '+at+'">'+(linked?'<a href="/apps/Edit?id='+entry+'&amp;version='+version+'">Edit '+entry+'</a>':'<a>Look</a>')+'</q-btn-dropdown></div>').join('')+'</div><m-dynamic-container id="Panel"`)
+feature("a dialog or a menu with links open over a row that has only links closes when another entry of the same user is there, and the focus on a link goes with its entry, also when a save changed another link of it", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ENTRIES)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            let turn = 0
+            const drawn = async (now) => { rows = now; const name = "Turn " + ++turn; order.name = name; moqui.inPlace.reload(vm.activeContainers.Panel); while (text("Title") !== name || !idle()) await wait(5); await wait(20) }
+            const open = async (was, now) => {
+                await drawn(was)
+                const dialog = vm.activeContainers.Text_0
+                dialog.isShown = true
+                await wait(20)
+                await drawn(now)
+                const stays = dialog.isShown
+                dialog.isShown = false
+                await wait(5)
+                return stays
+            }
+            // the links of the first row's menu after, where it is open still
+            const menu = async (was, now) => {
+                await drawn(was)
+                named("More 0").click()
+                while (!document.querySelector(".q-menu a")) await wait(5)
+                version++
+                await drawn(now)
+                const left = Array.from(document.querySelectorAll('.q-menu:not([class*="-leave-"]) a'), (one) => one.textContent).join()
+                if (left) named("More 0").click()
+                while (document.querySelector(".q-menu")) await wait(5)
+                return left
+            }
+            // the link that has the focus after, as "row: text", of the second one in the first row
+            const focus = async (was, now) => {
+                await drawn(was)
+                document.querySelectorAll(".tbody .tr a")[1].focus()
+                await drawn(now)
+                const el = document.activeElement, row = el.closest(".tr")
+                return row ? Array.from(row.parentElement.children).indexOf(row) + ": " + el.textContent : "none"
+            }
+            const [first, second, other] = [["U1", "E1"], ["U1", "E2"], ["U2", "E3"]]
+            const menus = [await menu([first, second], [second, first]), await menu([first, second], [first, second, other])]
+            // a row that has its links in the menu alone
+            menus.push(await menu([["", "E1"], ["", "E2"]], [["", "E2"], ["", "E1"]]))
+            linked = false
+            menus.push(await menu([first, second], [second, first]), await menu([first, second], [first, second, other]))
+            return { menus, moved: await open([first, second], [second, first]), added: await open([first, other], [second, first, other]), same: await open([first, second], [first, second, other]),
+                goes: await focus([first, second], [second, first]), changed: await focus([first, other], [other, ["U1", "E1b"]]), gone: await focus([first, second], [other, second]) }
+        })
+    },
+    then({ moved, added, same, menus, goes, changed, gone }) {
+        [moved, added, same] == [false, false, true]
+        // the version in a link is not of the record
+        menus == ["", "Edit E1", "", "", "Look"]
+        goes == "1: E1"
+        // the user tells the rows from each other, before and after
+        changed == "1: E1b"
+        // it is in its place, and not on another entry of the user
+        gone == "0: E3"
+    }
+})
+
 // each row has a menu with a link that posts, a dialog that loads a screen of its own, a button that asks before it posts, and one that needs a
 // recent sign-in
 const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';window.keyed='';window.refused=false;")
-    .replace("'<m-dynamic-container id=\"Panel\"", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map(([id,name],at)=>{const link=(name,label,more,needs)=>'<m-form'+(needs||'')+' id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><input type="hidden" name="moquiPageValues" value="tab='+opened+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map(([id,name],at)=>{const link=(name,label,more,needs)=>'<m-form'+(needs||'')+' id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><input type="hidden" name="moquiPageValues" value="tab='+opened+'"><input type="hidden" name="operationId" value="'+(order.key++)+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
             return '<div class="tr"><q-btn-dropdown label="More '+id+'"><div>'+link('Pause','Pause')+'</div></q-btn-dropdown><m-dynamic-dialog id="Own_'+at+'" url="/apps/Row?rowId='+id+'&version='+version+'&name='+name+'" button-text="Open '+id+'"></m-dynamic-dialog>'+link('Drop','Drop',' data-confirm="Drop this?"')+link('Trust','Trust','',' recent-auth')+'</div>';}).join('')+'</div><m-dynamic-container id="Panel"`)
     .replace("'/apps/Panel.qvt':", "'/apps/Row.qvt':()=>'<m-form id=\"Own\" name=\"Own\" action=\"/own\" :fields-initial=\"{note:\\'\\'}\" v-slot=\"f\">'+line('note','Note')+'</m-form>','/apps/Panel.qvt':")
     .replace("return new Response(JSON.stringify(to?", "if(to instanceof Response)return to;return new Response(JSON.stringify(to?")
@@ -133,7 +246,7 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, a q
         }
         const out = {}
         click("More R1", ".q-menu form")
-        // what the page was opened with is another, which says nothing of the row
+        // what the page was opened with is another, which says nothing of the row, and neither does an operationId, which is made anew in each answer
         out.menuSame = drawn(() => { opened = "lines"; return true })
         out.menuMoved = drawn(() => { rows.unshift(["R0", "New"]); return true })
         click("More R1", ".q-menu form")

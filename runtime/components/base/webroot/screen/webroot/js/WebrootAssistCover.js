@@ -31,6 +31,9 @@
     // the elements with a secret the server found, and the text it was given: {text, parts: [{from, to, el}]}
     let secrets = new WeakSet(), given = { text: "", parts: [] };
     let style = null, layer = null;
+    // how often the page was drawn in place when it was covered (page.redrawn): what may be seen of an element is told by what it showed
+    let draws = 0;
+    const drawsNow = () => (page() && page().draws) || 0;
     // the elements whose own style would show them all the same, with what it said
     let forced = [];
     // the part of the window the picture is of (frame), the whole window without one
@@ -333,6 +336,7 @@
     // With all it has its covers even so: for a page that may draw more than was looked at while its picture is taken.
     const cover = (loose, all) => {
         bare();
+        draws = drawsNow();
         const found = plan(loose);
         if (found.none) return summary(found);
         if (all || !(loose && !found.closed.length)) {
@@ -368,7 +372,11 @@
     const seen = (found) => Array.from(doc.querySelectorAll("body, body *")).filter((el) => el !== layer && !layer.contains(el) && !SKIPPED.includes(el.tagName) &&
         (el.hasAttribute(SHOWN) ? !found.shown.has(el) : getComputedStyle(el).visibility === "visible"));
     // Asked again after the picture: {ok} false when the page changed to what it may not show.
-    const check = (loose) => { const found = plan(loose); return Object.assign(summary(found), found.none ? { ok: false } : Object.assign(proof(found), read(found))); };
+    const check = (loose) => {
+        const found = plan(loose);
+        const told = found.none ? { ok: false } : drawsNow() !== draws ? { ok: false, wrong: "drawn again in place" } : proof(found);
+        return Object.assign(summary(found), found.none ? told : Object.assign(told, read(found)));
+    };
 
     // ---- what is in the picture ----
 
