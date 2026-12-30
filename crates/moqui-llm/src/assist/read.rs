@@ -267,7 +267,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // when conversations were last read by a self audit, which its users are told of; null for never
             "lastAudit": last_audit(&caller.facade),
             "admin": caller.has_permission("AgentAdmin"),
-            "audit": caller.has_permission("AgentAudit"),
+            "audit": caller.has_permission("AgentAudit") && !super::audit::for_an_agent(),
         },
         "limits": {
             "maxMessageChars": super::MAX_MESSAGE_CHARS,

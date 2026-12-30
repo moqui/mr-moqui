@@ -17,7 +17,7 @@ use std::sync::Weak;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use russh_sftp::server::Handler as _;
 
-use super::{normalize, Backend, Held, Open, SftpFs, MAX_HANDLES};
+use super::{failure, normalize, Backend, Held, Open, SftpFs, MAX_HANDLES};
 
 fn message(reply: &russh_sftp::server::StatusReply) -> &str {
     reply.error_message.as_deref().unwrap_or("")
@@ -183,4 +183,20 @@ fn paths_stay_under_the_root() {
     assert_eq!(normalize("/a/b/../c").as_deref(), Some("/a/c"));
     assert_eq!(normalize("/a/../.."), None);
     assert_eq!(normalize("../etc/passwd"), None);
+}
+
+/// Most clients show the code alone, so a refusal is told from a fault by it.
+#[test]
+fn a_refused_write_is_a_denied_permission() {
+    use russh_sftp::protocol::StatusCode;
+    for (error, code) in [
+        ("You may not upload here", StatusCode::PermissionDenied),
+        ("This drive is read only", StatusCode::PermissionDenied),
+        ("File not found", StatusCode::NoSuchFile),
+        ("The drive's quota is full", StatusCode::Failure),
+    ] {
+        let reply = failure(moqui_core::context::Error::new(error));
+        assert_eq!(reply.status_code, code, "{error}");
+        assert_eq!(message(&reply), error);
+    }
 }

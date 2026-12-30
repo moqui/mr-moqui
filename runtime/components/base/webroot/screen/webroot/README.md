@@ -25,6 +25,7 @@ the html render mode, comes to use another file, add the file to that list.
 | `css/WebrootVue.qvt.css` | style sheet of the `qvt` shell and widgets: only what Quasar 2.35 has no prop for (tonal buttons, the div-table rules, the container-box accents, print) |
 | `css/WebrootBookReader.css` | the book reader, loaded with `js/WebrootBookReader.js` |
 | `css/WebrootMediaViews.css` | the grid of photos and covers and the viewer, loaded with `js/WebrootMediaViews.js` |
+| `css/WebrootMediaPlayer.css` | the player's bar and queue, loaded with `js/WebrootMediaPlayer.js` |
 | `css/WebrootVue.qvt.green-screen.css` | the Green Screen theme's look over that sheet (mono font, square corners, ASCII-style borders), from the tokens so any color scheme recolors it ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#themes)) |
 | `css/WebrootVue.qvt.{corporate,next-style,windows-style,kde-style,lab,paper,kiosk}.css` | the looks of the other framework themes (`WebrootQuasarThemesData.xml`), each scoped by its body class and drawn from the tokens ([Qvt-Client](../../../../../../docs/ui/Qvt-Client.md#themes)) |
 | `css/font-barlow.css`, `css/font-orbitron.css`, `css/font-noto-sans.css` | the `@font-face` sheets of the Barlow, Orbitron and Noto Sans font options (`WebrootQuasarThemeData.xml`), over the fonts in `libs/`, linked only while a user or a scheme uses one |

@@ -69,7 +69,8 @@ The rules of the top level:
 The scripts in the repository: `runtime/components/base/tools/test/load/ServiceCall.load.js` (one service called
 again and again in the server), `runtime/components/base/tools/test/load/AgentApps.load.js` (the apps over SSH as an
 agent drives them, [SSH](#ssh)), `runtime/components/addon/mr-marble/test/load/OrderToCash.load.js` (a sales order through
-the Marble ERP screens), and `runtime/components/dev/example/test/load/ScriptReach.load.js` (a fixture that proves
+the Marble ERP screens), `runtime/components/addon/mr-three/test/load/TownCrowd.load.js` (people who walk among each other
+in the town over their WebSockets), and `runtime/components/dev/example/test/load/ScriptReach.load.js` (a fixture that proves
 what a user's engine reaches in a server run).
 
 ## `plan(options)`

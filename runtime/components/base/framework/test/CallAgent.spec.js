@@ -66,7 +66,8 @@ spec({
     stepwise: true,
     setupSpec() {
         for (const id of [A, B, AGENT]) makeUser(id)
-        sys(() => callAccess.grant(A))
+        // of the organization: an account in no group is one from outside, which keeps no notes to have a board in
+        sys(() => { callAccess.grant(A); callAccess.grant(B) })
         endAll()
         sys(() => {
             ec.entity.find("moqui.security.UserPreference").condition({userId: AGENT, preferenceKey: "moqui.call.agentService"}).deleteAll()

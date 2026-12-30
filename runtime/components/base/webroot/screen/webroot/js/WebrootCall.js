@@ -4555,12 +4555,13 @@
                 this.now = Date.now();
                 this.wholeUntil[view.callSessionId] = this.now + WHOLE_MS;
             },
-            // where a page's own foot begins that is used while it is read (data-page-foot: the composer of a chat)
+            // where a page's own foot begins that is used while it is read (data-page-foot: the composer of a chat), over the
+            // shell's own (moqui.footHeight, the player), above which Quasar puts what is sticky
             measureFoot() {
                 const height = root.innerHeight || 0;
                 const tops = Array.from(root.document.querySelectorAll("[data-page-foot]"), (el) => el.getBoundingClientRect())
                     .filter((r) => r.width && r.bottom > height / 2 && r.top < height).map((r) => r.top);
-                this.foot = tops.length ? Math.max(0, Math.round(height - Math.min(...tops))) : 0;
+                this.foot = tops.length ? Math.max(0, Math.round(height - Math.min(...tops) - (moqui.footHeight || 0))) : 0;
             },
             // a call rings while this page is in another (call waiting)
             waiting(view) { return !!this.call.current && this.call.current !== view.callSessionId; },
@@ -5261,7 +5262,7 @@
             }
         },
         template:
-            '<div class="m-call-compact column no-wrap" :class="{\'is-float\': float}" data-call-keys :style="float ? \'\' : panel ? \'min-height:calc(100vh - 140px)\' : \'min-height:calc(100vh - 16px)\'">' +
+            '<div class="m-call-compact column no-wrap" :class="{\'is-float\': float}" data-call-keys :style="float ? \'\' : panel ? \'min-height:calc(100vh - 140px - var(--m-foot, 0px))\' : \'min-height:calc(100vh - 16px - var(--m-foot, 0px))\'">' +
             '<div v-show="!call.hostPip" class="row items-center no-wrap q-mb-xs">' +
             '<q-btn flat round dense :icon="panel ? \'sym_o_open_in_full\' : \'sym_o_keyboard_arrow_down\'" class="m-call-minimize" :aria-label="panel ? t(\'Open the call full size\') : t(\'Minimize the call\')" @click="panel ? moquiCall().open(view.callSessionId) : moquiCall().minimize()">' +
             '<q-tooltip>{{panel ? t(\'Open the call full size\') : t(\'Minimize the call\')}}</q-tooltip></q-btn>' +

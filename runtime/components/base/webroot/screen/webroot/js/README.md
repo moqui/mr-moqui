@@ -85,6 +85,7 @@ instead; the two never share a page (both define `window.moqui`). The full refer
 | `WebrootBookReader.js` | `moqui.bookReader`: `m-book-reader`, an e-book to read, with `../css/WebrootBookReader.css`, loaded when the first is drawn ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#book-reader)) |
 | `WebrootBookFrame.js`, `WebrootBookBounds.js`, `WebrootBookPage.js` | The scripts of the frames a book is shown in, never of a page of the application: the one that makes the frames, and the one that shows a page of the book ([Books](../../../../../../../docs/interfaces/Books.md#the-frames)) |
 | `WebrootMediaViews.js` | `moqui.mediaViews`: `m-media-grid` and `m-media-viewer`, photos and covers in any number and one at full size, with `../css/WebrootMediaViews.css`, loaded when the first is drawn; the loading of pictures a few at a time, and again when the server is busy ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#media-grid-and-viewer)) |
+| `WebrootMediaPlayer.js` | `moqui.media`: the player of the shell, its queue, `m-media-bar` and `m-media-queue`, with `../css/WebrootMediaPlayer.css`, loaded when something is first played or a queue was kept over a reload ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#the-player)) |
 | `WebrootFloats.js` | `moqui.floats`: the floating windows over the shell (`m-float-layer`, `m-float`) with reserved space and snap targets for Assist, the drawer, its tabs and a terminal ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#floats)) |
 | `WebrootWatch.js` | `moqui.watch`: tells the user when a record the page shows was changed elsewhere, and applies the change around what they typed ([Qvt-Client](../../../../../../../docs/ui/Qvt-Client.md#changes-made-elsewhere)) |
 | `WebrootTogether.js` | `moqui.together`: a form filled in by several people together, its values over the notification socket ([Entity-Watch](../../../../../../../docs/logic/Entity-Watch.md#editing-a-form-together)) |
@@ -111,6 +112,6 @@ Tests: `moqui test-client webroot --offline` runs the page specs under `test/cli
 needs a real browser is the Gate 3 Chromium smoke (`crates/moqui-host/tests/gate3_browser.rs`), in the acceptance suite.
 
 Sections of the reference: Page shell and settings · Loading a screen · The components the macros write · Shell data
-and providers · Uploads · Media grid and viewer · Floats · Preferences (and a screen's handheld density) · Appearance · Record panels, rich text, avatars and record
+and providers · Uploads · Media grid and viewer · The player · Floats · Preferences (and a screen's handheld density) · Appearance · Record panels, rich text, avatars and record
 cards · List views: board, calendar and tree · Scan input · Layout panels: split, wizard and stack · Chat store and presence · Emoji picker · Notification listeners · Talking in a place ·
 In the desktop app · Collaborative editing · Mail sign-in popup · Server-static screens · The tui screen model · Not here.

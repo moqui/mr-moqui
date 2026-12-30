@@ -360,6 +360,28 @@
             root.dispatchEvent(event);
         });
     };
+    // The fields of the page and of the dialogs over it that somebody typed into: Back asks before what was typed goes with its dialog
+    // (leavePopup), and a page with such a field is not loaded again by itself (qvt.hasUnsaved)
+    const PAGE = "#m-canvas, .q-dialog";
+    const typedInto = new Set();
+    // (no document where the templates are precompiled)
+    if (root.document) root.document.addEventListener("input", (event) => {
+        const el = event.target;
+        if (el && el.closest && el.closest(PAGE)) typedInto.add(el);
+    }, true);
+    const isTyped = (popup) => {
+        typedInto.forEach((el) => { if (!el.isConnected) typedInto.delete(el); });
+        return Array.from(typedInto).some((el) => popup.contains(el));
+    };
+    const leavePopup = () => {
+        const popup = openPopup();
+        if (!popup || !isTyped(popup)) { escapePopup(); return; }
+        moqui.confirmAction(localized("Close this without saving what you typed?")).then((isAgreed) => {
+            if (!isAgreed || !popup.isConnected) return;
+            typedInto.forEach((el) => { if (popup.contains(el)) typedInto.delete(el); });
+            escapePopup();
+        });
+    };
     moqui.back = {
         base: null,
         closing: false,
@@ -396,7 +418,7 @@
         popupOpen() { return !!openPopup(); },
         pop(options) {
             const opts = options || {};
-            if (opts.popups !== false && openPopup()) { escapePopup(); return true; }
+            if (opts.popups !== false && openPopup()) { leavePopup(); return true; }
             const front = opts.within ? null : moqui.back.front();
             const scope = opts.within || front;
             for (let at = backLayers.length - 1; at >= 0; at--) {
@@ -413,6 +435,87 @@
             return false;
         }
     };
+
+    // The address of a page that shows one of its things over itself, as Photos a photo in the viewer. Opening one is one entry of
+    // the browser's history, which the ones that follow take over, so Back (a phone's too) closes it over the same page, and Forward
+    // opens it again. The entry is marked in history.state, so it is known after a reload. A page that was opened by the address of
+    // one (asked, without the mark) has no entry of its own for it, and Back leaves for where the person came from. Back with a
+    // dialog or menu above the thing closes that one alone, and asks first when something was typed in it: the address stays.
+    //     const address = moqui.layerAddress({ shell, name, params, shown, close, open, layer, asked });
+    // shell: m-qapps-root. params(): the page's parameters without the id, which goes under name. shown(): the id of what is open, or
+    // nothing. close(), and open(id), a promise that ends once it is shown or cannot be, and that is rejected to keep the address: asked
+    // by Back and Forward. layer: the selector of the element that shows it, where that is a dialog itself. asked: the id that the page
+    // was opened with, for which it calls address.open(asked) itself.
+    // sync(): when what is shown or a parameter has changed. asks(id): whether the address still asks for one that was loaded
+    // meanwhile. stop(): when the page goes. A shell that keeps no history of the browser's (the apps') has the parameters alone.
+    const layerPops = new Set();
+    const RESTORE_MS = 1000;
+    moqui.layerAddress = ({ shell, name, params, shown, close, open, layer, asked }) => {
+        const isMarked = () => { const state = root.history && root.history.state; return !!state && state.moquiLayer === name; };
+        const placeNow = () => { const entries = root.navigation, now = entries && entries.currentEntry; return now ? now.index : -1; };
+        let entry = !asked ? "" : isMarked() ? "pushed" : "direct";
+        let isLeaving = false, restoring = 0, asking = asked || null, place = placeNow();
+        const wanted = () => shown() || asking || null;
+        const write = (how, id) => {
+            const now = Object.assign({}, params());
+            if (id) now[name] = id; else delete now[name];
+            shell.currentParameters = now;
+            root.history[how](how === "pushState" ? { moquiLayer: name } : root.history.state, "", shell.currentLinkUrl);
+            place = placeNow();
+            if (shell.rememberHistory) shell.rememberHistory();
+        };
+        const sync = () => {
+            if (shown()) asking = null;
+            if (!shell.currentParameters || !root.history || !root.history.replaceState || isLeaving || restoring) return;
+            const id = wanted();
+            // the entry goes with what it showed, once Back has been there
+            if (!id && entry === "pushed") { isLeaving = true; root.history.back(); return; }
+            if (id && !entry && shell.rememberHistory) { write("replaceState", null); write("pushState", id); entry = "pushed"; return; }
+            write("replaceState", id);
+            if (!id) entry = "";
+        };
+        const ask = (id) => {
+            asking = id;
+            return Promise.resolve(open(id)).then(() => {
+                if (asking !== id) return;
+                asking = null;
+                if (!shown()) sync();
+            }, () => null);
+        };
+        const restored = () => { root.clearTimeout(restoring); restoring = 0; };
+        const isAbove = () => { const popup = openPopup(); return !!popup && !(layer && popup.querySelector(layer)); };
+        const textOf = (values) => Object.keys(values).filter((key) => key !== name && values[key] != null && values[key] !== "").sort().map((key) => key + "=" + values[key]).join("&");
+        // asked by the shell's onPopState before it looks, which would load the page again: whether that is done with
+        const onPop = () => {
+            const path = root.location.pathname.replace(/\/$/, ""), now = moqui.searchToObj(root.location.search.slice(1)), id = now[name] || null;
+            const isOurs = path === shell.currentLinkPath && textOf(now) === textOf(params()), wasLeaving = isLeaving;
+            isLeaving = false;
+            if (restoring) {
+                restored();
+                if (isOurs && id === wanted()) { sync(); return true; }
+            }
+            if (!wasLeaving && isOurs && id === wanted()) return false;
+            if (!wasLeaving && shown() && isAbove()) {
+                const back = place >= 0 && placeNow() >= 0 ? place - placeNow() : 1;
+                restoring = root.setTimeout(() => { restored(); entry = isMarked() ? "pushed" : "direct"; sync(); }, RESTORE_MS);
+                root.history.go(back || 1);
+                leavePopup();
+                return true;
+            }
+            if (path !== shell.currentLinkPath || (!wasLeaving && !isOurs)) { entry = ""; asking = null; return false; }
+            shell.currentParameters = now;
+            shell.rememberHistory();
+            place = placeNow();
+            entry = !id ? "" : isMarked() ? "pushed" : "direct";
+            asking = null;
+            // what the page shows by now stands
+            if (wasLeaving) sync(); else if (id) ask(id); else close();
+            return true;
+        };
+        if (shell.rememberHistory) layerPops.add(onPop);
+        return { sync, open: ask, asks: (id) => asking === id, stop: () => { layerPops.delete(onPop); restored(); } };
+    };
+    moqui.layerAddress.popped = () => Array.from(layerPops).some((onPop) => onPop());
 
     /* ========== user preferences ========== */
 
@@ -7553,7 +7656,7 @@
 
     // Photos and covers in any number, and one at full size (docs/ui/Qvt-Client.md, Media grid and viewer): js/WebrootMediaViews.js
     // and its style sheet are loaded when the first of them is drawn, and never before.
-    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-grid", "m-media-viewer", "m-media-picture"].forEach((name) => component(name, root.Vue.defineAsyncComponent({
         loader: () => moqui.loadScript("/js/WebrootMediaViews.js", null, () => !!(moqui.mediaViews && moqui.mediaViews.components)).then(() => moqui.mediaViews.ready())
             .then((views) => views.components[name]),
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The pictures could not be shown here. Load the page again.")) }
@@ -7565,6 +7668,38 @@
             .then((reader) => reader.components["m-book-reader"]),
         errorComponent: { render: () => root.Vue.h("div", { class: "q-pa-md", role: "alert" }, moqui.t("The book could not be shown here. Load the page again.")) }
     }));
+
+    // The player (docs/ui/Qvt-Client.md, The player): js/WebrootMediaPlayer.js is loaded when something is first played, or for the queue
+    // that this account had here before a reload. Until then its state has only `on`. A sign-out takes what is kept of any account.
+    const media = moqui.media = { account: "", listeners: new Set(), state: root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive({ on: false }) : { on: false } };
+    const MEDIA_KEPT = "moqui.media.";
+    media.ready = () => moqui.loadScript("/js/WebrootMediaPlayer.js", null, () => !!media.components).then(() => media.styled());
+    ["play", "add"].forEach((name) => { media[name] = (...args) => media.ready().then(() => media[name](...args)); });
+    // fn({type, item, position, ...}) for the progress of what plays, from now on; answers the function that ends it
+    media.watch = (fn) => { media.listeners.add(fn); return () => media.listeners.delete(fn); };
+    const dropMedia = (but) => {
+        try {
+            Object.keys(root.localStorage).filter((key) => key.startsWith(moqui.scopedKey(MEDIA_KEPT)) && !(but && [but, but + ".place"].includes(key))).forEach((key) => root.localStorage.removeItem(key));
+        } catch (err) { /* no storage */ }
+    };
+    // by the shell, once it knows its user: a queue of another account here is removed
+    media.bindAccount = (userId) => {
+        media.account = userId || "";
+        if (!userId) return;
+        const key = moqui.scopedKey(MEDIA_KEPT + userId);
+        dropMedia(key);
+        try { if (!root.localStorage.getItem(key)) return; } catch (err) { return; }
+        media.ready().then(() => media.restore()).catch((err) => console.warn("The queue of the player did not come back", err));
+    };
+    moqui.beforeLogoutHooks.add(() => {
+        dropMedia();
+        if (!root.BroadcastChannel || !media.account) return;
+        const channel = new root.BroadcastChannel(moqui.scopedKey("moqui.media"));
+        channel.postMessage({ account: media.account, isOut: true });
+        channel.close();
+    });
+    if (root.Vue && root.Vue.defineAsyncComponent) ["m-media-bar", "m-media-queue"].forEach((name) => component(name, root.Vue.defineAsyncComponent(() =>
+        media.ready().then(() => media.components[name]))));
 
     // m-rich-text on a shared document (docs/ui/Qvt-Client.md, Collaborative editing): doc-key names it ("WikiPage:100023"), and the
     // server seeds and renders it, so the editor never sets content of its own. The presence line shows the others (by user)
@@ -15612,6 +15747,8 @@
         // calls: the ring bar, the LiveCall window and the call's audio on every screen (WebrootCall.js)
         "        <m-call-dock v-if=\"callsOn\"></m-call-dock>\n" +
         "    </q-page-container>\n" +
+        // what plays, as the layout's footer, which the page and the drawers end above (WebrootMediaPlayer.js)
+        "    <m-media-bar v-if=\"mediaOn\"></m-media-bar>\n" +
         "\n" +
         "</q-layout>\n" +
         // the floating windows (WebrootFloats.js, plans/archive/Terminal-Fancy.md §10.1): outside #m-canvas and over
@@ -15736,6 +15873,7 @@
         },
         methods: {
             onPopState() {
+                if (moqui.layerAddress.popped()) return;
                 // A native fragment link also fires popstate. Keep its DOM, unsaved fields and native scroll intact;
                 // setUrl intentionally reloads when called with the current screen URL.
                 if (historyKey() === (this.historyUrl == null ? this.currentLinkUrl : this.historyUrl)) return;
@@ -17225,6 +17363,7 @@
             // floats (WebrootFloats.js): the layer, on any page that loads the store
             floatsOn() { return !!moqui.floats; },
             uploadsOn() { return !!(moqui.uploads && this.userId); },
+            mediaOn() { return !!(this.userId && moqui.media.state.on); },
             // also with the watch off, to ask about what was typed (moqui.watch.keep)
             watchOn() { return !!(moqui.watch && (moqui.watch.state.on || moqui.watch.state.conflictShow)); },
             terminalOn() { return !!(moqui.terminal && this.userId); },
@@ -17371,6 +17510,8 @@
             if (moqui.assist) moqui.assist.start(this);
             // calls: the pushes of the user's calls and the calls going on after a reload (WebrootCall.js)
             if (moqui.call) moqui.call.start(this);
+            // the player: what this account had in its queue before the page was loaded
+            moqui.media.bindAccount(this.userId);
             // the browser terminal: floating terminals back where they were, the quick terminal's key (WebrootTerminal.js)
             if (moqui.terminal && this.userId) moqui.terminal.startShell(this);
             // the suite shell: its data once, its keys, and the counts every 5 minutes while the socket is down
@@ -17438,15 +17579,29 @@
         }
     });
 
-    // What the page does as the window crosses phone width (query, a MediaQueryList): it is loaded again (reload), but not while it shows
-    // what a second load would not have, marked m-shown-once (an invitation's link, a code). When that is gone the page follows the width,
-    // unless one of its levels was loaded meanwhile (loads: what each was asked by), which came in the width it has.
+    // Whether the page, or a dialog over it, has what somebody typed or chose and did not save: a form whose fields changed, or a field
+    // of no form (a component's own) that was typed into and is not empty again.
+    qvt.hasUnsaved = () => {
+        const forms = (moqui.screenForms || []).filter((form) => form.$el && form.$el.isConnected && form.$el.closest && form.$el.closest(PAGE));
+        if (forms.some((form) => form.hasFieldsChanged)) return true;
+        typedInto.forEach((el) => { if (!el.isConnected) typedInto.delete(el); });
+        return Array.from(typedInto).some((el) => !forms.some((form) => form.$el.contains(el)) && !!(el.isContentEditable ? el.textContent : el.value));
+    };
+    const isInField = () => {
+        const el = root.document.activeElement;
+        return !!el && el !== root.document.body && !!el.closest(PAGE) && (el.isContentEditable || /^(input|textarea|select)$/i.test(el.tagName));
+    };
+
+    // What the page does as the window crosses phone width (query, a MediaQueryList): it is loaded again (reload), but not while it has
+    // what a second load would not: what is shown once, marked m-shown-once (an invitation's link, a code), and what somebody typed and
+    // did not save. When that is gone, and the cursor is in no field, the page follows the width, unless one of its levels was loaded
+    // meanwhile (loads: what each was asked by), which came in the width it has.
     qvt.phoneWidth = (query, loads, reload) => {
-        const holds = () => !!root.document.querySelector(".m-shown-once");
+        const holds = () => !!root.document.querySelector(".m-shown-once") || qvt.hasUnsaved();
         let wait = null;
-        const stop = () => { if (wait) wait.observer.disconnect(); wait = null; };
+        const stop = () => { if (wait) { wait.observer.disconnect(); clearInterval(wait.timer); } wait = null; };
         const gone = () => {
-            if (!wait || holds()) return;
+            if (!wait || holds() || isInField()) return;
             const { drawnAt, before } = wait;
             stop();
             const now = loads();
@@ -17457,7 +17612,8 @@
             change() {
                 if (wait) return;
                 if (!holds()) { reload(); return; }
-                wait = { drawnAt: !query.matches, before: loads(), observer: new root.MutationObserver(gone) };
+                // a saved form changes no element, so it is looked for too
+                wait = { drawnAt: !query.matches, before: loads(), observer: new root.MutationObserver(gone), timer: setInterval(gone, 1000) };
                 wait.observer.observe(root.document.body, { childList: true, subtree: true });
             }
         };

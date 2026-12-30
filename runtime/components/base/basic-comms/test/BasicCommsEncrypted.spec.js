@@ -331,6 +331,11 @@ function cryptoDevice(userId) {
         keys: {["curve25519:" + made.deviceId]: "curve-" + userId, ["ed25519:" + made.deviceId]: "ed-" + userId}, signatures: {}}})
     return made.deviceId
 }
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
 function prepareDefault() {
     sys(() => {
         if (!ec.entity.find("moqui.security.UserGroup").condition("userGroupId", EXTERNAL_GROUP).one()) {
@@ -347,7 +352,7 @@ function prepareDefault() {
         if (ec.entity.find("moqui.security.UserGroupMember").condition({userGroupId: EXTERNAL_GROUP, userId: X}).count() === 0) {
             const member = ec.entity.makeValue("moqui.security.UserGroupMember")
             member.setFields({userGroupId: EXTERNAL_GROUP, userId: X, fromDate: new Date(Date.now() - 60000)}, true, null, null)
-            member.create()
+            unruled(() => member.create())
         }
         for (const entity of ["moqui.chat.ChatToDevice", "moqui.chat.ChatDeviceKey", "moqui.chat.ChatDevice"]) {
             ec.entity.find(entity).condition("userId", "in", [A, C, D, E, X]).deleteAll()

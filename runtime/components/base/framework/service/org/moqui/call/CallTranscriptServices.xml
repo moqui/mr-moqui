@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     Refusals carry reasonCode: notSignedIn; notFound (a call, recording, file or drive the user may not read or write:
     the same answer as for one that does not exist); notKept (a call that kept no transcript); notAllowed (a recording
-    still going); transcribeRunning (a recording's transcript is being made, or the user's file transcript waits or
+    still going; and an account from outside, which has no notes or files of its own to save one to); transcribeRunning (a recording's transcript is being made, or the user's file transcript waits or
     runs: one at a time for a user); notConfigured, notBuiltIn, quota (speech to text); notTranscribed (a recording's
     or a file's transcript saved before it is made); noSource (a save with no source); noSummary, summaryNotLocal (the
     summary's model is not local and the host has not confirmed). A file's transcript job that fails says why in its

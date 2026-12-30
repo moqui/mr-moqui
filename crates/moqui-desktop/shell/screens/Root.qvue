@@ -350,10 +350,12 @@ along with this software (see the LICENSE.md file). If not, see
                 <div v-for="(file, index) in shareBox.files" :key="index" class="ellipsis">{{file.name}} ({{shareSize(file.size)}}){{file.files ? '' : ' · ' + t('not kept in Files')}}</div>
                 <div v-if="!shareFilesKept" class="m-muted m-shell-share-files-none">{{t('Files keeps images, PDFs, text and office documents.')}}</div>
             </q-card-section>
+            <q-card-section v-if="shareBox.refused" class="q-pt-none text-negative m-shell-share-refused" role="alert">{{shareBox.refused}}</q-card-section>
+            <q-linear-progress v-if="shareBox.keeping" indeterminate></q-linear-progress>
             <q-list>
                 <q-item v-if="shareFilesKept" clickable class="m-shell-share-files" @click="shareSend('files')"><q-item-section avatar><q-icon name="sym_o_folder"></q-icon></q-item-section>
                     <q-item-section>{{t('Files')}}</q-item-section></q-item>
-                <q-item v-if="!shareBox.files.length || shareBox.note" clickable class="m-shell-share-note" @click="shareBox.files.length ? shareSend('note') : shareToNote()"><q-item-section avatar><q-icon name="sym_o_edit_note"></q-icon></q-item-section>
+                <q-item v-if="!shareBox.files.length || shareBox.note" clickable :disable="shareBox.keeping" class="m-shell-share-note" @click="shareBox.files.length ? shareSend('note') : shareToNote()"><q-item-section avatar><q-icon name="sym_o_edit_note"></q-icon></q-item-section>
                     <q-item-section>{{t("Today's note in Knowledge")}}</q-item-section></q-item>
                 <template v-if="!shareBox.files.length">
                 <q-item v-if="shareTaskItem" clickable class="m-shell-share-task" @click="shareToTask"><q-item-section avatar><q-icon name="sym_o_task_alt"></q-icon></q-item-section>
@@ -608,7 +610,7 @@ module.exports = {
             // a share from another app (moqui.sim.told 'shared'): its id, text and subject, its files' names, types and
             // sizes and whether they fit a note, and whether they were sent; the ids taken, so a share told again at a
             // load opens once
-            shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false }, sharesTaken: {},
+            shareBox: { open: false, id: null, text: '', subject: '', files: [], note: false, sent: false, keeping: false, refused: '' }, sharesTaken: {},
             // the palette (m-shell-palette reads these of its $root, as of m-qapps-root's)
             paletteOpen: false,
             // the server's screens opened in app windows, for the palette's Recent and Saved finds (readRecent)
@@ -1142,7 +1144,7 @@ module.exports = {
             // a share still open in the dialog is replaced: its copies go, as at a Cancel
             if (this.shareBox.open) this.shareHidden();
             this.shareBox = { open: true, id, text: String(share.text || '').slice(0, 20000), subject: String(share.subject || '').slice(0, 300),
-                files, note: share.note === true, sent: false };
+                files, note: share.note === true, sent: false, keeping: false, refused: '' };
         },
         // a file's size as people read it
         shareSize(bytes) {
@@ -1190,14 +1192,25 @@ module.exports = {
         },
         // the share's first web address, as its source
         shareLink() { const found = /https?:\/\/[^\s<>"]+/i.exec(this.shareBox.text); return found ? found[0] : ''; },
-        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text
+        // the share kept in today's note in Knowledge (capture#WikiPage), its text as plain text; the dialog stays with the text
+        // until it is kept, and says why when it is not, so that it can go to another place
         shareToNote() {
+            const box = this.shareBox;
+            if (box.keeping) return;
             const text = this.shareBox.text.replace(/[\\`*_\[\]<>#|]/g, (c) => '\\' + c);
             const params = { markdown: text, sourceTitle: this.shareBox.subject || t('Shared'), sourceUrl: this.shareLink() };
-            this.shareBox.open = false;
+            box.keeping = true;
+            box.refused = '';
             moqui.request('/rest/s1/moqui/wiki/capture', { method: 'POST', params }).then(() => {
+                box.open = false;
                 this.$q.notify({ type: 'positive', message: t("Kept in today's note"), timeout: 4000 });
-            }, (err) => this.failed(err));
+            }, (err) => {
+                const why = String((err && err.json && err.json.errors) || t("This was not kept in today's note"));
+                box.keeping = false;
+                box.refused = why;
+                // closed meanwhile, or another share is in it
+                if (this.shareBox !== box || !box.open) this.failed(why);
+            });
         },
         // a task of the share: the + menu's task in an app window, the share as its page context
         shareToTask() {

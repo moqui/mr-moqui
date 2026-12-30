@@ -11,7 +11,7 @@ const galleryScreens = [
     ["Dialog", "qvt"], ["Report", "qvt"], ["Panel", "qvt"], ["Widgets", "qvt"], ["Editor", "qvt"], ["QuickNote", "qvt"], ["QuickTask", "qvue"],
     ["Chatter", "qvt"], ["RecordFiles", "qvt"], ["Message", "qvt"], ["Views", "qvt"], ["Lanes", "qvt"], ["LanesOperation", "qvt"], ["LanesMove", "qvt"],
     ["Search", "qvt"], ["Handheld", "qvt"],
-    ["NavCards", "qvt"], ["Media", "qvue"], ["Book", "qvue"],
+    ["NavCards", "qvt"], ["Media", "qvue"], ["Player", "qvue"], ["Book", "qvue"],
 ]
 
 const queryParameters = url => Object.fromEntries(String(url || "").replace(/&amp;/g, "&").split("?").slice(1).join("?")

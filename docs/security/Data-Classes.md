@@ -55,7 +55,7 @@ owns them, and lie on the disk, which the deployer encrypts ([Key policy](Key-Po
 | `CallTranscript.text` | What was said on a call or in a voicemail | Searched; removed by its own period |
 | `LocationLatest.latitude`, `LocationLatest.longitude`, `LocationXmppLatest.latitude`, `LocationXmppLatest.longitude`, `LocationTrailPoint.latitude`, `LocationTrailPoint.longitude` | Where a person is | Compared by distance; removed when the share ends |
 | `AgentInput.messageText`, `AgentConversation.summary`, `AgentConversation.compactionSummary`, `AgentRun.resultJson`, `AgentDelegatedTask.resultSummary`, `AgentToolCall.argumentsJson`, `AgentToolCall.resultSummary`, `AgentApproval.argumentsJson`, `AgentApproval.resultJson`, `AgentSelfAudit.summary` | Conversations with an agent | Searched and read whole for each turn; removed by their own periods |
-| `AgentOutsideQuestion.question`, `AgentOutsideQuestion.answer` | What a person from outside asked, and the answer | Read whole by staff; removed after 13 days |
+| `AgentOutsideQuestion.question`, `AgentOutsideQuestion.answer` | What a person from outside asked, and the answer | Read whole by staff; removed after 13 days. A page that asks may have the answer in the web session until that ends |
 | `SystemMessage.messageText` | A message to or from another system, whatever it carries | Read by its processors and by who mends a failed one; a secret in one is the sender's to leave out |
 | `ServiceJobRun.parameters`, `ServiceJobRun.results`, `OperationReceipt.resultJson` | What a job or an operation was given and answered | Shown to operators; a secret is given by a private file or a stored setting |
 

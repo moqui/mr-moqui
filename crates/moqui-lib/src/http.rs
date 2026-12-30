@@ -283,6 +283,7 @@ macro_rules! configured {
             AddressGuard::Internal | AddressGuard::Public => {
                 builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(PublicOnly))
             }
+            AddressGuard::Inside => builder = builder.no_proxy().dns_resolver(std::sync::Arc::new(InsideOnly)),
         }
         if settings.no_proxy {
             builder = builder.no_proxy();
@@ -452,6 +453,17 @@ impl RestClient {
             self.guard = AddressGuard::Off;
         }
         // The resolver is part of the transport, so one built before this is not kept.
+        self.transport = OnceLock::new();
+        self.abortable_transport = OnceLock::new();
+        self
+    }
+
+    /// Connect only to an address of this organization's own network ([`crate::net::inside_address`]), checked as
+    /// [`deny_internal_addresses`](Self::deny_internal_addresses) checks and through no proxy: for a request whose words may not
+    /// leave it. It replaces another address guard.
+    #[must_use]
+    pub fn only_inside_addresses(mut self) -> Self {
+        self.guard = AddressGuard::Inside;
         self.transport = OnceLock::new();
         self.abortable_transport = OnceLock::new();
         self
@@ -1069,7 +1081,8 @@ pub fn redacted(url: &str) -> String {
 }
 
 /// Which addresses a client refuses: none, link-local and metadata only (also with the hosts off the deployer's list,
-/// for an address a row that allows the private network gives), or every internal one, with those hosts or without.
+/// for an address a row that allows the private network gives), every internal one, with those hosts or without, or all
+/// but those of the own network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AddressGuard {
     Off,
@@ -1077,6 +1090,7 @@ enum AddressGuard {
     Private,
     Internal,
     Public,
+    Inside,
 }
 
 impl AddressGuard {
@@ -1084,21 +1098,19 @@ impl AddressGuard {
     /// (`LinkLocal`) and a mail's (`Public`), one that is not on the deployer's list
     /// ([`crate::net::outbound_refusal`]). A name's addresses are left to the resolver.
     fn check_literal(self, url: &reqwest::Url) -> Result<(), Error> {
-        let refused = match self {
+        let (refused, what) = match self {
             Self::Off => return Ok(()),
-            Self::LinkLocal | Self::Private => link_local_literal(url),
-            Self::Internal | Self::Public => internal_literal(url),
+            Self::LinkLocal | Self::Private => {
+                (link_local_literal(url), "a link-local address and is not allowed here")
+            }
+            Self::Internal | Self::Public => (internal_literal(url), "an internal address and is not allowed here"),
+            Self::Inside => (
+                host_ip(url).is_some_and(|address| !crate::net::inside_address(address)),
+                crate::net::NOT_INSIDE,
+            ),
         };
         if refused {
-            let what = if matches!(self, Self::Internal | Self::Public) {
-                "an internal"
-            } else {
-                "a link-local"
-            };
-            return Err(Error::new(format!(
-                "{} is {what} address and is not allowed here",
-                redacted(url.as_str())
-            )));
+            return Err(Error::new(format!("{} is {what}", redacted(url.as_str()))));
         }
         match self {
             Self::Internal | Self::Private => outbound_refusal(url).map_or(Ok(()), |refusal| Err(Error::new(refusal))),
@@ -1202,7 +1214,7 @@ pub fn metadata_literal(url: &reqwest::Url) -> bool {
     host_ip(url).is_some_and(crate::net::metadata_address)
 }
 
-/// The refusal of a [`PublicOnly`], [`NotLinkLocal`] or [`NotMetadata`] resolver in the causes of a request's error (`10.0.0.1 is an
+/// The refusal of a [`PublicOnly`], [`NotLinkLocal`], [`NotMetadata`] or [`InsideOnly`] resolver in the causes of a request's error (`10.0.0.1 is an
 /// internal address and is not allowed here`), which reqwest's own text leaves out; none for another failure.
 pub fn guard_refusal(error: &(dyn std::error::Error + 'static)) -> Option<String> {
     let mut source = Some(error);
@@ -1212,6 +1224,7 @@ pub fn guard_refusal(error: &(dyn std::error::Error + 'static)) -> Option<String
             "is an internal address",
             "is a link-local address",
             "is a cloud metadata address",
+            crate::net::NOT_INSIDE,
         ]
         .iter()
         .any(|refusal| text.contains(refusal))
@@ -1372,8 +1385,20 @@ impl reqwest::dns::Resolve for NotMetadata {
     }
 }
 
-/// A lookup that checks the addresses it finds: [`crate::net::public_addresses`],
-/// [`crate::net::non_link_local_addresses`] or [`crate::net::non_metadata_addresses`].
+/// The resolver of a client that connects only inside this organization's own network
+/// ([`RestClient::only_inside_addresses`]), whatever a name answered before.
+#[derive(Debug, Clone, Copy, Default)]
+struct InsideOnly;
+
+impl reqwest::dns::Resolve for InsideOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(Lookup::start(host, crate::net::inside_addresses))
+    }
+}
+
+/// A lookup that checks the addresses it finds: [`crate::net::public_addresses`], [`crate::net::non_link_local_addresses`],
+/// [`crate::net::non_metadata_addresses`] or [`crate::net::inside_addresses`].
 type CheckedLookup = fn(&str, u16) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>>;
 
 type LookupResult = Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>>;

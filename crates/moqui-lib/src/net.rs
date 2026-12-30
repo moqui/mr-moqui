@@ -231,6 +231,24 @@ pub fn non_metadata_addresses(
     )
 }
 
+/// The addresses of `host` that are inside an organization's own network ([`inside_address`]), or an error when none is
+/// left: the guard of a request whose words may not leave it, whatever its host's name answers by then. A caller connects
+/// only to an address this returned.
+///
+/// # Errors
+///
+/// Returns an error when the name does not resolve or none of its addresses is inside.
+pub fn inside_addresses(
+    host: &str,
+    port: u16,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    let found = resolve(host, port)?;
+    kept_addresses(host, found, |address| !inside_address(address), NOT_INSIDE)
+}
+
+/// What [`kept_addresses`] says of a host with no [`inside_address`].
+pub(crate) const NOT_INSIDE: &str = "no address inside this network and is not allowed here";
+
 fn resolve(host: &str, port: u16) -> std::io::Result<Vec<std::net::SocketAddr>> {
     use std::net::ToSocketAddrs;
 
@@ -296,6 +314,27 @@ pub fn internal_address(address: std::net::IpAddr) -> bool {
                 || (segments[0] & 0xfff0) == 0x3ff0
         }
     }
+}
+
+/// Whether `address` is one of an organization's own network: loopback, private (`10.0.0.0/8`, `172.16.0.0/12`,
+/// `192.168.0.0/16`), shared `100.64.0.0/10` (a private overlay network's), or unique local `fc00::/7`, and no metadata
+/// address. This is the short list of what may be allowed. [`internal_address`] is what to refuse and says yes when in
+/// doubt: some of what it has besides leads to a public address (`64:ff9b:1::/48`, Teredo, and `198.18.0.0/15`, by which some
+/// VPN clients stand for public names).
+pub fn inside_address(address: std::net::IpAddr) -> bool {
+    if let std::net::IpAddr::V6(v6) = address {
+        if let Some(v4) = v6.to_ipv4_mapped() {
+            return inside_address(std::net::IpAddr::V4(v4));
+        }
+    }
+    let is_own = match address {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback() || v4.is_private() || (a == 100 && (b & 0xc0) == 64)
+        }
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    };
+    is_own && !link_local_address(address)
 }
 
 /// The cloud metadata and credential addresses besides `169.254.169.254`: Alibaba's `100.100.100.200`, Azure's
@@ -558,6 +597,46 @@ mod tests {
         // Azure's WireServer is in a public range, and the full guard refuses it too
         assert!(internal_address("168.63.129.16".parse().unwrap()));
         assert!(!internal_address("168.63.129.17".parse().unwrap()));
+    }
+
+    #[test]
+    fn inside_is_a_short_list_and_not_all_that_is_internal() {
+        let inside = [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.17.0.2",
+            "192.168.65.254",
+            "100.64.0.7",
+            "::1",
+            "fd12:3456::1",
+            "::ffff:10.0.0.5",
+        ];
+        for ip in inside {
+            let address = ip.parse().unwrap();
+            assert!(inside_address(address) && internal_address(address), "{ip}");
+        }
+        for ip in [
+            "93.184.216.34",
+            "2606:4700::1",
+            "::ffff:93.184.216.34",
+            // internal, and yet no address of one's own
+            "64:ff9b:1::1",
+            "2001::1",
+            "64:ff9b::a00:1",
+            "2002:a00:1::1",
+            "198.18.0.1",
+            "0.0.0.0",
+            "::",
+            "169.254.10.5",
+            "fe80::1",
+            "100.100.100.200",
+            "fd00:ec2::254",
+        ] {
+            assert!(!inside_address(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(inside_addresses("localhost", 80).is_ok());
+        let refused = inside_addresses("93.184.216.34", 80).unwrap_err().to_string();
+        assert!(refused.contains("is no address inside this network"), "{refused}");
     }
 
     /// A name's link-local addresses are left out and the rest connected to (a `.local` name on macOS has `fe80::` ones

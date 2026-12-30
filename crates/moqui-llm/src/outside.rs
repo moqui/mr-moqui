@@ -19,11 +19,12 @@
 //! fixed largest size is made to the model bound to [`FEATURE`], and what comes back is checked and given with this server's
 //! own links. The call to the provider is private to this file. Each check allows, so one that cannot be made refuses.
 //!
-//! The words of a question and its answer are in [`QUESTION`] alone, for [`KEPT_DAYS`]; no log line, call record or error of
-//! this file has them.
+//! The words of a question and its answer are kept in [`QUESTION`] alone, for [`KEPT_DAYS`]; no log line, call record or error
+//! of this file has them. What the page that asks does with the answer is its own: one that keeps it for its next request in
+//! the web session has it in the session's row until that ends.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Condvar, LazyLock, Mutex};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{ErrorKind, ExecutionContext};
@@ -36,7 +37,6 @@ use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 use moqui_lib::sync::{lock, wait_timeout};
-use regex::Regex;
 use serde_json::{json, Value as Json};
 
 use crate::conf::ReasoningLevel;
@@ -44,6 +44,8 @@ use crate::provider::{self, CallOptions, Finish, Message, ModelRequest, Recorder
 use crate::registry::{self, Target, Verdict, Want};
 use crate::usage::CallSource;
 use crate::{text_of, LlmFacade};
+
+mod shown;
 
 /// The feature whose binding names the model. No tier and no default takes its place.
 pub const FEATURE: &str = "outside-answer";
@@ -74,8 +76,6 @@ const CALL_LIMIT: Duration = Duration::from_secs(45);
 const IN_PROGRESS_MILLIS: i64 = 90_000;
 /// How long a question waits for another of this process to be counted.
 const GATE_WAIT: Duration = Duration::from_secs(2);
-/// What stands for an address or a number the model wrote.
-const SEE_LINK: &str = "(see the link)";
 
 type Parameters = BTreeMap<String, Value>;
 type Out = Result<BTreeMap<String, Value>, Error>;
@@ -230,6 +230,13 @@ fn text(parameters: &Parameters, key: &str) -> String {
     value.map(to_plain_string).unwrap_or_default().trim().to_string()
 }
 
+/// `text` as its reader sees it: nothing hidden in it, and of the control characters the line break alone.
+fn seen(text: &str) -> String {
+    let (text, _) = moqui_lib::visible::visible_text(text);
+    let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).collect();
+    text.trim().to_string()
+}
+
 /// `ask#Question`: one question of the current user. Only who may not ask, and a transaction that is open, are errors.
 fn ask_question(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // the whole of it would hold a connection while a model answers, and its row would not be counted by others
@@ -249,7 +256,7 @@ fn ask_question(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let outcome = ask(
         facade,
         &user_id,
-        &text(parameters, "question"),
+        &seen(&text(parameters, "question")),
         &text(parameters, "shownHost"),
     );
     Ok(outcome.into_map())
@@ -417,19 +424,19 @@ fn target(llm: &LlmFacade, facade: &EntityFacade, remote_origin: &str) -> Result
     };
     let resolve = |want: &Want<'_>| llm.resolve(facade, want).map_err(|error| error.to_string());
     let accept = |mut target: Target| {
-        if provider::inside_only(&target) {
+        let Some(away) = provider::not_inside(&target) else {
             target.endpoint.direct = !target.endpoint.protocol.in_process();
             for member in &mut target.endpoint.members {
                 member.endpoint.direct = true;
             }
             return Ok((target, None));
-        }
+        };
         match &remote {
             Some(host) if provider::goes_to(&target).all(|endpoint| at_origin(endpoint, remote_origin)) => {
                 Ok((target, Some(host.clone())))
             }
             _ => Err(format!(
-                "model {} is neither at an address inside this organization's network nor at {CONF}@remote-origin",
+                "model {} is neither at an address inside this organization's network ({away}) nor at {CONF}@remote-origin",
                 target.model.id
             )),
         }
@@ -502,8 +509,7 @@ impl Drop for Gate {
     }
 }
 
-/// Count the question and store it as `asked`, in one short transaction that every server of the cluster waits for. Out: its
-/// id, or the state it is refused with. Every question stored counts, one that ends with no answer too.
+/// Count the question and store it as `asked` ([`count_and_store`]), one at a time in this process.
 ///
 /// # Errors
 ///
@@ -518,6 +524,19 @@ fn take(
     let Some(_gate) = Gate::enter() else {
         return Ok(Err(State::Busy));
     };
+    count_and_store(facade, limits, user_id, question, now)
+}
+
+/// The counting itself, in one short transaction that every server of the cluster waits for: the [`Gate`] is of this process
+/// alone, so on several servers the limits hold by the lock on the row. Out: the id of the question, or the state it is
+/// refused with. Every question stored counts, one that ends with no answer too.
+fn count_and_store(
+    facade: &EntityFacade,
+    limits: Limits,
+    user_id: &str,
+    question: &str,
+    now: i64,
+) -> Result<Result<String, State>, Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let transactions = facade.transactions_for(QUESTION)?;
     transactions.run(TransactionAttribute::ForceNew, None, || {
@@ -666,6 +685,8 @@ fn read_sources(found: &BTreeMap<String, Value>) -> Sources {
 }
 
 fn one_line(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = seen(&text);
     let words: Vec<&str> = text.split_whitespace().collect();
     words.join(" ").chars().take(TITLE_CHARS).collect()
 }
@@ -679,8 +700,12 @@ fn is_link_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(word) && !article
 }
 
-/// A path of this site, or an http or https address: what may be a link's.
+/// A path of this site, or an http or https address: what may be a link's. White space and control characters are in none: a
+/// browser drops some of them, and would read another address (`/<tab>/evil.example`).
 fn is_address(url: &str) -> bool {
+    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return false;
+    }
     if let Some(rest) = url.strip_prefix('/') {
         return !rest.starts_with(['/', '\\']);
     }
@@ -781,7 +806,12 @@ fn checked(reply: &str, schema: &Json, sources: &Sources) -> Outcome {
     if value["found"] != true || !ids.iter().any(|id| article(id).is_some()) {
         return Outcome::of(State::NotFound);
     }
-    let answer = without_addresses(value["answer"].as_str().unwrap_or_default());
+    let answer = value["answer"].as_str().unwrap_or_default();
+    let of_articles = sources.articles.iter().map(|article| article.link.id.as_str());
+    let known: Vec<&str> = of_articles
+        .chain(sources.links.iter().map(|link| link.id.as_str()))
+        .collect();
+    let answer = shown::without_addresses(&seen(&shown::without_ids(answer, &known)));
     if answer.is_empty() {
         return Outcome::of(State::NotFound);
     }
@@ -799,41 +829,6 @@ fn checked(reply: &str, schema: &Json, sources: &Sources) -> Outcome {
             .collect(),
         host: String::new(),
     }
-}
-
-/// Web addresses with a scheme or `www`, mail addresses, and names that read as a host.
-static ADDRESSES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i:\b[a-z][a-z0-9+.-]*://\S+|\bwww\.\S+|\b(?:mailto|tel|sms):\S+)",
-        r"|[\w.%+-]+@[\w-]+(?:\.[\w-]+)+",
-        r"|\b(?:[\w-]+\.)+(?:[a-z]{2,24}|[A-Z]{2,24})\b(?:[/?#:]\S*)?",
-    ))
-    .expect("the pattern of addresses")
-});
-/// Seven digits or more with what is written between those of a phone number.
-static NUMBERS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\+?\d[\d\s().\-\u{2010}-\u{2015}/]{5,}\d").expect("the pattern of phone numbers"));
-static DATES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2})\b").expect("the pattern of dates")
-});
-
-/// `text` as its reader sees it, with nothing hidden in it, and no web address, mail address or phone number the model wrote:
-/// where to go is told by the links alone.
-fn without_addresses(text: &str) -> String {
-    let (text, _) = moqui_lib::visible::visible_text(text);
-    let text: String = text.chars().filter(|ch| *ch == '\n' || !ch.is_control()).collect();
-    let text = ADDRESSES.replace_all(&text, SEE_LINK);
-    let text = NUMBERS.replace_all(&text, |found: &regex::Captures<'_>| {
-        let number = &found[0];
-        // dates stay, one with a time or another date after it too
-        let rest = DATES.replace_all(number, "");
-        if rest.chars().filter(|ch| ch.is_numeric()).count() < 7 {
-            number.to_string()
-        } else {
-            SEE_LINK.to_string()
-        }
-    });
-    text.trim().to_string()
 }
 
 /// Delete the questions a day before they are as old as the asker was told ([`KEPT_DAYS`]). Out: how many.
@@ -864,10 +859,7 @@ fn get_question(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return refused("The questions of people from outside need the AgentAudit permission");
     }
     // an agent of this server, one of another program, or work that either left
-    if ExecutionContext::with_current(|ec| ec.agent_origin())
-        .flatten()
-        .is_some()
-    {
+    if crate::assist::audit::for_an_agent() {
         return refused("The questions of people from outside are not for agents");
     }
     let question_id = text(parameters, "questionId");

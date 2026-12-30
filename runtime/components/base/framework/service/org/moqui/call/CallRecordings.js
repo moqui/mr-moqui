@@ -1112,6 +1112,7 @@ function exportRecording(p) {
   const recording = p.callRecordingId ? one(RECORDING, { callRecordingId: p.callRecordingId }) : null
   if (!recording || !canRead(recording, me)) return refuse('notFound', 'Recording not found')
   if (ACTIVE.includes(recording.statusId)) return refuse('notAllowed', 'Stop the recording before exporting it')
+  if (ec.user.isOutsideAccount(me)) return refuse('notAllowed', 'Your account cannot keep files on this server. Ask the people who run it.')
   const kind = p.exportKind === 'audio' ? 'audio' : 'video'
   const layout = p.layout === 'grid' ? 'grid' : 'screenLarge'
   const format = p.format === 'mp4' ? 'mp4' : 'webm'
@@ -1283,6 +1284,8 @@ function makeExport(id, row, plan) {
   const order = (a, b) => String(a.participant || '￿').localeCompare(String(b.participant || '￿')) ||
     KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.startOffsetMs - b.startOffsetMs
   const manifest = { periods: Array.from(periods.keys()).sort((a, b) => a - b).map((at) => ({ segments: periods.get(at).sort(order) })), people }
+  // from outside since they asked
+  if (ec.user.isOutsideAccount(row.userId)) return exportFailed(id, 'notAllowed', 'The requester has no personal drive')
   const drive = ec.service.sync().name('org.moqui.resource.FileServices.ensure#PersonalDrive').parameter('userId', row.userId)
     .disableAuthz().call() || {}
   const driveRow = drive.driveId ? one('moqui.resource.ResourceDrive', { driveId: drive.driveId }) : null

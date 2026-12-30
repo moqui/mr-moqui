@@ -251,8 +251,8 @@ module.exports = {
             emits: ['minimize', 'popout', 'popin', 'close'],
             computed: {
                 dockStyle() {
-                    if (this.phone) return { width: '100vw', height: this.minimized ? 'auto' : '100vh' };
-                    return this.minimized ? { width: '280px' } : { width: '540px', height: 'min(600px, 82vh)' };
+                    if (this.phone) return { width: '100vw', height: this.minimized ? 'auto' : 'calc(100vh - var(--m-foot, 0px))' };
+                    return this.minimized ? { width: '280px' } : { width: '540px', height: 'min(600px, 82vh - var(--m-foot, 0px))' };
                 }
             },
             methods: { t },

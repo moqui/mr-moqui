@@ -1,6 +1,6 @@
 // An account from outside in the wiki (org.moqui.resource.WikiServices get#WikiPageAccess and get#WikiViewScope, WikiAccess.js): one that holds
 // EXTERNAL_USER, and one in no group. A space with no restriction is the organization's, so neither finds, reads, changes or adds a page there; a
-// row of theirs opens that space or that page alone, and their own notes stay theirs. The co-editing socket asks the same service, for a
+// row of theirs opens that space or that page alone. They keep no notes of their own (capture#WikiPage). The co-editing socket asks the same service, for a
 // user it names. Staff, and a public page's reader, have what they had.
 // Run: ./moq test framework --spec WikiOutsideAccounts
 const W = "org.moqui.resource.WikiServices."
@@ -35,6 +35,12 @@ const found = userId =>
 const read = (userId, wikiPageId) => String(as(userId, "get#WikiPageInfo", {wikiPageId}).pageReference?.getText() ?? "").includes("WOATEXT")
 const pages = {}
 
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
+
 spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
@@ -44,7 +50,7 @@ spec({
             make("moqui.security.UserGroup", {userGroupId, description: userGroupId})
             make("moqui.security.UserGroupMember", {userGroupId, userId, fromDate: 0})
         }
-        make("moqui.security.UserGroupPermission", {userGroupId: "WOA_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0})
+        unruled(() => make("moqui.security.UserGroupPermission", {userGroupId: "WOA_GUESTS", userPermissionId: "EXTERNAL_USER", fromDate: 0}))
         for (const wikiSpaceId of ["SPWOAA", "SPWOAB"]) as(STAFF, "create#WikiSpace", {wikiSpaceId, description: "Spec " + wikiSpaceId, addCreator: false})
         for (const [name, space] of [["WoaPage one", "SPWOAA"], ["WoaPage two", "SPWOAA"], ["WoaPage three", "SPWOAB"]]) pages[name] = save(space, name)
     },
@@ -70,7 +76,7 @@ feature("a space open to everybody is not there for an account from outside: no 
             pages: Array.from(as(userId, "get#UserSpaceWikiPages", {userId, wikiSpaceId: "SPWOAA"}).wikiPageAndUserList).length
         })
         const same = (left, right) => !!left && left === right
-        const nothing = {found: [], read: false, access: "false,false", missing: true, kept: false, added: false, saved: false, note: true, spaces: [], pages: 0}
+        const nothing = {found: [], read: false, access: "false,false", missing: true, kept: false, added: false, saved: false, note: false, spaces: [], pages: 0}
         const [guest, none, staff] = [GUEST, NONE, STAFF].map(tried)
         return {guest, none, staff, nothing}
     },

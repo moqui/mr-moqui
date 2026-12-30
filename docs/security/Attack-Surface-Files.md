@@ -110,9 +110,19 @@ Work over a whole drive has a limit, since one directory of a git drive may be t
 - **For others' work.** `replace` holds for what was at the place at the start; what came or was changed since is kept, and the file goes beside it. The hourly job finishes files sent together that wait on a drive kept in git as the user who sent them, only while that user may sign in.
 - **What arrives.** A part is no file: the rules for what arrives and the malware scan leave the field `uploadPart` of `/uploadPart` out, and ask them of the whole file at the finish, before it is in its place. Until then no list, search, preview or download reaches it.
 
+### An account from outside
+
+An account from outside (`ec.user.isOutsideAccount`: it has `EXTERNAL_USER`, or is in no group but `ALL_USERS`) has no drive of its own, as a drive has no limit as shipped. `ensure#PersonalDrive` and `create#Drive` refuse it with a 403, `get#UserDrives` answers what is shared with it and makes nothing, and so WebDAV and SFTP show it an empty list when nothing is. The export of a call recording, which goes to the asker's drive, is refused too.
+
+A drive it owned before stays, whatever its kind (somebody who left every group keeps the shared and git drives they made): its owner reads it, moves files to its trash and back, and deletes them for good. Nothing new comes in, from its owner, another account from outside, a public link or a job: `get#DriveAccess` says `readOnly`, and `canTrash` for what is still allowed. Staff it is shared with write as before, and who manages it makes no link that takes files or changes, as what comes by one is nobody's. An account that is given a group of the organization's has a drive like anyone else, a household's member and child among them. A file in parts is refused at its start, before a part is kept, wherever the whole file would be; one that was begun while the account was staff is refused at its finish, and its parts go `expire-hours` after the last.
+
+It has no notes space either, whose pages, whiteboards and their images would be a drive by another name. `ensure#UserNotesSpace` refuses it, which every writer into somebody's own notes asks (`create#WikiBoard`, `keep#WikiPageCapture`, `import#WikiPage`, a board of a call with no room, `save#Transcript`), and `get#WikiPageAccess` gives nobody from outside, nor internal work, `canUpdate` in a notes space that such an account had before. There `canDelete` stays, for `delete#WikiPage` and `delete#WikiPageAttachment`. The boards of a chat room it is in are the room's, and it draws on them as before.
+
+What is shared with an account from outside is not affected: with the edit right it stores in the drive of whoever shared it, up to that drive's limits, and its unfinished uploads there take room beside them, as everybody's do ([Uploads in parts](#uploads-in-parts)).
+
 ### The drive picker
 
-`org.moqui.comms.FilePickerServices` (`get#PickerData`, `list#PickerFolder`, `find#PickerFiles`) lists drives, a folder and search results for Compose and the Inbox through the `pickerData`, `pickerFolder` and `pickerSearch` transitions (GET, `read-only`). Every read goes through `FileServices.get#UserDrives`, `list#Folder`, `find#Recent` and `find#Resources` as the user. `pickerData` without `checkOnly` makes the user's personal drive.
+`org.moqui.comms.FilePickerServices` (`get#PickerData`, `list#PickerFolder`, `find#PickerFiles`) lists drives, a folder and search results for Compose and the Inbox through the `pickerData`, `pickerFolder` and `pickerSearch` transitions (GET, `read-only`). Every read goes through `FileServices.get#UserDrives`, `list#Folder`, `find#Recent` and `find#Resources` as the user. `pickerData` without `checkOnly` makes the user's personal drive, but for an account from outside.
 
 ### A file opened or imported in another screen
 
@@ -173,7 +183,7 @@ These keep what came, whatever the settings:
 - **Media of texts and bridged networks**: it came from another network, which has its own copy.
 - **Git** pushes, LFS objects and CI artifacts: each is known by its digest, and a repository holds links by design.
 
-A drive's `quotaBytes` and `quotaFiles`, and for a user's own drive `personal-drive-max-bytes` and `personal-drive-max-files` of the same element, are checked by `resource/DriveQuota.js` for an upload, a saved text, a capture and a copy. The owner may change the drive's own limits, not the deployer's.
+A drive's `quotaBytes` and `quotaFiles`, and for a user's own drive `personal-drive-max-bytes` and `personal-drive-max-files` of the same element, are checked by `resource/DriveQuota.js` for an upload, a saved text, a capture and a copy. The owner may change the drive's own limits, not the deployer's. As shipped there is no limit, so a capture of an account from outside (`capture#File`, and `WikiServices.capture#WikiPage` for a note) is refused ([the REST routes](Attack-Surface-Routes.md)). For the same reason such an account has [no drive of its own](#an-account-from-outside).
 
 ## The malware scan
 
