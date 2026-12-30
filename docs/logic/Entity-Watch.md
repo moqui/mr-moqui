@@ -457,7 +457,7 @@ at `debug` is the same with the name of the entity, and why the map of a filter 
 
 | Counted as | Limit |
 |---|---|
-| `max-tab-lists` | The lists of one tab, 60 |
+| `max-tab-lists` | The lists of one tab, 100 |
 | `max-entity-lists` | The different conditions of one entity, 1,000 judged whole and 1,000 more by one equality. The finds that maps of filters make are not among them: a write is judged only by those of its values, so each user may have finds of their own. Of finds that one row may all be of (by no equality, or by one that all have) there may be 1,000 of an entity too |
 | `max-user-percent` | The part of one user, 10%, of the lists of an entity and of the memory for lists |
 | `max-records` | The memory for all lists: 48 bytes for each record of `max-records`, and 16 MB at least |
@@ -527,7 +527,7 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 | `max-tab-records` | `2000` | The most of one tab |
 | `max-user-tabs` | `50` | The most tabs of one user |
 | `max-find-rows` | `250` | The rows of one find that are watched |
-| `max-tab-lists` | `60` | The lists of one tab that are watched by their conditions. `0` for none |
+| `max-tab-lists` | `100` | The lists of one tab that are watched by their conditions, each about 3 KB with a short condition of its own and next to nothing when others show the same. `0` for none |
 | `max-entity-lists` | `1000` | The different conditions of one entity that are judged whole. Up to as many more are judged by one equality and the user's filter, so their tabs look more often than they need to; any after those are not watched |
 | `max-turn-asks` | `100` | How many times in a turn (at most two a second) the database is asked whether users may see rows that came into their lists, up to 50 rows of one list together. Users take turns, and what is left waits for the next one: as many questions for each user, and 1,000 rows for one. Past that they are not told |
 | `max-tab-asks` | `10` | The most of them for one tab |

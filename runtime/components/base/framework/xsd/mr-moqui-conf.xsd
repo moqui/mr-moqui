@@ -2696,7 +2696,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="max-user-tabs" type="non-neg-int-expandable" default="50"/>
                     <xs:attribute name="max-find-rows" type="non-neg-int-expandable" default="250"><xs:annotation><xs:documentation>
                         The rows of one find that are watched; those after them are not.</xs:documentation></xs:annotation></xs:attribute>
-                    <xs:attribute name="max-tab-lists" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>
+                    <xs:attribute name="max-tab-lists" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>
                         The lists of one tab that are watched by their conditions, so that it is told of a row that comes
                         into one or leaves it. 0 watches none.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-entity-lists" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>
