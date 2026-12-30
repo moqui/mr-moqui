@@ -22,7 +22,7 @@ feature("an in-place edit of a row saves what it was opened for or closes and of
             page.evaluate(change)
             page.evaluate(() => { asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
             page.waitFor(() => asked.some((one) => one.startsWith("Order")) && idle())
-            pause(page, 250)
+            pause(page, 120)
         }
         const edit = (at, value) => {
             page.evaluate((at) => { document.getElementById("Pri_" + at).click(); return true }, at)
@@ -84,7 +84,7 @@ feature("what is typed on in a field of a row goes to its record though the rows
             page.evaluate(change)
             page.evaluate(() => { asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
             page.waitFor(() => asked.some((one) => one.startsWith("Order")) && idle())
-            pause(page, 250)
+            pause(page, 120)
         }
         const titles = () => page.evaluate(() => [Array.from(document.querySelectorAll('#Each input[name="title"]')), Array.from(document.querySelectorAll('#All input[name^="title_"]'))].map((all) => all.map((el) => el.value).join()).join("|"))
         const at = (css) => { page.evaluate((css) => { const el = document.querySelector(css); el.focus(); el.setSelectionRange(1, 1); return true }, css) }
