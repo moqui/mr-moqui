@@ -219,7 +219,10 @@ fn a_screen_updated_in_place_says_so_to_each_client() {
         .iter()
         .map(|(name, attributes, _)| (format!("Site/{name}.xml"), screen(attributes)))
         .collect();
-    let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
     let site = Site::new("inplace", root, &files);
     let get = |path: &str| {
         let mut asked = request("GET", path);
