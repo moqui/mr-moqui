@@ -75,7 +75,10 @@ const notIncluded = [
     {
         key: "gitRepositories",
         title: ec.l10n.localize("Git repositories on disk"),
-        text: ec.l10n.localize("The repositories in the directory git of the runtime, or in another directory the conf names, are not in an archive, nor are their large files (Git LFS): new ones go there, and those the database still has move there. Back up those directories after the database, each time.")
+        text: [
+            ec.l10n.localize("The repositories in the directory git of the runtime, or in another directory the conf names, are not in an archive, nor are their large files (Git LFS)."),
+            ec.l10n.localize("New ones go there, and those the database still has move there. Back up those directories after the database, each time.")
+        ].join(" ")
     },
     {
         key: "externalStores",
