@@ -4564,7 +4564,7 @@ with no names) and `default-repository` on its root.
 |---|---|
 | `./moq component-get <name...>` | Get components and the components they depend on (`depends-on` in `component.xml`); a `component-set` name gets the components of the set (`apps`: mr-marble, mr-boss, mr-pass, mr-home and mr-three) |
 | `./moq component-depends` | Get missing dependencies of what is in `runtime/components/addon` |
-| `./moq component-create <name>` | Make a component from the component template, `runtime/components/dev/template`: an entity, services, a REST API, screens, data and specs; `--rest` or `--screens` for one part |
+| `./moq component-create <name>` | Make a component from the component template, `runtime/components/dev/template`: an entity, services, a REST API, screens, data and specs; `--rest` or `--screens` for one part, `--kind` for another kind, `--depends` for what it uses |
 | `./moq component-zip [name...]` | Zip components |
 | `./moq git <args>`, `git-status`, `git-pull` | Run git in the root repository and every component repository |
 
@@ -4580,8 +4580,8 @@ served file's repository of the same name; one with a `git` location of its own 
 
 The get tasks take `-t git|current|release|binary` and `-r <repository>`. `--dev` puts the named components in
 `runtime/components/dev`. A component with a `Cargo.toml` is linked into the binary on the next build
-([Native-Components](dev/Native-Components.md)). A new component loads at the next start. System › Components can also
-load it on a running server, with its data, when it has no Rust code
+([Native-Components](dev/Native-Components.md)). A new component loads at the next start, or on a running server with
+Load on System › Components or Dev AIDE › Repositories, with its data and what it depends on, when it has no Rust code
 ([Component-Deploy](tools/Component-Deploy.md#loading-a-component)). A component or a git mirror that a production server
 fetches over ssh needs a host that the server itself can look up: not an alias of `~/.ssh/config`, nor a name that only a
 jump host knows ([Component-Deploy](tools/Component-Deploy.md#deploying-from-git)). A component deployed that way is updated, moved aside and removed

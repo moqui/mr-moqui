@@ -18,5 +18,6 @@ example.
 
 ## Run and test
 
-- `./moq load` loads its seed data; the theme shows in the account menu after the next start.
+- The theme shows in the account menu after Load in Dev AIDE's Repositories or on System > Components, which loads its
+  seed data on a running server, or after `./moq load` and the next start.
 - `./moq test @component@` runs its regression specs.

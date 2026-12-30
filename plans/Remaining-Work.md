@@ -214,6 +214,8 @@ comes after v0.1.0 is in [Future-Plans](Future-Plans.md#dev-aide).
 | Item | Source |
 |---|---|
 | Hosted roots in the terminal twin: its Workspace saves a hosted root's file as a commit named "Edit <path>", with no message asked and none of the browser's hosted-root details | [§4.10](archive/design-dev-aide.md#410-projects-code-reviewed), `screen/DevAide/WorkspaceTui.xml` |
+| Dev Assist cannot make a component: its skill sends the user to Repositories' Create component. A `create_component` tool of the `dev` agent, behind an approval card, would call `create#Component` with `load` | [Dev-AIDE, New components](../docs/tools/Dev-AIDE.md#new-components), `skill/component-types.md` |
+| Live loading of components, left: a loaded one is not removed without a restart (Remove takes effect at the next start), and a changed `component.xml` (its `depends-on` or version) waits for one | [Component-Deploy](../docs/tools/Component-Deploy.md#loading-a-component), `crates/moqui-devkit/src/deploy/load.rs` |
 | The TypeScript checker takes a component's `script/` files only, not the inline scripts of XML (a `<script>` in actions) | [§5.4](archive/design-dev-aide.md#54-javascript), `screen/devstatic/DevAideTypes.js` |
 | The texts of Dev AIDE's screens in other languages: about 800 have no row in mr-l10n, and the messages and menu labels of its HEMP screens are not localized, though the pack's README lists dev-aide as covered (2026-12-26) | mr-l10n, `runtime/components/dev/dev-aide` |
 

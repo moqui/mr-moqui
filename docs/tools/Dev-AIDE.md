@@ -904,9 +904,34 @@ Repositories' **Create component**, and `./moq component-create`, make a compone
 
 A **Git remote** (`--git-remote`) starts the repository with that remote as origin: https with no user part, ssh,
 `git://` or `user@host:path`, never a credential or a local path. A name whose package is another component's (`org`,
-`moqui`, `mantle`), or a theme named as a webroot path, is refused. A new component loads after a restart; a native one
-after Rebuild. An App's seed data is loaded then (Technical Design › Initial Data): it has who may open its screens. Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
-and SECA files ready) and names it in Settings.
+`moqui`, `mantle`), or a theme named as a webroot path, is refused. **Depends on** (`--depends`) names the components it
+uses, each of which must be loaded here; only a component of the dev set may name one that loads only on dev.
+
+**Load it now**, ticked by default, loads the new component at once, with no restart: its tables, conf, services,
+screens and skills, then its seed, seed-initial and install data, which say who may open its screens. The page then links
+to its app. Its demo data is loaded with Technical Design › Initial Data or System › Components › Load Data. A native
+component is left for the restart after its Rebuild, which loads its data too. When a load fails, the component stays as
+it was made and the message says why.
+
+Repositories' Create site component makes the site component (`extend-entity`, `screen-extend`, seed data
+and SECA files ready), names it in Settings and loads it the same way. **New component** in the Overview's header, over the
+Workspace's files and on System › Components opens the Create component dialog.
+
+One service call does it all, for a page of a site's own (a user's session with the full tier, on a dev instance):
+
+```js
+ec.service.sync().name('org.moqui.devaide.WorkspaceServices.create#Component')
+    .parameters({componentName: 'my-shop', kind: 'app', load: true}).call()
+// out: location, componentName, loaded, report, and restartReasons when it was not loaded
+```
+
+**Found, not loaded** on Repositories lists the components in a component directory that are not loaded, such as those
+got, cloned, or made at the command line, with why one cannot be loaded now and what loads first. **Load** and **At Next
+Start** are for a user in `ADMIN`, signed in within five minutes, since the code may be anyone's
+([Component-Deploy](Component-Deploy.md#loading-a-component)).
+
+Dev AIDE and the component template are in the dev set: a server made with `./moq archive`, or an image, has them only with
+`--with-dev`, and loads Dev AIDE only with `instance@purpose` `dev`.
 
 ## Dev Assist
 

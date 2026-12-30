@@ -16,5 +16,6 @@ too, so a copy elsewhere stays out of production; `./moq archive` leaves it out 
 
 ## Run and test
 
-- `./moq run` loads it on the next start (a dev instance), at `/qapps/@component@` once signed in.
+- It is at `/qapps/@component@` once signed in (a dev instance), after the next start (`./moq run`) or, on a running
+  server, Load in Dev AIDE's Repositories or on System > Components.
 - `./moq test @component@` runs its regression specs.

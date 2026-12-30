@@ -30,7 +30,10 @@ taken out. For `my-shop`:
 | `@package@` | `myshop` | The entity and service package |
 | `@ID@` | `MY_SHOP` | Artifact group and demo record ids |
 
-A name starts with a letter and has letters, digits, `-` and `_`. The kinds (`./moq component-create --kind`, Home's
+A name starts with a letter and has letters, digits, `-` and `_`. `--depends a,b` (Home: Depends on) writes a `depends-on`
+for each into `component.xml`. The new component loads at the next start, or at once: Dev AIDE's Create component loads it,
+and one made by `moq` is loaded on a running server with Load in Dev AIDE › Repositories or System › Components
+([Component-Deploy](../../../docs/tools/Component-Deploy.md#loading-a-component)). The kinds (`./moq component-create --kind`, Home's
 New component), each with a `README.md` that lists its files:
 
 | Kind | From | What it starts with |

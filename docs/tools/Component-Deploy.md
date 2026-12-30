@@ -142,19 +142,38 @@ attribute's class. A conf that still has a `default-property` or a `${` in an at
 
 ## Loading a component
 
-A component placed in a component directory (`runtime/components/addon`, by `./moq component-get` or a git clone) loads at
-the next start. System › Components can also load it without a restart.
+A component placed in a component directory loads at the next start, or without one on a running server when it has no
+Rust code. How it comes there decides who loads it and where:
 
-**Found in a Component Directory** lists the components that discovery finds, as boot finds them, and that are not
-loaded. **Preview** shows what loading one would do:
+| The component comes by | Loaded without a restart by |
+|---|---|
+| Dev AIDE › Repositories, **Create component** and **Create site component** | Itself, with **Load it now** (the default); the full Dev AIDE tier is enough ([Dev-AIDE](Dev-AIDE.md#new-components)) |
+| Dev AIDE › Repositories, **Get** and **Clone** | **Load** in Found, not loaded, there or on System › Components |
+| `./moq component-create`, `./moq component-get`, a git clone, a copy | The same **Load** |
+| **Deploy from Git** on System › Components | **Deploy** ([Deploying from git](#deploying-from-git)) |
+| An attested deploy, or a deploy over the manager link | The deploy ([The gate](#the-gate), [A deploy over the link](#a-deploy-over-the-link)) |
 
-- Why it cannot be loaded now, if it cannot:
-  - a component it depends on is not loaded;
+On a dev instance the file watcher notices a component put in `runtime/components/addon`, `dev` or `test`: once its
+files have stayed as they are for a few seconds, the log and Dev AIDE's reload log say that it was found and is not
+loaded. It is not loaded by itself, as a load makes tables and loads data.
+
+**Found in a Component Directory** on System › Components lists the components that discovery finds, as boot finds them, and that are not
+loaded, and those whose `component.xml` could not be read (a clone still being written), which hide no other. **Preview**
+shows what loading one would do:
+
+- Why it cannot be loaded, if it cannot (`refusals`):
+  - one of its XML files does not parse, or the conf does not merge with it;
+  - an entity change the table check cannot make: a primary key field added, or a field's type changed.
+- Why it cannot be loaded before a restart (`restartReasons`), so **At the next start** and **With a restart now** are
+  offered and **Now** is not:
   - it has Rust code, which needs `./moq build` and a restart;
-  - one of its XML files does not parse;
-  - an entity change the table check cannot make: a primary key field added, or a field's type changed;
   - the loaded components no longer match the directories;
-  - the server is in a cluster, whose other members would not have it.
+  - the server is in a cluster, whose other members would not have it: put it in place on each and restart each. For a
+    component deployed from git this is a refusal, as the others have no copy of it.
+- The components it depends on that are found and not loaded (`loadsFirst`). A load loads each of them first, in order,
+  with its seed, seed-initial and install data whatever types are chosen, and a record of its own; the first that fails
+  ends the load. A component whose dependency is in no component directory is not found. A component deployed from git
+  is refused until what it depends on is loaded.
 - The conf changes its `MoquiConf.xml` makes, each with its class ([What changes live](#what-changes-live)).
 - Its new entities and the ones it extends.
 - Its data files by the type they declare. Files that declare no type load with any choice.
@@ -172,7 +191,9 @@ loaded. **Preview** shows what loading one would do:
    one that fails is reported and the rest go on. The entity ECA rules and data feeds run as usual. The search indexes
    of new documents are built after.
 
-**At the next start** records the component instead. The next start loads it as boot loads every component, then
+A dev instance's artifact index then has all of its files, and Dev AIDE no longer asks for the restart it noted for it.
+
+**At the next start** records the component instead, one with Rust code too. The next start loads it as boot loads every component, then
 loads its data. **With a restart now**, shown only where the server can restart for this user (as Restart Now on
 System › Conf), records it the same way and restarts the server at once.
 
@@ -196,9 +217,11 @@ deploy, update or remove, not to preview, so none of these is done with an API k
 On a production instance demo data also needs `confirmDemoData`: without it these services name the demo accounts and load
 nothing ([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
 
-The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
-for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,
-and why.
+Dev AIDE's Repositories page lists the same components in **Found, not loaded** (`get#FoundComponents`), with **Load** or
+**At Next Start**, which run `load#Component`, for a user in `ADMIN`. Its Create component and Create site component load
+what they make themselves, with `load` of `create#Component` and `create#SiteComponent`: the files are this server's own
+template, so the full Dev AIDE tier is enough and no recent sign-in is asked. Under `require-passed-run` they load
+nothing, as `load#Component` does not.
 
 ## Deploying from git
 
