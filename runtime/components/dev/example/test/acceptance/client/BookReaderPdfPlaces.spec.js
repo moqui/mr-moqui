@@ -28,6 +28,7 @@ spec({
         page.goto("/qapps/gallery/Book")
         isAt("0%")
         open("PDF")
+        isAt("Page i (1 of 12)")
     },
 })
 
