@@ -51,11 +51,14 @@ const keptOut = row => !!row.leftDate && row.removedByUserId === row.userId
 /**
  * Has userId be in the room with roleEnumId (CmrOwner, CmrModerator, CmrMember), or out of it with none. Somebody who left by
  * themselves, or whom a member took out, stays out until a member adds them, or the application had them out in between. An
- * agent stays what it is. Out: changed (in, out, role), or null where nothing was to do.
+ * agent stays what it is. Who is to be out loses the invites to the room that they have not answered, whether they were ever in it
+ * or not. Out: changed (in, out, role), or null where nothing was to do.
  */
 function keep({chatRoomId, userId, roleEnumId}) {
     internal()
     if (roleEnumId && !ROLES.includes(roleEnumId)) throw new Error(`Unknown member role ${roleEnumId}`)
+    // before the room is held, as accept#RoomInvite holds the invite and then the room
+    if (!roleEnumId) endInvites({chatRoomId, userId})
     // the room is held, so two that come at once are numbered one after the other
     const room = find(ROOM).condition({chatRoomId}).forUpdate(true).one()
     // nobody comes into an archived room, and who is to be out of it reads it no more
@@ -117,7 +120,7 @@ function setRole(row, roleEnumId) {
     return "role"
 }
 
-/** Ends the personal invites to the room that somebody has not answered, as they are taken out of it (remove#Member, leave): it takes
+/** Ends the personal invites to the room that somebody has not answered, as they are taken out of it (remove#Member, keep): it takes
  * a new invite, or a member who adds them, to be back. */
 const endInvites = ({chatRoomId, userId}) =>
     find(INVITE)
@@ -125,13 +128,11 @@ const endInvites = ({chatRoomId, userId}) =>
         .updateAll({statusId: "CriExpired", decidedDate: ec.user.nowTimestamp})
 
 /** As remove#Member has a member taken out: of the room, of its call that goes on, of its boards and of the live locations others
- * share in it, with the invites to it that they have not answered. One who is out already is out by the application from now
- * on, and comes in again as it says. */
+ * share in it. One who is out already is out by the application from now on, and comes in again as it says. */
 function leave({chatRoomId}, row) {
     if (!row || keptOut(row)) return null
     const {userId} = row
     const wasIn = !row.leftDate
-    endInvites({chatRoomId, userId})
     if (wasIn) row.set("leftDate", ec.user.nowTimestamp)
     row.set("removedByUserId", userId)
     row.update()

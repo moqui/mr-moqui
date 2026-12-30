@@ -2,7 +2,8 @@
 // link in which room; the token check and its states; a straight join and its event; a link with approval and the
 // moderators' queue (approve through add#Member, deny and the wait after it); a request is a use; a person taken out comes
 // back only by a request; the maker's block answers as not found and a blocking moderator does not see the request; an
-// external user and a public room; a room listed in Browse; the links' limit; revoke; the personal invites of a person taken out.
+// external user and a public room; a room listed in Browse; the links' limit; revoke; the personal invites of a person taken out, by a
+// member or by the application that keeps the room.
 // Run: ./moq test framework --spec ChatInvites
 const A = "CHAT_INVITES_A" // owner of the private room
 const B = "CHAT_INVITES_B" // member, then moderator
@@ -392,5 +393,23 @@ feature("a person taken out loses the personal invite they have not answered and
         again.errors == "" && again.chatRoomInviteId != invites[0].chatRoomInviteId
         accepted.errors == "" && afterNew.leftDate == null
         back.errors == "" && backRow.leftDate == null
+    }
+})
+
+feature("the application that keeps a room has a person out of it: their unanswered invites end, whether they were in it or not", {
+    when() {
+        const { chatRoomId } = as(A, CHAT + "create#Room", { roomTypeEnumId: "CrtPrivate", roomName: "Kept room" })
+        const invites = [C, D].map((userId) => as(A, INVITES + "invite#Person", { chatRoomId, userId }))
+        const kept = (userId, roleEnumId) => sys(() => ec.service.sync().name(CHAT + "keep#RoomMember").parameters({ chatRoomId, userId, roleEnumId }).call().changed)
+        const changes = [kept(C, "CmrMember"), kept(C, null), kept(D, null)]
+        const states = invites.map(({ chatRoomInviteId }) => sys(() => ec.entity.find("moqui.chat.ChatRoomInvite").condition({ chatRoomInviteId }).one().statusId))
+        return { invites, changes, states, row: member(chatRoomId, C), none: member(chatRoomId, D) }
+    },
+    then({ invites, changes, states, row, none }) {
+        invites.every((invite) => invite.errors == "")
+        changes == ["in", "out", null]
+        states == ["CriExpired", "CriExpired"]
+        row.leftDate != null
+        none == null
     }
 })
