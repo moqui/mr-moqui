@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A link in a row posts the row's values and the page keeps its own over the answer `url="."` (`screen/page_values.rs`),
-//! in each render mode that builds the link.
+//! A link or a form in a row posts the row's values and the page keeps its own over the answer `url="."`
+//! (`screen/page_values.rs`), in each render mode that builds them.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -61,6 +61,39 @@ const PAYMENT: &str = r#"<screen>
     </widgets>
 </screen>"#;
 
+/// The same with forms: the page's own, one in each row of a list, in a dialog of the row and in a card.
+const FORMS: &str = r#"<screen>
+    <parameter name="paymentId"/>
+    <parameter name="statusId"/>
+    <parameter name="text"/>
+    <transition name="store"><actions><set field="done" value="Y"/></actions><default-response url="."/></transition>
+    <transition name="preview"><actions><set field="done" value="Y"/></actions>
+        <default-response url="."><parameter name="statusId"/></default-response></transition>
+    <transition name="clear"><actions><set field="text" from="null"/></actions><default-response url="."/></transition>
+    <transition name="refuse"><actions><script>ec.message.addError('No')</script></actions><default-response url="."/></transition>
+    <actions><script>rows = [{key: 'A', paymentId: 'P2', statusId: 'Open'}, {key: 'B', paymentId: 'P1', statusId: null}]
+        record = {statusId: 'Kept'}</script></actions>
+    <widgets>
+        <form-single name="Own" transition="store" map="record">
+            <field name="statusId"><default-field><text-line/></default-field></field>
+            <field name="act"><default-field><link url="store" text="Try" link-type="hidden-form-link" parameter-map="{text: 'typed'}"/></default-field></field>
+            <field name="go"><default-field><submit/></default-field></field>
+        </form-single>
+        <form-list name="Lines" list="rows" transition="store">
+            <field name="paymentId"><default-field><hidden/></default-field></field>
+            <field name="statusId"><header-field><text-find/></header-field><default-field><text-line/></default-field></field>
+            <field name="more"><default-field><container-dialog id="More_${key}" button-text="More"><form-single name="More_${key}" transition="store">
+                <field name="text"><default-field><text-line/></default-field></field>
+                <field name="go"><default-field><submit/></default-field></field></form-single></container-dialog></default-field></field>
+        </form-list>
+        <section-iterate name="Cards" list="rows" entry="card"><widgets>
+            <form-single name="Card_${card.key}" transition="store" map="card">
+                <field name="note"><default-field><text-line/></default-field></field>
+                <field name="go"><default-field><submit/></default-field></field></form-single>
+        </widgets></section-iterate>
+    </widgets>
+</screen>"#;
+
 type Fields = BTreeMap<String, String>;
 
 struct Site {
@@ -80,6 +113,7 @@ impl Site {
         )
         .unwrap();
         std::fs::write(dir.join("Root/Payment.xml"), PAYMENT).unwrap();
+        std::fs::write(dir.join("Root/Forms.xml"), FORMS).unwrap();
         std::fs::write(dir.join("Root/Other.xml"), PAYMENT.replace("\"unapply\"", "\"open\"")).unwrap();
         let world = World::open("");
         world.user("ann", None);
@@ -88,7 +122,11 @@ impl Site {
     }
 
     fn page(&self, mode: &str, query: &[(&str, &str)]) -> String {
-        let mut get = request("GET", if mode == "qvt" { "/Payment.qvt" } else { "/Payment" });
+        self.page_at("/Payment", mode, query)
+    }
+
+    fn page_at(&self, path: &str, mode: &str, query: &[(&str, &str)]) -> String {
+        let mut get = request("GET", &format!("{path}{}", if mode == "qvt" { ".qvt" } else { "" }));
         get.query = query
             .iter()
             .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
@@ -103,7 +141,11 @@ impl Site {
     }
 
     fn post(&self, transition: &str, body: &str, json: bool) -> WebResponse {
-        let mut post = form_post(&format!("/Payment/{transition}"), body);
+        self.post_at(&format!("/Payment/{transition}"), body, json)
+    }
+
+    fn post_at(&self, path: &str, body: &str, json: bool) -> WebResponse {
+        let mut post = form_post(path, body);
         post.set_header("authorization", basic("ann"));
         if json {
             post.set_header("accept", "application/json");
@@ -113,8 +155,12 @@ impl Site {
 
     /// The answer of a post: its `screenParameters` and its `screenUrl`.
     fn answer(&self, transition: &str, fields: &Fields) -> (Json, String) {
-        let response = self.post(transition, &body_of(fields), true);
-        assert_eq!(response.status, 200, "{}", response.body_text());
+        self.answer_at(&format!("/Payment/{transition}"), fields)
+    }
+
+    fn answer_at(&self, path: &str, fields: &Fields) -> (Json, String) {
+        let response = self.post_at(path, &body_of(fields), true);
+        assert!([200, 400].contains(&response.status), "{}", response.body_text());
         let answer: Json = serde_json::from_str(&response.body_text()).unwrap();
         let url = answer["screenUrl"].as_str().unwrap_or_default().to_string();
         (answer["screenParameters"].clone(), url)
@@ -350,4 +396,129 @@ fn a_value_the_page_got_in_a_body_is_not_put_into_the_address() {
     assert_eq!(response.status, 200, "{}", response.body_text());
     let link = posted("qvt", &response.body_text(), "Row A");
     assert_eq!(link[PARAMETER], "paymentId=P1&statusId=");
+}
+
+/// What a form of the page has as [`PARAMETER`], as each client reads it: `None` for none.
+fn said(mode: &str, page: &str, form: &str) -> Option<String> {
+    let unescape = |text: &str| {
+        text.replace("&#61;", "=")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
+    };
+    if mode == "tui" {
+        let doc: Json = serde_json::from_str(page).unwrap();
+        // a list's forms have what is the same in each on the list; the name of a form is as it is written
+        let name = match form.split('_').next().unwrap() {
+            "More" => "More_${key}",
+            "Card" => "Card_${card.key}",
+            name => name,
+        };
+        let node = find_named(&doc, name).unwrap_or_else(|| panic!("no form {form} in {page}"));
+        let hidden = node["hidden"].as_array()?;
+        return hidden
+            .iter()
+            .find(|entry| entry["name"] == PARAMETER)
+            .map(|entry| entry["value"].as_str().unwrap().to_string());
+    }
+    let form = form.replace("_row", "_");
+    if mode == "qvt" {
+        let start = regex::Regex::new(&format!(
+            r#"<m-form\s[^>]*name="{form}(?:_\d+)?"[^>]*:fields-initial="([^"]*)""#
+        ))
+        .unwrap();
+        let values = unescape(
+            &start
+                .captures(page)
+                .unwrap_or_else(|| panic!("no form {form} in {page}"))[1],
+        );
+        let value = regex::Regex::new(&format!(r#"["']?{PARAMETER}["']?\s*:\s*["']([^"']*)["']"#)).unwrap();
+        return value.captures(&values).map(|found| found[1].to_string());
+    }
+    let whole = regex::Regex::new(&format!(r#"(?s)<form\s[^>]*name="{form}(?:_\d+)?".*?</form>"#)).unwrap();
+    let input = regex::Regex::new(&format!(r#"<input[^>]*name="{PARAMETER}"[^>]*value="([^"]*)""#)).unwrap();
+    let form = whole.find(page).unwrap_or_else(|| panic!("no form {form} in {page}"));
+    input.captures(form.as_str()).map(|found| unescape(&found[1]))
+}
+
+fn find_named<'a>(node: &'a Json, name: &str) -> Option<&'a Json> {
+    match node {
+        Json::Array(items) => items.iter().find_map(|item| find_named(item, name)),
+        Json::Object(map) if map.contains_key("t") && node["name"] == name && map.contains_key("transitionUrl") => {
+            Some(node)
+        }
+        Json::Object(map) => map.values().find_map(|item| find_named(item, name)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_form_in_a_row_says_what_the_page_was_opened_with_and_the_pages_own_says_nothing() {
+    let site = Site::new("form");
+    for mode in ["qvt", "html", "tui"] {
+        let page = site.page_at("/Forms", mode, &[("paymentId", "P1"), ("text", "a b")]);
+        let of = |form: &str| said(mode, &page, form);
+        // the list's rows and a dialog in a row: what they have fields for, and what the page has besides
+        for row in ["Lines_row0", "Lines_row1"] {
+            assert_eq!(
+                of(row).as_deref(),
+                Some("paymentId=P1&statusId=&text=a+b"),
+                "{mode} {row}"
+            );
+        }
+        // in the terminal such a form posts the row's values of the others too, so it says what the page has of each
+        let more = if mode == "tui" {
+            "paymentId=P1&statusId=&text=a+b"
+        } else {
+            "paymentId=P1&text=a+b"
+        };
+        assert_eq!(of("More_A").as_deref(), Some(more), "{mode}");
+        // a card's form that has a field for none of them says what the page has, as it does not post it
+        assert_eq!(of("Card_A").as_deref(), Some(more), "{mode}");
+        // the page's own form has a record, but is in no row; nor is a link in it, which names what the page is opened for
+        assert_eq!(of("Own"), None, "{mode}");
+        let link = posted(mode, &page, "Try");
+        assert_eq!(link.get("text").map(String::as_str), Some("typed"), "{mode}");
+        // of the record's status, which goes along, it says that the page has none
+        assert_eq!(link.get(PARAMETER).map(String::as_str), Some("statusId="), "{mode}");
+        // nothing the page has, nothing the form could change
+        let bare = site.page_at("/Forms", mode, &[]);
+        let (card, more) = if mode == "tui" {
+            (Some("paymentId=&statusId="), "paymentId=&statusId=&text=")
+        } else {
+            (None, "text=")
+        };
+        assert_eq!(said(mode, &bare, "Card_A").as_deref(), card, "{mode}");
+        assert_eq!(said(mode, &bare, "More_A").as_deref(), Some(more), "{mode}");
+    }
+}
+
+#[test]
+fn the_answer_to_a_form_in_a_row_leaves_the_page_as_it_was_opened() {
+    let site = Site::new("form-answer");
+    let answer =
+        |transition: &str, pairs: &[(&str, &str)]| site.answer_at(&format!("/Forms/{transition}"), &fields(pairs)).0;
+    // what the user typed is the row's, also where the page has the value that the form had; what the form does not post stays
+    let typed = [
+        ("paymentId", "P1"),
+        ("statusId", "Typed"),
+        (PARAMETER, "paymentId=P1&statusId=Open&text=a+b"),
+    ];
+    let own = serde_json::json!({ "paymentId": "P1", "statusId": "Open", "text": "a b" });
+    assert_eq!(answer("store", &typed), own);
+    assert_eq!(answer("refuse", &typed), own);
+    // a response that names it shows what was typed; what the transition sets to nothing is gone, posted or not
+    assert_eq!(
+        answer("preview", &typed),
+        serde_json::json!({ "paymentId": "P1", "statusId": "Typed", "text": "a b" })
+    );
+    assert_eq!(
+        answer("clear", &typed),
+        serde_json::json!({ "paymentId": "P1", "statusId": "Open" })
+    );
+    // the page's own form: the page is opened for what it posts
+    assert_eq!(
+        answer("store", &[("statusId", "Typed")]),
+        serde_json::json!({ "statusId": "Typed" })
+    );
 }

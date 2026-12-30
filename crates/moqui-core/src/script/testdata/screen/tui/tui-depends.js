@@ -31,6 +31,9 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             if ($value == null || $value === "" || $own.includes($key) || $secret.has(String($key).toLowerCase()) || $hidden.some(($h) => $h.name === $key)) continue;
             $hidden.push({name:String($key),value:String($value)});
         }
+        // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+        const $said = $made ? $made.getFormPageValues($own.concat($hidden.map(($h) => $h.name)), false) : null;
+        if ($said) $hidden.push({name:"moquiPageValues",value:$said});
     }
     // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
     const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("Find", "") : null;

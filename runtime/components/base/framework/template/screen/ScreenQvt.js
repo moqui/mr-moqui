@@ -634,8 +634,17 @@
         const hiddenParams = (n) => Object.assign(pageParams(), sri.getFormHiddenParameters(n));
         const orderList = () => { const text = ctx("orderByField"); return text ? String(text).split(",") : []; };
 
+        const descNames = (descs) => descs.map((desc) => desc.name);
+        // In a row also what the page itself was opened with (moquiPageValues, which the answer url="." goes by): names are those that
+        // the form has fields or hidden parameters for, ofList a list's row form.
+        const pageValues = (out, url, names, ofList) => {
+            const said = url.getFormPageValues(names, ofList);
+            if (said) out.moquiPageValues = said;
+            return out;
+        };
+
         const singleValues = (n, descs, url) => {
-            const out = url.getPageParameterMap();
+            const out = pageValues(url.getPageParameterMap(), url, descNames(descs), false);
             if (at(n, "pass-through-parameters") === "true") Object.assign(out, sri.getScreenUrlInstance().getPassThroughParameterMap());
             out.moquiFormName = at(n, "name");
             const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
@@ -1949,7 +1958,8 @@
             const listUrl = sri.makeUrlByType(at(n, "transition"), "transition", null, "false");
             // the list url's parameters, read once for the rows' fields-initial: nothing changes the url meanwhile
             let listParamMap = null;
-            const listParams = () => listParamMap || (listParamMap = listUrl.getParameterMap());
+            const listParams = () => listParamMap || (listParamMap = pageValues(listUrl.getParameterMap(), listUrl,
+                descNames(cfg.valueDescs.r).concat(Object.keys(sri.getFormHiddenParameters(n))), true));
             const rowSel = cfg.rowSelection;
             const hidden = hiddenParams(n);
             const disabledList = listUrl.getDisableLink();
@@ -1984,7 +1994,7 @@
             const views = cfg.views && !skipStart && !skipEnd ? Object.assign({ valueDescs: cfg.valueDescs.r }, cfg.views) : null;
             // a request for the rows of one of the views: they are the answer, and there is no list to write (viewsOpen)
             const rowsAsked = sri.getListRows();
-            if (views && (!rowsAsked || rowsAsked.formId === formId)) viewsOpen(info, n, views, formId, { visible, listUrl, multi, skipForm });
+            if (views && (!rowsAsked || rowsAsked.formId === formId)) viewsOpen(info, n, views, formId, { visible, listUrl, listParams, multi, skipForm });
             if (rowsAsked) {
                 sri.safeCloseList(info);
                 pop();
@@ -2562,7 +2572,7 @@
                     if (rowForm) {
                         w("<m-form" + A({
                             name: formId + "_t" + i, id: formId + "_t" + i, action: list.listUrl.path, "v-slot:default": "formProps",
-                            ":fields-initial": initial(rowValues(n, v.valueDescs, list.listUrl))
+                            ":fields-initial": initial(rowValues(n, v.valueDescs, list.listUrl, list.listParams()))
                         }) + ">");
                     }
                     treeCols.forEach((col, c) => {

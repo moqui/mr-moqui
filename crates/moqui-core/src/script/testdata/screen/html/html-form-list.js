@@ -226,6 +226,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rich] -->\n"
         }
         }
     ],
+    "rowFields": ["id","title","qty","status","link","rowId","act"],
     "allFields": [
         {"name": "id", "title": () => ec.l10n.localize("ID")},
         {"name": "title", "title": () => ec.l10n.localize("Title")},
@@ -551,6 +552,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Multi] -->\n
         }
         }
     ],
+    "rowFields": ["id","note","all"],
     "allFields": [
         {"name": "id", "title": () => ec.l10n.localize("ID")},
         {"name": "note", "title": () => ec.l10n.localize("Note")},
@@ -694,6 +696,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Edge] -->\n"
     ],
     "finalCells": [
     ],
+    "rowFields": ["a"],
     "allFields": [
         {"name": "a", "title": () => ec.l10n.localize("A")}
     ],

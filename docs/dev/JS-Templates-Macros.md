@@ -325,7 +325,8 @@ A URL object has `path`, `url`, `pathWithParams` and `readOnly`, and the methods
 `getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, `getPageParameterMap()` (those of its parameters that are page
 parameters of its app root, [Qvt-Client](../ui/Qvt-Client.md#page-parameters), which a form or a link to the URL has to have),
 `getPostParameterMap()` (what a link posts: its parameters, and in a row what the page itself was opened with, as `moquiPageValues`),
-`getPostUrlWithParams()` (the same as a URL, for a client that posts what the query says), and
+`getPostUrlWithParams()` (the same as a URL, for a client that posts what the query says), `getFormPageValues(names, ofList)`
+(the `moquiPageValues` of a form in a row, `names` its fields and hidden parameters, `ofList` for a list's row form; null for none), and
 `addParameter(name, value)`, `addParameters(map)` and `removeParameter(name)`, which change the URL and return it.
 
 Theme, menus and the shell:

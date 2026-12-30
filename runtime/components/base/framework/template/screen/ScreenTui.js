@@ -1191,6 +1191,9 @@ try {
             if ($value == null || $value === "" || $own.includes($key) || $secret.has(String($key).toLowerCase()) || $hidden.some(($h) => $h.name === $key)) continue;
             $hidden.push({name:String($key),value:String($value)});
         }
+        // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+        const $said = $made ? $made.getFormPageValues($own.concat($hidden.map(($h) => $h.name)), false) : null;
+        if ($said) $hidden.push({name:"moquiPageValues",value:$said});
     }
     ` : ""}${focusCode}// for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
     const $shared = ${transition ? "$formMethod" : '""'} === "post" && $made && !$made.getDisableLink() ? sri.coEditForm(${jsString(attr(node, "name") || "")}, ${jsString(attr(node, "co-edit") || "")}) : null;
@@ -1360,6 +1363,7 @@ try {
         const hasForm = !!attr(node, "transition") && !S.formDefaults().skipForm(attr(node, "skip-form"), true);
         const multi = hasForm && attr(node, "multi") === "true";
         const list = { hasForm, multi, openField: attr(node, "row-open-field") };
+        const rowFieldNames = fields.filter((field) => child(field, "default-field") || child(field, "conditional-field")).map((field) => attr(field, "name"));
         // the focus-field's row: a first or second add row that draws it, else the list (its rows are edited in their own
         // scope, so the cursor goes to the list), else a last add row; the add rows are forms after the list
         const focusName = attr(node, "focus-field") || "";
@@ -1380,9 +1384,12 @@ try {
                 $listForm = true;
                 $transitionUrl = $made.url || "";
                 $listWrites = $writes($made);
-                const $hiddenMap = Object.assign({}, $made.getParameterMap() || {}, sri.getFormHiddenParameters(${listLit(node)}) || {});
+                const $listParams = sri.getFormHiddenParameters(${listLit(node)}) || {};
+                const $hiddenMap = Object.assign({}, $made.getParameterMap() || {}, $listParams);
                 $hiddenMap.moquiFormName = ${jsString(formName)};
-                ${multi ? `$hiddenMap._isMulti = "true";\n                ` : ""}$hiddenMap.pageIndex = String(ec.context.get("pageIndex") || "0");
+                ${multi ? `$hiddenMap._isMulti = "true";\n                ` : `// what the page itself was opened with (which the answer url="." goes by)
+                $hiddenMap.moquiPageValues = $made.getFormPageValues(${JSON.stringify(rowFieldNames)}.concat(Object.keys($listParams)), true);
+                `}$hiddenMap.pageIndex = String(ec.context.get("pageIndex") || "0");
                 const $order = ec.context.get("orderByField");
                 if ($order != null && $order !== "") $hiddenMap.orderByField = String($order);
                 for (const $key of Object.keys($hiddenMap)) {
