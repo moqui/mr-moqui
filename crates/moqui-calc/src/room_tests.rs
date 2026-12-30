@@ -915,6 +915,11 @@ fn charts_draw_whole_up_to_what_a_documents_charts_read() {
     assert_eq!(room.op_cells(&placed), 6);
     room.edit("alice", &[added], true).unwrap();
     assert_eq!(room.charts.len(), 6);
+    // past what a call's charts read, it is the points that are told of, not cells
+    let more = [chart_of("n1", 60, 2_500), chart_of("n2", 60, 2_500)];
+    let err = room.edit("alice", &[json!({"op": "charts", "charts": more})], true);
+    let told = err.unwrap_err().message().to_string();
+    assert!(told.contains("at most 200000 points"), "{told}");
 }
 
 #[test]
@@ -935,6 +940,11 @@ fn a_document_holds_a_number_of_charts_and_a_chart_a_number_of_series() {
         "a saved document opens with the first ones"
     );
     assert_eq!(room.charts[0]["series"].as_array().unwrap().len(), MAX_CHART_SERIES);
+    let told = [
+        "the charts after the first 100",
+        "the series of the chart \"c0\" after the first 100",
+    ];
+    assert_eq!(room.left_out, told);
     let mut edit = |charts: Vec<Json>| {
         let edited = room.edit("alice", &[json!({"op": "charts", "charts": charts})], true);
         edited.err().map(|err| err.message().to_string()).unwrap_or_default()

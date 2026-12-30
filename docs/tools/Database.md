@@ -214,24 +214,25 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   alignment, number formats, rows and columns (insert, delete, freeze, fill down, merge and unmerge), conditional
   formats, and Chart, which adds a chart of the cells selected (labels and one or more series, as ranges) below the
   sheet. A document has at most 100 charts and a chart 100 series; one saved with more opens with the first ones, and
-  what is left out is logged. A range draws its first 2,000 cells, and a document's charts 200,000 in all: a chart past
-  that says so in place of its drawing. The conditional formats dialog lists the sheet's rules, the one that wins first, each moved, changed or
-  deleted, and adds one over the selection: a cell's value against a number, text that contains, the top or bottom n
-  (or percent), a two-colour scale or a data bar, with a fill, a text colour and bold; a workbook's own rules of other
-  kinds are drawn, moved and deleted. Each edit goes to the server (`edit#CalcDocument`, a list of edits applied in
-  order and calculated once), which answers the cells again. A data sheet's cells, rows, columns and name are not
-  edited, nor its borders and merges; its column widths, row heights and frozen panes are. It takes no conditional
+  what is left out is logged with the document's id and told, as a warning, to one who may change the document, as its
+  next save is without it. A range draws its first 2,000 cells, and a document's charts 200,000 in all: a chart past that
+  says so in place of its drawing. The conditional formats dialog lists the sheet's rules, the one that wins first, each
+  moved, changed or deleted, and adds one over the selection: a cell's value against a number, text that contains, the
+  top or bottom n (or percent), a two-colour scale or a data bar, with a fill, a text colour and bold; a workbook's own
+  rules of other kinds are drawn, moved and deleted. Each edit goes to the server (`edit#CalcDocument`, a list of edits
+  applied in order and calculated once), which answers the cells again. A data sheet's cells, rows, columns and name are
+  not edited, nor its borders and merges; its column widths, row heights and frozen panes are. It takes no conditional
   formats either: a rule's range is cells, which other scopes' rooms and a refresh with another row count would not
   follow, so a rule goes on a sheet beside it, over formulas that read it. Every calculation walks every rule's cells,
   so a rule covers at most 100,000 cells, a sheet's rules 500 and a million cells in all, a workbook's 2,000 and two
   million; a rule is at most 4 KB, with at most three thresholds for a colour scale, five for icons and nine for a
   rating, and its colours are `#RRGGBB` (as a border's are). A workbook opened with more keeps what fits, and a sheet
-  at most 2,000 merged cells, and a data sheet none of a file's rules; what is left out is logged. An insertion of rows
-  or columns inside a rule's range, which grows it, is refused past those bounds. A colour of an opened file (a font,
-  a fill, a border, a rule's, a sheet tab's) that is not `#RRGGBB` or a theme's is set to none, and a theme colour
-  that is not `#RRGGBB` is the default theme's (a theme name of other than letters, digits, spaces and `-_.` is
-  Office), logged: it would go into the XML of an export as it is. An edit of a rule names it by its place and by what it is, so one made after another person's
-  changes of the rules, or a redo, finds its rule or is refused.
+  at most 2,000 merged cells, and a data sheet none of a file's rules; what is left out is logged and told. An insertion
+  of rows or columns inside a rule's range, which grows it, is refused past those bounds. A colour of an opened file (a
+  font, a fill, a border, a rule's, a sheet tab's) that is not `#RRGGBB` or a theme's is set to none, and a theme colour
+  that is not `#RRGGBB` is the default theme's (a theme name of other than letters, digits, spaces and `-_.` is Office),
+  logged: it would go into the XML of an export as it is. An edit of a rule names it by its place and by what it is, so
+  one made after another person's changes of the rules, or a redo, finds its rule or is refused.
 - **Editing together.** Everyone who has a saved document open edits the same workbook. An edit is the next row of
   the document's edit log (`moqui.calc.CalcDocumentEdit`), written under a lock of its head row, so the edits of every
   room and server are one order; every room of the document applies them in it, each over its own data (a formula

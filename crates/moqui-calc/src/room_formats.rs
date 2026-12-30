@@ -185,11 +185,20 @@ impl Room {
         let left = (area.column - 1).max(1);
         let bottom = (area.row + area.height).min(i32::try_from(SHEET_ROWS).unwrap_or(i32::MAX));
         let right = (area.column + area.width).min(i32::try_from(SHEET_COLUMNS).unwrap_or(i32::MAX));
-        let (width, height) = (right - left + 1, bottom - top + 1);
-        let mut edits = vec![
-            json!({"op": "clearFormatting", "sheet": sheet, "row": top, "column": left, "width": width, "height": height}),
-        ];
-        edits.extend(self.snapshot(sheet, top, left, width, height, false)?);
+        let width = right - left + 1;
+        // the ring makes it more cells than one edit changes: some rows at a time, all of them cleared first
+        let rows = i32::try_from(MAX_EDIT_CELLS / i64::from(width.max(1)))
+            .unwrap_or(i32::MAX)
+            .max(1);
+        let (mut edits, mut set_back) = (Vec::new(), Vec::new());
+        let mut row = top;
+        while row <= bottom {
+            let height = rows.min(bottom - row + 1);
+            edits.push(json!({"op": "clearFormatting", "sheet": sheet, "row": row, "column": left, "width": width, "height": height}));
+            set_back.extend(self.snapshot(sheet, row, left, width, height, false)?);
+            row += height;
+        }
+        edits.extend(set_back);
         Ok(edits)
     }
 
@@ -318,15 +327,21 @@ pub fn hex_color(text: &str) -> bool {
 }
 
 /// Take off the merged cells of a workbook just opened past [`MAX_SHEET_MERGES`] on a sheet, logging each sheet's, so a
-/// view's search of them stays short (a file can hold any number).
-pub(super) fn trim_merges(model: &mut Model<'static>, room: &str) {
+/// view's search of them stays short (a file can hold any number). What was taken off, in words.
+pub(super) fn trim_merges(model: &mut Model<'static>, document: &str, room: &str) -> Vec<String> {
+    let mut left_out = Vec::new();
     for worksheet in &mut model.workbook.worksheets {
         if worksheet.merged_cells.len() > MAX_SHEET_MERGES {
-            tracing::warn!(room, sheet = %worksheet.get_name(), merges = worksheet.merged_cells.len(), kept = MAX_SHEET_MERGES,
+            tracing::warn!(document, room, sheet = %worksheet.get_name(), merges = worksheet.merged_cells.len(), kept = MAX_SHEET_MERGES,
                 "A CalcGrid workbook's sheet had more merged cells than are kept; the rest are unmerged");
             worksheet.merged_cells.truncate(MAX_SHEET_MERGES);
+            left_out.push(format!(
+                "merged cells of {} after the first {MAX_SHEET_MERGES}",
+                worksheet.get_name()
+            ));
         }
     }
+    left_out
 }
 
 /// Set to none, in a value of the workbook as JSON, every colour (a string under a key with `color` in its name) that

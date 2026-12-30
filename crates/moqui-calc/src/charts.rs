@@ -173,9 +173,10 @@ pub(crate) fn check_count(charts: &[Json]) -> Result<(), String> {
 }
 
 /// The charts of a saved document held to what an edit is held to ([`check_count`]): the first ones, and the first
-/// series of each. What is left out is logged.
+/// series of each. What is left out is logged with the `document`'s id, and answered in words.
 #[must_use]
-pub fn trimmed(mut charts: Vec<Json>, document: &str) -> Vec<Json> {
+pub fn trimmed(mut charts: Vec<Json>, document: &str) -> (Vec<Json>, Vec<String>) {
+    let mut left_out = Vec::new();
     if charts.len() > MAX_CHARTS {
         tracing::warn!(
             document,
@@ -184,8 +185,10 @@ pub fn trimmed(mut charts: Vec<Json>, document: &str) -> Vec<Json> {
             "A CalcGrid document had more charts than are kept; the rest are left out"
         );
         charts.truncate(MAX_CHARTS);
+        left_out.push(format!("the charts after the first {MAX_CHARTS}"));
     }
     for chart in &mut charts {
+        let name = quoted_title(chart);
         let Some(series) = chart.get_mut("series").and_then(Json::as_array_mut) else {
             continue;
         };
@@ -197,9 +200,18 @@ pub fn trimmed(mut charts: Vec<Json>, document: &str) -> Vec<Json> {
                 "A chart of a CalcGrid document had more series than are kept; the rest are left out"
             );
             series.truncate(MAX_CHART_SERIES);
+            left_out.push(format!(
+                "the series of the chart {name} after the first {MAX_CHART_SERIES}"
+            ));
         }
     }
-    charts
+    (charts, left_out)
+}
+
+/// A chart's title as a message names it, in quotes and at most 60 characters.
+pub(crate) fn quoted_title(chart: &Json) -> String {
+    let title: String = chart["title"].as_str().unwrap_or_default().chars().take(60).collect();
+    Json::String(title).to_string()
 }
 
 /// The points a chart's ranges read, its categories' and each series', at most [`MAX_RANGE_POINTS`] of each; none for a

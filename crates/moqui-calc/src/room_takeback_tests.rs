@@ -124,18 +124,33 @@ fn what_is_taken_back_is_found_where_rows_and_sheets_moved_it() {
 #[test]
 fn a_border_is_taken_back_with_the_ring_around_it() {
     let mut room = room();
-    let bordered = |room: &Room, row: i32, column: i32| {
-        let style = room.model().get_style_for_cell(0, row, column).unwrap();
-        style.border.top.is_some()
+    // of the first, a middle and the last row of the area, and of the ring beside it, those with a border
+    let bordered = |room: &Room, last: i32| -> Vec<(i32, i32)> {
+        let cells = [(2, 2), (last / 2, 2), (last, 2), (last / 2, 3), (last + 1, 2)];
+        let drawn = |&(row, column): &(i32, i32)| {
+            let border = room.model().get_style_for_cell(0, row, column).unwrap().border;
+            border.top.is_some() || border.bottom.is_some() || border.left.is_some() || border.right.is_some()
+        };
+        cells.into_iter().filter(drawn).collect()
     };
-    for reference in ["One!A1:B2", "One!B2:B50001"] {
-        let kept = assist(&mut room, &[json!({"op": "border", "ref": reference, "kind": "all"})]);
+    for (reference, last) in [("One!A1:B2", 2), ("One!B2:B50001", 50_001)] {
+        let border = json!({"op": "border", "ref": reference, "kind": "all"});
+        room.edit("ana", std::slice::from_ref(&border), true).unwrap();
+        assert!(bordered(&room, last).len() >= 3, "{reference}");
+        for _ in 0..2 {
+            room.edit("ana", &[json!({"op": "undo"})], true).unwrap();
+            assert_eq!(bordered(&room, last), [], "{reference}, by its person's undo");
+            room.edit("ana", &[json!({"op": "redo"})], true).unwrap();
+            assert!(bordered(&room, last).len() >= 3, "{reference}, done again");
+        }
+        room.edit("ana", &[json!({"op": "undo"})], true).unwrap();
+        let kept = assist(&mut room, &[border]);
         // another's edit since, so that it goes back by its steps
         room.edit("ana", &[json!({"op": "input", "ref": "Two!A1", "value": "1"})], true)
             .unwrap();
-        assert!(bordered(&room, 2, 2));
+        assert!(bordered(&room, last).len() >= 3, "{reference}");
         assert_eq!(room.take_back_own("assist:ana", &kept).unwrap(), [""; 0]);
-        assert!(!bordered(&room, 2, 2));
+        assert_eq!(bordered(&room, last), [], "{reference}, taken back");
     }
     let wide = json!({"op": "width", "sheet": 0, "column": 1, "columnEnd": 16_384, "width": 120});
     let kept = assist(&mut room, &[wide]);
@@ -247,6 +262,75 @@ fn a_chart_changed_since_stays() {
     assert_eq!(
         room.charts,
         [chart("c1", "Old"), chart("c2", "Theirs now"), chart("c4", "Their own")]
+    );
+}
+
+/// The charts of an edit are not put back past what a document holds: they are named, and its cells go back.
+#[test]
+fn charts_that_no_longer_fit_are_named_and_the_cells_go_back() {
+    let mut room = room();
+    let ops = [
+        json!({"op": "input", "ref": "One!C1", "value": "x"}),
+        json!({"op": "charts", "charts": []}),
+    ];
+    let kept = assist(&mut room, &ops);
+    let added: Vec<Json> = (0..crate::charts::MAX_CHARTS)
+        .map(|at| json!({"id": format!("n{at}"), "title": "New", "type": "bar", "series": []}))
+        .collect();
+    room.edit("ana", &[json!({"op": "charts", "charts": added})], true)
+        .unwrap();
+    assert_eq!(
+        room.take_back_own("assist:ana", &kept).unwrap(),
+        ["the chart \"Old\" (A document has at most 100 charts)"]
+    );
+    assert_eq!(room.charts, added);
+    assert_eq!(cells(&room, "One!C1"), json!([[""]]));
+}
+
+/// The steps kept of a call set back up to three times the cells that a call changes.
+#[test]
+fn the_steps_of_a_whole_call_are_taken_back_and_no_more_cells_than_theirs() {
+    let mut room = room();
+    let bold = |column: i32| json!({"op": "style", "sheet": 1, "row": 1, "column": column, "width": 100, "height": 1_000, "path": "font.b", "value": "true"});
+    let mut kept = assist(&mut room, &[bold(1), bold(101)]);
+    room.edit("ana", &[json!({"op": "input", "ref": "One!D1", "value": "1"})], true)
+        .unwrap();
+    let is_bold = |room: &Room| room.model().get_style_for_cell(1, 1_000, 200).unwrap().font.b;
+    assert!(is_bold(&room));
+    let clear = json!({"op": "clearFormatting", "sheetId": kept["sheets"][1][0], "row": 1, "column": 101, "width": 100, "height": 1_000});
+    let step = |count: usize| json!(vec![clear.clone(); count]);
+    kept["steps"] = step(7);
+    assert!(room.take_back_own("assist:ana", &kept).is_err(), "700,000 cells");
+    assert!(is_bold(&room));
+    kept["steps"] = step(6);
+    assert_eq!(room.take_back_own("assist:ana", &kept).unwrap(), [""; 0]);
+    assert!(!is_bold(&room));
+}
+
+/// A sheet that an edit deleted or moved is named where it stays so.
+#[test]
+fn a_sheet_left_deleted_or_moved_is_named() {
+    let mut room = room();
+    let ops = [
+        json!({"op": "addSheet"}),
+        json!({"op": "renameSheet", "sheet": 2, "name": "Three"}),
+    ];
+    room.edit("ana", &ops, true).unwrap();
+    let kept = assist(
+        &mut room,
+        &[
+            json!({"op": "moveSheet", "sheet": 2, "to": 0}),
+            json!({"op": "deleteSheet", "sheet": 2}),
+        ],
+    );
+    room.edit("ana", &[json!({"op": "input", "ref": "One!D1", "value": "1"})], true)
+        .unwrap();
+    assert_eq!(
+        room.take_back_own("assist:ana", &kept).unwrap(),
+        [
+            "the sheet Three moved (something else changed since)",
+            "the sheet Two taken out (something else changed since)"
+        ]
     );
 }
 

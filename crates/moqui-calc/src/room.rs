@@ -238,6 +238,10 @@ pub struct Room {
     pub data_rows: Vec<(String, usize)>,
     /// The data sheets whose source had more rows than were read.
     pub truncated: Vec<String>,
+    /// What the document had past what one holds when the room opened (charts, a chart's series, merged cells,
+    /// conditional formats), in words: its next save is without it, so an author is told as they open it. Empty once it
+    /// is saved.
+    pub left_out: Vec<String>,
     /// How long the last evaluation took, in milliseconds.
     pub evaluate_ms: f64,
     /// How long the last evaluation of the whole workbook took.
@@ -331,11 +335,13 @@ impl Room {
             .collect();
         let mut model = fill::fill(opening.base, &opening.rows)?;
         // a file can hold any number of merges and rules, of any size: what an edit is held to is kept
+        let document = opening.definition_id.as_deref().unwrap_or(&id);
         formats::clean_colors(&mut model, &id);
-        formats::trim_merges(&mut model, &id);
+        let mut left_out = formats::trim_merges(&mut model, document, &id);
         let data_names: Vec<String> = data_rows.iter().map(|(name, _)| name.clone()).collect();
-        rules::trim_rules(&mut model, &id, &data_names);
-        let charts = crate::charts::trimmed(opening.charts, &id);
+        left_out.extend(rules::trim_rules(&mut model, document, &id, &data_names));
+        let (charts, charts_left_out) = crate::charts::trimmed(opening.charts, document);
+        left_out.extend(charts_left_out);
         model.set_evaluation_time_limit(max_ms());
         let started = Instant::now();
         model.evaluate();
@@ -353,6 +359,7 @@ impl Room {
             charts,
             data_rows,
             truncated,
+            left_out,
             evaluate_ms: 0.0,
             full_ms: 0.0,
             evaluations: 0,
@@ -428,6 +435,7 @@ impl Room {
             charts: head["charts"].as_array_mut().map(std::mem::take).unwrap_or_default(),
             data_rows: serde_json::from_value(head["dataRows"].take()).unwrap_or_default(),
             truncated: Vec::new(),
+            left_out: Vec::new(),
             evaluate_ms: 0.0,
             full_ms: 0.0,
             evaluations: 0,
@@ -960,6 +968,7 @@ impl Room {
         let mut parts: Vec<Vec<Json>> = Vec::new();
         let mut refused = None;
         let mut cells: i64 = 0;
+        let mut charts = false;
         for op in ops {
             let op = match self.located(op) {
                 Ok(op) => op,
@@ -969,10 +978,16 @@ impl Room {
                 }
             };
             let op = op.as_ref();
-            cells = cells.saturating_add(self.op_cells(op));
+            let more = self.op_cells(op);
+            cells = cells.saturating_add(more);
+            charts |= op["op"] == "charts" && more > 0;
             let most = if self.tried { MAX_TRIED_CELLS } else { MAX_CALL_CELLS };
             if cells > most {
-                refused = Some(Error::new(format!("The edits of one call change at most {most} cells")));
+                refused = Some(Error::new(if charts {
+                    format!("The charts that one call adds or changes read at most {most} points, with the cells it changes")
+                } else {
+                    format!("The edits of one call change at most {most} cells")
+                }));
                 break;
             }
             let taken = self.inverse(op).and_then(|mut inverse| {
@@ -2120,17 +2135,17 @@ fn check_area(op: &Json) -> Result<(), Error> {
     if !op["op"].as_str().is_some_and(|kind| AREA_EDITS.contains(&kind)) {
         return Ok(());
     }
-    check_area_of(op, MAX_EDIT_CELLS)
+    check_area_of(op)
 }
 
-/// Refuse an area (`row`, `column`, `width`, `height`, and a fill's `toRow` or `toColumn`) of more than `most` cells, or
-/// one outside the sheet.
-fn check_area_of(op: &Json, most: i64) -> Result<(), Error> {
+/// Refuse an area (`row`, `column`, `width`, `height`, and a fill's `toRow` or `toColumn`) of more than
+/// [`MAX_EDIT_CELLS`] cells, or one outside the sheet.
+fn check_area_of(op: &Json) -> Result<(), Error> {
     let int = |key: &str, default: i64| op[key].as_i64().unwrap_or(default);
     let (row, column) = (int("row", 1), int("column", 1));
     let (width, height) = (int("width", 1).max(1), int("height", 1).max(1));
-    if width.saturating_mul(height) > most {
-        return Err(Error::new(format!("An edit changes at most {most} cells")));
+    if width.saturating_mul(height) > MAX_EDIT_CELLS {
+        return Err(Error::new(format!("An edit changes at most {MAX_EDIT_CELLS} cells")));
     }
     let to_row = op["toRow"].as_i64().unwrap_or(row);
     let to_column = op["toColumn"].as_i64().unwrap_or(column);

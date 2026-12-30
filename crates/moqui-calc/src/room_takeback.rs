@@ -29,10 +29,14 @@ use serde_json::{json, Value as Json};
 
 use super::places::{index, now, Of, Places, Row, Since};
 use super::{check_area_of, Room, MAX_CALL_CELLS, SHEET_COLUMNS, SHEET_ROWS};
+use crate::charts::{check_count, quoted_title};
 use crate::log::{self, LogRow};
 
 /// The most steps kept of an edit, and the most that set it back.
 const MAX_STEPS: usize = 1_000;
+/// The most cells of the steps kept of an edit: up to three steps set back an edit's area (its contents cleared, its
+/// formats cleared, and what was there put back).
+const MAX_KEPT_CELLS: i64 = 3 * MAX_CALL_CELLS;
 /// The most edits after it that are looked through.
 const MAX_LATER_OPS: usize = 20_000;
 /// The most places named as left.
@@ -113,8 +117,45 @@ pub(super) fn area_of(op: &Json) -> Option<Cells> {
     }
 }
 
-/// Whether a kept step is of cells, columns or rows of the sheet, no more than an edit is held to: a call's in all, as a
-/// border's step has the ring around its area too.
+/// The rows and the columns of a grid of cells.
+fn grid_size(cells: &Json) -> (i64, i64) {
+    let rows = cells.as_array().map(Vec::as_slice).unwrap_or_default();
+    let across = rows.iter().map(|row| row.as_array().map_or(0, Vec::len)).max();
+    (count(rows.len()), count(across.unwrap_or(0)))
+}
+
+/// The cells a kept step sets back, or the columns or rows of a size.
+fn step_cells(step: &Json) -> i64 {
+    let span = |from: i64, to: i64| to.saturating_sub(from).saturating_add(1).max(0);
+    match kind_of(step) {
+        "freeze" => 0,
+        "width" => {
+            let from = int(step, "column", 1);
+            span(from, int(step, "columnEnd", from))
+        }
+        "height" => {
+            let from = int(step, "row", 1);
+            span(from, int(step, "rowEnd", from))
+        }
+        "restore" => {
+            let (rows, columns) = grid_size(&step["cells"]);
+            rows.saturating_mul(columns)
+        }
+        _ => int(step, "width", 1)
+            .max(1)
+            .saturating_mul(int(step, "height", 1).max(1)),
+    }
+}
+
+/// Whether the steps kept of an edit set back no more cells in all than a call's do.
+fn within_kept(steps: &[Json]) -> bool {
+    steps
+        .iter()
+        .fold(0_i64, |cells, step| cells.saturating_add(step_cells(step)))
+        <= MAX_KEPT_CELLS
+}
+
+/// Whether a kept step is of cells, columns or rows of the sheet, no more than an edit is held to.
 fn in_bounds(step: &Json) -> bool {
     let span = |from: i64, to: i64, size: i64| 1 <= from && from <= to && to <= size;
     match kind_of(step) {
@@ -128,12 +169,11 @@ fn in_bounds(step: &Json) -> bool {
             span(from, int(step, "rowEnd", from), SHEET_ROWS)
         }
         "restore" => {
-            let rows = step["cells"].as_array().map(Vec::as_slice).unwrap_or_default();
-            let across = rows.iter().map(|row| row.as_array().map_or(0, Vec::len)).max();
-            let area = json!({"row": step["row"], "column": step["column"], "height": rows.len(), "width": across});
-            check_area_of(&area, MAX_CALL_CELLS).is_ok()
+            let (rows, columns) = grid_size(&step["cells"]);
+            let area = json!({"row": step["row"], "column": step["column"], "height": rows, "width": columns});
+            check_area_of(&area).is_ok()
         }
-        _ => check_area_of(step, MAX_CALL_CELLS).is_ok(),
+        _ => check_area_of(step).is_ok(),
     }
 }
 
@@ -240,11 +280,19 @@ impl Room {
                 return None;
             }
         }
+        if !within_kept(&steps) {
+            return None;
+        }
         let named = applied.iter().any(|op| kind_of(op) == "renameSheet");
         let moved: Vec<String> = applied
             .iter()
-            .filter(|op| !(named && kind_of(op) == "addSheet"))
-            .filter_map(|op| self.moved_text(op))
+            .enumerate()
+            .filter(|(_, op)| !(named && kind_of(op) == "addSheet"))
+            .filter_map(|(part, op)| {
+                let undone = self.inverses.get(&seq)?.iter();
+                let undone: Vec<&Json> = undone.filter(|step| step["part"] == json!(part)).collect();
+                self.moved_text(op, &undone)
+            })
             .collect();
         let sheets: Vec<Json> = self
             .model()
@@ -260,8 +308,9 @@ impl Room {
         Some(kept)
     }
 
-    /// What an edit that moves rows, columns or sheets did, in words; none for another.
-    fn moved_text(&self, op: &Json) -> Option<String> {
+    /// What an edit that moves rows, columns or sheets did, in words; none for another. `undone` are the steps that take it
+    /// back, which know the sheet that it deleted or moved.
+    fn moved_text(&self, op: &Json, undone: &[&Json]) -> Option<String> {
         let sheet = || {
             u32::try_from(int(op, "sheet", 0))
                 .ok()
@@ -289,6 +338,17 @@ impl Room {
             "deleteColumns" => format!("the columns {} taken out of {}", columns(), sheet()),
             "renameSheet" => format!("the sheet named {}", op["name"].as_str().unwrap_or_default()),
             "addSheet" => "a sheet added".to_string(),
+            "deleteSheet" => {
+                let name = undone.iter().find(|step| kind_of(step) == "renameSheet")?["name"].as_str()?;
+                format!("the sheet {name} taken out")
+            }
+            "moveSheet" => {
+                let id = undone.first()?["sheetId"].as_u64()?;
+                let mut worksheets = self.model().workbook.worksheets.iter();
+                // one that the edit then deleted is named as that
+                let moved = worksheets.find(|worksheet| u64::from(worksheet.sheet_id) == id)?;
+                format!("the sheet {} moved", moved.get_name())
+            }
             _ => return None,
         })
     }
@@ -334,7 +394,7 @@ impl Room {
         let sheets = kept["sheets"].as_array().map(Vec::as_slice).unwrap_or_default();
         let ids: Vec<u64> = sheets.iter().filter_map(|sheet| sheet[0].as_u64()).collect();
         let steps = kept["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
-        if !steps.iter().all(in_bounds) {
+        if !steps.iter().all(in_bounds) || !within_kept(steps) {
             return Err(gone());
         }
         let stale = self.stale_formulas(sheets, steps, &places);
@@ -380,10 +440,21 @@ impl Room {
         );
         if kept["charts"].is_object() {
             let (charts, passed) = charts_back(&kept["charts"], &self.charts, charts_changed);
-            if charts != self.charts {
-                out.push(json!({"op": "charts", "charts": charts}));
-            }
             left.extend(passed);
+            if charts != self.charts {
+                if let Err(why) = check_count(&charts) {
+                    // with those added since they are more than a document holds: they stay as they are
+                    let put_back = charts.iter().filter(|chart| !self.charts.contains(chart));
+                    let stay = self
+                        .charts
+                        .iter()
+                        .filter(|chart| !charts.iter().any(|one| one["id"] == chart["id"]));
+                    let named = put_back.chain(stay);
+                    left.extend(named.map(|chart| format!("the chart {} ({why})", quoted_title(chart))));
+                } else {
+                    out.push(json!({"op": "charts", "charts": charts}));
+                }
+            }
         }
         Ok(Back::Steps(out, left))
     }
@@ -495,7 +566,7 @@ fn charts_back(kept: &Json, now: &[Json], changed_since: bool) -> (Vec<Json>, Ve
             continue;
         };
         if &out[at] != was {
-            left.push(format!("the chart {}", chart_name(was)));
+            left.push(format!("the chart {}", quoted_title(was)));
         } else if let Some(old) = old {
             out[at] = old;
         } else {
@@ -509,11 +580,6 @@ fn charts_back(kept: &Json, now: &[Json], changed_since: bool) -> (Vec<Json>, Ve
             .cloned(),
     );
     (out, left)
-}
-
-fn chart_name(chart: &Json) -> String {
-    let title: String = chart["title"].as_str().unwrap_or_default().chars().take(60).collect();
-    json!(title).to_string()
 }
 
 /// The cells and sizes left as they are.

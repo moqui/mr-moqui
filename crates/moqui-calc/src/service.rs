@@ -997,7 +997,40 @@ fn open_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     let Some(access) = Access::of(parameters, facade) else {
         return Ok(BTreeMap::new());
     };
-    open_document_with(parameters, facade, access)
+    let out = open_document_with(parameters, facade, access)?;
+    tell_trimmed(&out);
+    Ok(out)
+}
+
+/// The most things left out of a document that its author is told of by name.
+const MAX_TOLD: usize = 10;
+
+/// Tell one who may change the document that `opened` answers, as a warning, what the room has not of it
+/// ([`Room::left_out`]): the document is without it once it is saved.
+fn tell_trimmed(opened: &BTreeMap<String, Value>) {
+    let changes = matches!(opened.get("canChange"), Some(Value::Bool(true)));
+    let Some(room_id) = opened.get("roomId").and_then(Value::as_str).filter(|_| changes) else {
+        return;
+    };
+    ExecutionContext::with_current(|ec| {
+        let Some(room) = open_room(&Rooms::of(ec.factory()), &user_id(), room_id).ok().flatten() else {
+            return;
+        };
+        let mut left_out = moqui_lib::sync::lock(&room).left_out.clone();
+        if left_out.is_empty() {
+            return;
+        }
+        if left_out.len() > MAX_TOLD {
+            let more = left_out.len() - MAX_TOLD;
+            left_out.truncate(MAX_TOLD);
+            left_out.push(format!("{more} more"));
+        }
+        let message = format!(
+            "Left out, past what a spreadsheet holds: {}. Saving it saves it without them.",
+            left_out.join(", ")
+        );
+        ec.message().add_message_typed(message, "warning");
+    });
 }
 
 /// The data sheet of a new document over the call's `source`, with its `columns`, `sort` and `filter`, named for the
@@ -1468,6 +1501,7 @@ fn save_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacad
     };
     room.definition_id = Some(id.clone());
     room.version = version;
+    room.left_out.clear();
     // what its person put in the document is its readers' from now on, as a file written from the sheet is
     room.kept_from_agents = false;
     room.title = title.clone();
@@ -2226,7 +2260,8 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
     // an export holds nobody up: it calculates for as long as it takes
     model.evaluate();
     let title = definition["title"].as_str().unwrap_or("CalcGrid");
-    let charts = crate::charts::trimmed(body["charts"].as_array().cloned().unwrap_or_default(), title);
+    let saved = body["charts"].as_array().cloned().unwrap_or_default();
+    let (charts, _) = crate::charts::trimmed(saved, &text(parameters, "definitionId"));
     if let Err(err) = add_charts(&mut model, &charts) {
         return refused(err.message());
     }
