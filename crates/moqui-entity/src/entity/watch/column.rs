@@ -290,6 +290,10 @@ impl Column {
         }
         // without regard to case where the condition says so; else as the collation has it
         let loose = pattern.matches(row, true)?;
+        // a column of a fixed length loses the blanks at its end in upper case
+        if fold && row.ends_with(' ') && pattern.matches(row.trim_end_matches(' '), true)? != loose {
+            return None;
+        }
         let exact = if fold { loose } else { pattern.matches(row, false)? };
         Some((loose, !exact))
     }

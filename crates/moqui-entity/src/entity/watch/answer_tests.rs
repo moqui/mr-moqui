@@ -316,6 +316,22 @@ fn what_only_the_database_can_say_is_perhaps_under_a_not_too() {
     assert_eq!(of(Condition::Or(vec![nothing(), certain("O2")])), No);
 }
 
+/// In upper case some columns lose the blanks at the end of a value: what they decide is not certain, and all else is.
+#[test]
+fn a_blank_at_the_end_is_perhaps_without_regard_to_case() {
+    let facade = open();
+    let row = Row::of(&[("ownerId", text(" ")), ("label", text("Red "))]);
+    let contains = |field: &str, value: &str| Condition::Contains(field.into(), text(value));
+    let of = |condition: Condition| answer(&node(&facade, KIND, &condition), &row);
+    let any_case = |inner: Condition| of(Condition::IgnoreCase(Box::new(inner)));
+    assert_eq!(of(contains("ownerId", " ")), Yes);
+    assert_eq!(any_case(contains("ownerId", " ")), Perhaps);
+    assert_eq!(any_case(Condition::not_equals("ownerId", text(" "))), Perhaps);
+    assert_eq!(any_case(contains("label", "red")), Yes);
+    assert_eq!(any_case(contains("label", "red ")), Perhaps);
+    assert_eq!(any_case(contains("label", "blue")), No);
+}
+
 #[test]
 fn now_is_the_time_of_the_find_or_any_after_it() {
     let facade = open();
