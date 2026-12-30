@@ -227,7 +227,8 @@ notice), but for the text of a Knowledge page or a note.
   place any more is said on the message line and kept while the user stays. A screen they may not see any more says **You do not have this
   page** in place of what it showed. This waits while a menu, a list of choices or a question is open, or a card is picked up, and in a
   terminal nobody used for five minutes.
-- A list that does not show what the user saved in this session yet is read again in the same way.
+- A screen that does not show what the user saved in this session yet is read again in the same way, up to a second later: a change of
+  another's that came with it is told as any other.
 - What was typed stays over F5 as before. A field that was typed in and whose value others changed meanwhile is asked about, one
   by one: **Keep mine** (Enter or Esc) or **Take theirs**. A date and time that a form starts with as the present one is no such change.
 - A save on a screen that is said to have changed asks first: **Read it first**, **Save anyway** or Cancel.
