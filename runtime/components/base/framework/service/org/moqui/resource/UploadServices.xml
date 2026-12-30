@@ -247,7 +247,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="keep" noun="UploadPart" type="rust" location="moqui_core::resource::upload::keep_upload_part" allow-remote="false"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Internal, for send#UploadPart.</description>
         <in-parameters>
             <parameter name="uploadId" required="true"/>
@@ -272,7 +272,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="replace" noun="UploadParts" type="rust" location="moqui_core::resource::upload::replace_upload_parts" allow-remote="false"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Internal, for finish#Upload: content (a picture without its metadata) in place of the parts of an upload that waits
             for its group.</description>
         <in-parameters>
@@ -282,7 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="contentHash"/></out-parameters>
     </service>
     <service verb="drop" noun="UploadParts" type="rust" location="moqui_core::resource::upload::drop_upload_parts" allow-remote="false"
-            transaction="ignore">
+            transaction="ignore" outside-effect="resource">
         <description>Internal: the parts of an upload go, and its row names them no more. Those that became a file's content stay. userId is
             for the job, with authorization disabled.</description>
         <in-parameters>
