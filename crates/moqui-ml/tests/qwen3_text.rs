@@ -659,9 +659,11 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
             _ => "",
         };
         for file in &entry.files {
-            // an image or a video model's text encoder and decoder are other repositories' files, each at its own pinned revision
+            // an image or a video model's text encoder and decoder, and Phonon's voices, are other repositories' files, each at
+            // its own pinned revision
             let pinned = format!("https://huggingface.co/{repository}/resolve/{revision}/");
-            if matches!(entry.mode, Mode::Image | Mode::Video) && !file.url.starts_with(&pinned) {
+            let from_others = matches!(entry.mode, Mode::Image | Mode::Video) || entry.id == "phonon-31m-en";
+            if from_others && !file.url.starts_with(&pinned) {
                 let (_, rest) = file.url.split_once("/resolve/").expect("a repository's file");
                 let (at, path) = rest.split_once('/').expect("a revision");
                 assert!(
@@ -681,8 +683,10 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
             );
         }
         // a chat, image or video model is a GGUF, the others safetensors (one file, or shards with their index: the 1.7B
-        // speech to text)
-        let weights = if matches!(entry.mode, Mode::Chat | Mode::Image | Mode::Video) {
+        // speech to text), but TinyASR, which has its own kind
+        let weights = if entry.id.starts_with("tinyasr-") {
+            ".tzf.gz"
+        } else if matches!(entry.mode, Mode::Chat | Mode::Image | Mode::Video) {
             ".gguf"
         } else {
             ".safetensors"
@@ -694,12 +698,34 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                 "nemochonk-nano-95b-a7b-preview-mxfp4_moe" | "nemochonk-nano-95b-a7b-concise-v2-q3_k" => {
                     ("CC0-1.0", "Mistral 5 Ecosystem Open-Weight License")
                 }
-                "fastwan2.2-5b-q6_k" | "fastwan2.2-5b-q8_0" => ("Apache-2.0", "Apache-2.0, MIT"),
+                "fastwan2.2-5b-q6_k" | "fastwan2.2-5b-q8_0" | "tinyasr-en-es-it-pt" =>
+                    ("Apache-2.0", "Apache-2.0, MIT"),
+                "phonon-31m-en" => ("MIT OR Apache-2.0", "Apache-2.0"),
+                id if id.starts_with("pocket-tts-") => ("MIT OR Apache-2.0", "CC-BY-4.0"),
                 _ => ("Apache-2.0", "Apache-2.0"),
             },
             "{}",
             entry.id
         );
+    }
+    // the small speech models run on the CPU alone, in a build that has them, and each names a voice it brings the file of
+    for entry in catalog.models.iter().filter(|m| !m.requires.is_empty()) {
+        assert!(entry.cpu_only() && entry.requires == ["small-speech"], "{}", entry.id);
+        assert!(
+            entry.mode != Mode::Tts || entry.voices.iter().any(|v| entry.settings["voice"] == v.id),
+            "{}",
+            entry.id
+        );
+        if entry.id.starts_with("pocket-tts-") {
+            for voice in &entry.voices {
+                let file = format!("/embeddings/{}.safetensors", voice.id);
+                assert!(
+                    entry.files.iter().any(|f| f.path.ends_with(&file)),
+                    "{}: {file}",
+                    entry.id
+                );
+            }
+        }
     }
     let embed = catalog.get("qwen3-embedding-0.6b").expect("embedder");
     assert_eq!(embed.mode, Mode::Embed);

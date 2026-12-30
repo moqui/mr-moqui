@@ -2799,11 +2799,13 @@ pub fn need_for(
 ) -> Option<Need> {
     let held_on_row = |row: &LocalModelRow| held_on(device_of(row).unwrap_or_default());
     if let Some(entry) = catalog.get(name) {
-        let mut need = store.need(entry, held_on(None));
+        // one that computes on the CPU alone is held there, whatever its row says
+        let on_cpu = entry.cpu_only().then_some(DeviceKind::Cpu);
+        let mut need = store.need(entry, held_on(on_cpu));
         if let Some(row) = row.filter(|row| !row.is_hand() && (row.dtype.is_some() || row.device.is_some())) {
             let present = weight_files(store, entry, true);
             let dtype = row.dtype.as_deref().or(entry.dtype.as_deref());
-            let on = held_on_row(row);
+            let on = on_cpu.map_or_else(|| held_on_row(row), |cpu| held_on(Some(cpu)));
             let quantize = quantizes(&merged_settings(&entry.settings, row));
             if need.exact && !present.is_empty() {
                 if let Ok(measured) = need_of_files_with(&present, dtype, on, quantize, need.working_bytes) {

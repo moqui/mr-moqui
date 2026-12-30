@@ -29,6 +29,7 @@ or more of these:
 | `str0m`, `rsipstack`, `turn-server-proto` (Fork) | Input | Calls, phones and TURN | Off until turned on |
 | `mysql` | Fork, Input | A MySQL database, where one is used | Verified TLS unless it is turned off |
 | candle (Fork), `tokenizers`, `minijinja` | Input | Models that an administrator installs | The model runs in the helper process |
+| `tinyasr` (copied into `crates/moqui-ml/vendor`), `ptts`, `xn` | Input | Speech models that an administrator installs | They run in the helper process, on files checked by SHA-256. No advisory check covers the copy of `tinyasr` |
 | `huskarl` | Fork, Input | OAuth and OpenID Connect sign-in | - |
 
 A new dependency that is C, or that parses input from outside, belongs in this table; one in C also needs its reason in

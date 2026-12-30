@@ -174,6 +174,23 @@ fn file_kinds_and_paths() {
     assert!(check_file_kind("tokenizer.json", MAX_TEXT_FILE + 1).is_err());
     assert!(check_file_kind("model.pth", 1).expect_err("pickle").contains("pickle"));
     assert!(check_file_kind("model.onnx", 1).is_err());
+    for tiny_asr in [
+        "models/en-es-it-pt.tzf.gz",
+        "models/silero_vad.onnx.gz",
+        "models/tinylid.bin.gz",
+    ] {
+        assert!(check_file_kind(tiny_asr, 1).is_ok(), "{tiny_asr}");
+    }
+    for other in [
+        "model.gz",
+        "model.bin.gz",
+        "model.pth.gz",
+        "tinylid.bin",
+        "x-tinylid.bin.gz",
+        "model.tar.gz",
+    ] {
+        assert!(check_file_kind(other, 1).is_err(), "{other}");
+    }
     assert!(check_file_kind("run.py", 1).is_err());
     assert!(check_relative_path("speech_tokenizer/model.safetensors").is_ok());
     for bad in ["", "/etc/passwd", "a//b", "./a", "a/../b", ".cache/x", "c:\\x", "a\\b"] {
@@ -181,6 +198,30 @@ fn file_kinds_and_paths() {
     }
     assert!(check_id("qwen3-tts-0.6b-customvoice").is_ok());
     assert!(check_id("-x").is_err() && check_id(&"a".repeat(65)).is_err() && check_id("a/b").is_err());
+}
+
+#[test]
+fn an_entry_says_the_part_of_the_engine_it_needs_and_that_it_runs_on_the_cpu_alone() {
+    let text = catalog(vec![
+        entry("plain", serde_json::json!({})),
+        entry(
+            "small",
+            serde_json::json!({"requires": ["small-speech"], "devices": ["cpu"]}),
+        ),
+        entry("either", serde_json::json!({"devices": ["cpu", "gpu"]})),
+        entry("unknown", serde_json::json!({"requires": ["large-speech"]})),
+    ]);
+    let catalog = Catalog::parse(&text, "test").expect("parses");
+    let of = |id: &str| catalog.get(id).map(|e| (e.requires.join(","), e.cpu_only()));
+    assert_eq!(of("plain"), Some((String::new(), false)));
+    assert_eq!(of("small"), Some(("small-speech".to_string(), true)));
+    assert_eq!(of("either"), Some((String::new(), false)));
+    assert_eq!(of("unknown"), None, "a part no build has");
+    assert!(
+        format!("{:?}", catalog.problems).contains("large-speech"),
+        "{:?}",
+        catalog.problems
+    );
 }
 
 /// A weight file may say how its script loads it (`only`, `quantize: false`), for the memory need; another file may not.

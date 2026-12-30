@@ -84,7 +84,7 @@ pub(super) fn texts_to_js(js: &mut impl Js, texts: &[String]) -> Result<Value, T
 }
 
 /// Samples as a new `Float32Array`, in one copy.
-pub(super) fn f32s_to_js(js: &mut impl Js, samples: &[f32]) -> Result<Value, Text> {
+pub(crate) fn f32s_to_js(js: &mut impl Js, samples: &[f32]) -> Result<Value, Text> {
     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_ne_bytes()).collect();
     typed_array(js, TypedArrayKind::Float32, &bytes)
 }

@@ -68,6 +68,10 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
   For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and
   `snake_beta`.
+- `src/speech` (feature `small-speech`, which the ML helper turns on and the apps do not): TinyASR, Phonon and Pocket TTS on
+  their authors' CPU runtimes, for a machine with no GPU
+  ([Built-In-Models](../../docs/ai/Built-In-Models.md#small-speech-models)). TinyASR's source is in
+  [`vendor`](vendor/README.md).
 - `src/js`: the `ec.ml` bindings on quickjs-oxide ([JS-ML](../../docs/dev/JS-ML.md)): `js::install(context, MlEnv)`
   puts a global `ec` with only `ml` and `logger` on a model script's context.
 
@@ -85,6 +89,8 @@ MOQUI_ML_TEST_DEVICE=vulkan:0 cargo test -p moqui-ml --release --features vulkan
 cargo test -p moqui-ml --test qwen3_text                # the framework's Qwen3 text scripts (tests/qwen3_text.rs)
 cargo test -p moqui-ml --test qwen3_asr                 # the speech to text script (tests/qwen3_asr.rs)
 cargo test -p moqui-ml --test qwen3_tts                 # the framework's text to speech script (tests/qwen3_tts.rs)
+cargo test -p moqui-ml --test small_speech              # the small speech models' scripts, on stand-ins
+cargo test -p moqui-ml --release --features small-speech --test small_speech -- --ignored --nocapture   # and the models
 cargo test -p moqui-ml --test chat                      # GGUFs on lib/transformer.js and ml/chat.js (tests/chat.rs)
 cargo test -p moqui-ml --release --test chat -- --ignored --nocapture   # the real Qwen3 GGUFs, and their timings
 cargo test -p moqui-ml --release --test candle_bench -- --ignored --nocapture   # timings of candle's CPU matmul

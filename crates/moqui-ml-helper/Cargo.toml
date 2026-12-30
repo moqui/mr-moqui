@@ -26,7 +26,8 @@ cuda = ["moqui-ml/cuda"]
 vulkan = ["moqui-ml/vulkan"]
 
 [dependencies]
-moqui-ml = { workspace = true }
+# With the speech models small enough for a machine with no GPU (src/speech there).
+moqui-ml = { workspace = true, features = ["small-speech"] }
 moqui-ml-proto = { workspace = true }
 moqui-ml-meta = { workspace = true }
 serde_json = { workspace = true }
