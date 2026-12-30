@@ -1566,7 +1566,7 @@ fn json_of(value: &Value, depth: usize, read: &mut dyn FnMut(&Value) -> Option<V
     }
     match value {
         Value::Map(map) => Json::Object(
-            map.iter()
+            moqui_lib::object::data_entries(map)
                 .map(|(name, item)| (name.clone(), json_of(item, depth + 1, read)))
                 .collect(),
         ),

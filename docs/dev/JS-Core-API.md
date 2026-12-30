@@ -320,7 +320,9 @@ helpers.recalculate(orderId)
 | `isEditableTextFilename(filename)` | Whether a file of this name is one to edit as text: a text content type, or a source, data or exchange format with none (`sql`, `py`, `toml`, `tsv`, `ics`, ...; `TEXT_EXTENSIONS` in `crates/moqui-lib/src/resource.rs`). By the name only: the content may still not be text. Where a file is kept, served or indexed goes by `isTextFilename` |
 
 A resource reference is data (`location`, `fileName`, `exists`, `directory`, `file`, `contentType`, `text`, `binary`,
-and `size` and `lastModified`, read when asked for) with Java's `ResourceReference` methods:
+and `size` and `lastModified`, read when asked for) with Java's `ResourceReference` methods. It keeps them in the
+context, in a list or a map there, and as a parameter or a result of a service, an asynchronous one too. As JSON it is
+its data alone, so a service run as a job, whose parameters are stored, takes the `location`:
 
 | Member | |
 |---|---|

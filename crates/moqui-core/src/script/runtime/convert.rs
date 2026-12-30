@@ -14,6 +14,8 @@
 
 //! What a host value's conversion to a script value treats apart.
 
+use moqui_lib::object::WrapMark;
+
 use super::*;
 
 /// How deep a script value may nest, in arrays, objects and Sets, when it becomes a host value.
@@ -47,12 +49,13 @@ pub(crate) fn too_many_values() -> String {
 /// The error for a value deeper than [`MAX_NESTING`], which a cyclic value always is.
 pub(crate) const TOO_DEEP: &str = "value is cyclic or nested too deeply";
 
-/// Whether converting `value` to a script value runs script code: a tools map is wrapped by a script function.
+/// Whether converting `value` to a script value runs script code: a tools map (one with a [`WrapMark`])
+/// is wrapped by a script function.
 pub(crate) fn converts_with_script(value: &Value) -> bool {
     match value {
         Value::List(items) => items.iter().any(converts_with_script),
         Value::Map(entries) => {
-            (has_special_key(entries) && entries.contains_key(WRAP_KEY)) || entries.values().any(converts_with_script)
+            (has_special_key(entries) && WrapMark::of(entries).is_some()) || entries.values().any(converts_with_script)
         }
         _ => false,
     }
@@ -67,6 +70,3 @@ pub(crate) fn has_special_key(entries: &moqui_lib::object::ValueMap) -> bool {
 /// A script `Set` is held on the context stack as a one-key map holding its items, so a Set one
 /// action block makes in a context name is a Set again in the next block.
 pub(crate) const SET_KEY: &str = "__set__";
-
-/// The key of a map whose JavaScript form is a tools object: the name of the wrapper that adds its methods.
-pub(crate) const WRAP_KEY: &str = "__wrap";

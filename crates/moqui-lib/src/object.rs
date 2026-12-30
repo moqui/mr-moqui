@@ -83,6 +83,39 @@ impl HostObject {
     }
 }
 
+/// The key under which the data of a wrapped object (a resource reference, a parsed node, a job runner: data a script
+/// reads with methods) holds its [`WrapMark`].
+pub const WRAP_KEY: &str = "__wrap";
+
+/// What makes a map the data of a wrapped object, under [`WRAP_KEY`]: the name of the wrapper that gives a script its
+/// methods. Only host code makes one, and it has no form as text or JSON, so a map read from a request, JSON, a
+/// database or a file is never a wrapped object, whatever its keys: there the key is a key like any other.
+pub struct WrapMark(&'static str);
+
+impl WrapMark {
+    pub fn new(name: &'static str) -> Self {
+        Self(name)
+    }
+
+    /// The wrapper `value` marks its map for; `None` when it is no mark.
+    pub fn name_of(value: &Value) -> Option<&'static str> {
+        match value {
+            Value::Object(object) => object.0.downcast_ref::<Self>().map(|mark| mark.0),
+            _ => None,
+        }
+    }
+
+    /// The wrapper of the map `entries`; `None` when it is ordinary data.
+    pub fn of(entries: &ValueMap) -> Option<&'static str> {
+        entries.get(WRAP_KEY).and_then(Self::name_of)
+    }
+}
+
+/// The entries of `entries` that are data: all but a [`WrapMark`]. What writes a map as JSON or text reads it so.
+pub fn data_entries(entries: &ValueMap) -> impl Iterator<Item = (&String, &Value)> {
+    entries.iter().filter(|(_, item)| WrapMark::name_of(item).is_none())
+}
+
 impl std::fmt::Debug for HostObject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("HostObject")
@@ -218,7 +251,7 @@ pub fn to_plain_string(value: &Value) -> String {
         Value::Object(_) => "<object>".to_string(),
         Value::Map(entries) => {
             let mut out = String::from("{");
-            for (index, (key, item)) in entries.iter().enumerate() {
+            for (index, (key, item)) in data_entries(entries).enumerate() {
                 if index > 0 {
                     out.push_str(", ");
                 }

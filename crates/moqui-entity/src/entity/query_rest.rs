@@ -28,7 +28,7 @@ use moqui_db::model::{
 };
 use moqui_db::sql::{select_view_with, Condition, FieldRef, LimitOffset, OrderBy, SelectOptions};
 use moqui_lib::error::Error;
-use moqui_lib::object::{basic_convert, is_empty, to_plain_string, Value};
+use moqui_lib::object::{basic_convert, data_entries, is_empty, to_plain_string, Value};
 
 use super::exec::{after_statement, query_tx};
 use super::facade::EntityFacade;
@@ -2232,10 +2232,10 @@ fn write_response_json(out: &mut String, value: &Value, depth: usize) {
             }
             out.push_str(" ]");
         }
-        Value::Map(map) if map.is_empty() => out.push_str("{ }"),
+        Value::Map(map) if data_entries(map).next().is_none() => out.push_str("{ }"),
         Value::Map(map) => {
             out.push('{');
-            for (index, (key, item)) in map.iter().enumerate() {
+            for (index, (key, item)) in data_entries(map).enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
@@ -2284,7 +2284,7 @@ fn write_json_value(out: &mut String, value: &Value) {
         }
         Value::Map(map) => {
             out.push('{');
-            for (index, (key, item)) in map.iter().enumerate() {
+            for (index, (key, item)) in data_entries(map).enumerate() {
                 if index > 0 {
                     out.push_str(", ");
                 }

@@ -20,10 +20,10 @@ use std::str::FromStr;
 
 use rust_decimal::Decimal;
 
-use crate::object::{basic_convert, to_plain_string, Value};
+use crate::object::{basic_convert, data_entries, to_plain_string, Value};
 
 /// JSON for a value. Timestamps, dates, and times are their text; bytes are base64-free and
-/// become null, since no service sends them over JSON.
+/// become null, since no service sends them over JSON. A wrapped object is its data, without its mark.
 pub fn to_json(value: &Value) -> serde_json::Value {
     match value {
         Value::Null | Value::Bytes(_) | Value::Object(_) => serde_json::Value::Null,
@@ -41,9 +41,11 @@ pub fn to_json(value: &Value) -> serde_json::Value {
             serde_json::Value::String(shown.as_str().map_or_else(|| to_plain_string(value), str::to_string))
         }
         Value::List(items) => serde_json::Value::Array(items.iter().map(to_json).collect()),
-        Value::Map(entries) => {
-            serde_json::Value::Object(entries.iter().map(|(key, item)| (key.clone(), to_json(item))).collect())
-        }
+        Value::Map(entries) => serde_json::Value::Object(
+            data_entries(entries)
+                .map(|(key, item)| (key.clone(), to_json(item)))
+                .collect(),
+        ),
     }
 }
 
@@ -189,6 +191,22 @@ mod tests {
         let same: serde_json::Value = serde_json::from_str(r#"{"a":{"\ufb33":1,"\ud83d\ude00":true,"\u20ac":"\u00e9\n\"\\\u0001/","z":null},"b":[1,2.5,1e21,1e-7,0,10]}"#).unwrap();
         assert_eq!(canonical_sha256(&json), canonical_sha256(&same));
         assert_eq!(canonical_sha256(&json).len(), 64);
+    }
+
+    /// A wrapped object is its data as JSON and as text.
+    #[test]
+    fn the_mark_of_a_wrapped_object_is_not_written() {
+        use crate::object::{HostObject, WrapMark, WRAP_KEY};
+        let mut reference = crate::object::ValueMap::default();
+        reference.insert(
+            WRAP_KEY.to_string(),
+            Value::Object(HostObject::new(WrapMark::new("Resource"))),
+        );
+        reference.insert("fileName".to_string(), Value::string("page.md"));
+        assert_eq!(WrapMark::of(&reference), Some("Resource"));
+        let reference = Value::List(vec![Value::Map(reference)]);
+        assert_eq!(to_json(&reference), serde_json::json!([{"fileName": "page.md"}]));
+        assert_eq!(to_plain_string(&reference), "{fileName=page.md}");
     }
 
     #[test]

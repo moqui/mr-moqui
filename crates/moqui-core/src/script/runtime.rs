@@ -48,7 +48,7 @@ pub(crate) use crate::script::host::rounding_strategy_named as rounding_named;
 pub(crate) use crate::script::text::ScriptText;
 pub(crate) use convert::{
     converts_with_script, has_special_key, temporal_text, too_many_values, MAX_NESTING, MAX_VALUES, SAFE_INTEGER,
-    SET_KEY, TOO_DEEP, WRAP_KEY,
+    SET_KEY, TOO_DEEP,
 };
 pub(crate) use decimal::{arith, decimal_of, decimals_compare, decimals_equal, Arith};
 pub(crate) use encode::{code128_options, encode_html_js_safe, flatten_nested_map, js_safe_map, url_safe_chars};

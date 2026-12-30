@@ -311,6 +311,7 @@ fn plain(value: Value, reader: &mut AnswerReader) -> Value {
         Value::Map(entries) => Value::Map(
             entries
                 .into_iter()
+                .filter(|(_, item)| moqui_lib::object::WrapMark::name_of(item).is_none())
                 .map(|(key, item)| (key, plain(item, reader)))
                 .collect(),
         ),

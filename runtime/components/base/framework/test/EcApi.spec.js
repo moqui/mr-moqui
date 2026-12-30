@@ -132,6 +132,29 @@ feature("entity values chain, lists change in place and conditions join, as in J
     }
 });
 
+feature("a resource reference has its methods in the next action block, in a service and on a worker, and a map is as it was given", {
+    when() {
+        login("john.doe");
+        const READ = "org.moqui.ecapitest.EcApiTestServices.read#Reference";
+        const fileReference = ec.resource.getLocationReference("component://framework/test/MoquiConf.xml");
+        const settings = { name: "x", count: 2, on: true, none: null, nested: { list: [{ a: 1 }, "b"], of: "c" }, __kind: "d" };
+        const out = ec.service.sync().name(READ).parameters({ fileReference, settings }).call();
+        const later = ec.service.async().name(READ).parameters({ fileReference }).callFuture().get();
+        seen = {
+            read: out.fileName + " " + out.firstText, later: later.fileName + " " + later.firstText,
+            back: out.fileReference.getFileName() + " " + out.fileReference.isFile() + " " + later.fileReference.getExists(),
+            json: JSON.parse(JSON.stringify(out.fileReference)), settings: JSON.stringify(out.settings) === JSON.stringify(settings)
+        };
+    },
+    then() {
+        seen.read === "MoquiConf.xml <?xml" && seen.later === seen.read;
+        seen.back === "MoquiConf.xml true true";
+        seen.json.fileName === "MoquiConf.xml" && !Object.keys(seen.json).some((name) => name.startsWith("__"));
+        seen.settings;
+    },
+    cleanup() { logout(); }
+});
+
 feature("a direct-only notification goes to its named users alone, never to a subscriber of the whole topic", {
     when() {
         seen = {};

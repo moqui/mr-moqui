@@ -233,8 +233,7 @@ fn plain(value: &Value, depth: usize) -> Json {
     };
     match value {
         Value::Map(map) => {
-            let mut out: serde_json::Map<String, Json> = map
-                .iter()
+            let mut out: serde_json::Map<String, Json> = moqui_lib::object::data_entries(map)
                 .take(MAX_KEYS)
                 .map(|(key, value)| (key.clone(), field(key, value, &[])))
                 .collect();

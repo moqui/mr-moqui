@@ -19,14 +19,14 @@
 //! yet (a find, an entity list, an upload) and a tools map pass through as opaque objects whose members fall back; a
 //! Set from the stack is [`Conv::Unsupported`]: the run falls back to QuickJS.
 
-use moqui_lib::object::{HostObject, Value as HostValue};
+use moqui_lib::object::{HostObject, Value as HostValue, WrapMark, WRAP_KEY};
 use quickjs_oxide::engine::api::core::{
     DataRef, InitValue, Js, JsString, ObjectRef, PropertyKey, RuntimeError, TypedArrayKind, Value,
 };
 
 use super::decimal::OxDecimal;
 use super::engine::OxideEngine;
-use crate::script::runtime::{has_special_key, too_many_values, MAX_VALUES, SAFE_INTEGER, SET_KEY, TOO_DEEP, WRAP_KEY};
+use crate::script::runtime::{has_special_key, too_many_values, MAX_VALUES, SAFE_INTEGER, SET_KEY, TOO_DEEP};
 
 /// How deep a host value may nest when it becomes a script value, and a script value when it becomes a host value
 /// (the QuickJS bindings' limits).
@@ -180,19 +180,23 @@ fn to_js_at<J: Js>(js: &mut J, engine: &OxideEngine, value: &HostValue, depth: u
             // the names treated apart all start `__`: a map without one skips their lookups
             let special = has_special_key(entries);
             if special {
-                // A tools object keeps its data on the stack and gets its methods back from the tools shim's wrapper, as on
-                // QuickJS (`runtime/convert.rs`): its entries converted, then `__moquiWrap(name, object)`.
-                if let (Some(HostValue::String(name)), Some(wrap)) = (entries.get(WRAP_KEY), engine.tools_wrap()) {
-                    let object = js.new_object()?;
-                    for (key, item) in entries {
-                        let item = to_js_at(js, engine, item, depth + 1)?;
-                        js.set_property(&object, &engine.key(key)?, item)?;
+                // A tools object keeps its data on the stack and gets its methods back from the tools shim's wrapper: its
+                // entries converted, then `__moquiWrap(name, object)`, which sets the mark in the place kept for it. Only
+                // a mark host code made makes one ([`WrapMark`]): a map with another value under that key is data.
+                if let Some(name) = WrapMark::of(entries) {
+                    if let Some(wrap) = engine.tools_wrap() {
+                        let object = js.new_object()?;
+                        for (key, item) in entries {
+                            let item = if key == WRAP_KEY {
+                                Value::Null
+                            } else {
+                                to_js_at(js, engine, item, depth + 1)?
+                            };
+                            js.set_property(&object, &engine.key(key)?, item)?;
+                        }
+                        return Ok(js.call(wrap, Value::Undefined, &[text(name)?, Value::Object(object)])?);
                     }
-                    return Ok(js.call(wrap, Value::Undefined, &[text(name)?, Value::Object(object)])?);
-                }
-                // a `__wrap` that is not a name, or a runtime still starting: it passes through as itself, and a read of
-                // its members falls back
-                if entries.contains_key(WRAP_KEY) {
+                    // a runtime still starting: it passes through as itself, and a read of its members falls back
                     return Ok(Value::Object(js.new_host_exotic(
                         super::names::OpaqueTarget(HostObject::new(value.clone())),
                         &engine.protos.opaque,
