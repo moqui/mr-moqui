@@ -1169,6 +1169,9 @@
                 const stamp = sri.getNamedValuePlain("lastUpdatedStamp", n);
                 if (stamp) out += hiddenInput("lastUpdatedStamp", stamp);
             }
+            // in a row, also what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+            const said = skipStart ? null : url.getFormPageValues(fieldNames || [], false);
+            if (said) out += hiddenInput("moquiPageValues", said);
             // what the app's page was opened for goes with every form (docs/ui/Qvt-Client.md, Page parameters)
             const params = Object.assign(url.getPageParameterMap(), at(n, "pass-through-parameters") === "true" ? sri.getScreenUrlInstance().getPassThroughParameterMap() : null);
             Object.keys(params).forEach((key) => {
@@ -1568,7 +1571,9 @@
             // The row forms sit outside the table and the inputs of a row point to its form.
             if (!(multi || skipForm) && info.count > 0) {
                 // the inputs every row's form has, written once (the token and the list's hidden parameters do not change)
-                const rowInputs = hiddenInput("moquiSessionToken", token()) + hiddenInputs();
+                // and what the page itself was opened with (moquiPageValues, which the answer url="." goes by)
+                const said = listUrl.getFormPageValues(cfg.rowFields.concat(Object.keys(hidden)), true);
+                const rowInputs = hiddenInput("moquiSessionToken", token()) + hiddenInputs() + (said ? hiddenInput("moquiPageValues", said) : "");
                 const rowAction = a1("method", "post") + a1("action", listUrl.url);
                 for (let i = 0; i < info.count; i++) {
                     sri.startFormListRow(info, i);
@@ -2384,6 +2389,7 @@
                 "finalCells": [
                     ${finalCells.join(",\n")}
                 ],
+                "rowFields": ${JSON.stringify(fields.filter((field) => child(field, "default-field") || child(field, "conditional-field")).map((field) => attr(field, "name")))},
                 "allFields": [
                     ${fields.filter((field) => !S.listFieldHiddenWidget(field)).map((field) => `{"name": ${lit(attr(field, "name"))}, "title": () => ${titleCode(S.headerSub(field))}${attr(field, "hide") ? `, "hide": () => (${raw(attr(field, "hide"))})` : ""}}`).join(",\n")}
                 ],

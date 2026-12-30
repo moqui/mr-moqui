@@ -72,6 +72,12 @@ pub(super) static URL: HostClass = HostClass {
         method!("UrlInstance", "getPageParameterMap", [], get_page_parameter_map),
         method!("UrlInstance", "getPostParameterMap", [], get_post_parameter_map),
         method!("UrlInstance", "getPostUrlWithParams", [], get_post_url_with_params),
+        method!(
+            "UrlInstance",
+            "getFormPageValues",
+            [Value, OptBool],
+            get_form_page_values
+        ),
     ],
     getters: &[
         method!("UrlInstance", "path", [], get_path),
@@ -287,6 +293,16 @@ fn get_post_parameter_map(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn get_post_url_with_params(call: &mut Call<'_>) -> Result<Ret, HostError> {
     read(call, UrlInstance::post_url_with_params).map(Ret::from)
+}
+
+/// `url.getFormPageValues(names, ofList)`: what a form in a row that posts to the url says of the page, null for nothing.
+fn get_form_page_values(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let names: Vec<String> = match call.value(0) {
+        Some(Value::List(names)) => names.iter().map(moqui_lib::object::to_plain_string).collect(),
+        _ => return Err(HostError::message("getFormPageValues needs a list of field names")),
+    };
+    let of_list = call.bool(1).unwrap_or(false);
+    read(call, |url| url.form_page_values(&names, of_list)).map(Ret::from)
 }
 
 fn get_pass_through_parameter_map(call: &mut Call<'_>) -> Result<Ret, HostError> {

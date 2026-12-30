@@ -56,8 +56,8 @@ pub struct ContextStack {
     include_context: bool,
     /// The frames that hold a request's own values ([`Self::push_request`]), the last pushed last.
     requests: Vec<Frame>,
-    /// The frames that hold a row ([`Self::push_row`]), the last pushed last.
-    rows: Vec<Frame>,
+    /// The frames that hold a row ([`Self::push_row`], true) or a form's record ([`Self::push_record`]), the last pushed last.
+    rows: Vec<(Frame, bool)>,
 }
 
 impl ContextStack {
@@ -137,21 +137,40 @@ impl ContextStack {
             .collect()
     }
 
-    /// Push `map` as a row's: a list's row, an entry of an iteration, a form's record. What it and the frames above it
-    /// hold is the row's and not the page's around it ([`Self::from_row`]).
+    /// Push `map` as a row's: a list's row, an entry of an iteration. What it and the frames above it hold is the row's and
+    /// not the page's around it ([`Self::from_row`]).
     pub fn push_row(&mut self, map: crate::object::ValueMap) -> Result<(), Error> {
+        self.push_row_frame(map, true)
+    }
+
+    /// Push `map` as the record of a form, in a row or not: what it holds is not the page's either, but the form is in no row
+    /// for it ([`Self::in_row`]).
+    pub fn push_record(&mut self, map: crate::object::ValueMap) -> Result<(), Error> {
+        self.push_row_frame(map, false)
+    }
+
+    fn push_row_frame(&mut self, map: crate::object::ValueMap, row: bool) -> Result<(), Error> {
         let frame = Rc::new(RefCell::new(map));
         self.push_map(Rc::clone(&frame))?;
-        self.rows.push(frame);
+        self.rows.push((frame, row));
         Ok(())
     }
 
     /// Whether the current context has a frame of [`Self::push_row`].
     pub fn in_row(&self) -> bool {
+        self.rows.iter().any(|(_, row)| *row)
+            && self
+                .top_down()
+                .any(|frame| self.rows.iter().any(|(row, is_row)| *is_row && Rc::ptr_eq(row, frame)))
+    }
+
+    /// Whether the current context has a frame of [`Self::push_row`] or of [`Self::push_record`].
+    pub fn in_record(&self) -> bool {
         !self.rows.is_empty() && self.top_down().any(|frame| self.is_row(frame))
     }
 
-    /// Whether `key` is a row's: the nearest frame that holds it is one of [`Self::push_row`], or above one.
+    /// Whether `key` is a row's or a form's record's: the nearest frame that holds it is one of [`Self::push_row`] or
+    /// [`Self::push_record`], or above one.
     pub fn from_row(&self, key: &str) -> bool {
         if self.rows.is_empty() {
             return false;
@@ -164,7 +183,7 @@ impl ContextStack {
     }
 
     fn is_row(&self, frame: &Frame) -> bool {
-        self.rows.iter().any(|row| Rc::ptr_eq(row, frame))
+        self.rows.iter().any(|(row, _)| Rc::ptr_eq(row, frame))
     }
 
     fn is_request(&self, frame: &Frame) -> bool {
@@ -182,7 +201,7 @@ impl ContextStack {
                 self.requests.pop();
             }
         }
-        if let (Some(frame), Some(row)) = (&popped, self.rows.last()) {
+        if let (Some(frame), Some((row, _))) = (&popped, self.rows.last()) {
             if Rc::ptr_eq(frame, row) {
                 self.rows.pop();
             }
@@ -521,6 +540,22 @@ mod tests {
         assert!(!stack.from_row("text"));
         stack.pop().unwrap();
         assert!(!stack.in_row() && !stack.from_row("statusId"));
+    }
+
+    #[test]
+    fn a_forms_record_is_not_the_pages_and_no_row() {
+        let record = || IndexMap::from_iter([("statusId".to_string(), Value::string("Open"))]);
+        let mut stack = ContextStack::new();
+        stack.push_record(record()).unwrap();
+        assert!(!stack.in_row() && stack.in_record() && stack.from_row("statusId"));
+        // a list in the form, and a form in its row
+        stack.push_row(IndexMap::default()).unwrap();
+        stack.push_record(record()).unwrap();
+        assert!(stack.in_row() && stack.from_row("statusId"));
+        stack.pop().unwrap();
+        assert!(stack.in_row());
+        stack.pop().unwrap();
+        assert!(!stack.in_row());
     }
 
     #[test]

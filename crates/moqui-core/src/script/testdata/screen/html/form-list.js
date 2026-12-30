@@ -225,6 +225,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
         }
         }
     ],
+    "rowFields": ["id","title","qty","amt","status","link","h","b"],
     "allFields": [
         {"name": "id", "title": () => ec.l10n.localize("ID")},
         {"name": "title", "title": () => ec.l10n.localize("The Title")},
@@ -529,6 +530,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Cols] -->\n"
     ],
     "finalCells": [
     ],
+    "rowFields": ["a","b","c"],
     "allFields": [
         {"name": "a", "title": () => ec.l10n.localize("A")},
         {"name": "b", "title": () => ec.l10n.localize("B")},
