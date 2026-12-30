@@ -1077,7 +1077,7 @@ one, at most 500 at a time, when they come near the view. Functions given anew b
   `favorite`, Escape ends the selection. The strip of months at the edge is a stop of its own (a `slider`): arrows by month, Page up and Page down by year.
 - **After a change** call `refresh({removed: ids})`: the groups are read again, and the items in view of those whose `version` or `count` changed (all,
   with no `version`). What is in view, the active item (the one after it, when it is gone) and the selection stay; `removed` leaves the selection.
-  So does an item whose group is gone, or was read whole again without it (moved to another month that is loaded, it stays). Not known, and so still
+  So does an item whose group is gone, or was read whole again without it (moved to another month that is loaded, it stays), and a notice says how many these are. Not known, and so still
   selected, is one of a group that is read in part, and an id the page gave itself that no group has shown: a service that acts on the ids must allow for one that is gone. `update(items)`
   puts new fields (`{id, isFavorite}`) on items that are loaded.
 - `neighbor(item, by)` answers the item so many places on, or null past the ends; `focusItem(item)` goes to one and focuses it. Both know what
@@ -1100,7 +1100,7 @@ the one before, so it goes on past what the grid has loaded. Escape, Back and Cl
   and stops at the last one.
 - What cannot be shown, or has no address, is said by its name, with `problem` or why, and Download, which is not offered where the server refused the file with its reason; what is only not ready yet, with Try again. A video
   that is being made is said to be, and plays once it is there ([A file that does not play](#a-file-that-does-not-play)).
-- `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
+- `stop()` ends a slideshow: call it as a menu for the item opens, or the slideshow brings another item under it. `leave()` goes on from an item that is gone (to the next, else the one before, else it closes); `refresh()` asks for the ones beside it again after
   the grid's `refresh`. The slots are `title`, `actions` and `details`, each with `item`.
 
 ## The player
