@@ -35,7 +35,8 @@
     // it off; note(key, text) puts a screen's few words after its label, kept until note(key, null) or clear(); clear()
     // takes every one off, which a sign-out does (beforeLogoutHooks). Reactive; the label, note and title are plain text, cut
     // short and shown as text. The indicators the server's shell-indicator providers answer (the apps' and those a
-    // component's conf registers for every user) are the shell's own (loadShellIndicators).
+    // component's conf registers for every user) are the shell's own (loadShellIndicators). One with place: "screen" is no
+    // status but something to do with the page as it is shown: a button of its icon alone, right after the screen's path.
     const INDICATOR_TONES = ["primary", "positive", "warning", "negative", "info"];
     const indicatorText = (value, max) => (value === null || value === undefined || typeof value === "object" ? "" : String(value))
         .replace(/[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -55,7 +56,7 @@
             const url = onClick ? null : indicatorPath(typeof action === "string" ? action : action && action.url);
             indicatorState.items[id] = { key: id, label, icon: /^[a-z0-9_]{1,60}$/.test(String(value.icon || "")) ? value.icon : "sym_o_info",
                 tone: INDICATOR_TONES.indexOf(value.tone) >= 0 ? value.tone : "primary", title: indicatorText(value.title, 200), url, onClick,
-                sequence: Number(value.sequence) || 0, source: indicatorText(value.source, 60) };
+                place: value.place === "screen" ? "screen" : "", sequence: Number(value.sequence) || 0, source: indicatorText(value.source, 60) };
             return true;
         },
         remove(key) { delete indicatorState.items[key]; },
@@ -16297,6 +16298,9 @@
         "            <span class=\"m-record-walk-text\" aria-live=\"polite\">{{recordWalkText}}</span>\n" +
         "            <q-btn flat dense round size=\"sm\" icon=\"chevron_right\" :aria-label=\"labels.recordNext\" aria-keyshortcuts=\"]\" @click=\"stepRecord(1)\"><q-tooltip>{{labels.recordNext}} ]</q-tooltip></q-btn>\n" +
         "        </span>\n" +
+        // the shell indicators of place "screen": what is to do with the page as it is shown, whose use tells nothing to the page's telemetry
+        "        <q-btn v-for=\"indicator in screenIndicatorList\" :key=\"indicator.key\" :id=\"'m-indicator-' + indicator.key\" flat round dense class=\"m-screen-indicator\"\n" +
+        "                data-no-analytics :icon=\"indicator.icon\" :aria-label=\"indicator.text\" @click=\"indicatorClick(indicator)\"><q-tooltip>{{indicator.title || indicator.text}}</q-tooltip></q-btn>\n" +
         "\n" +
         "        <q-space></q-space>\n" +
         "\n" +
@@ -18032,7 +18036,8 @@
             // that tab the button links to them itself. Below 800 px Today, Alerts and Chat are one tray button (key tray, any: it
             // opens the tray on its last tab, whose tabs switch) with their counts summed, and below 600 px Call is there only while
             // there are missed calls (or where no other button opens the tray), so a phone header does not overflow. The updates count has no button: the Alerts tab shows it.
-            shellIndicatorList() { return moqui.shellIndicators.list(); },
+            shellIndicatorList() { return moqui.shellIndicators.list().filter((item) => !item.place); },
+            screenIndicatorList() { return moqui.shellIndicators.list().filter((item) => item.place === "screen"); },
             headerCounters() {
                 const tab = (key) => this.trayTabs.find((one) => one.key === key);
                 const values = this.shellValues;
