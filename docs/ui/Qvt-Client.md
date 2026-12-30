@@ -346,6 +346,12 @@ save adds or removes something before it.
   answered with the page; the levels above it are drawn in place, and the containers in it load again. The method takes new data as after the page's own saves: an
   `m-form` that stays keeps its first values, so one with a version needs a `:key` that changes. One without the method loads as before.
 - **Dialogs that stay open** stay as they are, with no dialog made again in their place.
+- **What is open over a row stays with its record.** Rows are matched by their place, so a dialog, a menu or a cursor in one may have another record's
+  row under it after the update. It stays only where what tells the record is the same (`moqui.watch.staysOpen`, `focusStays`): the list's key fields where they
+  are known, else all that its forms send or show and the user does not type, and the address they are sent to; where they have none of that, what the row itself
+  has. Else it closes, and what was typed is offered to be copied. A form in a dialog keeps the version it was opened with, so that it is refused once when somebody
+  saved meanwhile. A question (`data-confirm`) and the password for `recent-auth` are answered for what the form would have sent as they were asked: when it is
+  something else by then nothing is sent, and the user is told to look at the page. So give a row's dialog a hidden key, or the list its `key-fields`.
 - **A component that posts by itself**, or is told of a change, calls `moqui.inPlace.reload(this)` and not `$root.reloadSubscreens()`: the
   page in place when it can be, with the dialog around the component closed, else loaded as before. Its own `shellRefresh()` must not call it.
 - **A component that copies a property as it is made** shows the old value after an update. It injects `mInPlace` and watches

@@ -137,3 +137,36 @@ feature("what is typed on in a field of a row goes to its record though the rows
         out.twin == ["BODY", "BODY"]
     }
 })
+
+// each row has a link, and dialogs that hide nothing of the row's record: a form that shows its key in a field to read, one that is sent to an
+// address of its own, and a text
+const SHOWN = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="tbody">'+rows.map(([id,name],at)=>{
+            const dialog=(of,body)=>'<m-container-dialog id="'+of+'_'+at+'" button-text="'+of+' '+id+'">'+body+'</m-container-dialog>';
+            const form=(of,to,values,body)=>dialog(of,'<m-form id="'+of+'Form_'+at+'" name="'+of+'Form_'+at+'" action="'+to+'" :fields-initial="{'+values+'note:\\'\\'}" v-slot="f">'+body+line('note','Note')+'</m-form>');
+            return '<div class="tr"><a href="/apps/Row?rowId='+id+'">'+name+'</a>'+form('File','/file','file:\\''+id+'\\',','<q-input readonly name="file" v-model="f.fields.file"></q-input>')+form('To','/to'+id,'','')+dialog('Text','<p class="q-pa-md">'+name+'</p>')+'</div>';}).join('')+'</div><m-dynamic-container id="Panel"`)
+feature("a dialog of a row whose key is only shown in it, whose form is sent to an address of the row, or that has a text alone closes when the page is drawn in place with another record in that row, and stays with its own", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(SHOWN)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        const drawn = (change) => {
+            page.evaluate(change)
+            page.evaluate(() => { asked.length = 0; moqui.inPlace.reload(vm.activeContainers.Panel); return true })
+            page.waitFor(() => asked.some((one) => one.startsWith("Order")) && idle())
+            pause(page, 200)
+            return page.evaluate(() => vm.$root && Object.values(vm.activeContainers).filter((one) => one.isShown === true).length)
+        }
+        const kept = ["File", "To", "Text"].map((of) => {
+            page.evaluate((of) => { named(of + " R1").click(); return true }, of)
+            page.waitFor(() => !!document.querySelector(".q-dialog"))
+            const same = drawn(() => true)
+            const moved = drawn(() => { rows.unshift(["R0", "New"]); return true })
+            page.waitFor(() => !document.querySelector(".q-dialog"))
+            drawn(() => { rows.shift(); return true })
+            return [of, same, moved].join(" ")
+        }).join()
+        return { kept }
+    },
+    then({ kept }) { kept == "File 1 0,To 1 0,Text 1 0" }
+})

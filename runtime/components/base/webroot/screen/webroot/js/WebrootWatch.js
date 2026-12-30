@@ -1357,15 +1357,17 @@
             return kept;
         },
         isVersion,
-        // What forms send that the user does not see in a field: [{of, name, value}], of is the name of the form without the number of its row. Not
-        // the versions, but with all.
-        sends(forms, all) {
+        // Whether what is typed goes into it: not in one that only shows its value.
+        isTyped: (control) => !!control && !control.readOnly && !control.disabled,
+        // What forms send that the user does not type: [{of, name, value}], of is the name of the form without the number of its row. Not the
+        // versions, but with all, and one that is a key field (keys).
+        sends(forms, keys, all) {
             return forms.reduce((sent, form) => {
                 // List_3, or List_actions_3_remove of a link that posts
                 const of = nameOf(form).replace(/_[tc]?\d+(?=_|$)/g, "_") + " ";
-                const put = (name, value) => { if (!/operationKey/i.test(name) && (all || !isVersion(name))) sent.push({ of, name, value }); };
+                const put = (name, value) => { if (!/operationKey/i.test(name) && (all || keys.includes(name) || !isVersion(name))) sent.push({ of, name, value }); };
                 hiddenIn(form).forEach((el) => { if (!/^moqui|^pageIndex$|^orderByField$|^_/i.test(el.name)) put(el.name, el.value); });
-                watch.rowNames(form, "").forEach((name) => { if (!watch.control(form, name)) put(name, watch.stored(form, name)); });
+                watch.rowNames(form, "").forEach((name) => { if (!watch.isTyped(watch.control(form, name))) put(name, watch.stored(form, name)); });
                 sent.push({ of, name: ACTION, value: String(form.action || "") });
                 return sent;
             }, []);
@@ -1412,12 +1414,13 @@
             const inIt = by.rows.get(row) || [];
             const forms = new Set(inIt.filter((form) => !isAll(form)));
             row.querySelectorAll("button[form]").forEach((one) => { const form = by.sent.get(one.form); if (form && !isAll(form)) forms.add(form); });
-            const sent = watch.sends(Array.from(forms));
+            const sent = watch.sends(Array.from(forms), keys);
             const list = inIt.find(isAll);
             if (list) {
-                const shown = Array.from(row.querySelectorAll("[name]"), (one) => one.getAttribute("name"));
-                const end = shown.map((name) => (/_\d+$/.exec(name) || [])[0]).find((one) => one);
-                if (end) watch.rowNames(list, end, by.endsOf(list).get(end) || []).forEach((name) => { if (!isVersion(name) && !shown.includes(name + end)) sent.push({ of: "row ", name, value: watch.stored(list, name + end) }); });
+                const shown = Array.from(row.querySelectorAll("[name]"));
+                const typed = shown.filter(watch.isTyped).map((one) => one.getAttribute("name"));
+                const end = shown.map((one) => (/_\d+$/.exec(one.getAttribute("name")) || [])[0]).find((one) => one);
+                if (end) watch.rowNames(list, end, by.endsOf(list).get(end) || []).forEach((name) => { if ((keys.includes(name) || !isVersion(name)) && !typed.includes(name + end)) sent.push({ of: "row ", name, value: watch.stored(list, name + end) }); });
             }
             const link = row.querySelector("a[href]");
             if (link) {
@@ -1466,10 +1469,9 @@
             const body = box.matches(".tbody .tr") ? box.parentElement : null;
             const of = body ? null : [rowless(nameOf(form)), boxOf(form)];
             const beside = () => (body ? Array.from(body.children).filter((one) => one.classList.contains("tr")) : watch.forms().filter((one) => rowless(nameOf(one)) === of[0] && boxOf(one) === of[1]).map((one) => one.$el));
-            // what a row next to it has too under the names of the key fields is not its key, but maybe that of the page's record
+            // what another row has too under the names of the key fields is not its key, but maybe that of the page's record
             const near = beside();
-            const place = near.indexOf(box);
-            if (was[KNOWN] && [near[place - 1], near[place + 1]].some((one) => one && same(was, watch.rowRecord(by, one, keys)))) {
+            if (was[KNOWN] && near.some((one) => one !== box && same(was, watch.rowRecord(by, one, keys)))) {
                 keys = [];
                 was = watch.rowRecord(by, box, keys);
             }
@@ -1532,14 +1534,21 @@
         staysOpen(vm, drawn, typed) {
             const all = watch.forms().filter((form) => drawn(form) && form.$options.name === "mForm");
             const inIt = (one, of) => () => watch.forms().filter((form) => of(form) === one);
+            // what tells the record of one; where its forms send nothing that does, or it has none, where they are sent and what tells its row
+            const isOf = (one, sent, keys) => {
+                const told = watch.tells(sent, keys);
+                if (told) return told;
+                const row = one.$el && one.$el.closest && one.$el.closest(".tbody .tr");
+                return Object.assign(Object.fromEntries(sent.map(({ of, name, value }) => [of + name, value])), row ? watch.rowRecord(watch.formsByRow(), row, keys) : null);
+            };
             const open = watch.openDialogs("mContainerDialog").filter((dialog) => dialog !== vm && drawn(dialog)).map((dialog) => {
                 const forms = inIt(dialog, watch.pageDialog);
                 const versions = forms().reduce((list, form) => list.concat(hiddenIn(form).filter((el) => isVersion(el.name)).map((el) => ({ form, el, value: el.value }))), []);
-                return { one: dialog, forms, is: inRow(dialog.id) ? () => watch.tells(watch.sends(forms()), keyNames(dialog)) || {} : () => ({}), versions, there: () => dialog.isShown };
+                return { one: dialog, forms, is: inRow(dialog.id) ? () => { const keys = keyNames(dialog); return isOf(dialog, watch.sends(forms(), keys), keys); } : () => ({}), versions, there: () => dialog.isShown };
             });
             new Set(all.map(watch.menuOf).filter((menu) => menu)).forEach((menu) => {
                 const forms = inIt(menu, watch.menuOf);
-                open.push({ one: menu, forms, is: () => watch.tells(watch.sends(forms(), true), []) || {}, versions: [], there: () => forms().length > 0 });
+                open.push({ one: menu, forms, is: () => watch.tells(watch.sends(forms(), [], true), []) || {}, versions: [], there: () => forms().length > 0 });
             });
             // one that loads a screen of its own: that stays, but its address, which it loads again, and its title are of the row there now
             watch.openDialogs("mDynamicDialog").filter((dialog) => dialog !== vm && drawn(dialog) && isRowDialog(dialog)).forEach((dialog) => {
