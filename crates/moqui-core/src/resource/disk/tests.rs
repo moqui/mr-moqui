@@ -450,6 +450,47 @@ fn a_changed_file_of_the_same_size_is_another_content() {
     assert!(err.message().contains("changed while it was read"), "{err}");
 }
 
+/// Two files of one size and time, as of a camera's burst on a card, that swap their names: each name has another tag, by which
+/// nobody who was given one is sent the other. One that is open goes on under a new name, or with new rights.
+#[cfg(unix)]
+#[test]
+fn files_of_one_size_and_time_that_swap_names_have_other_tags() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("swap");
+    let past = std::time::SystemTime::now() - Duration::from_secs(60);
+    for (path, text) in [("1.tif", "one"), ("2.tif", "two")] {
+        scratch.put(path, text);
+        let file = File::options().write(true).open(scratch.at(path)).unwrap();
+        file.set_modified(past).unwrap();
+    }
+    let context = world(&scratch);
+    let resources = context.factory().resource();
+    let tags = || {
+        ["1.tif", "2.tif"].map(|path| {
+            let location = format!("disk://box/{path}");
+            let tag = resources.content_address(&location).unwrap().unwrap().tag;
+            assert_eq!(
+                resources.open(&location).unwrap().unwrap().source.tag(),
+                Some(tag.clone())
+            );
+            tag
+        })
+    };
+    let before = tags();
+    // the same at every look
+    assert_eq!(tags(), before);
+    let opened = resources.open("disk://box/1.tif").unwrap().unwrap();
+    // past the tick that the files were made in
+    std::thread::sleep(Duration::from_millis(50));
+    for (from, to) in [("1.tif", "3.tif"), ("2.tif", "1.tif"), ("3.tif", "2.tif")] {
+        std::fs::rename(scratch.at(from), scratch.at(to)).unwrap();
+    }
+    let after = tags();
+    assert!(before.iter().all(|tag| !after.contains(tag)), "{before:?} {after:?}");
+    std::fs::set_permissions(scratch.at("2.tif"), std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert_eq!(read_all(opened.source.as_ref()).unwrap(), b"one");
+}
+
 /// A walk gives what a listing shows, with the tag a response is pinned to, and nothing hidden, also by a cursor.
 #[cfg(unix)]
 #[test]

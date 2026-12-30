@@ -194,7 +194,7 @@ fn a_picture_is_made_once_and_stays_with_its_content() {
     assert_ne!(bytes_at(&changed.locations[0]), bytes_at(&made.locations[0]));
 }
 
-/// The storage names both by their size and time, which are the same.
+/// On a file system that keeps no more of them the storage has one tag for both.
 #[test]
 fn two_files_of_a_disk_with_one_size_and_time_have_each_its_own_picture() {
     let scratch = Scratch::new("disk");
@@ -221,15 +221,6 @@ fn two_files_of_a_disk_with_one_size_and_time_have_each_its_own_picture() {
     };
     put("bob.bmp", 10);
     put("carol.bmp", 200);
-    let tag = |name: &str| {
-        ctx.factory()
-            .resource()
-            .content_address(&asked(name).location)
-            .unwrap()
-            .unwrap()
-            .tag
-    };
-    assert_eq!(tag("bob.bmp"), tag("carol.bmp"));
     let bob = one(&ctx, &turns, &store, &asked("bob.bmp"), 320).unwrap();
     let carol = one(&ctx, &turns, &store, &asked("carol.bmp"), 320).unwrap();
     assert!(bob.made && carol.made);
