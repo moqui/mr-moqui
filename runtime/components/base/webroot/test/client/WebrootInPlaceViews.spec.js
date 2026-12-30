@@ -65,9 +65,17 @@ feature("a save while a board shows draws the page in place: its cards have what
         page.evaluate(() => { asked.length = 0; tasks.shift(); type("Edit", "Third"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => text("Title") === "Third")
-        return { before, same, gone: page.evaluate(() => [asked.join(), board()]).concat(remark(page, "T2")) }
+        const gone = page.evaluate(() => [asked.join(), board()]).concat(remark(page, "T2"))
+        // the cursor is in the second as another card comes before it
+        remark(page, "T2", "half")
+        page.evaluate(() => { asked.length = 0; order.name = "Fourth"; tasks.unshift({ id: "T0", name: "Zero", stage: "todo", at: "" }); moqui.inPlace.reload(vm.activeContainers.Panel); return true })
+        page.waitFor(() => text("Title") === "Fourth" && idle())
+        page.evaluate(() => new Promise((done) => setTimeout(() => done(true), 50)))
+        const cursor = page.evaluate(() => { const card = document.activeElement.closest(".m-board-card"); return [board(), card && card.querySelector(".cell").dataset.task, document.activeElement.value] })
+        return { before, same, gone, cursor }
     },
-    then({ before, same, gone }) {
+    then({ before, same, gone, cursor }) {
+        cursor == ["todo:Zero of Fourth,Two of Fourth done:", "T2", "half"]
         before == "todo:One of First,Two of First done:"
         same == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:One of Second,Two of Second done:", true, 0, "half a remark", "half a remark"]
         gone == ["POST /save,Order.qvt?orderId=O1&tab=lines,Panel.qvt", "todo:Two of Third done:", "half a remark"]

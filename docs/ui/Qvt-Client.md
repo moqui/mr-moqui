@@ -317,10 +317,11 @@ save adds or removes something before it.
   key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
   same record (`moqui.watch.rowKey`), else it is offered to be copied. The row is known by the key fields of its view, or by those the list
   has (`data-key-fields`: the form-list's `key-fields`, else the key of the entity its rows are values of) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
-  `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
-  are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
+  `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions, but not an operation key. Two
+  rows that are alike are not known. A row's dialog that loads a screen is known by its address in the same way: a version in it may differ only where the list's
   key fields are all in it. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
-  list that is one form, and what was typed in such a row is offered to be copied. What no form can take any more is offered at once, with
+  list that is one form, and what was typed in such a row is offered to be copied. A field that the page empties shows no error before the user
+  has been in it (`moqui.watch.quiet`). What no form can take any more is offered at once, with
   what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.
@@ -1973,14 +1974,17 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   that at once after a save from the same dialog, and when the user takes the changes with **Refresh** (`moqui.watch.unseen`). So a dialog
   opened between a save of one's own and its answer is refused once too: the client cannot tell whose version came with the page.
 - What is open over a row is known by the number of the row, which another record may have once the page is drawn. When what it sends of the
-  record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`): for a dialog the key
-  fields of the list where they are known, else all hidden values but versions; for a menu with links that post also the versions; for a dialog
-  that loads a screen its address without versions. A question (`confirmation`) that is agreed to is sent only when its button still sends
+  record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`). What a dialog's forms,
+  or the address of one that loads a screen, send is looked at without versions: the key fields of the list and all else that is named as
+  an ID, where every key field is in it, so a status or a name may change; else all of it (`moqui.watch.tells`). Of a menu with links that
+  post, all that they send counts, also the versions. A script's list is known by its key only with `key-fields`. A question (`confirmation`) that is agreed to is sent only when its button still sends
   what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
+- A card of a board, like a step or a row of the tree, is its record's where the key fields are known, so its cells and what is open over it
+  go with it when its number is another.
 - The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with
-  its cursor, so that what is typed on goes there too. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
+  its cursor, so that what is typed on goes there too. The record is known in the same way, or by its IDs where no other row has the same. A field whose record is gone loses it. A drop-down or a calendar that is open in a row
   is closed when the row is another record's (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then

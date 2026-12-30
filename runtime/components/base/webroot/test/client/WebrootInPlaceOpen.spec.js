@@ -110,9 +110,9 @@ feature("an open dialog of a row never becomes another record's when the page is
 })
 
 // each row has a menu with a link that posts, a dialog that loads a screen of its own, and a button that asks before it posts
-const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';")
-    .replace("'<m-dynamic-container id=\"Panel\"", `rows.map(([id],at)=>{const link=(name,label,more)=>'<m-form id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><input type="hidden" name="moquiPageValues" value="tab='+opened+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
-            return '<div class="tr"><q-btn-dropdown label="More '+id+'"><div>'+link('Pause','Pause')+'</div></q-btn-dropdown><m-dynamic-dialog id="Own_'+at+'" url="/apps/Row?rowId='+id+'&version='+version+'" button-text="Open '+id+'"></m-dynamic-dialog>'+link('Drop','Drop',' data-confirm="Drop this?"')+'</div>';}).join('')+'<m-dynamic-container id="Panel"`)
+const MENUS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1','One'],['R2','Two']];window.version=1;window.posted=[];window.opened='';window.keyed='';")
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map(([id,name],at)=>{const link=(name,label,more)=>'<m-form id="'+name+'_'+at+'" name="'+name+'_'+at+'" action="/'+name.toLowerCase()+'"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><input type="hidden" name="moquiPageValues" value="tab='+opened+'"><q-btn type="submit" label="'+label+' '+id+'"'+(more||'')+'></q-btn></m-form>';
+            return '<div class="tr"><q-btn-dropdown label="More '+id+'"><div>'+link('Pause','Pause')+'</div></q-btn-dropdown><m-dynamic-dialog id="Own_'+at+'" url="/apps/Row?rowId='+id+'&version='+version+'&name='+name+'" button-text="Open '+id+'"></m-dynamic-dialog>'+link('Drop','Drop',' data-confirm="Drop this?"')+'</div>';}).join('')+'</div><m-dynamic-container id="Panel"`)
     .replace("'/apps/Panel.qvt':", "'/apps/Row.qvt':()=>'<m-form id=\"Own\" name=\"Own\" action=\"/own\" :fields-initial=\"{note:\\'\\'}\" v-slot=\"f\">'+line('note','Note')+'</m-form>','/apps/Panel.qvt':")
     .replace("'/hold':()=>{", "'/pause':()=>{posted.push('pause '+window.body.get('rowId')+' '+window.body.get('version'));return '/apps/Order?orderId=O1';},'/drop':()=>{posted.push('drop '+window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
     .replace(/\['m-form','m-text-line'.*?\]\.forEach\(/, "document.addEventListener('click',moqui.qvt.onConfirmClick,true);Object.keys(moqui.qvt.components).forEach(")
@@ -136,9 +136,11 @@ feature("an open menu of a row, a dialog of a row that loads its own screen, and
         out.menuMoved = drawn(() => { rows.unshift(["R0", "New"]); return true })
         click("More R1", ".q-menu form")
         out.menuVersion = drawn(() => { version = 2; return true })
+        // the list says what its key is: another name is no other record
+        drawn(() => { keyed = "rowId"; return true })
         click("Open R1", ".q-dialog input[name=note]")
         page.evaluate(() => { const el = document.querySelector(".q-dialog input[name=note]"); el.focus(); el.value = "own"; el.dispatchEvent(new Event("input", { bubbles: true })); return true })
-        out.ownSame = drawn(() => { version = 3; return true })
+        out.ownSame = drawn(() => { version = 3; rows[1][1] = "One_renamed"; return true })
         out.ownMoved = drawn(() => { rows.shift(); return true })
         page.evaluate(() => { moqui.watch.state.lost = []; moqui.watch.state.conflictShow = false; return true })
         page.waitFor(() => !document.querySelector(".q-dialog"))

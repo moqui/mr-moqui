@@ -67,6 +67,8 @@ const ROW_CASES = {
     "a row without its id, then a record that has one": [[{ orderId: "O1", lineId: "" }], [{ orderId: "O1", lineId: "L7" }], "-", "0"],
     "the row to add with, after a record was added": [[{ itemId: "I1" }, { itemId: "" }], [{ itemId: "I1" }, { itemId: "I2" }, { itemId: "" }], "0,-,1", ""],
     "a record's row that went, before the row to add with": [[{ itemId: "I1" }, { itemId: "" }], [{ itemId: "" }], "1", "0"],
+    "the same but for its operation key, as is a form whose name ends in a record's number": [[{ workEffortId: "W1", operationKey: "a" }], [{ workEffortId: "W1", operationKey: "b" }], "0", ""],
+    "an operation key alone, which tells nothing": [[{ operationKey: "a" }], [{ operationKey: "b" }], "-", "0"],
     "another value than the row had": [[{ orderId: "O1" }], [{ orderId: "O1", lineId: "L7" }], "-", "0"],
     "a key that the user sees in a control": [[{ orderId: "O1", code: "X" }], [{ orderId: "O1", code: "Y" }], "-", "0", "code", ["note", "code"]],
     "the same, in two rows": [[{ orderId: "O1", code: "X" }], [{ orderId: "O1", code: "X" }, { orderId: "O1", code: "X" }], "-,-", "0", "code", ["note", "code"]],
@@ -101,7 +103,7 @@ feature("what is typed in a row goes back by itself only into the one row that i
     },
     then({ wrong, turn }) {
         wrong == []
-        turn == 56
+        turn == 64
     }
 })
 
