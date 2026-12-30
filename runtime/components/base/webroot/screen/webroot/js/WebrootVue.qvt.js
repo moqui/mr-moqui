@@ -1751,7 +1751,7 @@
             // a form that comes with it does not take the cursor
             formFocus.reload();
             if (!stays) inPlace.anew(vm, text, kept);
-            else if (moqui.watch) moqui.watch.redraws(vm, () => take(text));
+            else if (moqui.watch) moqui.watch.redraws(vm, () => take(text), !!unasked);
             else take(text);
             // its elements stay and may be of another record now, so what an agent was told of them does not hold (WebrootAssistPage.js)
             const told = () => { if (moqui.assist && moqui.assist.page && moqui.assist.page.redrawn) moqui.assist.page.redrawn(vm.$el); };
@@ -3356,14 +3356,34 @@
             keepOpen.names(keepValues).forEach((name) => { if (fields && fields[name] !== undefined) out[name] = fields[name]; });
             return out;
         },
-        put(id, values, url, now) { if (id) keepOpen.entries[id] = { values: values || {}, url: String(url || ""), at: now === undefined ? Date.now() : now }; },
-        // the entry left for a dialog of this id on this screen, taken once; none after MS
-        take(id, url, now) {
+        // is: what tells its record (tells), of a dialog that is one of several with a number
+        put(id, values, url, now, is) { if (id) keepOpen.entries[id] = { values: values || {}, url: String(url || ""), at: now === undefined ? Date.now() : now, is: is || null }; },
+        // the entry left for a dialog of this id on this screen, taken once; none after MS. vm: the dialog, which has to be of the same record: another
+        // row or entry may have the number by then, and in a section-iterate within another each group has the same ones.
+        take(id, url, now, vm) {
             const entry = id ? keepOpen.entries[id] : null;
-            if (!entry) return null;
+            if (!entry || (vm && entry.is && !keepOpen.isOf(vm, entry.is))) return null;
             delete keepOpen.entries[id];
             const at = now === undefined ? Date.now() : now;
             return at - entry.at <= keepOpen.MS && entry.url === String(url || "") ? entry : null;
+        },
+        // What a form in such a dialog sends that the user does not type, {name: value}, or null.
+        tells(vm, form) {
+            if (!moqui.watch || !/_[tc]?\d+$/.test(vm.id || "")) return null;
+            const is = Object.fromEntries(moqui.watch.sends([form], []).filter(({ name, value }) => !name.startsWith(" ") && value).map(({ name, value }) => [name, value]));
+            return Object.keys(is).length ? is : null;
+        },
+        // Whether a dialog that is not open yet is of that record: by the address it loads, else by the first values of the forms in its content.
+        isOf(vm, is) {
+            const has = (values) => Object.keys(is).every((name) => values && String(values[name] === null || values[name] === undefined ? "" : values[name]) === is[name]);
+            if (vm.url) return has(Object.assign({}, is, Object.fromEntries(Object.entries(moqui.searchToObj(String(vm.url).split("?")[1] || "")).filter(([name]) => name in is))));
+            const look = (node) => {
+                if (Array.isArray(node)) return node.some(look);
+                if (!node || !node.__v_isVNode) return false;
+                const first = node.props && (node.props["fields-initial"] || node.props.fieldsInitial);
+                return first ? has(first) : Array.isArray(node.children) && look(node.children);
+            };
+            return !!vm.$slots.default && look(vm.$slots.default());
         },
         // Whether a form takes part: not a link's hidden form (m-link-form) nor a row form of a list in the dialog.
         applies(form) {
@@ -3387,7 +3407,7 @@
                 if (dialog && dialog.focusFirst) dialog.focusFirst();
             });
             if (!reloadPage) return;
-            keepOpen.put(vm.id, values, rootVm_.currentLinkUrl);
+            keepOpen.put(vm.id, values, rootVm_.currentLinkUrl, undefined, keepOpen.tells(vm, form));
             vm.keptForm = form;
             // a page drawn in place keeps the dialog as it is, unless the save gave it another place on the page
             if (inPlace.page(rootVm_) && inPlace.again(rootVm_, () => {
@@ -3422,7 +3442,7 @@
         },
         // a dialog made: open it again when one of its id was kept open on this screen
         reopen(vm) {
-            const entry = keepOpen.take(vm.id, vm.$root && vm.$root.currentLinkUrl);
+            const entry = keepOpen.take(vm.id, vm.$root && vm.$root.currentLinkUrl, undefined, vm);
             if (!entry) return false;
             vm.keptValues = entry.values;
             vm.keptTyped = entry.typed || null;
@@ -4201,12 +4221,15 @@
         button.disabled = true;
         if (dialog) dialog.focus({ preventScroll: true });
         button.mRest = rest;
+        button.mEntry = moqui.watch ? moqui.watch.entryOf(button) : null;
         setTimeout(() => enableButton(button), 3000);
     };
     const enableButton = (button) => {
         const rest = button.mRest;
         button.disabled = false;
         button.mRest = null;
+        // of another entry by now
+        if (button.mEntry && !moqui.watch.isEntry(button, button.mEntry)) return;
         if (rest && button.isConnected && rest.includes(root.document.activeElement)) button.focus({ preventScroll: true });
     };
 
@@ -4459,7 +4482,7 @@
                 boxes.push({ id: box.id, at: all.indexOf(control), nth: all.filter((el) => focusBack.label(el) === label).indexOf(control) });
             }
             const form = (control.form && control.form.id) || "";
-            return { label, boxes, form, last: !focusBack.row(form, 1) };
+            return { label, boxes, form, last: !focusBack.row(form, 1), entry: moqui.watch ? moqui.watch.entryOf(control) : null };
         },
         // The form of the row n after the one whose form is form (<list>_<n>), or null.
         row(form, n) {
@@ -4473,8 +4496,13 @@
             const next = last && !focusBack.row(form, 2) ? focusBack.row(form, 1) : null;
             return next && next.tagName === "FORM" && focusBack.controls(next).some((el) => focusBack.label(el) === label) ? formFocus.firstControl(next) : null;
         },
-        find({ label, boxes, form, last }, late) {
+        find({ label, boxes, form, last, entry }, late) {
             const doc = root.document;
+            // in an entry of a section-iterate: where its record is now, and in no other
+            if (entry) {
+                const its = moqui.watch.inEntry(focusBack.controls(doc.body).filter((el) => focusBack.label(el) === label), entry);
+                return its.length && its.every((el) => el.closest("form") === its[0].closest("form")) ? its[0] : null;
+            }
             const there = boxes.find(({ id }) => !id || doc.getElementById(id));
             const all = there ? focusBack.controls(there.id ? doc.getElementById(there.id) : doc.body) : [];
             const same = all.filter((el) => focusBack.label(el) === label);
@@ -4501,7 +4529,7 @@
                 const free = !at || at === doc.body;
                 const elsewhere = !free && !control.contains(at) && !at.closest(".q-dialog, .q-menu");
                 if (elsewhere || Date.now() > until) { focusBack.now = null; return; }
-                if (free && !control.isConnected) {
+                if (free && (!control.isConnected || (place.entry && !moqui.watch.isEntry(control, place.entry)))) {
                     gone = gone || Date.now();
                     const found = focusBack.find(place, Date.now() - gone > focusBack.LATE);
                     // the page scrolls to an add row only, which is a line further down than it was

@@ -407,7 +407,7 @@ starts the form again (its first values, but the fields named in `keep-values` a
 a form with a `submit-reload-id` loads only that container, one with `submit-stay` loads nothing, and the dialog stays as it is. A link's hidden form
 (`m-link-form`) and a row form of a list in the dialog take no part. The screen loading again makes the dialog anew, so the
 dialog leaves its id, the kept values and the screen's URL in `moqui.keepOpen.entries`, and as it goes (`beforeUnmount`,
-`leaving`) what the user typed since the save; the dialog made with that id on the same screen within 30 s takes them
+`leaving`) what the user typed since the save; the dialog made with that id, and for the same record where it is one of several with a number, on the same screen within 30 s takes them
 (`take`), opens and gives them to its forms (`keptValues` as first values, `keptTyped` as typed, read in `m-form`'s
 `created`), and a dynamic dialog asks for its screen again. The form started again shows no validation (Quasar's
 `resetValidation` after the emptied fields are drawn, so a required one is not marked Required). The dialog made again opens with
@@ -461,7 +461,9 @@ An add row that is the last of a list's rows (not a `last-row-field` row) has th
 so the next line is typed at once: the line it added has its place and its form's id, `<list>_<n>`, and it is `<list>_<n + 1>`.
 A reload in place that no form asked for, or a change made elsewhere that the page takes (Entity Watch), keeps the focus of
 the page's own button or link the same way; a dialog that is open while the page under it is drawn again (that change, a keep-open dialog's save) goes back to its own button
-as it closes. The page does not scroll to it.
+as it closes. The page does not scroll to it. In an entry of a `section-iterate` and in a row that is by the record and not by the ID or the
+number, which another entry may have by then (in a `section-iterate` within another each group has the same IDs): the focus goes with the entry,
+in a field and on a button, and where the entry is gone nothing has it.
 A form's `focus-field` or `refocus-field` goes first, and a user who has gone to another control stays there. A button is off
 while its save runs: in a dialog the dialog has the focus meanwhile, so Tab stays in it, and a refused save has the focus on the
 field with the error, else on the form's `focus-field`, its text selected, so the correction is typed at once (`m-form`
