@@ -329,17 +329,18 @@ feature("a parent that shows the record is drawn in place with its page, asked f
 
 // with a read-only form that has no transition, a drop-down whose options depend on another field, and a container at an address of the record
 const DEPENDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form-link id="Info" action="/apps/Order" :fields-initial="{status:\\''+order.status+'\\',find:\\'\\'}" v-slot="f">'+line('status','Status')+line('find','Find')+'</m-form-link>'+
-            '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null}" v-slot="f">'+line('area','Area')+
+            '<m-form id="Place" name="Place" action="/place" :fields-initial="{area:\\''+area+'\\',spot:\\''+spot+'\\',way:null,phone:\\''+phone+'\\'}" v-slot="f">'+line('area','Area')+
+                '<m-text-line name="phone" id="Phone" label="Phone" mask="(###) ###-####" v-model="f.fields.phone"></m-text-line>'+
                 '<m-drop-down name="way" id="Way" label="Way" v-model="f.fields.way" :fields="f.fields" :options="[{value:\\'air\\',label:\\'By air\\'},{value:\\'sea\\',label:\\'By sea\\'}]"></m-drop-down>'+
                 '<m-drop-down name="spot" id="Spot" allow-empty label="Spot" v-model="f.fields.spot" :fields="f.fields" :options="[{value:\\''+spot+'\\',label:\\'Spot '+spot+'\\'}]" options-url="/spots" :depends-on="{area:\\'area\\'}"></m-drop-down></m-form>'+
             '<m-form id="Yard" name="Yard" action="/yard" :fields-initial="{gate:'+(gate?'\\''+gate+'\\'':null)+',dock:null}" v-slot="f">'+['gate','dock'].map((name)=>'<m-drop-down name="'+name+'" id="'+name+'" allow-empty label="'+name+'" v-model="f.fields.'+name+'" :fields="f.fields" :options="['+(gate?'{value:\\''+gate+'\\',label:\\'Gate '+gate+'\\'}':'')+']" options-url="/gates" server-search></m-drop-down>').join('')+'</m-form>'+
             '<m-dynamic-container id="Area" url="/apps/Area?area='+area+'"></m-dynamic-container>'+'<m-dynamic-container id="Panel"`)
-    .replace("window.asked=[];", "window.asked=[];window.area='A';window.spot='a1';window.gate='g1';")
+    .replace("window.asked=[];", "window.asked=[];window.area='A';window.spot='a1';window.gate='g1';window.phone='8015551237';")
     .replace("'/apps/Panel.qvt':", "'/apps/Area.qvt':()=>'<i id=\"AreaText\">Area '+new URL(asked[asked.length-1],'http://x/').searchParams.get('area')+'</i>','/apps/Panel.qvt':")
-    .replace("'/save':()=>{", "'/save':()=>{area='B';spot='b2';gate='';order.status='Moved';")
+    .replace("'/save':()=>{", "'/save':()=>{area='B';spot='b2';gate='';phone='8015551234';order.status='Moved';")
     .replace("window.body=init.body instanceof", "if(at.pathname==='/gates')return new Response(JSON.stringify([{value:'g1',label:'Gate g1'},{value:'g2',label:'Gate g2'}]),{headers:{'Content-Type':'application/json'}});if(at.pathname==='/spots'){asked.push('spots');return new Response(JSON.stringify(area==='B'?[{value:'b1',label:'Spot b1'},{value:'b2',label:'Spot b2'}]:[{value:'a1',label:'Spot a1'}]),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
     .replace("['m-form',", "['m-form','m-form-link','m-drop-down',")
-feature("what is stored comes to a form without a transition too, with what is typed in it kept; a field another depends on neither clears it nor has its options asked for over those of the page; no option of a value that is gone stays, but the one the user chose; a container goes to the record's new address", {
+feature("what is stored comes to a form without a transition too, with what is typed in it kept; a field another depends on neither clears it nor has its options asked for over those of the page; no option of a value that is gone stays, but the one the user chose; a masked text is not taken for a change; a container goes to the record's new address", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
         page.setContent(DEPENDS)
@@ -358,14 +359,16 @@ feature("what is stored comes to a form without a transition too, with what is t
             look(vm.$.subTree)
             const place = moqui.watch.forms().find((form) => form.$attrs.id === "Place")
             return { status: document.querySelector('#Info input[name="status"]').value, find: document.querySelector('#Info input[name="find"]').value,
-                place: place.fields.area + place.fields.spot + place.fields.way, shown: document.querySelector("#Place").innerText.includes("Spot b2"),
+                place: place.fields.area + place.fields.spot + place.fields.way, phone: [place.fields.phone, document.querySelector("#Phone").value, moqui.watch.typedNames(place).join()].join("|"), shown: document.querySelector("#Place").innerText.includes("Spot b2"),
                 options, asks: asked.filter((one) => one === "spots").length, dock: document.querySelector("#Yard").innerText.includes("Gate g2") }
         })
     },
-    then({ status, find, place, shown, options, asks, dock }) {
+    then({ status, find, place, phone, shown, options, asks, dock }) {
         status == "Moved" && find == "what I look for"
         // the first option, which it had before too
         place == "Bb2air" && shown == true
+        // a masked text is what is stored, not as it is shown
+        phone == "8015551234|(801) 555-1234|"
         options == { way: "air,sea", spot: "b2", gate: "", dock: "g2" }
         asks == 0
         dock == true
@@ -786,13 +789,13 @@ feature("a save of a parent's dialog draws the parent in place and has a .qvue p
 
 // components that keep a copy of what they are given or loaded: a tree of nodes, the columns of a list, a find by a period, a list whose
 // rows are read at one address, and a record's card
-const COPIES = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-tree-top id="Nodes" items="/nodes"></m-tree-top>'+
+const COPIES = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-tree-top id="Nodes" items="/nodes" open-path="'+openAt+'"></m-tree-top>'+
             '<m-form-column-config id="Columns" action="/columns" form-location="/T#T" :columns-initial="'+JSON.stringify(columns).replace(/"/g,'&quot;')+'"></m-form-column-config>'+
             '<m-form-link id="Find" action="/apps/Order" :fields-initial="{when_period:\\'7d\\',when_from:'+(from?'\\''+from+'\\'':'null')+',when_thru:null}" v-slot="f"><m-date-period id="When" name="when" label="When" :fields="f.fields"></m-date-period></m-form-link>'+
             '<m-form-list name="Rows" rows="/rows" selection selection-field="id" skip-form><template v-slot:row="r"><div class="td row-name">{{r.fields.name}}</div></template></m-form-list>'+
             '<m-record-card record-entity="Order" record-id="O1" card-url="/card"></m-record-card>'+'<m-dynamic-container id="Panel"`)
-    .replace("window.asked=[];", `window.asked=[];window.from='';window.columns=[{id:'hidden',label:'Not shown',children:[{id:'b',label:'B'}]},{id:'column_1',label:'Column 1',children:[{id:'a',label:'A'}]}];
-    window.reads={'/nodes':()=>{const id=window.body.get('treeNodeId');return id==='#'?[{id:'N1',text:'Top '+order.name,children:true},{id:'N2',text:'Shut',children:true}]:[{id:id+'a',text:'Under '+id+' '+order.name,children:false}];},
+    .replace("window.asked=[];", `window.asked=[];window.openAt='N2';window.from='';window.columns=[{id:'hidden',label:'Not shown',children:[{id:'b',label:'B'}]},{id:'column_1',label:'Column 1',children:[{id:'a',label:'A'}]}];
+    window.reads={'/nodes':()=>{const id=window.body.get('treeNodeId');window.openedAt=window.body.get('treeOpenPath');return id==='#'?[{id:'N1',text:'Top '+order.name,children:true},{id:'N2',text:'Shut',children:true}]:[{id:id+'a',text:'Under '+id+' '+order.name,children:false}];},
         '/rows':()=>['x','y'].map((id)=>({id,name:id+' '+order.name})),'/card':()=>({title:'Card '+order.name,id:'O1'})};`)
     .replace("window.body=init.body instanceof", "if(reads[at.pathname]){window.body=new URLSearchParams(init.body||'');return new Response(JSON.stringify(reads[at.pathname]()),{headers:{'Content-Type':'application/json'}});}window.body=init.body instanceof")
     .replace("const answers={", "const answers={'/columns':()=>{window.sentColumns=Object.fromEntries(window.body.entries());columns=sentColumns.ResetColumns?[columns[0]]:JSON.parse(sentColumns.columnsTree);return '/apps/Order?orderId=O1';},")
@@ -804,7 +807,7 @@ const copies = () => {
     page.evaluate(() => { window.shownColumns = () => Array.from(document.querySelectorAll("#Columns .q-list"), (el) => Array.from(el.querySelectorAll("[data-column-field]"), (field) => field.dataset.columnField).join("")).join(); return true })
     return page
 }
-feature("what a tree of nodes, a client's list and a record's card have loaded is read again as the page is drawn in place, with the open nodes open and the ticked rows ticked", {
+feature("what a tree of nodes, a client's list and a record's card have loaded is read again as the page is drawn in place, with the open nodes open and the ticked rows ticked; the node the user picked stays the current one until the page is opened at another", {
     when() {
         const page = copies()
         page.evaluate(() => { document.querySelectorAll("#Nodes li i")[0].click(); document.querySelectorAll("[role=row] .q-checkbox")[2].click(); return true })
@@ -812,10 +815,21 @@ feature("what a tree of nodes, a client's list and a record's card have loaded i
         page.evaluate(() => { document.getElementById("Nodes").mine = true; document.getElementById("N1a").mine = true; type("Edit", "Second"); return true })
         pressed(page, "Save", 3)
         page.waitFor(() => document.getElementById("N1a").innerText.includes("Second") && document.querySelector(".row-name").textContent.includes("Second") && document.querySelector(".m-record-card").innerText.includes("Second"))
-        return page.evaluate(() => ({ nodes: document.getElementById("Nodes").innerText.split(/\s*\n\s*/).filter((one) => one).join(), same: !!document.getElementById("N1a").mine,
-            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected")).join() }))
+        const current = () => page.evaluate(() => document.querySelector("#Nodes .text-success").textContent + "|" + openedAt)
+        const at = [current()]
+        page.evaluate(() => { document.querySelector("#N1 > span").click(); type("Edit", "Third"); return true })
+        pressed(page, "Save", 3)
+        page.waitFor(() => document.getElementById("N1a").innerText.includes("Third"))
+        at.push(current())
+        page.evaluate(() => { openAt = "N1a"; type("Edit", "Second"); return true })
+        pressed(page, "Save", 3)
+        page.waitFor(() => document.getElementById("N1a").innerText.includes("Second") && document.querySelector(".row-name").textContent.includes("Second") && document.querySelector(".m-record-card").innerText.includes("Second"))
+        at.push(current())
+        return page.evaluate((at) => ({ at, nodes: document.getElementById("Nodes").innerText.split(/\s*\n\s*/).filter((one) => one).join(), same: !!document.getElementById("N1a").mine,
+            rows: Array.from(document.querySelectorAll(".row-name"), (el) => el.textContent + " " + el.closest("[role=row]").getAttribute("aria-selected")).join() }), at)
     },
-    then({ nodes, same, rows }) {
+    then({ at, nodes, same, rows }) {
+        at == ["Shut|N2", "Top Third|N1", "Under N1 Second|N1a"]
         nodes == "Top Second,Under N1 Second,Shut"
         same == true
         rows == "x Second false,y Second true"

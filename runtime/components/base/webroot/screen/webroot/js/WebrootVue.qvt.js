@@ -3367,8 +3367,12 @@
             top() { return this; },
             itemList() { if (this.urlItems) return this.urlItems; return Array.isArray(this.items) ? this.items : []; }
         },
-        // the page was drawn in place: its nodes are read again, and each reads its own (m-tree-item), so that what is open stays open
-        watch: { "mInPlace.count"() { this.fetchItems(this.currentPath); } },
+        // the page was drawn in place: its nodes are read again, and each reads its own (m-tree-item), so that what is open stays open.
+        // The node the user picked stays the current one, unless the page is now opened at another
+        watch: { "mInPlace.count"() {
+            if (this.openPath !== this.given_) this.currentPath = this.given_ = this.openPath;
+            this.fetchItems(this.currentPath);
+        } },
         methods: {
             fetchItems(openPath) {
                 if (!moqui.isString(this.items)) { this.urlItems = null; return; }
@@ -3378,6 +3382,7 @@
             }
         },
         mounted() {
+            this.given_ = this.openPath;
             if (!moqui.isString(this.items)) return;
             this.currentPath = this.openPath;
             this.fetchItems(this.openPath);
@@ -5754,6 +5759,12 @@
             }
         },
         methods: {
+            // q-input gives the masked text of a value it is given: what is stored stays as it is, as in a page loaded anew
+            onInput(value) {
+                if (this.mask && this.mForm && storedNow(this.mForm.fields)) return;
+                this.local = value;
+                this.$emit("update:modelValue", value);
+            },
             takeDefault(text, others) { if (text && !others) this.onInput(text); }
         }
     });
