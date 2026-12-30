@@ -197,6 +197,19 @@ test("the rows of a list are no part of the page around it, in its table and in 
     assert.equal(rows(0).page, rows(2).page);
 });
 
+test("what a page says beside a list that has no rows goes with the first one that comes and the last one that goes", () => {
+    const [none, one] = ["", '<div role="row" class="tr">L1</div>'].map((row) => '<div class="q-table__container"><div class="tbody">\n' + row + "</div></div>");
+    const say = '<div class="q-pa-sm"><p class="m-muted">Nothing is open</p> <m-link href="?all=Y">Clear filters</m-link>\n</div>\n';
+    const alike = (was, now) => { const [a, b] = [watch.read(was), watch.read(now)]; const isFirst = a.filled !== b.filled; return a.countless(isFirst) === b.countless(isFirst); };
+    const view = (rows) => `<m-list-views id="V" :rows="${rows}" shown="board"></m-list-views>`;
+    for (const [was, now, is] of [["<b>A</b>" + none + say, "<b>A</b>" + one, true], ["<div>" + none + "<!-- none --><p>None yet</p></div>", "<div>" + one + "</div>", true], [view("[]") + say, view("[{id:'1'}]"), true],
+        // nothing came, or something else of the page is another too
+        [one + say, one, false], [none + say, none, false], ["<b>A</b>" + none + say, "<b>B</b>" + one, false]]) {
+        assert.equal(alike(was, now), is, was);
+        assert.equal(alike(now, was), is, now);
+    }
+});
+
 test("a check asks for the lists of the page at the views they were written at", () => {
     const list = (form, view) => `<m-list-views id="${form}_views" :rows="[{a:1&gt;0}]" shown="${view}" rows-url="/apps/x" rows-form="${form}">`;
     assert.equal(watch.viewsIn("<p>" + list("Items", "board") + "</m-list-views>" + list("Two_1", "tree")), "Items=board&Two_1=tree");
@@ -703,7 +716,8 @@ test("a number outside the lists is what they say too, but not one in a date, an
     const alike = (one, two) => watch.read(one).countless() === watch.read(two).countless();
     for (const [one, two] of [["<b>Open · 7</b>", "<b>Open · 12</b>"], ['<m-box title="Sub-items · 1 of 2 done">1,234.50 USD</m-box>', '<m-box title="Sub-items · 2 of 3 done">987.00 USD</m-box>'],
         ['<m-checkbox-set :checkbox-count="0" :checkbox-values="[]"></m-checkbox-set>', '<m-checkbox-set :checkbox-count="1" :checkbox-values="[\'A1\']"></m-checkbox-set>'],
-        ['<q-tab label="Lines (3)"></q-tab><q-badge>3</q-badge>', '<q-tab label="Lines (4)"></q-tab><q-badge>4</q-badge>']]) assert.equal(alike(one, two), true, one);
+        ['<q-tab label="Lines (3)"></q-tab><q-badge>3</q-badge>', '<q-tab label="Lines (4)"></q-tab><q-badge>4</q-badge>'],
+        ['<m-number-card title="Open items" value="0"></m-number-card>', '<m-number-card title="Open items" value="1"></m-number-card>']]) assert.equal(alike(one, two), true, one);
     for (const [one, two] of [["<b>Open</b>", "<b>Closed</b>"], ["Due Dec 30", "Due Dec 31"], ["Due 30 December 2026", "Due 31 December 2026"], ["Due 2026-12-30", "Due 2026-12-31"], ["12/30", "12/31"], ["at 9:30", "at 9:45"],
         ["am 30.12.", "am 31.12."], ['<a href="/apps/Order?orderId=100">Next</a>', '<a href="/apps/Order?orderId=101">Next</a>'], ["-5", "5"],
         ...[["3", "4"]].map((pair) => pair.map((count) => `<m-form name="A" :fields-initial="{'count':'${count}'}"><m-text-line v-model="formProps.fields.count"></m-text-line></m-form>`))]) assert.equal(alike(one, two), false, one);

@@ -732,7 +732,11 @@
             const was = html ? watch.read(base) : null;
             const now = html ? watch.read(result.text) : null;
             // a new row makes the numbers beside its list others too, which is no more than the list says, but where a record of the page was changed
-            const ofList = () => part.kind === "list" || alike(was.page, now.page) || (!told.named && alike(was.countless(), now.countless()));
+            const ofList = () => {
+                if (part.kind === "list" || alike(was.page, now.page)) return true;
+                const isFirst = was.filled !== now.filled;
+                return !told.named && alike(was.countless(isFirst), now.countless(isFirst));
+            };
             let what = html ? (alike(was.all, now.all) ? "" : ofList() ? "list" : "page")
                 : alike(watch.timeless(base), watch.timeless(result.text)) ? "" : part.kind === "list" || (part.kind === "data" && !told.records.length) ? "list" : "page";
             const { passed } = part;
@@ -885,6 +889,8 @@
             });
             doc.querySelectorAll('[data-volatile], .m-volatile, input[type="hidden"]').forEach((el) => el.remove());
             const all = watch.timeless(doc.body.innerHTML);
+            // how many lists have rows, those of a table and those a view is made of
+            const filled = Array.from(doc.querySelectorAll(".tbody, m-list-views[\\:rows]")).filter((el) => (el.matches(".tbody") ? el.childElementCount : !/^\s*\[\s*\]\s*$/.test(el.getAttribute(":rows")))).length;
             doc.querySelectorAll(".q-table__container").forEach((el) => el.remove());
             // the rows of a list are in its views too: their values, a template for the cells of each, and what it says when it has none
             doc.querySelectorAll("m-list-views").forEach((el) => {
@@ -895,18 +901,25 @@
             doc.querySelectorAll("m-form.m-link-form").forEach((el) => { if (/_[tc]?\d+(?:_|$)/.test(el.getAttribute("name") || "")) el.remove(); });
             // how many rows can be ticked, and which
             doc.querySelectorAll("m-checkbox-set").forEach((el) => [":checkbox-count", ":checkbox-values"].forEach((name) => el.removeAttribute(name)));
-            return { all, page: watch.timeless(doc.body.innerHTML), hidden, countless: () => watch.countless(doc.body) };
+            return { all, page: watch.timeless(doc.body.innerHTML), hidden, filled, countless: (isFirst) => watch.countless(doc.body, isFirst) };
         },
         // What a page says outside its lists without the numbers in its words, as how many are open: in its texts and titles, not in an address, in
-        // what a field that can be typed in has, or in a date or a time.
-        countless(body) {
+        // what a field that can be typed in has, or in a date or a time. isFirst: a list got its first row or lost its last one, so without the
+        // paragraphs and the links, which say that it has none and what to do then.
+        countless(body, isFirst) {
             const doc = body.ownerDocument;
+            if (isFirst) {
+                body.querySelectorAll("p, m-link").forEach((el) => el.remove());
+                // from the inner ones out, what held only these
+                Array.from(body.querySelectorAll("div")).reverse().forEach((el) => { if (!el.childElementCount && !el.textContent.trim()) el.remove(); });
+            }
             const walker = doc.createTreeWalker(body, 4);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest("textarea, script, style")) node.data = watch.uncounted(node.data);
-            body.querySelectorAll(TITLED.map((name) => "[" + name + "]").join()).forEach((el) => TITLED.forEach((name) => {
-                if (el.hasAttribute(name)) el.setAttribute(name, watch.uncounted(el.getAttribute(name)));
-            }));
-            return watch.timeless(body.innerHTML);
+            const says = (els, names) => els.forEach((el) => names.forEach((name) => { if (el.hasAttribute(name)) el.setAttribute(name, watch.uncounted(el.getAttribute(name))); }));
+            says(body.querySelectorAll(TITLED.map((name) => "[" + name + "]").join()), TITLED);
+            says(body.querySelectorAll("m-number-card"), ["value", "delta", "sparkline"]);
+            const html = watch.timeless(body.innerHTML);
+            return isFirst ? html.replace(/<!--[^]*?-->/g, "").replace(/\s*([<>])\s*/g, "$1") : html;
         },
         uncounted(text) {
             if (!watch.numbers) {

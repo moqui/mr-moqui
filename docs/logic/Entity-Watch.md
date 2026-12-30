@@ -30,7 +30,8 @@ can see says nothing; the stamps the forms send are renewed without a word.
 
 - **A row that comes, goes or moves** counts as a change of its list. The numbers around a list go with it: how many are open, a
   tab's title, a badge. So a page where only a list and such numbers are others has the chip. A word, a name, a status or a date outside
-  the lists, a number in a field, or a change of a record that the page is about opens the window.
+  the lists, a number in a field, or a change of a record that the page is about opens the window. When a list gets its first row or loses its
+  last one, the paragraphs and links outside the lists are not looked at: they say that there is none and what to do then.
 - **What the user made or changed in this tab** is not offered to them. A list that has not shown it yet draws it by itself, also where it
   takes the row out of the list. What they do in another tab is offered as others' changes are.
 - **When a right of the user's ended** ([The rights of now](#the-rights-of-now)) the page is read again, and what is another is drawn at once
