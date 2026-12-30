@@ -18,8 +18,9 @@
 //!
 //! - **Never made in the request.** Who asks is answered that it is being made, how far it is, and whether it waits its turn;
 //!   and asks again. One job makes it for all who ask. What it makes is a variant ([`super::variant`]), kept as the others are.
-//! - **A few at a time.** `media@conversions` films are converted at once, fewer than there are helpers, so that a picture or a
-//!   length does not wait for a film; the others wait in their order.
+//! - **A few at a time.** `media@conversions` pictures of films are coded anew at once, fewer than there are helpers, so that a
+//!   small picture or a length does not wait for a film; the others wait in their order. A film that keeps its picture, and
+//!   needs a sound alone, waits for none of them.
 //! - **Broken off when nobody waits.** Each ask counts. Without one for `media@conversion-idle-minutes` the job is cancelled, and
 //!   what it had made goes.
 //! - **As little as is needed.** A picture or a sound that the player can play is kept as it is, where a web container holds
@@ -55,8 +56,8 @@ const LINES: &str = "lines";
 /// One that is being made.
 struct One {
     who: String,
-    /// It takes one of the few places of conversions.
-    is_film: bool,
+    /// Its picture is coded anew, which takes one of the few places of conversions.
+    is_coded: bool,
     /// Its turn in the order of asking.
     number: u64,
     asked: Instant,
@@ -92,7 +93,7 @@ impl Wanting {
     }
 
     /// Takes the making of `base` for `who`: what is to cancel it, or none when it is being made.
-    fn take(&self, base: &str, who: &str, is_film: bool) -> Result<Option<Arc<AtomicBool>>, JobError> {
+    fn take(&self, base: &str, who: &str, is_coded: bool) -> Result<Option<Arc<AtomicBool>>, JobError> {
         let mut now = lock(&self.now);
         if now.ones.contains_key(base) {
             return Ok(None);
@@ -104,7 +105,7 @@ impl Wanting {
         let cancel = Arc::new(AtomicBool::new(false));
         let one = One {
             who: who.to_string(),
-            is_film,
+            is_coded,
             number: now.next,
             asked: Instant::now(),
             fraction: None,
@@ -115,7 +116,16 @@ impl Wanting {
         Ok(Some(cancel))
     }
 
-    /// Waits until fewer than `most` films are being converted and none that asked before waits, or until nobody asked for
+    /// One whose picture was to be kept, and is coded anew after all, takes its turn as the others do.
+    fn is_coded_after_all(&self, base: &str) {
+        if let Some(one) = lock(&self.now).ones.get_mut(base) {
+            if !one.is_coded {
+                (one.is_coded, one.is_begun, one.fraction) = (true, false, None);
+            }
+        }
+    }
+
+    /// Waits until fewer than `most` pictures of films are being coded and none that asked before waits, or until nobody asked for
     /// `idle`, or `stops`.
     fn wait_turn(&self, base: &str, most: usize, idle: Duration, stops: impl Fn() -> bool) -> Result<(), JobError> {
         let mut now = lock(&self.now);
@@ -126,11 +136,11 @@ impl Wanting {
             if one.asked.elapsed() >= idle || stops() {
                 return Err(cancelled());
             }
-            let (is_film, number) = (one.is_film, one.number);
-            let films = || now.ones.values().filter(|one| one.is_film);
-            let at_work = films().filter(|one| one.is_begun).count();
-            let is_first = !films().any(|one| !one.is_begun && one.number < number);
-            if !is_film || (at_work < most && is_first) {
+            let (is_coded, number) = (one.is_coded, one.number);
+            let coded = || now.ones.values().filter(|one| one.is_coded);
+            let at_work = coded().filter(|one| one.is_begun).count();
+            let is_first = !coded().any(|one| !one.is_begun && one.number < number);
+            if one.is_begun || !is_coded || (at_work < most && is_first) {
                 if let Some(one) = now.ones.get_mut(base) {
                     one.is_begun = true;
                 }
@@ -314,7 +324,7 @@ fn wanted(
         return Ok(VariantState::Absent(pool.err()));
     }
     let who = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
-    let Some(cancel) = wanting.take(&place.base, &who, matches!(what, What::Film { .. }))? else {
+    let Some(cancel) = wanting.take(&place.base, &who, matches!(what, What::Film { keep_video: false, .. }))? else {
         return Ok(VariantState::Making);
     };
     let turn = Turn {
@@ -364,16 +374,9 @@ struct Making {
 
 impl Making {
     fn make(&self, what: What) -> Result<(), JobError> {
-        let wanting = &super::media().wanting;
         let base = &self.place.base;
         let store = ResourceStore { factory: &self.factory };
-        let stops = || ExecutionContext::with_current(|ec| ec.factory().is_shutting_down()).unwrap_or(false);
-        wanting.wait_turn(
-            base,
-            self.settings.films_at_once(),
-            self.settings.conversion_idle,
-            stops,
-        )?;
+        self.wait_turn()?;
         let marked = || {
             probe_cache::marked(
                 &store,
@@ -387,6 +390,22 @@ impl Making {
             .variants
             .get_or_make(base, &self.place.extensions, &store, marked);
         made.map(|_| ())
+    }
+
+    fn wait_turn(&self) -> Result<(), JobError> {
+        let stops = || ExecutionContext::with_current(|ec| ec.factory().is_shutting_down()).unwrap_or(false);
+        super::media().wanting.wait_turn(
+            &self.place.base,
+            self.settings.films_at_once(),
+            self.settings.conversion_idle,
+            stops,
+        )
+    }
+
+    /// Before the picture is coded anew, which was to be kept.
+    fn codes_picture(&self) -> Result<(), JobError> {
+        super::media().wanting.is_coded_after_all(&self.place.base);
+        self.wait_turn()
     }
 
     /// Runs the job, and stores what it made: the extension of that.
@@ -419,6 +438,9 @@ impl Making {
         if (keep_video || keep_audio) && pool.hello().is_some_and(|hello| hello.has_subtitles()) {
             let (info, _) = jobs().probe_told(input()?)?;
             if let Some(params) = kept(&info, keep_video, keep_audio) {
+                if !params.keep_video {
+                    self.codes_picture()?;
+                }
                 let bytes = input()?.source.len();
                 let jobs = jobs::Jobs {
                     max_output: Some(super::plain::most(bytes).max(jobs::transcoded_most(bytes))),
@@ -447,6 +469,7 @@ impl Making {
             ..TranscodeParams::default()
         };
         super::offered(&pool, &Preset::WebVideo, &params)?;
+        self.codes_picture()?;
         let (_, extension) = jobs().transcode(input()?, Preset::WebVideo, params, "webm", put)?;
         Ok(extension)
     }

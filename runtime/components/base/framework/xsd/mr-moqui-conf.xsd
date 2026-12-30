@@ -2962,8 +2962,8 @@ along with this software (see the LICENSE.md file). If not, see
                 a drive file's web-video or web-audio variant at upload, when a browser may not play it, rather than when first
                 played (asynchronously, after the upload's commit).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="conversions" type="non-neg-int-expandable" default="1"><xs:annotation><xs:documentation>The
-                films made at once into ones that a browser plays, for people who wait to play them (prepare#WebVideo): fewer than
-                workers where that is 2 or more, so that one is left for pictures and lengths.</xs:documentation></xs:annotation></xs:attribute>
+                films whose picture is made anew at once into one that a browser plays, for people who wait to play them
+                (prepare#WebVideo): fewer than workers where that is 2 or more, so that one is left for pictures and lengths.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="conversion-idle-minutes" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>A
                 conversion that no player asked for in so long is broken off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stream-sessions" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>The
