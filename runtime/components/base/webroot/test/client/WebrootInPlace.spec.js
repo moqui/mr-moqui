@@ -408,7 +408,7 @@ feature("a container goes on from the address a link gave it, drawn in place as 
 // a page and its panel, each with a script that draws something of the data once
 const DRAWS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<u id="Chart"></u><m-container-dialog id="ChartDialog" button-text="Chart"><p>Closed</p>'+(order.chart===false?'':'<script>document.getElementById("Chart").textContent="'+order.lines.length+' lines"<\\/script>')+'</m-container-dialog>'+
         '<m-dynamic-container id="Panel"`)
-    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+order.status+'</i><m-form id="Ask" name="Ask" action="/note" :fields-initial="{ask:\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form><u id="Small"></u>'+(order.small?'<script>document.getElementById("Small").textContent="'+order.small+'"<\\/script>':'')`)
+    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+order.status+'</i><m-form id="Ask" name="Ask" action="/note" :fields-initial="{ask:\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form><u id="Small"></u>'+(order.small?'<m-script>document.getElementById("Small").textContent="'+order.small+'"</m-script>':'')`)
     .replace("at.pathname==='/apps/Order.qvt'?{", "at.pathname!=='/none'?{").replace("['m-form',", "['m-form','m-script',")
 feature("a page or a container whose script is another now is made anew, so that it draws what is there now, with what was typed kept; with the script as it was it is drawn in place", {
     when() {

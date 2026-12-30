@@ -1406,8 +1406,8 @@
     const slotsWrapped = new WeakMap();
     // one that was made anew for what vm shows in place (inPlace.put), to the first of them
     const madeAgain = new WeakMap();
-    // The scripts in a screen's text, with what they are loaded from. They run once, as they are put in the page.
-    const scriptsIn = (text) => (String(text || "").match(/<script\b[^>]*\/>|<script\b[\s\S]*?<\/script>/g) || []).join("\n");
+    // The scripts in a screen's text (m-script when it says so itself), with what they are loaded from. They run once, as they are put in the page.
+    const scriptsIn = (text) => (String(text || "").match(/<(?:m-)?script\b[^>]*\/>|<(?:m-)?script\b[\s\S]*?<\/(?:m-)?script>/g) || []).join("\n");
     // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen that does not say update-in-place="false"
     // (X-Moqui-In-Place) is a component that takes another answer of the same screen (take). Vue then compares the two, so only what
     // differs is drawn, and the components that are in both stay, with what was typed in them. After a save that is answered with the
