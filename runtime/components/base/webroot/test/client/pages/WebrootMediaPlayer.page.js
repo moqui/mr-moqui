@@ -81,6 +81,21 @@ test("the queue: next, order, mixed and back, taken out, and previous within thr
     assert.equal(state.current.id, "last");
 });
 
+test("of the versions of a film the one plays that this browser can, and one that it cannot is made for it", async () => {
+    await fresh();
+    const sound = { codec: "opus", channels: 2 }, picture = (codec, height) => ({ codec, width: height * 16 / 9, height, frameRate: 25 });
+    const files = [{ name: "2160p", url: long + "#a", copyUrl: long + "#a", video: picture("none.1", 2160), sound }, { name: "1080p", url: long + "#b", copyUrl: long + "#b", video: picture("vp09.00.10.08", 1080), sound }];
+    await media.play({ items: [{ id: "film", kind: "video", title: "Film", source: () => ({ files, about: { id: "film" } }) }] });
+    await until(() => state.isPlaying && state.position > 0, "the film");
+    assert.deepEqual(JSON.parse(JSON.stringify([state.version, state.versions, state.about])), [{ index: 1, isCopy: false }, [{ name: "2160p", height: 2160 }, { name: "1080p", height: 1080 }], { id: "film" }]);
+    media.seek(20);
+    media.setVersion(0);
+    await until(() => state.version && state.version.index === 0 && state.position >= 20 && !state.status, "the other version");
+    assert.equal(state.version.isCopy, true);
+    // the sound of the file plays here, so the copy keeps it
+    assert.ok(media.videoElement().src.endsWith("#a&keeps=audio"), media.videoElement().src);
+});
+
 test("what is gone is skipped with a word, and three in a row end it", async () => {
     await fresh();
     harness.allowProblems();

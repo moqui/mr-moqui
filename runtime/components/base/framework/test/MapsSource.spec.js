@@ -750,6 +750,13 @@ feature("readiness says whether the filesystem an archive is on has room to repl
                 backup
             ),
             external: space([rows[1]], [runtimeRow(10240 * MIB)], {embedded: false, holds: null}),
+            // an archive in a git repository on disk is on the runtime's filesystem, whatever the database is
+            gitOnDisk: space(
+                [archive("GIT", "git://SPEC_REPO/region.pmtiles", 50)],
+                [runtimeRow(40 * MIB)],
+                {embedded: false, holds: null},
+                ["SPEC_REPO"]
+            ),
             // the backups written under the runtime, apart from runtime/db: that filesystem holds only the next backup
             backupOnly: space(
                 [rows[1]],
@@ -800,7 +807,7 @@ feature("readiness says whether the filesystem an archive is on has room to repl
                 .join()
         }
     },
-    then({fits, tight, dbShort, external, backupOnly, unread, statusUnread, none, thrown, thrownNone, provider, thrownProvider, embedded}) {
+    then({fits, tight, dbShort, external, gitOnDisk, backupOnly, unread, statusUnread, none, thrown, thrownNone, provider, thrownProvider, embedded}) {
         fits.checkKey == "maps.archive.space" && fits.state == "ready" && fits.fixRoute == "mapsConfiguration"
         fits.reasonCode === null
         fits.message == "/ has 10 GiB free, room for 150 MiB"
@@ -810,6 +817,7 @@ feature("readiness says whether the filesystem an archive is on has room to repl
         !dbShort.message.includes("/ has")
         external.state == "unavailable" && external.reasonCode == "ARCHIVE_SPACE_EXTERNAL_DB"
         external.message.includes("external database")
+        gitOnDisk.state == "warning" && gitOnDisk.message.startsWith("/ has 40 MiB free and needs 50 MiB")
         backupOnly.state == "warning" && backupOnly.reasonCode == "ARCHIVE_SPACE_LOW"
         backupOnly.message.startsWith("/ has 30 MiB free and needs 50 MiB: the database's archives once more in the next local")
         !backupOnly.message.includes("largest")

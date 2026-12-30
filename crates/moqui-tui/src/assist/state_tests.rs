@@ -258,6 +258,12 @@ fn a_change_of_several_lines_is_one_line_of_the_card() {
     assert_eq!(line("", "Closed"), "a.xml: (empty) → Closed");
     assert_eq!(
         line("the main tree's", "changed\n@@ -1 +1 @@\n+a"),
-        "a.xml: the main tree's → changed (… 2 more lines, in the web app)"
+        "a.xml: the main tree's → changed (… 2 more lines, in Details)"
     );
+    let long = "x".repeat(405);
+    assert_eq!(
+        line("", &long),
+        format!("a.xml: (empty) → {} (… 5 more characters, in Details)", &long[..400])
+    );
+    assert_eq!(line("", &long[..400]), format!("a.xml: (empty) → {}", &long[..400]));
 }

@@ -19,14 +19,14 @@
 //! yet (a find, an entity list, an upload) and a tools map pass through as opaque objects whose members fall back; a
 //! Set from the stack is [`Conv::Unsupported`]: the run falls back to QuickJS.
 
-use moqui_lib::object::{HostObject, Value as HostValue};
+use moqui_lib::object::{HostObject, Value as HostValue, WrapMark, WRAP_KEY};
 use quickjs_oxide::engine::api::core::{
     DataRef, InitValue, Js, JsString, ObjectRef, PropertyKey, RuntimeError, TypedArrayKind, Value,
 };
 
 use super::decimal::OxDecimal;
 use super::engine::OxideEngine;
-use crate::script::runtime::{has_special_key, SAFE_INTEGER, SET_KEY, TOO_DEEP, WRAP_KEY};
+use crate::script::runtime::{has_special_key, too_many_values, MAX_VALUES, SAFE_INTEGER, SET_KEY, TOO_DEEP};
 
 /// How deep a host value may nest when it becomes a script value, and a script value when it becomes a host value
 /// (the QuickJS bindings' limits).
@@ -180,19 +180,23 @@ fn to_js_at<J: Js>(js: &mut J, engine: &OxideEngine, value: &HostValue, depth: u
             // the names treated apart all start `__`: a map without one skips their lookups
             let special = has_special_key(entries);
             if special {
-                // A tools object keeps its data on the stack and gets its methods back from the tools shim's wrapper, as on
-                // QuickJS (`runtime/convert.rs`): its entries converted, then `__moquiWrap(name, object)`.
-                if let (Some(HostValue::String(name)), Some(wrap)) = (entries.get(WRAP_KEY), engine.tools_wrap()) {
-                    let object = js.new_object()?;
-                    for (key, item) in entries {
-                        let item = to_js_at(js, engine, item, depth + 1)?;
-                        js.set_property(&object, &engine.key(key)?, item)?;
+                // A tools object keeps its data on the stack and gets its methods back from the tools shim's wrapper: its
+                // entries converted, then `__moquiWrap(name, object)`, which sets the mark in the place kept for it. Only
+                // a mark host code made makes one ([`WrapMark`]): a map with another value under that key is data.
+                if let Some(name) = WrapMark::of(entries) {
+                    if let Some(wrap) = engine.tools_wrap() {
+                        let object = js.new_object()?;
+                        for (key, item) in entries {
+                            let item = if key == WRAP_KEY {
+                                Value::Null
+                            } else {
+                                to_js_at(js, engine, item, depth + 1)?
+                            };
+                            js.set_property(&object, &engine.key(key)?, item)?;
+                        }
+                        return Ok(js.call(wrap, Value::Undefined, &[text(name)?, Value::Object(object)])?);
                     }
-                    return Ok(js.call(wrap, Value::Undefined, &[text(name)?, Value::Object(object)])?);
-                }
-                // a `__wrap` that is not a name, or a runtime still starting: it passes through as itself, and a read of
-                // its members falls back
-                if entries.contains_key(WRAP_KEY) {
+                    // a runtime still starting: it passes through as itself, and a read of its members falls back
                     return Ok(Value::Object(js.new_host_exotic(
                         super::names::OpaqueTarget(HostObject::new(value.clone())),
                         &engine.protos.opaque,
@@ -299,7 +303,7 @@ fn object_to_js<J: Js>(js: &mut J, engine: &OxideEngine, object: &HostObject) ->
 
 /// An oxide value as a host value; an error for one that cannot be held (a function, a symbol, a cyclic value).
 pub(super) fn to_host<J: Js>(js: &mut J, engine: &OxideEngine, value: &Value) -> Result<HostValue, Conv> {
-    to_host_in(js, engine, value, &mut Vec::new())
+    to_host_in(js, engine, value, &mut Walk::default())
 }
 
 /// What gives a find its conditions as a host value: [`to_host`], and a script `Map`, the value itself or an item of its
@@ -381,12 +385,7 @@ fn scalar_to_host(value: &Value) -> Result<HostValue, Conv> {
     })
 }
 
-fn to_host_in<J: Js>(
-    js: &mut J,
-    engine: &OxideEngine,
-    value: &Value,
-    path: &mut Vec<ObjectRef>,
-) -> Result<HostValue, Conv> {
+fn to_host_in<J: Js>(js: &mut J, engine: &OxideEngine, value: &Value, walk: &mut Walk) -> Result<HostValue, Conv> {
     let Value::Object(object) = value else {
         return scalar_to_host(value);
     };
@@ -420,14 +419,14 @@ fn to_host_in<J: Js>(
         if let Some(err) = failed {
             return Err(err);
         }
-        enter(path, object)?;
+        walk.enter(object, list.len())?;
         for (index, item) in deferred {
-            let converted = to_host_in(js, engine, &Value::Object(item), path)?;
+            let converted = to_host_in(js, engine, &Value::Object(item), walk)?;
             if let Some(slot) = list.get_mut(index) {
                 *slot = converted;
             }
         }
-        path.pop();
+        walk.leave();
         return Ok(HostValue::List(list));
     }
     let mut map = indexmap::IndexMap::default();
@@ -453,14 +452,14 @@ fn to_host_in<J: Js>(
         true
     })?;
     if visited.is_some() {
-        enter(path, object)?;
+        walk.enter(object, map.len())?;
         for (index, item) in &deferred {
-            let converted = to_host_in(js, engine, item, path)?;
+            let converted = to_host_in(js, engine, item, walk)?;
             if let Some((_, slot)) = map.get_index_mut(*index) {
                 *slot = converted;
             }
         }
-        path.pop();
+        walk.leave();
         return Ok(HostValue::Map(map));
     }
     if js.as_callable(object)?.is_some() {
@@ -486,7 +485,6 @@ fn to_host_in<J: Js>(
         return Ok(host);
     }
     if js.is_array_object(object)? {
-        enter(path, object)?;
         let length = js.get_property(object, &static_key("length")?)?;
         let length = js.to_number(&length)?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -498,12 +496,13 @@ fn to_host_in<J: Js>(
                 "an array of length {length} that is mostly empty cannot be kept as a value"
             )));
         }
+        walk.enter(object, length as usize)?;
         let mut items = Vec::with_capacity(length.min(HOLES_MAX) as usize);
         for index in 0..length {
             let item = js.get_property(object, &PropertyKey::index(index))?;
-            items.push(to_host_in(js, engine, &item, path)?);
+            items.push(to_host_in(js, engine, &item, walk)?);
         }
-        path.pop();
+        walk.leave();
         return Ok(HostValue::List(items));
     }
     let prototype = js.get_prototype_of(object)?;
@@ -513,21 +512,22 @@ fn to_host_in<J: Js>(
             return Ok(converted);
         }
     }
-    enter(path, object)?;
     if !plain && is_set(js, engine, prototype)? {
+        walk.enter(object, 1)?;
         let items = js.call(
             &engine.protos.array_from,
             Value::Undefined,
             &[Value::Object(object.clone())],
         )?;
         let mut map = indexmap::IndexMap::default();
-        map.insert(SET_KEY.to_string(), to_host_in(js, engine, &items, path)?);
-        path.pop();
+        map.insert(SET_KEY.to_string(), to_host_in(js, engine, &items, walk)?);
+        walk.leave();
         return Ok(HostValue::Map(map));
     }
     // A method of the object is not data, so it is left out, as the QuickJS conversion leaves it out; the own
     // enumerable string keys in their order, as QuickJS lists them.
     let keys = js.own_property_keys(object)?;
+    walk.enter(object, keys.len())?;
     let mut map = indexmap::IndexMap::with_capacity_and_hasher(keys.len(), Default::default());
     for property in keys {
         if property.as_symbol().is_some() {
@@ -548,19 +548,44 @@ fn to_host_in<J: Js>(
                 continue;
             }
         }
-        map.insert(name.to_utf8_lossy(), to_host_in(js, engine, &item, path)?);
+        map.insert(name.to_utf8_lossy(), to_host_in(js, engine, &item, walk)?);
     }
-    path.pop();
+    walk.leave();
     Ok(HostValue::Map(map))
 }
 
-/// A cycle or a value nested past [`MAX_NESTING`] is an error, as on QuickJS.
-fn enter(path: &mut Vec<ObjectRef>, object: &ObjectRef) -> Result<(), Conv> {
-    if path.len() >= MAX_NESTING || path.contains(object) {
-        return Err(Conv::Error(TOO_DEEP.to_string()));
+/// Where a conversion to a host value is.
+#[derive(Default)]
+pub(super) struct Walk {
+    /// The lists and objects above the value.
+    path: Vec<ObjectRef>,
+    /// How many values the lists and objects entered so far hold, an object entered twice counted twice.
+    values: usize,
+}
+
+impl Walk {
+    /// Go into `object`, which holds `values` items or entries. A cycle or a value nested past [`MAX_NESTING`] is an
+    /// error, and so is one of more than [`MAX_VALUES`] in all.
+    fn enter(&mut self, object: &ObjectRef, values: usize) -> Result<(), Conv> {
+        if self.path.len() >= MAX_NESTING || self.path.contains(object) {
+            return Err(Conv::Error(TOO_DEEP.to_string()));
+        }
+        self.count(values)?;
+        self.path.push(object.clone());
+        Ok(())
     }
-    path.push(object.clone());
-    Ok(())
+
+    pub(super) fn count(&mut self, values: usize) -> Result<(), Conv> {
+        self.values = self.values.saturating_add(values);
+        if self.values > MAX_VALUES {
+            return Err(Conv::Error(too_many_values()));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.path.pop();
+    }
 }
 
 /// Bytes of a `Uint8Array` or an `ArrayBuffer`, or a `Date`'s time stamp; `None` for an object that converts by its

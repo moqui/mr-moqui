@@ -41,8 +41,10 @@ use moqui_lib::object::{basic_convert, Value};
 use super::db::{DbStore, Rewrite, ScanRow};
 use super::store::{deflate, verify, GitStore, Storage};
 
+mod lfs;
 mod local;
 use super::{events, ops, text, GitProvider, RepositoryKind, GIT_REPOSITORY};
+pub(crate) use lfs::Named;
 use moqui_core::context::Error;
 use moqui_core::entity::{Condition, EntityFacade};
 
@@ -94,14 +96,18 @@ pub struct GcReport {
     /// Rows rewritten, and the bytes that saved.
     pub repacked: usize,
     pub saved_bytes: i64,
-    /// LFS objects the repository no longer refers to, whose association was removed (their content goes with
-    /// `gc#ContentBlobs` when nothing else has it).
+    /// LFS objects the repository no longer refers to, whose association was removed (with a dry run: that would be):
+    /// content in the database goes with `gc#ContentBlobs` when nothing else has it, a file on disk is removed.
     pub lfs_deleted: u64,
+    /// The bytes of those objects.
+    pub lfs_deleted_bytes: u64,
     /// Rows and bytes stored after the run.
     pub objects: usize,
     pub stored_bytes: u64,
     /// Why the run stopped before it was through (its time ran out).
     pub stopped: Option<String>,
+    /// Its directory is another cluster member's: what is stored is not known here.
+    pub elsewhere: bool,
 }
 
 impl GcReport {
@@ -111,7 +117,10 @@ impl GcReport {
             self.objects, self.stored_bytes, self.deleted, self.deleted_bytes, self.repacked, self.saved_bytes
         );
         if self.lfs_deleted > 0 {
-            text.push_str(&format!("; {} LFS objects let go", self.lfs_deleted));
+            text.push_str(&format!(
+                "; {} LFS objects let go ({} bytes)",
+                self.lfs_deleted, self.lfs_deleted_bytes
+            ));
         }
         if let Some(stopped) = &self.stopped {
             text.push_str("; ");
@@ -249,16 +258,27 @@ impl GitProvider {
         if !options.dry_run {
             super::leftovers::sweep_tmp(&self.inner.runtime_dir);
         }
+        // a root whose disk is not there: what is under it says nothing of what is needed (there.rs)
+        let gone = self.roots_not_collected()?;
         let mut outcomes = Vec::with_capacity(ids.len());
         for id in ids {
-            let outcome = self.gc_one(&entity, &id, options);
+            let there = if gone.is_empty() {
+                Ok(())
+            } else {
+                self.definition(&id)
+                    .and_then(|definition| self.under_a_root_gone(&definition, &gone))
+            };
+            let outcome = there.and_then(|()| self.gc_one(&entity, &id, options));
             match &outcome {
                 Ok(report) => tracing::info!(repository = %id, "git gc: {}", report.summary()),
                 Err(err) => tracing::error!(repository = %id, "git gc failed: {}", err.message()),
             }
             if !options.dry_run {
                 let (result, report) = match &outcome {
-                    Ok(report) => (report.summary(), Some(report.clone())),
+                    Ok(report) => (
+                        report.summary(),
+                        Some(report.clone()).filter(|report| !report.elsewhere),
+                    ),
                     Err(err) => (format!("failed: {}", err.message()), None),
                 };
                 self.write_row(&id, |row| {
@@ -284,12 +304,41 @@ impl GitProvider {
         Ok(outcomes)
     }
 
-    fn gc_one(&self, entity: &EntityFacade, repository_id: &str, options: &GcOptions) -> Result<GcReport, Error> {
+    /// What a collection of one repository did, or with a dry run would do.
+    pub(crate) fn gc_one(
+        &self,
+        entity: &EntityFacade,
+        repository_id: &str,
+        options: &GcOptions,
+    ) -> Result<GcReport, Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind == RepositoryKind::Remote {
             return Err(Error::new(format!(
                 "git repository {repository_id} is a mirror, which fetch#GitRepository keeps; it is not collected"
             )));
+        }
+        if definition.kind == RepositoryKind::Local {
+            if !definition.path.join("HEAD").is_file() && self.may_make_on_disk(repository_id).is_err() {
+                return Ok(GcReport {
+                    stopped: Some("its directory is on the disk of another cluster member".to_string()),
+                    elsewhere: true,
+                    ..GcReport::default()
+                });
+            }
+            // before anything opens it, which could make an empty one, and before its refs say what is needed
+            let whole = self.whole(&definition).inspect_err(|err| {
+                if !options.dry_run {
+                    super::there::alert(&format!(
+                        "nothing of git repository {repository_id} is collected: {err}"
+                    ));
+                }
+            })?;
+            if !whole {
+                return Ok(GcReport {
+                    stopped: Some("nothing was put in it yet".to_string()),
+                    ..GcReport::default()
+                });
+            }
         }
         if !options.dry_run {
             // first the heads of merge requests closed long ago, so what only they reach can go: a fork's too, whose
@@ -309,7 +358,19 @@ impl GitProvider {
             });
         }
         let run = || match definition.kind {
-            RepositoryKind::Local => local::collect(self, entity, &definition, options),
+            RepositoryKind::Local => {
+                let mut report = local::collect(self, entity, &definition, options)?;
+                if let Err(err) = lfs::collect(self, entity, &definition, options, &mut report) {
+                    // what was repacked stays so, and is recorded with why the large files were not looked at
+                    tracing::error!(repository = %repository_id, "the large files were not collected: {}", err.message());
+                    let why = format!("the large files were not collected: {}", err.message());
+                    report.stopped = Some(match report.stopped.take() {
+                        Some(stopped) => format!("{stopped}; {why}"),
+                        None => why,
+                    });
+                }
+                Ok(report)
+            }
             _ => {
                 let store = DbStore::of(entity.clone(), &definition, self.objects());
                 let mut roots = self.gc_roots(entity, repository_id, &store, options)?;
@@ -485,6 +546,12 @@ impl GitProvider {
         }
         Ok(Roots { refs, others })
     }
+}
+
+/// Whether there is a pack or a loose object under `objects`.
+pub(crate) fn has_objects(objects: &std::path::Path) -> Result<bool, Error> {
+    let (packs, loose) = local::list_files(objects)?;
+    Ok(!packs.is_empty() || !loose.is_empty())
 }
 
 fn now_millis() -> i64 {
@@ -672,12 +739,18 @@ fn sweep_lfs(
             continue;
         }
         if !dry_run {
-            if let Err(err) = row.delete(entity) {
-                tracing::error!(repository = %store.repository_id(), "LFS object {oid} was not let go: {}", err.message());
-                continue;
+            match GitProvider::lfs_let_go(entity, store.repository_id(), &oid, cutoff) {
+                Ok(true) => {}
+                // asked for since
+                Ok(false) => continue,
+                Err(err) => {
+                    tracing::error!(repository = %store.repository_id(), "LFS object {oid} was not let go: {}", err.message());
+                    continue;
+                }
             }
         }
         report.lfs_deleted += 1;
+        report.lfs_deleted_bytes += crate::lfs_store::Recorded::of(row).size;
     }
     Ok(())
 }

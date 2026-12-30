@@ -285,6 +285,7 @@ fn handle(factory: &Arc<ExecutionContextFactory>, stream: TcpStream) {
             content_length,
             secure: !headers.contains_key("x-test-insecure"),
             client_ip: "127.0.0.1".into(),
+            origin: headers.get("host").map(|host| format!("http://{host}")),
         };
         let mut body = reader.take(content_length.unwrap_or(0));
         let mut responder = Responder {
@@ -1157,7 +1158,11 @@ fn json_of(body: &[u8]) -> serde_json::Value {
 
 #[test]
 fn lfs_objects_are_uploaded_downloaded_and_locked_over_the_batch_api() {
-    let fixture = fixture("lfs");
+    let fixture = fixture_with(
+        "lfs",
+        std::path::PathBuf::from("."),
+        r#"<git-server public-url="https://git.example.org/"/>"#,
+    );
     let _lfs_key = lfs_key("the key of the lfs test");
     define(&fixture, "art", "db");
     define(&fixture, "other", "db");
@@ -1398,7 +1403,7 @@ fn lfs_objects_are_uploaded_downloaded_and_locked_over_the_batch_api() {
         );
         assert_eq!(status, 0, "{}", String::from_utf8_lossy(&errors));
         let answer = json_of(&output);
-        assert!(answer["href"].as_str().unwrap().ends_with("/git/art.git/info/lfs"));
+        assert_eq!(answer["href"], "https://git.example.org/git/art.git/info/lfs");
         assert!(answer["header"]["Authorization"]
             .as_str()
             .unwrap()

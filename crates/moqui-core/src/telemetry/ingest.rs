@@ -1,5 +1,6 @@
 //! OTLP/HTTP decoding and normalization. Authentication and request limits belong to the host.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -736,11 +737,25 @@ fn log_document(log: &Json) -> Option<Document> {
     Some(document)
 }
 
-fn field<'a>(value: &'a Json, key: &str) -> &'a Json {
-    if let Some(found) = value.get(key) {
-        return found;
+/// The part `key` of an OTLP message in its JSON form, null when there is none. A name is read as OTLP/JSON writes it
+/// (`resourceSpans`), else as the protobuf files do (`resource_spans`).
+pub(super) fn field<'a>(value: &'a Json, key: &str) -> &'a Json {
+    let name = spelling(value, key);
+    value.get(name.as_ref()).unwrap_or(&Json::Null)
+}
+
+/// [`field`], to change it in place.
+pub(super) fn field_mut<'a>(value: &'a mut Json, key: &str) -> Option<&'a mut Json> {
+    let name = spelling(value, key);
+    value.get_mut(name.as_ref())
+}
+
+/// The name that `value` has its part `key` by.
+fn spelling<'a>(value: &Json, key: &'a str) -> Cow<'a, str> {
+    if value.get(key).is_some() || !key.contains(char::is_uppercase) {
+        return Cow::Borrowed(key);
     }
-    let mut snake = String::new();
+    let mut snake = String::with_capacity(key.len() + 4);
     for ch in key.chars() {
         if ch.is_uppercase() {
             snake.push('_');
@@ -749,7 +764,7 @@ fn field<'a>(value: &'a Json, key: &str) -> &'a Json {
             snake.push(ch);
         }
     }
-    value.get(&snake).unwrap_or(&Json::Null)
+    Cow::Owned(snake)
 }
 fn array(value: &Json) -> &[Json] {
     value.as_array().map_or(&[], Vec::as_slice)

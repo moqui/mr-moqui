@@ -164,6 +164,13 @@ pub struct MediaParams {
     pub tags: std::collections::BTreeMap<String, String>,
 }
 
+/// What a player waits for: how far its job is, 0 to 1 where that is known, and whether it waits for others to end.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wanted {
+    pub fraction: Option<f32>,
+    pub is_waiting: bool,
+}
+
 /// What a probe found, with the figures a caller shows most.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProbeResult {
@@ -216,12 +223,14 @@ pub enum Made<'a> {
 
 /// What a variant is now, with no job run ([`super::variant_state`], `get#MediaVariant` with `keptOnly`): a player asks
 /// before it starts one and while it waits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum VariantState {
     /// It is kept.
     Kept(StoredMedia),
     /// A job of this server is making it.
     Making,
+    /// The same of what a player waits for ([`super::web_video`]), with how far it is.
+    Wanted(Wanted),
     /// Its job failed lately in a way a retry would not mend (`badInput`, `unsupported`): the failure kept a few hours.
     Failed(JobError),
     /// It is not made, and no helper could make it (`notAvailable`), or none is making it.
@@ -277,6 +286,8 @@ pub struct PoolStatusView {
     pub tags: bool,
     /// It copies a film or a sound without its metadata; one that is older does not.
     pub strips: bool,
+    /// It takes the subtitles out of a film, and keeps streams as they are; one that is older does not.
+    pub subtitles: bool,
     pub workers: usize,
     pub ready_workers: usize,
     pub running: usize,
@@ -300,6 +311,8 @@ pub struct MediaSettingsView {
     pub web_format: String,
     pub variant_location: String,
     pub variant_days: u64,
+    pub conversions: usize,
+    pub conversion_idle_minutes: u64,
 }
 
 /// What a part of a recording is, as a composed video lays it (plans/archive/Media.md §2.4).

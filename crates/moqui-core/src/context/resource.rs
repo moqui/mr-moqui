@@ -432,7 +432,7 @@ pub struct ContentAddress {
 /// How a [`ContentAddress`] is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentKind {
-    /// A Git LFS object whose content the repository has, read by range from its content blob.
+    /// A Git LFS object whose content the repository has, read by range from where the repository keeps it.
     GitLfs,
     /// A git object that is not in LFS (or an LFS pointer whose content the repository lacks, which reads as the
     /// pointer); a `db` repository's large object is read by range from its content blob, any other whole.

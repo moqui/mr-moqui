@@ -46,7 +46,7 @@ mod chat_tests;
 pub mod client_lan;
 pub mod clock_sync;
 mod contacts;
-mod content;
+pub mod content;
 pub mod coverage;
 pub mod define;
 mod derived;
@@ -94,6 +94,7 @@ mod photo;
 pub(crate) use photo::{work_apart as photo_apart, APART as APART_PHOTO};
 mod sound;
 pub(crate) use sound::{work_apart as sound_apart, APART as APART_SOUND};
+mod subtitle;
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;
@@ -193,11 +194,12 @@ pub use validate::clean_safe_html;
 pub use validate::validate;
 pub use validate::{auto_entity_name, auto_fields};
 
-/// A JSON body as a [`moqui_lib::object::Value`].
+/// The JSON body of a request, or of another server's answer, as a [`moqui_lib::object::Value`]
+/// ([`moqui_lib::json::parameters_from_json`]).
 pub(crate) fn parse_json(text: &str) -> Result<moqui_lib::object::Value, crate::context::Error> {
     let json = serde_json::from_str::<serde_json::Value>(text)
         .map_err(|err| crate::context::Error::new(format!("JSON: {err}")))?;
-    Ok(moqui_lib::json::from_json(&json))
+    Ok(moqui_lib::json::parameters_from_json(&json))
 }
 
 /// An entity in the default group, to pick the transaction manager for work that has no entity of

@@ -38,6 +38,16 @@ const CHART_ROWS: i32 = 18;
 const CHART_COLUMNS: i32 = 9;
 const GAP_ROWS: i32 = 2;
 
+/// The most charts of a document, and the most series of a chart: each view of the document reads them all again.
+pub const MAX_CHARTS: usize = 100;
+/// See [`MAX_CHARTS`].
+pub const MAX_CHART_SERIES: usize = 100;
+/// The most points of one range of a chart: a longer range is drawn by its first cells.
+pub const MAX_RANGE_POINTS: usize = 2_000;
+/// The most points the charts of a document read in all ([`crate::room::Room::charts`]): ten charts of nine series and
+/// their labels, each of [`MAX_RANGE_POINTS`].
+pub const MAX_DOCUMENT_POINTS: i64 = 200_000;
+
 fn engine(message: String) -> Error {
     Error::new(format!("Spreadsheet engine: {message}"))
 }
@@ -145,6 +155,95 @@ pub fn add_to_model(model: &mut Model<'static>, charts: &[Json]) -> Result<Vec<S
         model.add_drawing(sheet, drawing).map_err(engine)?;
     }
     Ok(left_out)
+}
+
+fn series_of(chart: &Json) -> &[Json] {
+    chart["series"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// Refuse a document's charts past [`MAX_CHARTS`], and a chart's series past [`MAX_CHART_SERIES`].
+pub(crate) fn check_count(charts: &[Json]) -> Result<(), String> {
+    if charts.len() > MAX_CHARTS {
+        return Err(format!("A document has at most {MAX_CHARTS} charts"));
+    }
+    if charts.iter().any(|chart| series_of(chart).len() > MAX_CHART_SERIES) {
+        return Err(format!("A chart has at most {MAX_CHART_SERIES} series"));
+    }
+    Ok(())
+}
+
+/// The charts of a saved document held to what an edit is held to ([`check_count`]): the first ones, and the first
+/// series of each. What is left out is logged with the `document`'s id, and answered in words.
+#[must_use]
+pub fn trimmed(mut charts: Vec<Json>, document: &str) -> (Vec<Json>, Vec<String>) {
+    let mut left_out = Vec::new();
+    if charts.len() > MAX_CHARTS {
+        tracing::warn!(
+            document,
+            charts = charts.len(),
+            kept = MAX_CHARTS,
+            "A CalcGrid document had more charts than are kept; the rest are left out"
+        );
+        charts.truncate(MAX_CHARTS);
+        left_out.push(format!("the charts after the first {MAX_CHARTS}"));
+    }
+    for chart in &mut charts {
+        let name = quoted_title(chart);
+        let Some(series) = chart.get_mut("series").and_then(Json::as_array_mut) else {
+            continue;
+        };
+        if series.len() > MAX_CHART_SERIES {
+            tracing::warn!(
+                document,
+                series = series.len(),
+                kept = MAX_CHART_SERIES,
+                "A chart of a CalcGrid document had more series than are kept; the rest are left out"
+            );
+            series.truncate(MAX_CHART_SERIES);
+            left_out.push(format!(
+                "the series of the chart {name} after the first {MAX_CHART_SERIES}"
+            ));
+        }
+    }
+    (charts, left_out)
+}
+
+/// A chart's title as a message names it, in quotes and at most 60 characters.
+pub(crate) fn quoted_title(chart: &Json) -> String {
+    let title: String = chart["title"].as_str().unwrap_or_default().chars().take(60).collect();
+    Json::String(title).to_string()
+}
+
+/// The points a chart's ranges read, its categories' and each series', at most [`MAX_RANGE_POINTS`] of each; none for a
+/// range that is not in the workbook.
+pub(crate) fn points(model: &Model<'_>, chart: &Json) -> i64 {
+    let of = |reference: &Json| {
+        let reference = reference.as_str().filter(|text| !text.trim().is_empty())?;
+        let area = parse_area(model, reference).ok()?;
+        let cells = i64::from(area.last_row - area.row + 1) * i64::from(area.last_column - area.column + 1);
+        Some(cells.min(i64::try_from(MAX_RANGE_POINTS).unwrap_or(i64::MAX)))
+    };
+    let series = series_of(chart).iter().take(MAX_CHART_SERIES);
+    let values: i64 = series.filter_map(|one| of(&one["values"])).sum();
+    values + of(&chart["categories"]).unwrap_or(0)
+}
+
+/// The points that the charts `after` read and those of the document `now` do not: of each chart that is new or names
+/// other ranges.
+pub(crate) fn added_points(model: &Model<'_>, now: &[Json], after: &[Json]) -> i64 {
+    let ranges = |chart: &Json| -> Vec<String> {
+        let series = series_of(chart).iter().take(MAX_CHART_SERIES);
+        let named = std::iter::once(&chart["categories"]).chain(series.map(|one| &one["values"]));
+        named
+            .map(|range| range.as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let drawn: BTreeSet<Vec<String>> = now.iter().map(ranges).collect();
+    let after = after.iter().take(MAX_CHARTS);
+    after
+        .filter(|chart| !drawn.contains(&ranges(chart)))
+        .map(|chart| points(model, chart))
+        .sum()
 }
 
 /// The longest chart id kept as a client sends it.

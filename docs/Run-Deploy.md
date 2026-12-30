@@ -1028,6 +1028,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `media@job-timeout-seconds`, `media@memory-limit-mb`, `media@max-input-mb` | `1800`, `4096`, `4096` | A job's time limit (also its longest wait in the queue; a job with no progress for a minute is stuck), a helper's memory limit (set on itself where the system enforces one, Linux; elsewhere the server reads its resident memory and ends it past the limit), and the most of a source that is copied into the job's directory under `runtime/tmp/media/w<N>`, the one directory that helper may reach. A probe, a thumbnail, a waveform and a transcode copy nothing: the helper asks the server for the parts it reads, so a source may be of any size, and the time limit bounds the work; only a call recording's files, and any source for a helper older than the server, are copied ([Sources in windows](interfaces/Media-Helper.md#sources-in-windows)). What a job writes may be four times its source (counted as `media@max-input-mb` at most) and 1 GiB (or a preset's own `max-output-mb`), and it ends when less than 64 MiB of the disk are free. Past a limit, or on a crash, the helper is ended, its job failed, and it starts again |
 | `media@hwaccel`, `media@web-format` | `none`, `webm` | The hardware video the helper may use (`none`, `auto`, or a comma list of `vaapi`, `cuda`, `videotoolbox`), and what `web-video` and `web-audio` are made as: `webm` (VP9 and Opus, MP3 for audio; royalty-free, what the shipped helper makes) or `mp4` (H.264 and AAC, M4A), taken only from a helper built with them |
 | `media@variant-location`, `media@variant-days` | `runtime://tmp/media-variant`, `30` | Where variants and thumbnails are kept (by a hash of the source's location and version and of what was made, so a new version gets a new one) and for how long from when each was made (`expire_MediaVariants_daily`) |
+| `media@conversions`, `media@conversion-idle-minutes` | `1`, `10` | The films whose picture is made anew at once into one that a browser plays, for people who wait to play them ([What a player waits for](interfaces/Media-Helper.md#what-a-player-waits-for)): always fewer than `media@workers` where those are 2 or more, so raise both on a server with processors to spare, as one conversion uses several (`media@threads`). One that no player asked for in so many minutes is broken off. What is made is kept under `media@variant-location` for `media@variant-days`, and may be as large as its film |
 | `media@variants-at-upload`, `media@stream-sessions` | `false`, `4` | A drive file's `web-video` or `web-audio` variant made at upload, when a browser may not play it, rather than at its first play (asynchronously; plans/archive/Media.md M3), and the streaming sessions at once (M10) |
 | `media/derived-pictures@location`, `media/derived-pictures@max-mb` | `runtime://tmp/derived-picture`, `5120` | The store of the pictures that a page of photos, videos or covers shows ([Derived pictures](interfaces/Media-Helper.md#derived-pictures)): a folder of the server's disk, or one that several servers mount and then share, and the most it takes, at least 256. Past it the pictures not used for longest go, so the disk needs that room for it and no more; without a common folder each server has a store of its own of that size. 5 GB hold the small pictures of some 150,000 photos, or the small and medium ones of some 24,000. It needs no backup and may be deleted at any time, also while the server runs: what is asked for is made again. Where `runtime/tmp` does not outlive a container, name a folder on a volume. Needs no media helper, but for a video's poster |
 | `media/plain-copies@location`, `media/plain-copies@max-mb` | `runtime://tmp/media-plain`, `20480` | The copies of videos and sound without their metadata, for who may play a file and not see where it was made ([A copy without metadata](interfaces/Media-Helper.md#a-copy-without-metadata)): a folder of the server's disk, or one that several servers mount, and the most they take together. Each copy is as large as its file, so the disk needs that room, and while one is made twice its size more. Past the limit those not played for longest go and are made again when asked for. A file over the limit gets no copy, and with `0` none does: only who may see the place plays it. Needs the media helper; no backup |
@@ -1493,7 +1494,8 @@ entity group:
 
 - `DbResource`, `DbResourceFile` and `DbResourceFileHistory`, behind `dbresource://`;
 - the content blobs (`ContentBlob*`), which hold every file over 64 KiB;
-- the objects, refs and LFS objects of `db` git repositories (`GitObject`, `GitRef`, `GitLfsObject`).
+- the objects, refs and LFS objects of `db` git repositories (`GitObject`, `GitRef`, `GitLfsObject`; a repository on disk
+  has rows of the last too, and the content in its directory).
 
 Mail attachments, chat files, call recordings, voicemail, drives, wiki pages and other content files are all
 `dbresource://` files, so they are all in it. The rows that point at a file keep only its location.
@@ -1676,7 +1678,13 @@ screen does not edit this seed job's schedule.
   or phone that was ended since the backup goes on working. The options cost people new keys, app passwords and phone
   registrations ([ending what was given out](#ending-what-was-given-out) says which). On a copy made for a test server
   add `--agents --jobs` too, which pauses both.
-- **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup.
+- **Not included**: `.env` and the field-encryption key are not in the archive. Keep them with the backup. Nor are git
+  repositories on disk (kind `local` and `remote`, in `runtime/git` or a directory of `git-server` `repository-roots`), with
+  their large files (`lfs/objects` in each): back up these directories by your own means, after the database each time, and
+  restore both. Then `moqui operator git-lfs check` names each large file that is missing or damaged
+  ([Git-Hosting, Where large files are](interfaces/Git-Hosting.md#where-large-files-are)). A server that starts without the disk
+  of its repositories refuses them, collects nothing of them, and logs an alert
+  ([When a disk is not there](interfaces/Git-Hosting.md#when-a-disk-is-not-there)).
 
 The details are in [plans/archive/PostgresBackup.md](../plans/archive/PostgresBackup.md). The job does not back up an
 external database. `org.moqui.admin.BackupServices` reads the job's runs and the archive directory for an application's
@@ -2051,7 +2059,7 @@ the runtime is another user's (root at a runtime of `moqui`) to the system's log
 commands that need only `seal.json` (`status`, `init`, `init --from`, `rekey`, `rotate-root`, `export-seal`) run in its
 own process, under the seal file's lock, with the conf merged as a boot merges it; it says so ("No server answers on
 ...: working on .../db/seal.json itself"). The others (`unseal`, `seal`, `init --take-shares`, `secret`, `rotate`,
-the listeners) act on a running server and say that they need one, but `end-links`, `secret accept` and `keyring-reset`, which work on
+the listeners) act on a running server and say that they need one, but `end-links`, `git-lfs`, `secret accept` and `keyring-reset`, which work on
 the stopped server's database ([below](#ending-what-was-given-out)). When a server answers, the command goes to it,
 which holds the seal; `--files` asks for the files and is refused then, as it is when a server answers on a socket the
 client does not send to by itself (`seal@socket`, or for root `runtime/db/operator.sock`). A write on the files is
@@ -2095,6 +2103,8 @@ moqui operator surface                   # the role report: build, listeners, in
 moqui operator listener HTTPS on         # the way back to a server with every listener off (--reason to turn one off)
 moqui operator listener HTTPS on --service dav   # a service carried on a listener (the names listeners prints)
 moqui operator end-links --reason TEXT   # end every session, link, code and invitation (--dry-run counts them)
+moqui operator git-lfs check             # the large files of git repositories: missing, damaged, not needed (after a restore)
+moqui operator git-lfs move              # large files of repositories on disk out of the database (--dry-run counts them)
 ```
 
 **The role report** (`moqui operator surface`, Sealed-Secrets §3.9): for the serving node, the build's package and
@@ -2690,6 +2700,7 @@ load brings, and what people notice, is in the upgrade notes of the components:
 
 | What | Why | More |
 |---|---|---|
+| Git repositories on disk (kind `local`): is `runtime/git`, and each directory of `git-server` `repository-roots`, in the backup? | **Have them there before the upgrade.** New large files (Git LFS) go into these directories from the first start on, and no backup of the database holds them. Those in the database move there each night, and leave the database from 14 days after their move. Going back to the older version gives 404 for the new files | [Where large files are](interfaces/Git-Hosting.md#where-large-files-are), and how much room the disk needs |
 | An embedded database of an earlier build | The new version does not start on it and changes nothing in it. Save it with the old build's `moqui save-db` before the binary is replaced | [Embedded Postgres](#embedded-postgres) |
 | Records without an organization: badges, tracking codes, message templates, campaigns, contact lists, segments, sales opportunities, groups of stores | Users limited to their organizations no longer find them. Give each its organization | mr-mantle: [settings and marketing](../runtime/components/addon/mr-mantle/docs/Upgrading.md#organization-filters-settings-marketing-messages-plans-and-facilities-december-2026), [sales, messages and stores](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-organization-filters-cover-the-parts-of-sales-marketing-message-and-store-records-december-2026) |
 | Customer service settings without an organization: policies, request types, routes, rules, knowledge sources | The same, and the services use none that names no organization | mr-mantle: [requests and customer service](../runtime/components/addon/mr-mantle/docs/Upgrading.md#the-organization-filters-cover-the-parts-of-a-request-and-customer-services-settings-december-2026) |

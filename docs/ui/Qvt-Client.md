@@ -1145,8 +1145,11 @@ moqui.media.add(item, { next: true, source })          // after what plays, or w
   whose values take the place of the item's, but for `start`, before which the item's own goes (`revision`: Progress, below).
   For a group `start` may name the part too, `{id, position}`: it is followed when the book is reached by itself, by its row or by `play` without a part, and not when a part of it was chosen. An address is of this site, `blob:` or `data:`. An error of 401, 408, 425, 429 or 5xx, or none at all, is one to wait for; any other says that the item
   is not there, with the server's own words from `{message}` that a function throws. Of a file that this browser does not play it is asked once more, with `isUnplayed` true beside the id: it answers the
-  address of a copy that plays, or the same one when it has none. **Only a queue whose sources are paths is kept over a reload.**
+  address of a copy that plays, or the same one when it has none. To a source of an item with a `progress` path goes `device` too, the key that its places are posted with. **Only a queue whose sources are paths is kept over a reload.**
   `source` and `progress` are asked with the [page parameters](#page-parameters) of the page that added the item, also from another page.
+- **A film has versions**, and only the browser knows which it plays. In place of `url` its source answers `files: [{url, copyUrl, name, type, video: {codec, width, height, frameRate, bitRate}, sound: {codec, channels, sampleRate, bitRate}}]`, with the codecs
+  as browsers name them (`avc1.640028`, `mp4a.40.2`). The largest plays that this browser has picture and sound for, without a stop as far as it can say, and that the screen can show. When there is none, or it fails, `copyUrl` is taken: a copy that the server makes, asked first with
+  `&keeps=video`, `audio` or both, for what this browser plays as it is. `state.versions` (`{name, height}`), `state.version` (`{index, isCopy}`) and `setVersion(index)` are for a menu; the place stays. Whatever else a page needs to show with it, the source answers as `about`, which is `state.about` while it is the current one.
 - **Where one begins.** A book or a video that comes back goes on where it was in this queue, one that was not here yet at its `start`; music always at 0. The current one, chosen again in the queue or by `play` with the same items and a `start`, just goes on. Previous goes to the start,
   but into another book to its place; a repeat and the next part of a group begin at 0, and a `position` that is given, 0 too, is where it begins. Repeat one repeats all of a group.
 - **Speed** is of a book or a video, and holds for its whole group: what the person set, else what the item or its source says. Music is always at 1.
@@ -1184,6 +1187,7 @@ and `giveBack({pause: true})` stops it too. Call it when the page goes. The elem
 
 **When it cannot play.** It waits for the connection and the sign-in, and tries again by itself, later each time, for ten minutes; then it stops and says so. A copy that is being made is said to be ([A file that does not play](#a-file-that-does-not-play)); music that is not
 ready after a minute is skipped. What is gone or cannot be played is skipped with its name after three seconds, three in a row at most; a part of a book or a video is never skipped by itself. The queue has the reason beside the item (`problem`).
+A film that the server converts says so for as long as it takes, with how far it is (`Preparing a version for this device: 40%`).
 
 **Other sounds and tabs.** It claims the sound ([One sound at a time](#one-sound-at-a-time)), so it comes back after a voice message or a ring, and after a call Go on is in the bar. Another tab of the account that is asked to play takes over; both say so.
 
@@ -1378,7 +1382,9 @@ with the same sizes in `moqui-html.css`; the text and tui modes keep the same fi
 (`ec.user.setPreference`, `set#Preference`) has the header `X-Moqui-Preferences`, the JSON map of what it set (null for a removed
 key) percent-encoded as `encodeURIComponent` encodes; `moqui.request` decodes it and calls `moqui.onPreferences`, which is
 `moqui.applyPreferences`. So a Preferences screen that saves through its own transition, whatever it answers, changes the page
-without a reload; one that saves in the browser alone calls `moqui.applyPreference`. `SHELL_START_APP` applies to the next
+without a reload; one that saves in the browser alone calls `moqui.applyPreference`. In the same way an answer to a request
+whose `formListFindId` was not used has the header `X-Moqui-Saved-Find: not-used`, and the page says so once for the find that
+its own address names (`moqui.onSavedFindNotUsed`). `SHELL_START_APP` applies to the next
 `/qapps` page (`moqui.startPath`): the server sends `startApp` only for an app the user may open (`sri.getShellProviders`).
 
 ## Appearance
@@ -2834,7 +2840,7 @@ const {reason, text} = await moqui.whyNoMedia(el, {signal, onPreparing: () => sa
 ```
 
 The address is asked once more. While the answer is 503, as that of `/apps/mediaFile` is while a copy is made for its first play, `onPreparing` is told and the address asked again
-after 0.3 seconds, as the copy of a song takes a moment, and then after its `Retry-After`, for ten minutes at most. Then `reason` is:
+after 0.3 seconds, as the copy of a song takes a moment, and then after its `Retry-After`, for ten minutes at most. An answer with the header `Media-Progress`, a fraction or `waiting`, is a film under conversion: `onPreparing` has `{fraction, isWaiting}`, and there is no such limit. Then `reason` is:
 
 | `reason` | What a player does |
 |---|---|

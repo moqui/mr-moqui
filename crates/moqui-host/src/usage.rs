@@ -1235,6 +1235,15 @@ moqui operator <command> [--socket PATH | --files]
                              With the server stopped it works on the database itself, with no listener, no job
                              and nothing sent out, and is refused while anything else uses that database; on the
                              embedded one a server that is started meanwhile refuses to start
+    git-lfs check [REPOSITORY] [--sizes]
+                             Check the large files (Git LFS objects) of a git repository, or of every one: which are
+                             missing, damaged, not recorded, not needed any more. It reads each whole; --sizes
+                             compares the sizes alone. It changes nothing; the exit status is 1 when one is missing
+                             or damaged. Run it after a restore (docs/interfaces/Git-Hosting.md, Large files)
+    git-lfs move [REPOSITORY] [--dry-run]
+                             Move the large files that repositories on disk still have in the database to their
+                             directories, as the job move_GitLfsObjects_daily does: each checked before its record
+                             changes; to be broken off and run again at any time. Both work with the server stopped too
     bind PATH [--group G] -- COMMAND ...
                              As root: make the operator socket at PATH (root's, mode 0660 with group G or
                              0600) and run COMMAND with it open, for a server that then drops to its own user
@@ -1247,6 +1256,7 @@ moqui operator <command> [--socket PATH | --files]
   moqui operator listener SSH off --reason \"incident 12\" --now
   moqui operator listener HTTPS off --service dav --reason \"incident 12\"
   moqui operator end-links --dry-run --reason \"restored last night's backup\"
+  moqui operator git-lfs check
 ";
 
 const VAULT: &str = "\
@@ -1643,6 +1653,7 @@ pub fn command_usage(command: &str) -> Error {
              | secret rm NAME | secret accept NAME|all [--yes] | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE|all --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
              [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
+             | git-lfs check [REPOSITORY] [--sizes] | git-lfs move [REPOSITORY] [--dry-run] \
              [--socket PATH | --files]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",

@@ -916,7 +916,8 @@ confirmation holds. A paste goes into the composer (and the F4 prompt) and is to
 in the conversation, who sees it, whether the page is another than the one shown, each value and where it comes from, the page, and what the tool
 says it would change. Enter opens it in a box; when it has no room for all, PgUp, PgDn and the arrows scroll it (Tab goes to
 the next button), and nothing is approved before all of it was shown. An Enter that is held or pressed twice decides
-nothing, on any approval, and Details opens on Reject. Under a step that can be
+nothing, on any approval, and Details opens on Reject. A value longer than 400 characters, or of several lines, has its beginning on the
+card with how much more there is, and is whole in Details, on any approval. Under a step that can be
 undone is `/back takes it back`: on a Yes it undoes the last such call, as a decision. `/grants` lists the documents that
 change without asking and, on a Yes, ends that for all of them.
 

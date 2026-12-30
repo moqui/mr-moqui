@@ -2162,8 +2162,7 @@ pub fn body_json(value: &Value) -> serde_json::Value {
 /// [`body_json`] of a document's fields, without wrapping them in a [`Value::Map`].
 pub fn body_json_map(entries: &Document) -> serde_json::Value {
     serde_json::Value::Object(
-        entries
-            .iter()
+        moqui_lib::object::data_entries(entries)
             .filter(|(_, item)| !item.is_null())
             .map(|(key, item)| (key.clone(), body_json(item)))
             .collect(),

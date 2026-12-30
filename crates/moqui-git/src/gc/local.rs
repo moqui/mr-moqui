@@ -55,19 +55,19 @@ use moqui_core::entity::EntityFacade;
 const LOOSE_OBJECTS: usize = 100;
 
 /// A pack of the repository when the run began.
-struct PackFile {
+pub(super) struct PackFile {
     pack: PathBuf,
     index: PathBuf,
-    millis: i64,
-    keep: bool,
+    pub(super) millis: i64,
+    pub(super) keep: bool,
     bytes: u64,
 }
 
 /// A loose object of the repository when the run began.
-struct LooseFile {
-    id: ObjectId,
+pub(super) struct LooseFile {
+    pub(super) id: ObjectId,
     path: PathBuf,
-    millis: i64,
+    pub(super) millis: i64,
     bytes: u64,
 }
 
@@ -85,7 +85,7 @@ fn millis_of(metadata: &std::fs::Metadata) -> i64 {
 }
 
 /// The packs (with an index) and loose objects under `objects`.
-fn list_files(objects: &Path) -> Result<(Vec<PackFile>, Vec<LooseFile>), Error> {
+pub(super) fn list_files(objects: &Path) -> Result<(Vec<PackFile>, Vec<LooseFile>), Error> {
     let mut packs = Vec::new();
     let pack_dir = objects.join("pack");
     match std::fs::read_dir(&pack_dir) {
@@ -143,7 +143,7 @@ fn list_files(objects: &Path) -> Result<(Vec<PackFile>, Vec<LooseFile>), Error> 
 }
 
 /// The objects of a pack and the bytes of each one's entry.
-fn pack_objects(pack: &PackFile) -> Result<Vec<(ObjectId, u64)>, Error> {
+pub(super) fn pack_objects(pack: &PackFile) -> Result<Vec<(ObjectId, u64)>, Error> {
     let index = gix::odb::pack::index::File::at(&pack.index, gix::hash::Kind::Sha1)
         .map_err(|err| io_error("cannot read the pack index", &pack.index, err))?;
     let mut entries: Vec<(u64, ObjectId)> = index.iter().map(|entry| (entry.pack_offset, entry.oid)).collect();
@@ -163,7 +163,7 @@ fn pack_objects(pack: &PackFile) -> Result<Vec<(ObjectId, u64)>, Error> {
 /// Mark what `roots` reach into `seen`: a commit's tree and parents, a tree's entries, a tag's target. A root or what
 /// it reaches that is not there is an error with `strict`, except a parent (a shallow push leaves its parents out) and
 /// a submodule's commit; otherwise it is passed over. An object in `seen` already is not walked again.
-fn reach(
+pub(super) fn reach(
     store: &dyn GitStore,
     repository_id: &str,
     roots: &[ObjectId],

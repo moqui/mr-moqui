@@ -43,6 +43,7 @@ pub mod hosting;
 mod images_tests;
 #[cfg(test)]
 mod import_source_tests;
+pub(crate) mod lfs;
 pub(crate) mod mirror;
 #[cfg(test)]
 mod read_limits_tests;
@@ -80,6 +81,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     commit::register(map)?;
     rest::register(map)?;
     mirror::register(map)?;
+    lfs::register(map)?;
     repository::register(map)
 }
 
@@ -1046,6 +1048,8 @@ fn gc_repositories(
                             ("savedBytes", Value::I64(report.saved_bytes)),
                             ("objectCount", count(report.objects)),
                             ("storedBytes", number(report.stored_bytes)),
+                            ("lfsDeletedCount", number(report.lfs_deleted)),
+                            ("lfsDeletedBytes", number(report.lfs_deleted_bytes)),
                             ("summary", Value::string(report.summary())),
                         ]);
                     }
