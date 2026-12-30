@@ -45,6 +45,9 @@ Before an instance of an earlier build is started on this one:
   database holds them. Have these directories in your backup before the upgrade. The large files that are in the database move
   there each night, and leave the database from 14 days after their move on. A server that is taken back to the earlier build
   answers 404 for the new files ([Where large files are](docs/interfaces/Git-Hosting.md#where-large-files-are)).
+- **Load the data that is new**, as nothing loads it by itself: the seed data, and the framework's own setup, `MoquiSetupData.xml`
+  ([what to load, in which order](docs/Run-Deploy.md#upgrading)). Without the setup files sent in parts are refused to who is no
+  administrator, unfinished ones are never removed, and large files stay in the database.
 
 On by default:
 
