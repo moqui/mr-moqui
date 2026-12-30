@@ -353,12 +353,19 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
             }
         }
 
-        let cur_url = urls::resolve_names_at(state, full_path[..=index].to_vec(), 0, true)?;
-        let sui = match &cur_url.info {
-            Some(sui) => std::sync::Arc::clone(sui),
-            None => ScreenUrlInfo::resolve(&state.factory, &root, &full_path[..=index], 0)?,
-        };
-        let (image, image_type) = menu_image(state, sui.menu_image.as_ref());
+        // the level's own address leads on to its default subscreen; one that cannot be chosen (its condition fails) leaves the
+        // entry without an icon and parameters, and the rest of the menu as it is
+        let resolved = urls::resolve_names_at(state, full_path[..=index].to_vec(), 0, true).and_then(|url| {
+            let sui = match &url.info {
+                Some(sui) => std::sync::Arc::clone(sui),
+                None => ScreenUrlInfo::resolve(&state.factory, &root, &full_path[..=index], 0)?,
+            };
+            Ok((url.parameter_string(), menu_image(state, sui.menu_image.as_ref())))
+        });
+        let (query, (image, image_type)) = resolved.unwrap_or_else(|err| {
+            tracing::error!("Error resolving {current_path} for the menu data: {err}");
+            (String::new(), menu_image(state, None))
+        });
         let localized = l10n::localize(&ssi.menu_title)?;
         let title = if localized.is_empty() {
             l10n::localize(&cur_screen.default_menu_title)?
@@ -370,7 +377,6 @@ pub fn menu_data(state: &RenderState, path_names: &[String]) -> Result<Option<Va
         entry.insert("title".into(), text(&title));
         entry.insert("subscreens".into(), Value::List(subscreens));
         entry.insert("path".into(), text(&current_path));
-        let query = cur_url.parameter_string();
         entry.insert(
             "pathWithParams".into(),
             text(&if query.is_empty() {
