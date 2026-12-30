@@ -296,6 +296,10 @@ fn delete_conversation(
     delete_runs(facade, runs, Some(conversation_id), files)?;
     delete_messages(facade, conversation_id, files)?;
     facade
+        .find(crate::assist::spoken::LINE)?
+        .eq("conversationId", Value::string(conversation_id))
+        .delete_all()?;
+    facade
         .find(crate::approval::grant::GRANT)?
         .eq("conversationId", Value::string(conversation_id))
         .delete_all()?;

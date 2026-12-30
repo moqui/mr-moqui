@@ -1562,10 +1562,11 @@
         <gateway enabled="false" require-client="true" timeout-seconds="300"/>
         <!-- The Assist drawer's composer extras and memory (docs/ai/Assist.md "The calls of 13.14"): the files a message may
             carry, the audio of a dictation (through a model bound to the transcribe feature), the browser's speech API
-            when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action, and
-            whether a user who never chose lets the agent make memories. -->
+            when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action,
+            whether a user who never chose lets the agent make memories, and talking with a model bound to the live
+            feature: how many people may at once on a node (0 for none), and how long after the last voice it ends. -->
         <assist max-attachment-bytes="10485760" max-attachments="5" max-audio-bytes="10485760" browser-dictation="false"
-                max-text-action-chars="8000" memory-default="true"/>
+                max-text-action-chars="8000" memory-default="true" live-limit="2" live-quiet-minutes="5"/>
 
         <!-- Examples, not active. Copy an endpoint and model into a runtime conf, set its api-key by its environment name
             in runtime/.env (moqui_conf__llm_facade__endpoint__ANTHROPIC__api_key for the anthropic endpoint, and so on),

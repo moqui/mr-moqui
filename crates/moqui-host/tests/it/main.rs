@@ -44,6 +44,7 @@ mod agentws;
 mod assist;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod assist_files;
+mod assist_live;
 mod authz_revocation;
 #[cfg(feature = "devtools")]
 mod auto_mode;

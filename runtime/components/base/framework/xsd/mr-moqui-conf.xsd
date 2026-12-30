@@ -2644,6 +2644,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="browser-dictation" type="boolean-expandable" default="false"/>
                 <xs:attribute name="max-text-action-chars" type="non-neg-int-expandable" default="8000"/>
                 <xs:attribute name="memory-default" type="boolean-expandable" default="true"/>
+                <xs:attribute name="live-limit" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>
+                    How many people may talk with Assist at once on a node, through the model bound to the live feature. Each
+                    conversation takes some GB of a GPU. 0 offers it to nobody.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="live-quiet-minutes" type="non-neg-int-expandable" default="5"><xs:annotation><xs:documentation>
+                    A conversation nobody spoke in for this many minutes ends, which frees its memory.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
         </xs:sequence>
         <xs:attribute name="enabled" type="boolean-expandable" default="true"/>

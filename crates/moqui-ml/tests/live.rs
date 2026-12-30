@@ -343,6 +343,27 @@ fn answers_and_is_stopped_only_while_it_speaks() {
     assert_eq!(kinds(&events), ["reply", "text", "text", "written"]);
 }
 
+/// However the sound is cut (a browser sends 1,024 samples at a time), a voice in it is heard and answered.
+#[test]
+fn a_voice_is_heard_however_the_sound_is_cut() {
+    let dir = tiny(&["hello", "world", "<|im_end|>"]);
+    let js = converse(&dir, json!({}), json!({"instructions": "A"}));
+    for size in [1024, 320, 3000] {
+        let events = js.json(&format!(
+            "start()
+             const pcm = new Float32Array(38 * 1280).map((_, i) => (i < 8 * 1280 ? 0.2 * Math.sin(i / 7) : 0))
+             const out = []
+             for (let at = 0; at < pcm.length; at += {size}) out.push(...live.push(pcm.slice(at, at + {size})))
+             return out"
+        ));
+        assert_eq!(
+            kinds(&events),
+            ["reply", "text", "text", "written"],
+            "{size} samples at a time"
+        );
+    }
+}
+
 /// A call is written in one step and comes out whole; without tools the model cannot open one.
 #[test]
 fn a_tool_call_comes_whole_and_only_where_there_are_tools() {

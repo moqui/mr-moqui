@@ -1062,7 +1062,7 @@ impl Voice {
 }
 
 /// The byte index after the last sentence end in `text`: a `.`, `!`, `?` or `:` before white space, or a line break.
-fn sentence_end(text: &str) -> Option<usize> {
+pub(crate) fn sentence_end(text: &str) -> Option<usize> {
     let mut end = None;
     let mut chars = text.char_indices().peekable();
     while let Some((at, ch)) = chars.next() {

@@ -419,12 +419,9 @@
         };
         return { feed, reset };
     };
-    // Listen on the microphone for turns of speech ({onTurn(samples), onSpeech, onProgress(samples), onDrop}): each turn
-    // 16 kHz mono samples, to onTurn; onSpeech as one starts, onProgress with it so far, onDrop when it was too short.
-    // Nothing is heard while something is read aloud and just after (its echo): the listening's first pass at not hearing
-    // itself, with the browser's echo cancellation as well. Resolves to {pause, resume, stop}.
-    const hear = (options) => {
-        const opts = options || {};
+    // The microphone's sound as it comes, with the browser's echo cancellation: onSamples(16 kHz mono samples) some 60 ms at a
+    // time. Resolves to {stop}.
+    const microphone = (onSamples) => {
         const Context = root.AudioContext || root.webkitAudioContext;
         return root.navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })
             .then((stream) => {
@@ -432,50 +429,60 @@
                 try { context = new Context({ sampleRate: HEAR_RATE }); } catch (err) { context = new Context(); }
                 const source = context.createMediaStreamSource(stream);
                 const node = context.createScriptProcessor(1024, 1, 1);
-                const heard = (callback) => (...args) => { if (callback && !state.paused) callback(...args); };
-                const gate = gateOf((turn) => { if (!state.paused) opts.onTurn(turn); },
-                    Object.assign({}, opts.gate, { onOpen: heard(opts.onSpeech), onProgress: heard(opts.onProgress), onDrop: heard(opts.onDrop) }));
-                const state = { paused: false, stopped: false };
-                // the context's samples at 16 kHz (where the browser would not take that rate), cut in 20 ms frames
+                // the context's samples at 16 kHz, where the browser would not take that rate
                 const step = context.sampleRate / HEAR_RATE;
                 let position = 0;
-                let held = new Float32Array(0);
+                let stopped = false;
                 node.onaudioprocess = (event) => {
-                    if (state.stopped) return;
-                    if (state.paused || speaking || Date.now() - speakingEndedAt < ECHO_TAIL_MS) { gate.reset(); held = new Float32Array(0); return; }
+                    if (stopped) return;
                     const input = event.inputBuffer.getChannelData(0);
-                    let samples = input;
-                    if (step !== 1) {
-                        const count = Math.floor((input.length - position) / step);
-                        samples = new Float32Array(Math.max(0, count));
-                        for (let i = 0; i < samples.length; i++) {
-                            const at = position + i * step;
-                            const low = Math.floor(at);
-                            const high = Math.min(input.length - 1, low + 1);
-                            samples[i] = input[low] + (input[high] - input[low]) * (at - low);
-                        }
-                        position = position + samples.length * step - input.length;
+                    if (step === 1) { onSamples(input); return; }
+                    const samples = new Float32Array(Math.max(0, Math.floor((input.length - position) / step)));
+                    for (let i = 0; i < samples.length; i++) {
+                        const at = position + i * step;
+                        const low = Math.floor(at);
+                        const high = Math.min(input.length - 1, low + 1);
+                        samples[i] = input[low] + (input[high] - input[low]) * (at - low);
                     }
-                    const joined = new Float32Array(held.length + samples.length);
-                    joined.set(held);
-                    joined.set(samples, held.length);
-                    let at = 0;
-                    for (; at + FRAME_SAMPLES <= joined.length; at += FRAME_SAMPLES) gate.feed(joined.slice(at, at + FRAME_SAMPLES));
-                    held = joined.slice(at);
+                    position = position + samples.length * step - input.length;
+                    onSamples(samples);
                 };
                 source.connect(node);
                 node.connect(context.destination);
                 return {
-                    pause: () => { state.paused = true; gate.reset(); },
-                    resume: () => { state.paused = false; gate.reset(); },
                     stop: () => {
-                        state.stopped = true;
+                        stopped = true;
                         try { node.disconnect(); source.disconnect(); } catch (err) { /* gone */ }
                         stream.getTracks().forEach((track) => track.stop());
                         context.close().catch(() => {});
                     }
                 };
             });
+    };
+    // Listen on the microphone for turns of speech ({onTurn(samples), onSpeech, onProgress(samples), onDrop}): each turn
+    // 16 kHz mono samples, to onTurn; onSpeech as one starts, onProgress with it so far, onDrop when it was too short.
+    // Nothing is heard while something is read aloud and just after (its echo): the listening's first pass at not hearing
+    // itself, with the browser's echo cancellation as well. Resolves to {pause, resume, stop}.
+    const hear = (options) => {
+        const opts = options || {};
+        const state = { paused: false };
+        const heard = (callback) => (...args) => { if (callback && !state.paused) callback(...args); };
+        const gate = gateOf((turn) => { if (!state.paused) opts.onTurn(turn); },
+            Object.assign({}, opts.gate, { onOpen: heard(opts.onSpeech), onProgress: heard(opts.onProgress), onDrop: heard(opts.onDrop) }));
+        let held = new Float32Array(0);
+        return microphone((samples) => {
+            if (state.paused || speaking || Date.now() - speakingEndedAt < ECHO_TAIL_MS) { gate.reset(); held = new Float32Array(0); return; }
+            const joined = new Float32Array(held.length + samples.length);
+            joined.set(held);
+            joined.set(samples, held.length);
+            let at = 0;
+            for (; at + FRAME_SAMPLES <= joined.length; at += FRAME_SAMPLES) gate.feed(joined.slice(at, at + FRAME_SAMPLES));
+            held = joined.slice(at);
+        }).then((mic) => ({
+            pause: () => { state.paused = true; gate.reset(); },
+            resume: () => { state.paused = false; gate.reset(); },
+            stop: mic.stop
+        }));
     };
     // A turn's text by this device's model (16 kHz samples, as hear gives them), refused when it is silent as transcribe
     // refuses a recording.
@@ -488,6 +495,37 @@
 
     // ---- reading aloud ----
     let speaking = null;
+    // Samples at STREAM_RATE played one after the other as they come: {play(samples), left() (the seconds not played yet),
+    // silence() (what plays now and what waits is dropped), close()}.
+    const player = () => {
+        const context = new (root.AudioContext || root.webkitAudioContext)();
+        const live = new Set();
+        let at = 0;
+        return {
+            context,
+            play: (samples) => {
+                if (!samples.length) return;
+                const buffer = context.createBuffer(1, samples.length, STREAM_RATE);
+                buffer.copyToChannel(samples, 0);
+                const playing = context.createBufferSource();
+                playing.buffer = buffer;
+                playing.connect(context.destination);
+                // a little lead so the first samples are not cut, then each right after the last
+                at = Math.max(at, context.currentTime + 0.05);
+                playing.start(at);
+                at += buffer.duration;
+                live.add(playing);
+                playing.onended = () => live.delete(playing);
+            },
+            left: () => Math.max(0, at - context.currentTime),
+            silence: () => {
+                live.forEach((playing) => { try { playing.stop(); } catch (err) { /* ended */ } });
+                live.clear();
+                at = 0;
+            },
+            close: () => { if (context.state !== "closed") context.close().catch(() => {}); }
+        };
+    };
     // Stop what is being read.
     const stop = () => { if (speaking) speaking.stop(); };
     // Read text aloud ({voice, language, held}, as how has held): {via, done (resolves when it ends or stops), stop}. One reading at a time: a new
@@ -533,32 +571,20 @@
         // the last one's audio has all come. ask(piece, schedule, onStop) asks for a piece, giving its samples to schedule
         // (false once stopped) and what stops it to onStop, and resolves once it has all come.
         const streamed = (ask) => {
-            context = new (root.AudioContext || root.webkitAudioContext)();
-            const live = new Set();
+            const out = player();
+            context = out.context;
             const stops = new Set();
-            let at = 0;
             let woken = null;
             const stopStream = handle.stop;
             handle.stop = () => {
                 stopStream();
                 stops.forEach((stopIt) => { try { stopIt(); } catch (err) { /* ended */ } });
-                live.forEach((playing) => { try { playing.stop(); } catch (err) { /* ended */ } });
+                out.silence();
                 if (woken) woken();
             };
             const schedule = (samples) => {
                 if (stopped) return false;
-                if (!samples.length) return true;
-                const buffer = context.createBuffer(1, samples.length, STREAM_RATE);
-                buffer.copyToChannel(samples, 0);
-                const playing = context.createBufferSource();
-                playing.buffer = buffer;
-                playing.connect(context.destination);
-                // a little lead so the first samples are not cut, then each right after the last
-                at = Math.max(at, context.currentTime + 0.05);
-                playing.start(at);
-                at += buffer.duration;
-                live.add(playing);
-                playing.onended = () => live.delete(playing);
+                out.play(samples);
                 return true;
             };
             const one = (piece) => {
@@ -571,8 +597,7 @@
             // until the last of the audio has played, or the reading is stopped
             return step(0).then(() => new Promise((resolve) => {
                 woken = resolve;
-                const left = stopped ? 0 : at - context.currentTime;
-                root.setTimeout(resolve, Math.max(0, left * 1000));
+                root.setTimeout(resolve, stopped ? 0 : out.left() * 1000);
             }), (err) => { if (!stopped) throw err; });
         };
         // Assist's reading: the drawer's speak call, streamed
@@ -629,7 +654,7 @@
     };
 
     moqui.speech = Object.freeze({
-        choose, how, configure, offer, transcribe, transcribeSamples, hear, addressed, gateOf, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence, prepare,
+        choose, how, configure, offer, transcribe, transcribeSamples, hear, microphone, player, addressed, gateOf, listen, speak, stop, pieces, wav16, pcm16, base64Of, toPcm16k, silence, prepare,
         // the longest recording transcribe takes: a page's dictation stops there
         maxDictationMs: MAX_DICTATION_MS,
         // the device's models and their changes (the shell's Speech dialog): a download is the person's choice

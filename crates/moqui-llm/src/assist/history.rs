@@ -143,7 +143,8 @@ fn approval_line(approval: &EntityValue) -> String {
 }
 
 /// The Markdown transcript of a conversation: its title, then each message's text in order (the user's turns and the
-/// agent's answers and the names of attached files, no reasoning, tool calls or tool results), each run's approvals after its last message.
+/// agent's answers and the names of attached files, no reasoning, tool calls or tool results) with what was said aloud
+/// between them, each run's approvals after its last message.
 pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> Result<String, DrawerError> {
     let conversation_id = text_of(conversation, "conversationId").unwrap_or_default();
     let messages = quietly(|| {
@@ -189,7 +190,20 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
         &text_of(conversation, "userId").unwrap_or_default(),
         surface,
     );
+    let mut aloud = super::spoken::shown(facade, &conversation_id).into_iter().peekable();
+    let said = |line: serde_json::Value| {
+        let who = if line["by"] == "user" {
+            "You"
+        } else {
+            agent_name.as_str()
+        };
+        format!("**{who}**, aloud\n\n{}", line["text"].as_str().unwrap_or_default())
+    };
     for (index, message) in messages.iter().enumerate() {
+        let seq = crate::int_of(message, "messageSeq").unwrap_or(0);
+        while let Some(line) = aloud.next_if(|line| line["afterSeq"].as_i64().unwrap_or(0) < seq) {
+            out.push(said(line));
+        }
         let message_id = text_of(message, "agentMessageId").unwrap_or_default();
         let parts = quietly(|| {
             facade
@@ -244,6 +258,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             }
         }
     }
+    out.extend(aloud.map(said));
     Ok(out.join("\n\n") + "\n")
 }
 

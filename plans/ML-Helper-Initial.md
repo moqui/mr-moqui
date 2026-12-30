@@ -108,7 +108,7 @@ is built.
 
 - A **live model** hears while it speaks and decides itself when to talk, stop or stay silent. It replaces the chain of
   voice activity, speech to text, a run and text to speech for the talking only. Assist does the work: the live model
-  has one tool, `ask_assist`, which starts an ordinary run of the person's own. Progress and the answer go back to it as
+  has one tool, which starts an ordinary run of the person's own. Progress and the answer go back to it as
   text, and it says them. Any chat model, local or not, can be behind it.
 - Approvals stay cards on the screen, never by voice, as now.
 - One contract for every live model, so that they can be exchanged. In: 16 kHz sound, pictures, text, and what Assist
@@ -163,14 +163,25 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   time. A text with no room left for it ends the conversation, so LC3 must cut a long result.
 - With no tool it says that it cannot look things up. With one, it called it and said the result it was given.
 
+**LC3, tried**
+
+- In Chrome with recordings as the microphone, the 4B at 8 bits, Pocket TTS and Qwen4 35B behind Assist, all on this machine
+  with Vulkan: requests were heard word for word. The voice's first sound came about 1.5 s after the last word, and the
+  request was sent about 2 s after it. A reply that began while the user spoke again was stopped 0.2 s into its sound.
+- The script took no voice for one unless the sound came in whole blocks of 80 ms, which a browser does not send. It now
+  makes blocks of what comes.
+- The voice said twice that it looks into a request. Now it says so once.
+- It marked "stop please, how many legs does a spider have?" as a stop alone. More than six words are a new request.
+- Not tried: a person at a loudspeaker and a microphone, so the browser's echo canceling is untested.
+
 **Steps**
 
 | | Work | State |
 |---|---|---|
 | LC1 | The 4B offline, on `ec.ml`: the encoder, projector, fusion, stop head and frame loop, checked against the makers' code on a recording | done (2026-12-30): `ml/amphionlive.js`, with a voice detector and quantizing left to LC2 |
 | LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | done (2026-12-30): `crates/moqui-llm/src/local/live.rs`, the catalog's `amphionlive-1.0-4b`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation) |
-| LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | next |
-| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the directors' legs only, and its words become captions | open |
+| LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | done (2026-12-30): `crates/moqui-llm/src/assist/live.rs`, `GET /assist/live`, `WebrootAssistLive.js`; how it works is in [Assist](../docs/ai/Assist.md#talking) |
+| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the directors' legs only, and its words become captions | next |
 | LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | open |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | open |

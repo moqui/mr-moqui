@@ -370,7 +370,7 @@ fn speak_stream(caller: &Caller, text: &str, voice: Option<&str>, language: Opti
 
 /// Count one of the drawer's own model calls (`assist:<call>`: dictation, a text action) against the user's AT_LLM
 /// tarpit, as a run (`agent:<id>`) and a gateway request (`gateway:<alias>`) are.
-fn count_hit(call: &str) -> Result<(), DrawerError> {
+pub(super) fn count_hit(call: &str) -> Result<(), DrawerError> {
     let name = format!("assist:{call}");
     moqui_core::context::ExecutionContext::with_current(|ec| -> Result<(), moqui_core::context::Error> {
         ec.push_checked(

@@ -108,7 +108,7 @@ pub(crate) struct ListenLimits {
     /// per-client parts are on; another is answered 503 (SEC-RTE-91).
     pub max_uploads_per_client: usize,
     /// `request-timeout` (`webapp-list/webapp[webroot]/web-protection/requests@request-timeout`), default 300: from the request head to the response head, or the
-    /// answer is 504. `/notws`, `/termws` and `/agentws` are exempt, and a response body, such as a long download, is sent after it.
+    /// answer is 504. The sockets (`/notws`, `/termws`, `/agentws`, `/assist/live`) are exempt, and a response body, such as a long download, is sent after it.
     pub request: Option<Duration>,
     /// `max` (`webapp-list/webapp[webroot]/web-protection/connections@max`), default 4096: connections served at once, HTTP, HTTPS and the gRPC listener's together, upgraded
     /// WebSockets included until they close. Past it the listeners stop accepting until one closes.

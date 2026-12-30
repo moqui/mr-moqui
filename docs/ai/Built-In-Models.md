@@ -593,8 +593,8 @@ smears and an object that turns may change its shape, so do not use it to show a
 ## Live conversation
 
 A model of mode `live` hears while it answers, and decides itself when to speak, stop or say nothing. Bind it to the
-feature `live`. Nothing uses the binding yet: Assist's drawer and calls are the next steps
-([ML-Helper-Initial](../../plans/ML-Helper-Initial.md#live-conversation-and-video)). Until then Try it on the Built-in
+feature `live`, and with a model bound to `speak` people can [talk with Assist](Assist.md#talking) in its drawer. Calls are
+the next step ([ML-Helper-Initial](../../plans/ML-Helper-Initial.md#live-conversation-and-video)). Try it on the Built-in
 page answers a recording.
 
 **The one there is**, AmphionLive 1.0 4B, takes a step for each 80 ms of sound. It writes text and makes no sound, so a

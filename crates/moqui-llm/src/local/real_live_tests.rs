@@ -30,9 +30,10 @@ use crate::local::{Call, LocalEngine};
 use crate::registry::Registry;
 use moqui_ml::session::EngineHooks;
 use moqui_ml_meta::store::Fetch;
-use serde_json::json;
 
 const MODEL: &str = "amphionlive-1.0-4b";
+/// The samples a browser sends at a time.
+const PIECE: usize = 1024;
 
 #[test]
 #[ignore = "needs runtime/models/amphionlive-1.0-4b, a recording and a GPU build (opt-in, release)"]
@@ -75,33 +76,42 @@ fn amphionlive_talks_and_uses_its_tool() {
         println!("{} holds {} MiB, {:?}", loaded.id, loaded.bytes >> 20, loaded.gpus);
     }
 
-    let ask = json!({"type": "function", "function": {"name": "delegate",
-        "description": "Hand the user's request to the assistant, which can look things up. text is the user's own words.",
-        "parameters": {"type": "object", "required": ["text", "kind"], "properties": {"text": {"type": "string"},
-            "kind": {"type": "string", "enum": ["task", "interrupt", "cancel"]}}}}});
+    // as the drawer talks: its instructions and tool, and the pieces a browser sends
     let options = LiveOptions {
-        instructions: "You are the voice of an assistant. Use delegate for looking things up.".to_string(),
-        tools: vec![ask],
+        instructions: crate::assist::live::instructions(&moqui_core::context::framework_dir(), "Assist"),
+        tools: vec![crate::assist::live::tool()],
     };
     let mut live = engine.open_live(&model, &options, &within).expect("opens");
     let mut pcm = crate::local::pcm16k(&audio, 60).expect("a recording");
-    pcm.resize(pcm.len() + 16_000 * 8, 0.0);
+    pcm.resize(pcm.len() + 16_000 * 14, 0.0);
     let (mut notes, mut said, mut calls) = (Vec::new(), String::new(), 0);
-    for (at, block) in pcm.chunks(1280).enumerate() {
+    // the result comes some seconds after its call, and until then the voice says once at most that it looks
+    let (mut result_at, mut replies) = (None, 0);
+    for (at, block) in pcm.chunks(PIECE).enumerate() {
+        if result_at.is_some_and(|due| at >= due) {
+            result_at = None;
+            assert!(replies <= 1, "it said {replies} times that it looks");
+            notes.push(LiveNote::Message {
+                from: LiveRole::Tool,
+                text: "result done\nThe answer is: seventy three.".to_string(),
+            });
+        }
         for event in live.hear(block, &std::mem::take(&mut notes), &within).expect("hears") {
             match event {
+                LiveEvent::Reply { .. } => {
+                    println!("{:.1} s: a reply", at as f64 * PIECE as f64 / 16_000.0);
+                    replies += usize::from(result_at.is_some());
+                }
                 LiveEvent::Text { delta, .. } => said.push_str(&delta),
                 LiveEvent::Written { reply } => {
                     said.push('\n');
                     notes.push(LiveNote::Heard { heard: reply });
                 }
                 LiveEvent::ToolCall { name, arguments } => {
-                    println!("{:.1} s: {name} {arguments}", at as f64 * 0.08);
+                    println!("{:.1} s: {name} {arguments}", at as f64 * PIECE as f64 / 16_000.0);
                     calls += 1;
-                    notes.push(LiveNote::Message {
-                        from: LiveRole::Tool,
-                        text: "result done\nThe answer is: seventy three.".to_string(),
-                    });
+                    result_at = Some(at + 3 * 16_000 / PIECE);
+                    replies = 0;
                 }
                 _ => {}
             }

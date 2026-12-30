@@ -29,8 +29,8 @@
 //   and after `reply_after` seconds of quiet a reply is begun for it. So is one for a tool's result, after `result_after`.
 // - A tool call is written whole within one step, whatever its length; the sound of that time waits its turn. A call
 //   takes up what was asked: with the makers' rule, which waits for words, a call without any is made again and again.
-// - It says nothing before anyone has spoken or typed, and makes one call for what it was asked: another waits for a voice,
-//   typed text or a tool's result. The model alone answers a silence, and asks its tool for things nobody said
+// - It says nothing before anyone has spoken or typed, and makes one call for what it was asked, with one reply to it:
+//   another waits for a voice, typed text or a tool's result (a reply also for its progress). The model alone answers a silence, and asks its tool for things nobody said
 //   (`unasked`: it may, as in the makers' code).
 //
 // open(model, {instructions, tools, silent}) gives a conversation (`silent`: nobody speaks its text, so a reply is over
@@ -202,8 +202,8 @@
         // the microphone, by block of 80 ms: `voices[i]` is of block `first_block + i`
         let voices = []
         let first_block = 0
-        let part = new Float32Array(FRAME_SAMPLES)
-        let part_length = 0
+        // the sound after the last whole block
+        let part = new Float32Array(0)
 
         let step_at = 0
         let previous = ids.pad
@@ -232,6 +232,8 @@
         // whether anyone has spoken or typed yet, and whether anything was since the last call
         let begun = model.unasked
         let asked = false
+        // whether it has spoken since: it said that it looks, then called, and has nothing to add until a result
+        let replied = false
         let ask_run = 0
 
         /** What is added to the logits now, by what the model may do. */
@@ -357,8 +359,13 @@
             return listened.filter((l) => l.at >= onset && !l.closed).slice(-REPLAY_MAX).map((l) => l.user)
         }
 
+        function now_asked() {
+            begun = asked = true
+            replied = false
+        }
         function begin(events) {
             was_answered()
+            replied = true
             result_wait = null
             replies++
             reply = {id: replies, tokens: [], sent: 0, written: false, from: step_at}
@@ -412,7 +419,7 @@
                 read(list)
             }
             ask_run = voice_at(step_at - LAG, false) ? ask_run + 1 : 0
-            if (ask_run >= ASK_VOICE) begun = asked = true
+            if (ask_run >= ASK_VOICE) now_asked()
             const consumed = stopped
             if (previous === ids.start) opened = true
             const closed = !(opened || consumed) || (previous === ids.pad && !consumed)
@@ -445,8 +452,9 @@
                 // the header and the reply's first word, or the call it is, within this step
                 let word = read(model.header, (tools ? model.with_tools : model.without_tools).word)
                 opened = true
-                if (word === ids.call && !(asked || model.unasked)) {
-                    // it would call again for what it called for already: the message is closed with nothing in it
+                if (!(asked || model.unasked) && (word === ids.call || replied)) {
+                    // it would call again for what it called for already, or say again that it did: the message is closed
+                    // with nothing in it
                     was_answered()
                     result_wait = null
                     word = ids.end
@@ -501,23 +509,28 @@
             step_at++
         }
 
-        /** Whether each whole block of the sound has a voice in it. */
+        /** The whole blocks of the sound so far; what is over waits for the next. */
+        function blocks(pcm) {
+            const all = new Float32Array(part.length + pcm.length)
+            all.set(part)
+            all.set(pcm, part.length)
+            const whole = all.length - (all.length % FRAME_SAMPLES)
+            part = all.slice(whole)
+            return all.subarray(0, whole)
+        }
+
+        /** Whether each block of the sound has a voice in it. */
         function hear(pcm, voice) {
-            for (let at = 0; at < pcm.length; ) {
-                const n = Math.min(FRAME_SAMPLES - part_length, pcm.length - at)
-                part.set(pcm.subarray(at, at + n), part_length)
-                part_length += n
-                at += n
-                if (part_length < FRAME_SAMPLES) return
+            for (let at = 0; at < pcm.length; at += FRAME_SAMPLES) {
+                const block = pcm.slice(at, at + FRAME_SAMPLES)
                 let sum = 0
-                for (let i = 0; i < FRAME_SAMPLES; i++) sum += part[i] * part[i]
+                for (let i = 0; i < FRAME_SAMPLES; i++) sum += block[i] * block[i]
                 const rms = Math.sqrt(sum / FRAME_SAMPLES)
-                const is_voice = voice ? voice(part) : null
+                const is_voice = voice ? voice(block) : null
                 voices.push({
                     listening: is_voice === null ? rms >= LOUD : is_voice && rms >= LOUD_LISTENING,
                     talking: is_voice === null ? rms >= LOUD : is_voice && rms >= LOUD
                 })
-                part_length = 0
             }
             const over = Math.min(voices.length, step_at - first_block) - BLOCKS_KEPT
             if (over > 0) {
@@ -537,8 +550,11 @@
             push(pcm, options) {
                 const events = []
                 if (full) return events
-                hear(pcm, options && options.voice)
-                for (const row of sound.push(pcm)) {
+                // the encoder gives a step's row from the first samples of its block, and the step asks whether that block
+                // has a voice: so both get whole blocks
+                const whole = blocks(pcm)
+                hear(whole, options && options.voice)
+                for (const row of sound.push(whole)) {
                     // a step may write a whole call and hear a stop's sound again
                     const unread = waiting.reduce((sum, list) => sum + list.length, 0)
                     if (cache.length + unread + step_slots > model.slots) {
@@ -557,7 +573,9 @@
                 waiting.push(message(role, said))
                 const result = role === "tool" && /^result (done|failed)/.test(said)
                 if (result) result_wait = 0
-                if (result || role === "user") begun = asked = true
+                if (result || role === "user") now_asked()
+                // a request's progress may be told
+                else replied = false
             },
             heard(id_of) {
                 if (reply !== null && reply.id === id_of && reply.written) reply = null
