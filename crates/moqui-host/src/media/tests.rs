@@ -1205,6 +1205,52 @@ fn a_variant_is_stored_whole_or_not_at_all() {
     assert_eq!(std::fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
 }
 
+/// A copy that is kept by what is in it is found wherever the file is, by an equal one too; one that has another tag than the
+/// caller knows is named by its place, and what a job opened is compared with the quick tag.
+#[cfg(unix)]
+#[test]
+fn a_known_content_has_one_name_wherever_it_is() {
+    use super::resources::{source_of_version, source_version};
+    use super::{KnownContent, MediaSource};
+    use moqui_core::context::ExecutionContextFactory;
+    use moqui_core::resource::source::quick_tag;
+    let scratch = Scratch::new("content");
+    let context = ExecutionContextFactory::test_context_with_conf(&format!(
+        r#"<moqui-conf><resource-facade><disk-root name="box" path="{}"/></resource-facade></moqui-conf>"#,
+        scratch.path().display()
+    ));
+    let factory = context.factory();
+    let resources = factory.resource();
+    moqui_core::resource::disk::install(factory).unwrap();
+    for (name, text) in [("lake.mov", "the lake"), ("copy.mov", "the lake"), ("hill.mov", "the hill")] {
+        std::fs::write(scratch.path().join(name), text).unwrap();
+    }
+    let known = |name: &str, content: &str| {
+        let location = format!("disk://box/{name}");
+        MediaSource {
+            content: Some(KnownContent {
+                name: content.to_string(),
+                tag: resources.content_address(&location).unwrap().unwrap().tag,
+                quick_tag: Some(quick_tag(&MemorySource::new(content.as_bytes().to_vec())).unwrap()),
+            }),
+            location,
+            ..MediaSource::default()
+        }
+    };
+    let (lake, copy) = (known("lake.mov", "the lake"), known("copy.mov", "the lake"));
+    let version = source_version(factory, &lake).unwrap();
+    assert!(version.is_by_content() && source_of_version(factory, &lake, &version).is_ok());
+    assert_eq!(source_version(factory, &copy).unwrap(), version);
+    assert_ne!(source_version(factory, &known("hill.mov", "the hill")).unwrap(), version);
+    // what is there is not what it is taken for, though its tag does not say so
+    let taken_for_lake = known("hill.mov", "the lake");
+    let version = source_version(factory, &taken_for_lake).unwrap();
+    assert!(source_of_version(factory, &taken_for_lake, &version).is_err());
+    std::fs::write(scratch.path().join("lake.mov"), "another lake").unwrap();
+    let version = source_version(factory, &lake).unwrap();
+    assert_eq!(version.location, lake.location);
+}
+
 #[test]
 fn a_variants_name_is_keyed_and_a_callers_message_carries_no_detail() {
     let version = SourceVersion {

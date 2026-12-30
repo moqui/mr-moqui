@@ -649,6 +649,20 @@ feature("a story is deleted only while nothing links to it, and an experience st
         }).includes("changed since it was read")
         site("delete#HempExperienceStory", {actor: "Customer"}).saved.length == 1
         read(SITE + "experience/Customer.xml") == null
+        // by the screen: the page drawn in place no longer asks for the actor whose story is gone
+        site("create#HempExperienceStory", {actor: "Packer", title: "Packing"})
+        const gone = ec.screen
+            .makeTest()
+            .rootScreen("component://dev-aide/screen/DevAide.xml")
+            .renderMode("tui")
+            .render(
+                "Requirements/Experience/deleteStory",
+                {component: "hops-site", rootId: ROOT, actor: "Packer", hash: site("get#HempExperience", {actor: "Packer"}).hash},
+                "post"
+            )
+        gone.errorMessages.length == 0
+        read(SITE + "experience/Packer.xml") == null
+        JSON.parse(gone.output).screenParameters.actor === ""
     }
 })
 

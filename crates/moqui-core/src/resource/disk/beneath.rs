@@ -38,6 +38,17 @@ pub(super) struct Meta {
     pub len: u64,
     /// Nanoseconds since the epoch, as fine as the file system keeps them.
     pub modified: i128,
+    /// What tells a file from another of its size and time that has its name since, where the file system keeps such a
+    /// thing for good, else 0. On Unix when its status changed last (`ctime`, nanoseconds), which a rename sets; also new
+    /// rights, another owner or a link do. On Windows the file's number on its volume.
+    pub mark: i128,
+}
+
+impl Meta {
+    /// Whether an open file has the content it had: its name and its rights may be others meanwhile.
+    pub(super) fn is_as_written(&self, then: &Self) -> bool {
+        (self.kind, self.len, self.modified) == (then.kind, then.len, then.modified)
+    }
 }
 
 /// A name of a folder as a listing gives it. One that is not UTF-8 is `whole` false: no location can say it.

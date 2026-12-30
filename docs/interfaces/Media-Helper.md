@@ -267,7 +267,9 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
 - **Variants** (`variant.rs`): a thumbnail or a preset's output of a source, kept under `media@variant-location`
   (`runtime://tmp/media-variant` by default) as `<first two>/<key>.<extension>`, the key 40 hex digits of an
   HMAC-SHA-256, keyed from the server's own secret, of the source's location, its version (the version name, else its
-  size and time) and what was made. A new version gets a new variant; requests for one being made share its job. A
+  size and time) and what was made. A caller with authorization disabled may say the content instead (`define#KnownContent`:
+  `contentName`, while the source has `contentTag`): then the variant is of that name wherever the file is, equal files share it, and
+  a job first compares what it opened with `quickTag`. A new version gets a new variant; requests for one being made share its job. A
   variant is written under a temporary name (`.part-`) in its folder and renamed into place, so a reader never takes a
   half-written one. A WebP thumbnail is refused (`unsupported`) before any job when the helper's encoders have no
   WebP, as the shipped builds have none.
@@ -412,7 +414,7 @@ for who may play it and not see where it was made. For photos see [`copy#ImageWi
 again in a few seconds. At most 16 are made or wait at a time, and 4 for a user; the next is `busy`. A failure is answered again for ten minutes, or six hours
 when it is the file's.
 
-**The store** (`media/plain-copies`, 20 GB, a folder of the server's disk) names a copy as a [variant](#the-servers-side) is named, by the place and version of its file.
+**The store** (`media/plain-copies`, 20 GB, a folder of the server's disk) names a copy as a [variant](#the-servers-side) is named, by the place and version of its file or by its content.
 A copy is as large as its file, so the limit is held over the whole folder before one is added: what was not played for longest goes. While a copy is made, the
 disk needs twice its size and the margin of a job; `noSpace` says that it has not.
 
@@ -435,7 +437,8 @@ MediaServices.xml has each parameter and reason code. The other two are `make#De
 - **Its name** is the content's SHA-256, under a keyed hash. So a file that moves keeps its pictures, and equal files have them
   once. The tag that a storage gives a content (`dbresource://`, `git://`) leads there without the file being read. The size
   and time of a file on a disk are no such tag, as two files may share them: they hold for that path alone, and a file moved
-  on a disk is read once more, found by its hash and not decoded. A video there has its poster made again.
+  on a disk is read once more, found by its hash and not decoded. Where the disk keeps no mark of a file (FAT, and FUSE and SMB on
+  Linux) its first and last 64 KiB are read each time too. A video there has its poster made again.
 - **Access**: the store answers nobody. The services check it as the others here do, before anything is looked for, and a
   caller's `contentTag` chooses nothing: which content a file is of is what its storage answers now.
 - **The limit** (`media/derived-pictures@max-mb`) is held for each of the store's 256 folders with an even part of it, by who

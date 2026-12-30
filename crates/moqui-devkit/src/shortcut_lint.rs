@@ -97,13 +97,11 @@ pub(crate) fn draws_subscreens(root: &MNode) -> bool {
         .any(|widgets| holds(&widgets))
 }
 
-/// The keys of each screen that a screen drawn above it on the same page also has: (file index, line, detail).
-pub(crate) fn across(files: &[ScreenKeys<'_>]) -> Vec<(usize, u32, String)> {
-    let index: BTreeMap<&Path, usize> = files.iter().enumerate().map(|(at, file)| (file.path, at)).collect();
-    // a component's directory by its name (`.../<name>/screen/...`), for component:// locations
+/// Each component's directory by its name, from the paths of its screens (`.../<name>/screen/...`), for `component://` locations.
+pub(crate) fn component_dirs<'a>(paths: impl Iterator<Item = &'a Path>) -> BTreeMap<String, PathBuf> {
     let mut components: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for file in files {
-        let parts: Vec<_> = file.path.components().collect();
+    for path in paths {
+        let parts: Vec<_> = path.components().collect();
         if let Some(at) = parts.iter().rposition(|part| part.as_os_str() == "screen") {
             if at > 0 {
                 let dir: PathBuf = parts[..at].iter().collect();
@@ -112,6 +110,13 @@ pub(crate) fn across(files: &[ScreenKeys<'_>]) -> Vec<(usize, u32, String)> {
             }
         }
     }
+    components
+}
+
+/// The keys of each screen that a screen drawn above it on the same page also has: (file index, line, detail).
+pub(crate) fn across(files: &[ScreenKeys<'_>]) -> Vec<(usize, u32, String)> {
+    let index: BTreeMap<&Path, usize> = files.iter().enumerate().map(|(at, file)| (file.path, at)).collect();
+    let components = component_dirs(files.iter().map(|file| file.path));
     // each screen's parents: the screen whose directory holds it, and each screen that names it in a subscreens-item
     let mut parents: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); files.len()];
     for (at, file) in files.iter().enumerate() {

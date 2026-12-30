@@ -420,12 +420,12 @@ pub struct ResourceStat {
 pub struct ContentAddress {
     pub kind: ContentKind,
     /// The SHA-256 of the bytes (hex) for an LFS object, a content blob or a digest; the git blob id for a git object;
-    /// `<bytes>-<nanoseconds>` of a file of the server's disk.
+    /// `<bytes>-<nanoseconds>`, and where the file system keeps one `-<mark>`, of a file of the server's disk.
     pub id: String,
     /// The size in bytes of the content (an LFS object's, not its pointer's).
     pub size: u64,
     /// The content's [`crate::resource::source::ByteSource::tag`] as [`ResourceFacade::open`] opens it (`sha256-<hex>`,
-    /// `git-<blob id>`, `disk-<bytes>-<nanoseconds>`): the checksum a pinned response compares with the content it sends.
+    /// `git-<blob id>`, `disk-<bytes>-<nanoseconds>-<mark>`): the checksum a pinned response compares with the content it sends.
     pub tag: String,
 }
 
@@ -442,7 +442,8 @@ pub enum ContentKind {
     /// Bytes kept in a row (a small `dbresource://` file or version), named by their SHA-256, read whole to work it
     /// out.
     Digest,
-    /// A file in a folder of the server (`disk://`), named by its size and its modification time, read by range.
+    /// A file in a folder of the server (`disk://`), named by its size, its modification time and the time its status
+    /// changed, read by range.
     FileTime,
 }
 

@@ -101,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="startedText"><default-field title="Started"><display/></default-field></field>
                     <field name="lastOutputText"><default-field title="Last output"><display/></default-field></field>
                     <field name="end"><default-field title="">
-                        <container-dialog id="EndSessionDialog" button-text="End" condition="state != 'ended'">
+                        <container-dialog id="EndSessionDialog_${sessionId}" button-text="End" condition="state != 'ended'">
                             <!-- hemp: tools:outline/ServerWork#e04ot -->
                             <form-single name="EndSession" transition="endSession">
                                 <field name="sessionId"><default-field><hidden/></default-field></field>

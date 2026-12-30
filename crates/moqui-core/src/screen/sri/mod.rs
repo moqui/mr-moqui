@@ -202,6 +202,8 @@ pub struct FormRows {
     pub rows: Vec<moqui_lib::object::ValueMap>,
     /// The entity each row is a value of; none for rows a script made, or of groups.
     pub(crate) entity: Option<String>,
+    /// The form's own `key-fields`; empty without them.
+    pub(crate) key_fields: Vec<String>,
     pub(crate) stream: Option<forms::RowStream>,
 }
 

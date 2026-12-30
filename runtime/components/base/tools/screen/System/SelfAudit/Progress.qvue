@@ -35,8 +35,10 @@ module.exports = {
             const next = message.done === true || (this.step !== null && this.step !== message.stepName);
             this.step = message.stepName;
             this.state = { doneCount: Number(message.doneCount) || 0, itemCount: Number(message.itemCount) || 0 };
-            if (next && this.$root.reloadSubscreens) this.$root.reloadSubscreens();
-        }
+            if (next) moqui.inPlace.reload(this);
+        },
+        // the page was drawn again in place: how far the audit is comes by messages alone, so what is known of it stays
+        shellRefresh() {}
     },
     mounted() {
         const client = this.$root.notificationClient || (moqui.webrootVue ? moqui.webrootVue.notificationClient : null);

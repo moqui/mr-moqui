@@ -57,6 +57,12 @@ fn nanos(time: io::Result<SystemTime>) -> i128 {
     }
 }
 
+/// The number of an open file on its volume, which goes with it to another name. The standard library does not give it, nor
+/// the time the file's status changed.
+fn number_of(file: &File) -> io::Result<i128> {
+    Ok(winapi_util::file::information(file)?.file_index().into())
+}
+
 fn meta_of(meta: &std::fs::Metadata) -> Meta {
     let kind = if meta.is_symlink() {
         Kind::Other
@@ -71,6 +77,7 @@ fn meta_of(meta: &std::fs::Metadata) -> Meta {
         kind,
         len: meta.len(),
         modified: nanos(meta.modified()),
+        mark: 0,
     }
 }
 
@@ -162,11 +169,20 @@ impl Folder {
     /// writes over.
     pub(in super::super) fn meta(&self, name: &str) -> io::Result<Option<Meta>> {
         let Ok(path) = self.at(name) else { return Ok(None) };
-        match std::fs::symlink_metadata(path) {
-            Ok(meta) => {
-                let mut meta = meta_of(&meta);
+        // to look at alone, which another program that has it open does not keep from it
+        let looked = OpenOptions::new()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path);
+        match looked {
+            Ok(file) => {
+                let mut meta = meta_of(&file.metadata()?);
                 if meta.kind != Kind::Other && !self.is_long_name(name)? {
                     meta.kind = Kind::Other;
+                }
+                if meta.kind == Kind::File {
+                    meta.mark = number_of(&file)?;
                 }
                 Ok(Some(meta))
             }
@@ -196,7 +212,10 @@ impl Folder {
 
     /// What an open file is now.
     pub(in super::super) fn file_meta(file: &File) -> io::Result<Meta> {
-        Ok(meta_of(&file.metadata()?))
+        Ok(Meta {
+            mark: number_of(file)?,
+            ..meta_of(&file.metadata()?)
+        })
     }
 
     /// A new file, which nothing of that name may be there for.

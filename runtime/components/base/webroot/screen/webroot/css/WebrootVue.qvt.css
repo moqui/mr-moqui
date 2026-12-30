@@ -560,6 +560,8 @@ td, .td { min-height:21px; }
 .table.m-cols-natural { width: max-content !important; }
 .table.m-cols-natural :is(.th, .td), .table.m-cols-natural :is(.th, .td) * { white-space: nowrap !important; }
 .table.m-cols-least { width: min-content !important; }
+/* the +n control takes no room of the columns measured: it is there only when columns were left out before, and squeezes those with inputs */
+.table:is(.m-cols-natural, .m-cols-least) .th.m-cols-more { position: absolute; }
 /* a text area that grows with its text needs its cols, not its words on one line, which would leave the columns beside it out */
 .table:is(.m-cols-natural, .m-cols-least) .q-textarea--autogrow textarea { field-sizing: fixed; }
 /* the room probe: the grid as wide as it could be, so a box with a max-width, or one that follows its content, gives its room */

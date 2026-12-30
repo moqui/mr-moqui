@@ -514,7 +514,9 @@ filled in together with others is as any form.
 
 On a screen with `update-in-place` a save answered with the same record is read again as F5 reads it: the other edits, the rows picked
 and the cursor stay, and no step is added to F3. The rule for the same record is the browser's
-([Qvt-Client](Qvt-Client.md), Pages updated in place).
+([Qvt-Client](Qvt-Client.md), Pages updated in place): a parameter that the answer names with nothing goes, and an answer that names a
+screen which opens this one by default is this one. The page's document names those screens (`openedFrom` of its `screen`, each with
+`conditional` where a condition had a part in it).
 
 A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
 (no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).

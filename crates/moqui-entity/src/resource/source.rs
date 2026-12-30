@@ -64,6 +64,36 @@ pub trait ByteSource: Send + Sync {
     }
 }
 
+/// The most of each end of a content that its [`quick_tag`] is of.
+const QUICK_WINDOW: usize = 64 * 1024;
+
+/// What a content is known by without all of it being read: the SHA-256 in hex of its size in digits and a line feed, its first
+/// 64 KiB, and its last where it is longer. Two contents of one size with the same ends have one.
+///
+/// # Errors
+///
+/// When the source cannot be read.
+pub fn quick_tag(source: &dyn ByteSource) -> Result<String, Error> {
+    let len = source.len();
+    let window = QUICK_WINDOW as u64;
+    let mut data = format!("{len}\n").into_bytes();
+    let mut read = |from: u64, end: u64| -> Result<(), Error> {
+        let mut at = from;
+        while at < end {
+            let part = source.read_at(at, usize::try_from(end - at).unwrap_or(QUICK_WINDOW))?;
+            if part.is_empty() {
+                break;
+            }
+            at += part.len() as u64;
+            data.extend_from_slice(&part);
+        }
+        Ok(())
+    };
+    read(0, len.min(window))?;
+    read(len.saturating_sub(window).max(window), len)?;
+    Ok(super::blob::blob_id(&data))
+}
+
 /// A file that arrives in parts, kept by a storage where nobody sees it until it is whole: by its key, in the folder at a
 /// location.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,5 +336,28 @@ mod tests {
         assert_eq!(read, data[1000..]);
         assert_eq!(read_all(file.as_ref()).unwrap(), data);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// As mr-mantle's `MediaCatalog.js` `quickTagOf` makes it: the two are compared.
+    #[test]
+    fn a_quick_tag_is_of_the_size_and_both_ends() {
+        for (len, tag) in [
+            (5, "a84cb7e02340233206bd24dc1f43fe33b20474c6e63622d7ad6c07898d37b114"),
+            (
+                65_536,
+                "dc1f1961c89e3cbeb85771322e2e5630634f0c7c66d2773d044c292e66c3c3dc",
+            ),
+            (
+                100_000,
+                "c8aa00421caf5764c26e9ffbdeff11400ae2f1714bfff5df6fac94165d46fede",
+            ),
+            (
+                200_000,
+                "8670cb32c5b951419639d18de63bfa79e10e403ebecd9f21d9639992f7b188a9",
+            ),
+        ] {
+            let data: Vec<u8> = (0..=250u8).cycle().take(len).collect();
+            assert_eq!(quick_tag(&MemorySource::new(data)).unwrap(), tag, "{len}");
+        }
     }
 }

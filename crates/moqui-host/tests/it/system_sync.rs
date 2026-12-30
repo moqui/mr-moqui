@@ -325,8 +325,8 @@ fn the_instance_administrators_message_transitions_send_consume_and_receive(gate
         &john,
         &path,
         &[
-            ("systemMessageTypeId", "GateSmsg"),
-            ("systemMessageRemoteId", "GateSelf"),
+            ("newTypeId", "GateSmsg"),
+            ("newRemoteId", "GateSelf"),
             ("remoteMessageId", "GATE_RAW_INCOMING"),
             ("messageText", r#"{"raw":"incoming"}"#),
         ],

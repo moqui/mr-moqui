@@ -42,11 +42,11 @@ along with this software (see the LICENSE.md file). If not, see
         <parameter name="code"/><parameter name="state"/><parameter name="error"/>
         <service-call name="org.moqui.devaide.HostingServices.finish#Connect" in-map="{code: code, state: state, error: error}" out-map="finished"/>
         <actions><message type="success">Connected: confirm what to set from the server</message></actions>
-        <default-response url="." parameter-map="{serverId: finished.serverId}"/>
+        <default-response url="." parameter-map="{serverId: finished.serverId, chooseSignIn: null}"/>
         <error-response url="."/></transition>
     <transition name="storeServerToken" method="post"><service-call name="org.moqui.devaide.HostingServices.store#ServerToken" out-map="stored"/>
         <actions><message type="success">Token saved</message></actions>
-        <default-response url="." parameter-map="{serverId: stored.serverId}"/>
+        <default-response url="." parameter-map="{serverId: stored.serverId, chooseSignIn: null}"/>
         <error-response url="."/></transition>
     <transition name="refreshServer" method="post"><service-call name="org.moqui.devaide.HostingServices.refresh#Server"/>
         <default-response url="."/></transition>

@@ -49,8 +49,12 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="save" method="post">
         <actions>
-            <service-call name="org.moqui.dev.ComponentServices.save#ConfFile" out-map="saveOut"
-                    in-map="{fileIndex:fileIndex, text:fileText, expectedHash:expectedHash}"/>
+            <!-- the file keeps its line ends: the editor gives LF -->
+            <service-call name="org.moqui.dev.ComponentServices.get#ConfFile" in-map="{fileIndex:fileIndex}" out-map="onDisk"/>
+            <if condition="!ec.message.hasError()">
+                <service-call name="org.moqui.dev.ComponentServices.save#ConfFile" out-map="saveOut" in-map="{fileIndex:fileIndex, expectedHash:expectedHash,
+                        text:ec.resource.script('component://tools/template/ConfLineEnds.js').keep(fileText, onDisk.text)}"/>
+            </if>
             <script><![CDATA[
                 const errors = ec.message.hasError() ? ec.message.errorsString : null
                 ec.message.clearErrors()

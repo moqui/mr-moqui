@@ -76,7 +76,12 @@ spec({
 feature("System › LLM and Agents › Models › Built-in shows the hardware, the catalog with licences, and a fit mark", {
     when() {
         const test = ec.screen.makeTest().rootScreen(systemRoot).renderMode("qvt").withStaticData()
-        const page = test.render("Llm/Models/BuiltIn", {lastStandalone: "true"}, null)
+        // a stand-in for what the user's last Try of a text to speech model said, where there is none
+        const spoken = ec.resource.getLocationReference("runtime://tmp/ml-try/" + String(ec.resource.digestText(String(ec.user.userId))).substring(0, 32) + ".wav")
+        const had = spoken.exists
+        if (!had) spoken.putText("RIFF")
+        let page
+        try { page = test.render("Llm/Models/BuiltIn", {lastStandalone: "true"}, null) } finally { if (!had) spoken.delete() }
         const errors = Array.from(page.errorMessages || []).join(" | ")
         ec.message.clearErrors()
         return {errors, output: String(page.output || "")}
@@ -88,6 +93,9 @@ feature("System › LLM and Agents › Models › Built-in shows the hardware, t
         output.includes("qwen3-embedding-0.6b") && output.includes("qwen3-reranker-0.6b")
         output.includes("code Apache-2.0, weights Apache-2.0")
         /Fits|Tight|Too large/.test(output)
+        // the screen's own transitions, not a page beside it; the audio with its time, so that a new one is played and not the one the page has
+        /<audio [^>]*src="[^"]*\/BuiltIn\/tryAudio\?v=\d+"/.test(output)
+        /<form [^>]*action="[^"]*\/BuiltIn\/speakStream"/.test(output)
     }
 })
 

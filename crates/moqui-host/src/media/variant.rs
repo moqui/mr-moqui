@@ -17,7 +17,8 @@
 //! `media@variant-days`.
 //!
 //! - **Its name** is a keyed hash (HMAC-SHA-256 with a key of the server's secrets) of the source's location, its
-//!   version (the version name, else its size and time) and what is made of it, so a new version gets a new variant and
+//!   version (the version name, else its size and time) and what is made of it, or in place of the location and version
+//!   the content's name, where the caller knows one ([`super::KnownContent`]), so a new version gets a new variant and
 //!   the old one ages out, and no one without the key can work out where a file's variant is.
 //! - **Its extension** is what the helper made, by its answer or the file's bytes, not what was asked for: a variant is
 //!   looked for under each extension its kind may have.
@@ -126,7 +127,7 @@ pub(crate) fn put_whole(
     stored
 }
 
-/// What a source is, for its variants' names.
+/// What a source is, for its variants' names. By its content's name it has no location, and that name as its version.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SourceVersion {
     pub location: String,
@@ -135,6 +136,13 @@ pub(crate) struct SourceVersion {
     pub size: Option<u64>,
     /// Milliseconds since the epoch.
     pub modified: Option<i64>,
+}
+
+impl SourceVersion {
+    /// Whether it is named by its content, wherever that is.
+    pub(crate) fn is_by_content(&self) -> bool {
+        self.location.is_empty()
+    }
 }
 
 /// The name of a variant of `source` made as `what` (the preset and its parameters): 40 hex digits of an HMAC-SHA-256

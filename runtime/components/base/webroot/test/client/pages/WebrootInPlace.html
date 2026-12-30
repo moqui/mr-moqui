@@ -1,0 +1,42 @@
+<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app"><m-subscreens-active></m-subscreens-active></div>
+    <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+    <script src="/js/MoquiLib.js"></script><script src="/js/WebrootWatch.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+    Quasar.QDialog.props.transitionDuration.default=0;
+    window.asked=[];window.went=[];window.pageAnswers=0;window.hold=null;window.inPlace=true;
+    window.order={name:'First',status:'Open',due:'Monday',held:false,key:1,lines:[['L1','5'],['L2','7'],['L3','9']]};
+    const line=(name,label)=>'<m-text-line name="'+name+'" label="'+label+'" v-model="f.fields.'+name+'"></m-text-line>';
+    const pages={
+        '/apps/Order.qvt':()=>'<h1 id="Title">'+order.name+'</h1><b id="Status">'+order.status+'</b>'+(order.held?'<div id="HeldBox">On hold</div>':'')+
+            '<m-form id="Edit" name="Edit" action="/save" :fields-initial="{orderId:\'O1\',name:\''+order.name+'\',operationKey:\'k'+(order.key++)+'\'}" v-slot="f">'+line('name','Name')+'<q-btn type="submit" label="Save"></q-btn></m-form>'+
+            '<m-form id="Note" name="Note" action="/note" :fields-initial="{note:\'\'}" v-slot="f">'+line('note','Note')+'<q-btn type="submit" label="Add note"></q-btn></m-form>'+
+            '<m-editable id="Due" label-value="'+order.due+'" url="/due" widget-type="text-line"></m-editable>'+
+            '<div class="tbody">'+order.lines.map(([id,count],at)=>'<div class="tr"><m-form id="Line_'+at+'" name="Line_'+at+'" action="/line" :fields-initial="{lineId:\''+id+'\',count:\''+count+'\'}" v-slot="f">'+line('count','Count')+'</m-form></div>').join('')+'</div>'+
+            (order.held?'':'<m-container-dialog id="HoldDialog" button-text="Put on hold"><m-form id="Hold" name="Hold" action="/hold" v-slot="f"><q-btn type="submit" label="Hold it"></q-btn></m-form></m-container-dialog>')+
+            '<m-container-dialog id="WhyDialog" button-text="Why"><p id="Why">'+order.status+'</p></m-container-dialog>'+
+            '<m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container>',
+        '/apps/Panel.qvt':()=>'<i id="PanelText">'+order.status+'</i>'
+    };
+    // the form of a line is found again by the line
+    const answers={'/save':()=>{order.name=window.body.get('name').trim();return '/apps/Order?orderId=O1';},'/note':()=>'/apps/Order?orderId=O1','/hold':()=>{order.held=true;order.status='Held';order.lines.shift();return '/apps/Order?orderId=O1&_openDialog=WhyDialog';},
+        '/due':()=>{order.due='Tuesday, week 2';return null;},'/copy':()=>'/apps/Order?orderId=O2'};
+    window.fetch=async(url,init)=>{const at=new URL(url,location.href);init=init||{};
+        if(pages[at.pathname]){asked.push(at.pathname.split('/').pop()+at.search);const text=pages[at.pathname]();if(at.pathname==='/apps/Order.qvt'&&hold)await hold;
+            if(window.down)throw new TypeError('no network');
+            return new Response(text,{headers:Object.assign({'Content-Type':'text/html','X-Moqui-Qvt':'merged-fragment'},inPlace&&at.pathname==='/apps/Order.qvt'?{'X-Moqui-In-Place':'true'}:{})});}
+        window.body=init.body instanceof FormData?init.body:new URLSearchParams(init.body||'');asked.push('POST '+at.pathname);
+        const to=answers[at.pathname]();
+        return new Response(JSON.stringify(to?{screenUrl:to}:{valueText:order.due}),{headers:{'Content-Type':'application/json'}});};
+    const app=Vue.createApp({data(){return{appRootPath:'',basePath:'/apps',linkBasePath:'/apps',moquiSessionToken:'t',loading:0,currentPathList:['Order'],extraPathList:[],currentParameters:{orderId:'O1',tab:'lines'},
+            bodyParameters:null,navMenuList:[],basePathSize:0,activeSubscreens:[],activeContainers:{},screenContexts:[],navLoad:null,currentLoadRequest:null}},
+        computed:{currentSearch(){return moqui.objToSearch(this.currentParameters);},currentPath(){return '/apps/'+this.currentPathList.join('/');},currentLinkUrl(){return this.currentPath+'?'+this.currentSearch;}},
+        methods:{getCsrfToken(){},addNotify(){},addContainer(id,vm){this.activeContainers[id]=Vue.markRaw(vm);},removeContainer(id,vm){if(this.activeContainers[id]===vm)delete this.activeContainers[id];},hideContainer(){},reloadContainer(){},
+            getLinkPath:(path)=>path,addSubscreen(level){level.pathIndex=this.activeSubscreens.length;level.loadActive();this.activeSubscreens.push(Vue.markRaw(level));},reloadSubscreens(){went.push('page');},setUrl(url){went.push(url);}}});
+    app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+    ['m-form','m-text-line','m-editable','m-dialog','m-container-dialog','m-dynamic-container','m-subscreens-active'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+    window.vm=moqui.webrootVue=app.mount('#app');
+    window.named=(text)=>Array.from(document.querySelectorAll('button')).find(el=>(el.querySelector('.block')||el).textContent.trim()===text);
+    window.input=(form,name)=>document.querySelector('#'+form+' input[name="'+name+'"]')||document.querySelector('#'+form+' input');
+    window.type=(form,text)=>{const el=input(form);el.focus();el.value=text;el.dispatchEvent(new Event('input',{bubbles:true}));};
+    window.text=(id)=>(document.getElementById(id)||{}).textContent;
+    window.idle=()=>vm.loading===0;
+    </script></body></html>

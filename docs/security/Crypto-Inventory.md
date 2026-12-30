@@ -157,6 +157,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `runtime/components/base/framework/service/org/moqui/resource/FileServices.xml` | sign, derive, hash, random | The password of a shared link, and the grant it gives |
 | `runtime/components/base/webroot/screen/webroot/js/MoquiLib.js` | encrypt, random | Seals drafts and unsent messages in the browser (AES-256-GCM) |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootCrypto.js` | encrypt, derive, hash, random | End to end encrypted chat: the browser's Olm machine, its store and files |
+| `runtime/components/base/webroot/screen/webroot/js/WebrootMediaProgress.js` | random | The key by which the places of one person's browsers are told apart, made for the account and gone with a sign-out (128 random bits) |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootSFrame.js` | encrypt, sign, derive | End to end encrypted calls (SFrame: AES-128-GCM, HKDF) |
 
 ## Digests and random values

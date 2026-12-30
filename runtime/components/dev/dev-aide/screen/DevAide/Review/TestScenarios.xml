@@ -237,7 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="${resultsNote}" condition="resultsNote" style="text-caption m-muted" id="TestScenarioNoResults"/>
             <label type="p" text="Run them: ${specCommands.join(' ; ')}" condition="specCommands.length &amp;&amp; !resultsNote" style="text-caption m-muted" id="TestScenarioCommands"/>
             <!-- hemp: dev-aide:outline/TestScenarios#e6hz4, dev-aide:outline/TestScenarios#e9rsl -->
-            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false" views="tree">
+            <form-list name="StepRows" list="stepRows" transition="updateStep" key-fields="stepId" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                     <parameter name="scenario" from="scenarioName"/><parameter name="hash" from="scenarioHash"/></hidden-parameters>
                 <!-- the rows in the look of a list, dragged to another place -->
