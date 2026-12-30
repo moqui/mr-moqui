@@ -1144,7 +1144,7 @@ fn a_background_submit_answered_with_another_screen_goes_there() {
 
 const IN_PLACE_JSON: &str = r#"{
   "v": 1,
-  "screen": { "path": "/task", "title": "Task", "updateInPlace": true },
+  "screen": { "path": "/task", "title": "Task" },
   "c": [
     { "t": "form", "id": "S", "name": "S", "transitionUrl": "/task/save",
       "c": [ { "t": "field", "id": "S.size", "name": "size", "title": "Size", "w": { "kind": "textLine", "value": "10" } } ] },
@@ -1156,8 +1156,8 @@ const IN_PLACE_JSON: &str = r#"{
   ]
 }"#;
 
-/// `update-in-place`: a save answered with this record again reads the screen once and keeps what is typed elsewhere in it; one
-/// answered with another record goes there, as any does.
+/// A save answered with this record again reads the screen once and keeps what is typed elsewhere in it, with nothing said of it in
+/// the document; one answered with another record goes there, as any does.
 #[test]
 fn a_screen_updated_in_place_keeps_the_other_edits() {
     let (mut session, link) = started("/task?id=1", &[IN_PLACE_JSON]);
@@ -1193,6 +1193,23 @@ fn a_screen_updated_in_place_keeps_the_other_edits() {
     assert_eq!(session.buffer("O.note"), "", "another record");
 }
 
+/// `update-in-place="false"`: the save's screen is made anew, so nothing typed before it stays, as a one-time value on it must not.
+#[test]
+fn a_screen_that_opts_out_is_made_anew_after_a_save() {
+    let opted_out = IN_PLACE_JSON.replacen(r#""title": "Task" }"#, r#""title": "Task", "updateInPlace": false }"#, 1);
+    let (mut session, link) = started("/task?id=1", &[&opted_out]);
+    let mut saved = TransitionOutcome::saved("Task saved");
+    saved.screen_url = "/task?id=1".to_string();
+    link.answer_transition("/task/save", saved);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.path(), "/task");
+    assert_eq!(session.message(), "Task saved");
+    assert_eq!(session.buffer("O.note"), "");
+}
+
 /// A parameter the answer names with nothing in it is taken off the screen's (a review that is done), as the browser does; one it
 /// does not name stays.
 #[test]
@@ -1217,10 +1234,10 @@ fn a_save_in_place_takes_away_the_parameter_its_answer_names_with_nothing() {
 fn a_save_answered_with_the_screen_over_a_default_tab_is_in_place() {
     let tab = |name: &str, opened_from: &str| {
         let screen = format!(
-            r#""screen": {{ "path": "/apps/app/Task/{name}", "pathList": ["apps", "app", "Task", "{name}"], "updateInPlace": true{opened_from} }}"#
+            r#""screen": {{ "path": "/apps/app/Task/{name}", "pathList": ["apps", "app", "Task", "{name}"]{opened_from} }}"#
         );
         IN_PLACE_JSON.replacen(
-            r#""screen": { "path": "/task", "title": "Task", "updateInPlace": true }"#,
+            r#""screen": { "path": "/task", "title": "Task" }"#,
             &screen,
             1,
         )

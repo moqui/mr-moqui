@@ -512,8 +512,9 @@ A form with `background-submit` whose answer is this screen again, or none, leav
 form's value now, other edits and the cursor stay, and the levels above are not asked for either. A dialog it is in closes. One
 filled in together with others is as any form.
 
-On a screen with `update-in-place` a save answered with the same record is read again as F5 reads it: the other edits, the rows picked
-and the cursor stay, and no step is added to F3. The rule for the same record is the browser's
+After a save answered with the same record the screen is read again as F5 reads it: the other edits, the rows picked and the cursor stay,
+and no step is added to F3. One with `update-in-place="false"`, or that is server-static for the browser, is made anew: its document
+says so (`updateInPlace` of its `screen` is false, and is not there otherwise). The rule for the same record is the browser's
 ([Qvt-Client](Qvt-Client.md), Pages updated in place): a parameter that the answer names with nothing goes, and an answer that names a
 screen which opens this one by default is this one. The page's document names those screens (`openedFrom` of its `screen`, each with
 `conditional` where a condition had a part in it).

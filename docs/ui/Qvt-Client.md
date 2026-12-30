@@ -294,9 +294,9 @@ answer that is another screen, are as for any form. A form with a `submit-reload
 (`_screen` loads the page). Entity Watch takes the user's own save as seen and draws nothing for it, so such a form is only for a save
 that changes nothing else on the page ([Practices-App-Dev](../dev/Practices-App-Dev.md#5-screens)).
 
-**Pages updated in place** (`update-in-place="true"` on a screen; `moqui.inPlace`). A save whose answer is the page shown makes that
-page anew: its elements, its panels' data, and what was typed elsewhere on it are gone. A screen with the attribute answers its merged
-`.qvt` with the header `X-Moqui-In-Place`, and `moqui.qvtHandlers` makes a component of it that takes another template text
+**Pages updated in place** (`moqui.inPlace`; every screen but one with `update-in-place="false"` or a server-static one). A page that
+is made anew after a save whose answer is that page loses its elements, its panels' data and what was typed elsewhere on it. So a
+screen answers its merged `.qvt` with the header `X-Moqui-In-Place`, and `moqui.qvtHandlers` makes a component of it that takes another template text
 (`inPlace.component`): Vue then compares the two and changes what differs. Elements with an `id` are matched by it, the parts of the
 record layout (`m-record-header`, `-body`, `-columns`, `-main`, `-side`, `-last`) by their class, others by their place among those
 beside them: give an `id` to the container, `container-row` or `row-col` around something that must stay (chatter, an open box) when a
@@ -325,12 +325,24 @@ save adds or removes something before it.
   what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.
-- **A record's parent screen** that shows something of the record over its tabs (a title, a status) needs the attribute too: it is asked
-  for at the same time as the page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps
-  (`componentCache`), is not asked for; with any other the page loads as before.
+- **A record's parent screen** that shows something of the record over its tabs (a title, a status) is asked for at the same time as the
+  page and drawn in place (`inPlace.above`). One that is only its panel of tabs, or that the client keeps (`componentCache`), is not
+  asked for.
+- **Opted out** (`update-in-place="false"`): the page is made anew after a save, as an address that is gone to. Which screen decides:
+
+  | The screen that says `false` | After a save that is answered with the page |
+  |---|---|
+  | The page's own (a tab of a record, too) | All is made anew, the screens above it and the containers in it included |
+  | One above it that shows something of its own | The same |
+  | One above it that is only its panel of tabs | Drawn in place, as if it did not say so |
+  | That of a `dynamic-container` in the page | The page is drawn in place; what is in that container is made anew, and what was typed there is gone |
+  | A file that a `section-include` takes a section from | Not read: the screen that includes it decides |
+
+  A container's own reload (`submit-reload-id`) goes by the container's screen alone. The terminal has one screen at a time and goes by
+  that one.
 - **Panels that load their own data**: a component in the page with a `shellRefresh()` method is asked to read again
   (`inPlace.panels`, at the same time as the page; mr-boss's `Chatter.qvue` and `RecordFiles.qvue` have one), and a `dynamic-container`
-  loads its screen again, in place when that screen has the attribute too, or the new one when the page gives it another address.
+  loads its screen again, in place unless that screen is opted out, or the new one when the page gives it another address.
 - **Lists**: rows ticked are found by their values and those a bulk action was for are cleared; the open levels of a tree are read again;
   the Peek pane stays, and shows its record again in place. A board, a calendar and a tree draw from the page's rows when the server
   wrote that view, else its rows are asked for again, as are those of a calendar's dates and of `all-rows` (`pageDrawn` of
@@ -354,7 +366,7 @@ save adds or removes something before it.
   card is asked for again after any save. An `m-drop-down` with an `options-url` starts again with the options the page gives it, also
   when that is none; the option of a value the user chose and did not save stays. Columns the user arranged and did not save stay. `mInPlace` is null in a container, a dialog
   or a page level that loads its own screen, unless that one is drawn in place itself.
-- **Not for** a server-static screen, whose template does not have the values.
+- **Not for** a server-static screen, whose template does not have the values: its page is made anew.
 
 **Dialogs that stay open** (`keep-open` on `container-dialog` and `dynamic-dialog`; plans/archive/MR-Upgrade-Framework.md F7), for
 entering several records in a row. The macros pass `keep-open` and `keep-values` to `m-container-dialog` and `m-dynamic-dialog`,
@@ -1941,13 +1953,13 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   user pauses, and then the next one goes.
 - One change of the page is on its way at a time, and a list is read before its next change when something of another was saved: two
   lists of a page may check one hash.
-- The page is asked for again when nothing was changed for a second, since other parts of it may show or post what changed. One with
-  `update-in-place` is drawn in place ("Pages updated in place" above): it waits only while a form is sent, something is carried or the
+- The page is asked for again when nothing was changed for a second, since other parts of it may show or post what changed. It is
+  drawn in place ("Pages updated in place" above): it waits only while a form is sent, something is carried or the
   user types, and the lanes or the tree stay as they are, with the focus, an open dialog and the changes that wait. So they
   do when a form of the page is saved. A change waits while the page is on its way and is then posted from the page's rows and parameters
   (`drawn`), or from the view's own once they are read, when the server wrote those of another view. A queue goes by the page's address
   and takes the new one when a save adds a parameter (`follows`).
-- Any other page, and a list in a container, loads anew. It waits while a dialog is open or a field has the cursor, and while
+- A page that is not drawn in place (opted out), and a list in a container, loads anew. It waits while a dialog is open or a field has the cursor, and while
   something is typed that could not be put back (outside a form, or in a row with no key); a load on its way is given up when the user
   goes into a field, types or sends a form. The view is made anew then, scrolled where it was with the focus on its step or row. The queue
   is kept apart from it, so a change made meanwhile waits for the new one and goes on there.
