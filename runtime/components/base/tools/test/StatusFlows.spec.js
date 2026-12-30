@@ -53,11 +53,11 @@ function run(name, parameters) {
     ec.message.clearErrors()
     return {...out, error}
 }
-function screen(path, parameters, method) {
+function screen(path, parameters, method, mode = "qvt") {
     const str = ec.screen
         .makeTest()
         .rootScreen("component://webroot/screen/webroot.xml")
-        .renderMode("qvt")
+        .renderMode(mode)
         .render("apps/tools/StatusFlows" + path, {lastStandalone: "true", ...parameters}, method || null)
     const errors = str.errorMessages.join(" | ") + ec.message.getErrorsString()
     ec.message.clearErrors()
@@ -422,6 +422,10 @@ feature("the page of an own flow offers its changes; who may only view Tools cha
             "post"
         )
         const afterAdmin = moves("SfTestCopy")
+        // a flow deleted while it is the one shown: the page drawn in place no longer asks for it
+        screen("/copyFlow", {statusFlowId: "SfTestCopy", newStatusFlowId: "SfTestGone", description: "Gone"}, "post")
+        const wasMade = !!flowRow("SfTestGone")
+        const deleted = screen("/deleteFlow", {statusFlowId: "SfTestGone"}, "post", "tui")
         ec.user.internalLoginUser(VIEWER.toLowerCase())
         const refused = screen(
             "/changeTransition",
@@ -439,6 +443,9 @@ feature("the page of an own flow offers its changes; who may only view Tools cha
             page,
             changed,
             afterAdmin,
+            wasMade,
+            deleted,
+            stillThere: !!flowRow("SfTestGone"),
             refused,
             copied,
             options,
@@ -446,7 +453,11 @@ feature("the page of an own flow offers its changes; who may only view Tools cha
             made: flowRow("SfTestViewer")
         }
     },
-    then({page, changed, afterAdmin, refused, copied, options, afterViewer, made}) {
+    then({page, changed, afterAdmin, wasMade, deleted, stillThere, refused, copied, options, afterViewer, made}) {
+        wasMade
+        deleted.errors == ""
+        !stillThere
+        JSON.parse(deleted.output).screenParameters.statusFlowId === ""
         page.status == 200
         page.errors == ""
         !/Error rendering|Exception in render/.test(page.output)

@@ -526,11 +526,13 @@ feature("what is typed in a row of a list that names its key fields stays with i
 })
 
 // rows as they are given, the names in ctl with a control, each a form of its own (Row_0) and again all in one form (All)
-const GIVEN = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.ctl=['note'];window.keyed='';window.first=(one)=>JSON.stringify(one).replace(/\"/g,'&quot;');")
-    .replace("'<div class=\"tbody\">'+order.lines", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map((one,at)=>'<m-form id="Row_'+at+'" name="Row_'+at+'" action="/note" :fields-initial="'+first(Object.assign({note:''},one))+'" v-slot="f">'+ctl.map((n)=>line(n,n)).join('')+'</m-form>').join('')+
+const GIVEN = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.ctl=['note'];window.links=[];window.keyed='';window.first=(one)=>JSON.stringify(one).replace(/\"/g,'&quot;');")
+    .replace("'<div class=\"tbody\">'+order.lines", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map((one,at)=>'<m-form id="Row_'+at+'" name="Row_'+at+'" action="/note" :fields-initial="'+first(Object.assign({note:''},one))+'" v-slot="f">'+ctl.map((n)=>line(n,n)).join('')+
+            (links.length?'<form class="m-link-form">'+links.map((n)=>'<input type="hidden" name="'+n+'" value="'+one[n]+'">').join('')+'</form>':'')+'</m-form>').join('')+
             '<m-form id="All" name="All" action="/note" :fields-initial="'+first(Object.assign({_isMulti:'true'},...rows.map((one,at)=>Object.fromEntries(Object.entries(Object.assign({note:''},one)).map(([k,v])=>[k+'_'+at,v])))))+'" v-slot="f">'+rows.map((one,at)=>ctl.map((n)=>line(n+'_'+at,n)).join('')).join('')+'</m-form></div>'+
             '<div class="tbody">'+order.lines`)
-// what was typed in the rows that were (its place there), by the rows that are now, and what is offered: [was, now, in, offered, key fields, names with a control]
+// what was typed in the rows that were (its place there), by the rows that are now, and what is offered: [was, now, in, offered, key fields, names with a control, names in the
+// form of a link in the row]
 const ROW_CASES = {
     "another record that differs in its revision alone": [[{ postId: "P1", revision: "5" }], [{ postId: "P1", revision: "6" }], "-", "0"],
     "another that differs in its hash alone": [[{ repo: "R", commitHash: "a" }], [{ repo: "R", commitHash: "b" }], "-", "0"],
@@ -544,6 +546,7 @@ const ROW_CASES = {
     "a key that the user sees in a control": [[{ orderId: "O1", code: "X" }], [{ orderId: "O1", code: "Y" }], "-", "0", "code", ["note", "code"]],
     "the same, in two rows": [[{ orderId: "O1", code: "X" }], [{ orderId: "O1", code: "X" }, { orderId: "O1", code: "X" }], "-,-", "0", "code", ["note", "code"]],
     "the same record by its key fields, with another hash and at another place": [[{ lineId: "L1", hash: "a" }], [{ lineId: "L2", hash: "b" }, { lineId: "L1", hash: "b" }], "-,0", "", "lineId"],
+    "the same where a link of the row (Remove) posts them in a form of its own": [[{ lineId: "L1", hash: "a" }], [{ lineId: "L2", hash: "b" }, { lineId: "L1", hash: "b" }], "-,0", "", "lineId", ["note"], ["lineId", "hash"]],
     "two rows with those key fields": [[{ lineId: "L1", hash: "a" }], [{ lineId: "L1", hash: "b" }, { lineId: "L1", hash: "c" }], "-,-", "0", "lineId"]
 }
 feature("what is typed in a row goes back by itself only into the one row that is known to be the same record, in a form for each row and in one for the whole list; else it is offered to be copied", {
@@ -556,8 +559,8 @@ feature("what is typed in a row goes back by itself only into the one row that i
             let turn = 0
             const drawn = async () => { const name = "Turn " + ++turn; order.name = name; moqui.inPlace.reload(vm.activeContainers.Panel); while (text("Title") !== name || !idle()) await new Promise((done) => setTimeout(done, 5)); await new Promise((done) => setTimeout(done, 20)) }
             const input = (kind, at) => document.querySelector(kind === "each" ? "#Row_" + at + ' input[name="note"]' : '#All input[name="note_' + at + '"]')
-            for (const [name, [was, now, into, offered, key, controls]] of Object.entries(cases)) for (const kind of ["each", "all"]) {
-                Object.assign(window, { rows: was, keyed: key || "", ctl: controls || ["note"] })
+            for (const [name, [was, now, into, offered, key, controls, posted]] of Object.entries(cases)) for (const kind of ["each", "all"]) {
+                Object.assign(window, { rows: was, keyed: key || "", ctl: controls || ["note"], links: posted || [] })
                 await drawn()
                 moqui.watch.kept = []
                 was.forEach((row, at) => { const el = input(kind, at); el.focus(); el.value = String(at); el.dispatchEvent(new Event("input", { bubbles: true })) })
@@ -571,7 +574,7 @@ feature("what is typed in a row goes back by itself only into the one row that i
     },
     then({ wrong, turn }) {
         wrong == []
-        turn == 52
+        turn == 56
     }
 })
 

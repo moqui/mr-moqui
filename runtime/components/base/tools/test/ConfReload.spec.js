@@ -70,6 +70,25 @@ feature("the System Components screen renders in qvt and tui, with the loaded co
     }
 })
 
+// the box to load a component's data is opened by the address (dataName); a type that no file has, so nothing is written
+feature("once a component's data is loaded the page drawn in place no longer asks for the box to load it with", {
+    when() {
+        signedInAgo(0)
+        const str = ec.screen
+            .makeTest()
+            .rootScreen(systemRoot)
+            .renderMode("tui")
+            .render("Components/loadData", {componentName: "tools", dataTypes: "spec-none"}, "post")
+        ec.message.clearErrors()
+        return {errors: str.errorMessages.join(" | "), answer: JSON.parse(String(str.output || "{}"))}
+    },
+    then({errors, answer}) {
+        errors == ""
+        JSON.stringify(answer.messageInfos).includes("tools: 0 records loaded")
+        answer.screenParameters.dataName === ""
+    }
+})
+
 feature("a staged and a deployed component show with their actions", {
     when() {
         const rows = [
