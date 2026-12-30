@@ -15,7 +15,8 @@ The design, its limits and what was measured are in [plans/archive/Entity-Watch.
    not see is not shown by it.
 
 The registry holds a 64-bit hash of the entity's name and the key values, not the values: about 48 bytes for each record
-of each tab. With no tab open a write costs one atomic load.
+of each tab. With no tab open a write costs one atomic load. A list is held by its condition, for the rows that it does not have
+yet ([Lists](#lists)).
 
 ### What the user sees
 
@@ -345,7 +346,8 @@ Every entity but those that are cached (`cache="true"`), configuration (`use="co
 A new or deleted row counts as a change of the record it belongs to: those its `filter-through` relationships name, else
 the one whose key begins its own (an order for an order item). Of a transaction that wrote more than 5,000 records of one entity,
 or that wrote it before anyone had a page open, only that is known: every page with a record of that entity is told, and one
-that has only the record they belong to is not. A new row that a list's find would now match is not told, but for these:
+that has only the record they belong to is not. A row that comes into a list is told by the list's condition (next). Where the page has
+no such list, it is told only of these:
 
 - **A file or folder that comes into a folder of the resource database**, for those who list that folder: made, copied or moved
   there. A folder of a git drive is told of every commit, push and fetch of its repository, and shows a change only where its
@@ -359,6 +361,35 @@ A page is told nothing of the files of a drive that is a folder on the server's 
 no repository has them. Nor is it told of the first file of a drive nobody has put anything in. A `.qvue` screen that shows a day by its name (Today) may offer a refresh after midnight, when that is all that changed.
 
 A write with SQL of your own is told only when the code says so, with `ec.entity.noteChanged(entityName, pk, fieldNames)`.
+
+### Lists
+
+A page that shows a list is told of a row that comes into it, leaves it or moves in it, whoever made, changed or deleted the row on
+this server. Each `list` and `iterator` find of a page is held by its condition, from before its query until the page is gone, and
+each write is judged by the conditions of its entity, from the values it has at hand. It is told as any other change: that the
+page may have changed, not which row or why.
+
+- **Yes, no or perhaps.** Where the values do not say how the database would answer (raw SQL, full text, a comparison of texts by
+  their order, a field that the write did not read, a term of another member of a view), the tab is told and looks for itself. An update that
+  wrote no field of the condition or the order is not told.
+- **The user's entity filter is judged apart, and never guessed.** Of a row it hides nobody is told, as they could learn from it that
+  there is one. Where the values do not say (a filter through another record), the database is asked after the commit for that row, with the
+  whole condition, and the tab is told when it is found.
+- **The rights of now.** When a user's groups, what those may do, the entity filters or the user's active organization change, their lists
+  tell nothing more until the page is read again, and so when a record changed that the page had read. A membership that ends by its
+  date is noticed when the page is read next.
+- **What is not told.** A row that was deleted, or that left the list, under a filter that the values do not answer: nobody can say
+  any more who could see it. An update may be missed when the row was read without a lock and another write changed the same row
+  meanwhile, as it is judged by the values that were read. A write that began while nobody had a page open is told only to lists with no entity
+  filter, and so is one of more than 5,000 rows.
+- **What is no list:** `one` and `count` finds, distinct and grouped ones, those of a view made in a script or with a `having` condition,
+  nearest-vector finds, and any that is not made with the user's own authorization. Those of a request that is no page of a tab (REST,
+  an export) leave nothing behind, nor do those of a page that fails.
+- **On this server only.** The lists of tabs on another member of a cluster are not told yet.
+
+Equal conditions of equal filters are held once, however many tabs show them, and "now" in a date filter is the same condition at any time.
+One takes about 3.5 KB, and all of them no more than the records may ([Settings](#settings)): one more is not watched. A condition is held in
+memory only; it is in no message and no log.
 
 ## What a screen is about
 
@@ -381,7 +412,12 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 | `max-tab-records` | `2000` | The most of one tab |
 | `max-user-tabs` | `50` | The most tabs of one user |
 | `max-find-rows` | `250` | The rows of one find that are watched |
+| `max-tab-lists` | `60` | The lists of one tab that are watched by their conditions. `0` for none |
+| `max-entity-lists` | `1000` | The different conditions of one entity that are judged whole. Up to as many more are judged by one equality and the user's filter, so their tabs look more often than they need to; any after those are not watched |
+| `max-turn-asks` | `100` | How many times in a turn (at most two a second) the database is asked whether users may see rows that came into their lists. Past it they are not told |
+| `max-tab-asks` | `10` | The most of them for one tab |
 | `co-edit` | `true` | Whether forms may be edited together. Pages, whiteboards and sheets are, whatever it says |
 
 At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
-and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)).
+and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)). The status counts the lists too: how many are held, were
+left out at a limit or are judged by one equality, how often the database was asked, and for how many rows nobody could be told.

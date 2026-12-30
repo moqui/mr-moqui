@@ -1411,11 +1411,12 @@ fn register_resource_gauges(factory: &Arc<ExecutionContextFactory>, telemetry: &
         ("moqui.entity.watch.tabs", 0),
         ("moqui.entity.watch.records", 1),
         ("moqui.entity.watch.memory", 2),
+        ("moqui.entity.watch.lists", 3),
     ] {
         let weak = Arc::downgrade(factory);
         telemetry.observe_gauge(name, move || {
             let stats = weak.upgrade()?.entity()?.watches().stats();
-            Some([stats.tabs, stats.watches, stats.bytes][which] as f64)
+            Some([stats.tabs, stats.watches, stats.bytes, stats.lists][which] as f64)
         });
     }
     let weak = Arc::downgrade(factory);

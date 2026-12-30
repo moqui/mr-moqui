@@ -118,6 +118,12 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
                 ("Records", size(watch.records)),
                 ("Memory", mib(u64::try_from(watch.bytes).ok())),
                 ("Evicted", count(watch.counters.evicted)),
+                ("Lists", size(watch.lists)),
+                ("ListsLeftOut", count(watch.of_lists.left_out)),
+                ("ListsNarrowed", count(watch.of_lists.narrowed)),
+                ("Asked", count(watch.of_lists.asked)),
+                ("AskedFound", count(watch.of_lists.found)),
+                ("Silent", count(watch.of_lists.silent)),
             ]),
         );
     }
