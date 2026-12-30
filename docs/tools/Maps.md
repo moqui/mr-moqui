@@ -192,8 +192,8 @@ Configuration › Archives (`MapSourceServices.register#ArchiveLayer`):
 - in a drive (`dbresource://...`), read a megabyte chunk at a time from its content blob;
 - in a git repository (`git://repository/path.pmtiles`), only as a **Git LFS object**: its `.gitattributes` keeps
   `*.pmtiles` in LFS (`setup#GitLfs`, which content repositories have by default). Any other git object is read whole for
-  every request, so registering one is refused (`NOT_LFS`) and readiness names one by name. LFS content is in Postgres
-  content blobs whatever the repository's storage;
+  every request, so registering one is refused (`NOT_LFS`) and readiness names one by name. LFS content is where
+  the repository is: in the database's content blobs, or a file on the server's disk;
 - on the server's disk, read by seek, only under the runtime's maps directory (`runtime://maps/...`, or a `file:` path in
   `runtime/maps/`; anywhere else is `DISK_ROOT_ONLY`, as an operator's Geo data file is read only from
   `runtime://import/`). Its header is checked first, then its SHA-256 read once, with its size and modification time

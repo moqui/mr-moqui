@@ -229,6 +229,13 @@ impl Folder {
         Ok(rustix::fs::renameat(&self.fd, name, &to.fd, new_name)?)
     }
 
+    /// Give the file that has `name` here the name `new_name` in `to` as well, which nothing may have. An error where the
+    /// file system has no such second names, or `to` is on another.
+    pub(in super::super) fn link(&self, name: &str, to: &Self, new_name: &str) -> io::Result<()> {
+        // with no flag a symbolic link is not followed, it is linked itself
+        Ok(rustix::fs::linkat(&self.fd, name, &to.fd, new_name, AtFlags::empty())?)
+    }
+
     /// Write the folder's names to the disk. Some file systems cannot, which changes nothing.
     pub(in super::super) fn sync(&self) {
         let _ = rustix::fs::fsync(&self.fd);

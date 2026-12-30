@@ -28,7 +28,7 @@ fn is_waiting(wanting: &Wanting, base: &str) -> Option<bool> {
     }
 }
 
-/// One job for all who ask, a few for a user, the films in their order and what is no film beside them.
+/// One job for all who ask, a few for a user, the films in their order and what codes no picture beside them.
 #[test]
 fn films_are_converted_one_after_another() {
     let wanting = Wanting::default();
@@ -59,6 +59,26 @@ fn films_are_converted_one_after_another() {
         assert!(wanting.take(&n.to_string(), "bob", true).unwrap().is_some());
     }
     assert_eq!(wanting.take("more", "bob", true).unwrap_err(), JobError::Busy);
+}
+
+/// A film that keeps its picture waits for none, until its picture is coded after all.
+#[test]
+fn a_film_that_keeps_its_picture_waits_for_none() {
+    let wanting = Wanting::default();
+    let turn = |base: &str, stops: bool| wanting.wait_turn(base, 1, LONG, || stops);
+    wanting.take("whole", "bob", true).unwrap();
+    turn("whole", false).unwrap();
+    wanting.take("sound", "carol", false).unwrap();
+    turn("sound", false).unwrap();
+    assert_eq!(is_waiting(&wanting, "sound"), Some(false));
+    wanting.is_coded_after_all("sound");
+    assert_eq!(is_waiting(&wanting, "sound"), Some(true));
+    assert!(turn("sound", true).is_err());
+    wanting.done("whole", Ok(()));
+    turn("sound", false).unwrap();
+    // it has its turn, which is not asked for again
+    wanting.is_coded_after_all("sound");
+    assert_eq!(is_waiting(&wanting, "sound"), Some(false));
 }
 
 /// Without an ask its job is cancelled, waiting or at work; what was cancelled may be asked for again at once, and what failed

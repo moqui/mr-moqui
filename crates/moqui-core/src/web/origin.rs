@@ -69,6 +69,17 @@ impl SiteOrigin {
             port,
         })
     }
+
+    /// The origin as a URL without a path, its port only where it is not the scheme's own.
+    #[must_use]
+    pub fn url(&self) -> String {
+        let default = if self.scheme == "https" { 443 } else { 80 };
+        if self.port == default {
+            format!("{}://{}", self.scheme, self.host)
+        } else {
+            format!("{}://{}:{}", self.scheme, self.host, self.port)
+        }
+    }
 }
 
 /// The origin a request was made to, as the browser saw it: https over TLS or from a believed proxy's

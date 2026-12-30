@@ -4588,7 +4588,8 @@ along with this software (see the LICENSE.md file). If not, see
                 const at = derived ? String(derived) : ''
                 if (!at.startsWith(chatRoot)) continue
                 const ref = ec.resource.getLocationReference(at)
-                if (ref && ref.exists) ref.delete()
+                // thrown where it cannot be told whether the file is there: the row stays then, here and below
+                if (ref && ref.tryExists()) ref.delete()
             }
             if (location.startsWith(chatRoot)) {
                 ec.resource.getLocationReference(location).delete()
@@ -4596,7 +4597,7 @@ along with this software (see the LICENSE.md file). If not, see
                     .condition('chatAttachmentId', 'not-equals', chatAttachmentId).disableAuthz().count()) {
                 ec.entity.find('moqui.xmpp.XmppUpload').condition('location', location).disableAuthz().deleteAll()
                 const ref = ec.resource.getLocationReference(location)
-                if (ref && ref.exists) ref.delete()
+                if (ref && ref.tryExists()) ref.delete()
             }
         ]]></script></actions>
     </service>
