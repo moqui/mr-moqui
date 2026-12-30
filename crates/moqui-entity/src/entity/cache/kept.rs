@@ -18,10 +18,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use moqui_lib::object::Value;
 
 use super::super::facade::EntityFacade;
+use super::super::watch::grounds;
 
 /// Answers one transaction keeps; past it they go, and it starts again.
 const KEPT_MAX: usize = 256;
@@ -30,6 +32,8 @@ struct Kept {
     /// The full names of the entities the answer was read from.
     entities: Vec<String>,
     answer: Value,
+    /// What a page that goes by the answer rests on, where that was followed ([`grounds`]).
+    rest: Option<Arc<grounds::Rest>>,
 }
 
 thread_local! {
@@ -47,13 +51,13 @@ fn keeping(facade: &EntityFacade, entity_name: &str) -> Option<(u64, crate::tran
     Some((tx.frame_token()?, tx))
 }
 
-/// `take` on the answer the transaction of `entity_name`'s database keeps under `key`, and the entities it was read
-/// from.
+/// `take` on the answer the transaction of `entity_name`'s database keeps under `key`, the entities it was read from and what a
+/// page that goes by it rests on, where that was followed.
 pub fn kept_answer<T>(
     facade: &EntityFacade,
     entity_name: &str,
     key: &str,
-    take: impl FnOnce(&Value, &[String]) -> T,
+    take: impl FnOnce(&Value, &[String], Option<&Arc<grounds::Rest>>) -> T,
 ) -> Option<T> {
     if KEPT.with(|slot| slot.borrow().is_empty()) {
         return None;
@@ -62,13 +66,21 @@ pub fn kept_answer<T>(
     KEPT.with(|slot| {
         let frames = slot.borrow();
         let kept = frames.get(&token)?.get(key)?;
-        Some(take(&kept.answer, &kept.entities))
+        Some(take(&kept.answer, &kept.entities, kept.rest.as_ref()))
     })
 }
 
 /// Keep `answer` under `key` for the transaction of `entity_name`'s database, until it writes one of `entities` (full
-/// names; a view stands for the entities under it). Nothing is kept without a transaction.
-pub fn keep_answer(facade: &EntityFacade, entity_name: &str, key: String, entities: Vec<String>, answer: Value) {
+/// names; a view stands for the entities under it), with what a page that goes by it rests on (`rest`). Nothing is kept without
+/// a transaction.
+pub fn keep_answer(
+    facade: &EntityFacade,
+    entity_name: &str,
+    key: String,
+    entities: Vec<String>,
+    answer: Value,
+    rest: Option<Arc<grounds::Rest>>,
+) {
     let Some((token, tx)) = keeping(facade, entity_name) else {
         return;
     };
@@ -101,7 +113,7 @@ pub fn keep_answer(facade: &EntityFacade, entity_name: &str, key: String, entiti
         if answers.len() >= KEPT_MAX {
             answers.clear();
         }
-        answers.insert(key, Kept { entities, answer });
+        answers.insert(key, Kept { entities, answer, rest });
     });
 }
 

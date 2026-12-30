@@ -28,10 +28,14 @@ use super::{now, Watches, REPLICA_LAG};
 /// The changes that wait to be sent; past it the other members are told that anything may have changed.
 const WAITING: usize = 8_192;
 
+/// How long what filters were made of may wait after a write by another member, in milliseconds.
+const ELSEWHERE: u64 = 10_000;
+
 /// What waits to be sent.
 #[derive(Default)]
 pub(super) struct Outgoing {
-    changes: Vec<(Record, Arc<Change>)>,
+    /// With the number of the entity that was written.
+    changes: Vec<(Record, Arc<Change>, u32)>,
     all: bool,
 }
 
@@ -42,6 +46,8 @@ pub struct SharedChange {
     pub keys: Vec<u64>,
     /// Entities of which some records changed, which ones is not known.
     pub entities: Vec<Arc<str>>,
+    /// The entities of the records of `keys`, for what filters were made of ([`super::grounds`]).
+    pub written: Vec<Arc<str>>,
 }
 
 /// The changes of one member since it last sent them.
@@ -60,7 +66,7 @@ impl Watches {
         }
     }
 
-    pub(super) fn put_out(&self, changes: &[(Record, Arc<Change>)]) {
+    pub(super) fn put_out(&self, changes: &[(Record, Arc<Change>)], entity: u32) {
         let first = {
             let mut slot = lock(&self.outgoing);
             let first = slot.is_none();
@@ -69,7 +75,10 @@ impl Watches {
                 waiting.all = true;
                 waiting.changes = Vec::new();
             } else {
-                waiting.changes.extend(changes.iter().cloned());
+                let of_it = changes
+                    .iter()
+                    .map(|(record, change)| (*record, Arc::clone(change), entity));
+                waiting.changes.extend(of_it);
             }
             first
         };
@@ -86,7 +95,7 @@ impl Watches {
             changes: Vec::new(),
             all: taken.all,
         };
-        for (record, change) in taken.changes {
+        for (record, change, entity) in taken.changes {
             // the records of one write, or of one transaction with the same fields, stand together
             let same = shared
                 .changes
@@ -99,6 +108,10 @@ impl Watches {
                 });
             }
             if let Some(last) = shared.changes.last_mut() {
+                let name = self.name(entity);
+                if !last.written.contains(&name) {
+                    last.written.push(name);
+                }
                 match record {
                     Record::Key(key) => last.keys.push(key),
                     Record::AnyOf(entity) => last.entities.push(self.name(entity)),
@@ -115,6 +128,13 @@ impl Watches {
         if shared.all {
             self.all_changed();
         }
+        // which rows were written is not said; so soon as something waits for it, and else with others that come meanwhile
+        let due = now() + ELSEWHERE;
+        for name in shared.changes.iter().flat_map(|one| &one.written) {
+            if self.has_grounds(name) {
+                self.lists.doubt_all(self.number(name), due);
+            }
+        }
         let mut changes = Vec::new();
         for one in &shared.changes {
             changes.extend(one.keys.iter().map(|key| (Record::Key(*key), Arc::clone(&one.change))));
@@ -129,6 +149,7 @@ impl Watches {
     pub fn all_changed(&self) {
         // before the sets are looked at, as a registration goes into them first and looks here after
         lock(&self.ring).lose(now());
+        self.lists.doubt_every();
         let change = Arc::<Change>::default();
         let told = self.with_tabs(|tabs| {
             let sets: Vec<u32> = tabs.sets.iter().map(|(place, _)| place).collect();
@@ -165,6 +186,8 @@ impl Watches {
             },
             replica: true,
             lists: Vec::new(),
+            basis: None,
+            _interest: None,
         }
     }
 }

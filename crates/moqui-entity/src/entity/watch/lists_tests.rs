@@ -19,13 +19,20 @@ use moqui_db::sql::{Condition, Exists};
 use moqui_lib::object::Value;
 
 use super::super::read::{self, Listed};
-use super::super::Record;
+use super::super::{Record, ScopeNews};
 use super::{create, limited, live, open, part, session, tab, text, Seen, THING};
 use crate::entity::watch::Watches;
 use crate::entity::{EntityFacade, EntityFind};
 use crate::hooks::viewer::as_user;
 use crate::testing;
 use crate::transaction::TransactionAttribute;
+
+#[path = "lists_grounds_tests.rs"]
+mod grounds;
+#[path = "lists_limits_tests.rs"]
+mod limits;
+#[path = "lists_rows_tests.rs"]
+mod rows;
 
 const TASK: &str = "moqui.test.WatchTask";
 const TASK_THING: &str = "moqui.test.WatchTaskThing";
@@ -61,6 +68,21 @@ fn told(facade: &EntityFacade) -> Vec<String> {
     let mut users: Vec<String> = news
         .iter()
         .filter(|news| news.scopes.iter().any(|scope| scope.changed))
+        .map(|news| news.user.to_string())
+        .collect();
+    users.sort();
+    users
+}
+
+/// The users who are told to read their page again, and nothing else of it.
+fn ended(facade: &EntityFacade) -> Vec<String> {
+    let news = facade.watches().take_news();
+    let mut users: Vec<String> = news
+        .iter()
+        .filter(|news| {
+            let alone = |scope: &&ScopeNews| scope.lapsed && !scope.changed && !scope.own && scope.focus.is_empty();
+            news.scopes.iter().find(alone).is_some()
+        })
         .map(|news| news.user.to_string())
         .collect();
     users.sort();
@@ -106,7 +128,6 @@ fn filtered(facade: &EntityFacade, name: &str, own: Option<Condition>, filter: O
         filter,
         order: vec!["label"],
         behind: false,
-        rights: facade.watches().rights(),
     };
     read::show_list(read::list(facade, listed));
 }
@@ -415,9 +436,10 @@ fn a_list_found_while_a_write_commits_is_told() {
         watches.clear_user("ann");
         told
     };
-    // with nobody there a write is not noted: which rows it wrote is not known when a page comes meanwhile
+    // with nobody there a write is not noted: which rows it wrote is not known when a page comes meanwhile. And with no list
+    // that goes by them the values are not kept
     page(&facade, "zed", || {
-        filtered(&facade, THING, Some(Condition::is_null("thingId")), None)
+        filtered(&facade, TASK, Some(Condition::equals("statusId", text("None"))), None);
     });
     for (at, show_first) in [true, false].into_iter().enumerate() {
         let id = |name: &str| format!("{name}{at}");
@@ -524,7 +546,8 @@ fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
     assert_eq!(told(&facade), ["bob"], "the label is one: no list of the first has it");
 
     // of all entities as many as the memory for watches has room for once more
-    limited(watches, r#"max-records="282""#);
+    let full = watches.lists.bytes() / 48 + 1;
+    limited(watches, &format!(r#"max-records="{full}" max-user-percent="100""#));
     let left_out = watches.stats().of_lists.left_out;
     page(&facade, "cid", || by_label("f"));
     let stats = watches.stats();
@@ -545,9 +568,12 @@ fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
     page(&facade, "bob", || through("Late"));
     task(&facade, "K3", "Held");
     task(&facade, "K4", "Late");
-    watches.answer_asks(&facade);
-    let counts = watches.stats().of_lists;
-    assert_eq!((told(&facade).len(), counts.asked, counts.silent), (1, 1, 1));
+    for turn in 1..=2 {
+        watches.answer_asks(&facade);
+        let counts = watches.stats().of_lists;
+        assert_eq!((told(&facade).len(), counts.asked, counts.silent), (1, turn, 0));
+    }
+    assert!(!watches.asks_wait());
 }
 
 /// Which rows of an entity changed is not known: a list with a filter is not told, as its user could learn from it that
@@ -562,7 +588,7 @@ fn too_many_rows_are_told_to_the_lists_with_no_filter() {
     });
     let being_made = read_page(&facade, "cid", || filtered(&facade, TASK, None, None));
     let number = watches.number(TASK);
-    watches.publish(&[(Record::AnyOf(number), Arc::default())]);
+    watches.publish(&[(Record::AnyOf(number), Arc::default())], number);
     show(&facade, "cid", being_made);
     assert_eq!(told(&facade), ["ann", "cid"]);
 }
@@ -585,7 +611,6 @@ fn a_view_is_judged_by_the_member_that_is_written() {
             filter,
             order: vec!["taskId"],
             behind: false,
-            rights: watches.rights(),
         };
         page(&facade, "ann", || read::show_list(read::list(&facade, listed)));
     };
@@ -654,7 +679,6 @@ fn a_list_read_from_a_replica_is_told_of_what_that_may_not_have() {
             filter,
             order: Vec::new(),
             behind: true,
-            rights: watches.rights(),
         };
         page(&facade, "ann", || read::show_list(read::list(&facade, listed)));
     };

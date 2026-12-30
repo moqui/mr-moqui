@@ -382,6 +382,7 @@ fn handle(
     let just_content =
         ScreenUrlInfo::parse(factory, root, &request.path, 0).is_ok_and(|info| info.file_resource.is_some());
     let _no_visit = user::session::NoVisitGuard::set(just_content);
+    let _watched = crate::watch::begin_request(request, factory.entity().as_ref());
     // what the request decides about its session (a screen may decline one), from before the bind
     let _request_session = user::session::RequestSessionScope::begin();
     let Some(guard) = user::session::bind_request(

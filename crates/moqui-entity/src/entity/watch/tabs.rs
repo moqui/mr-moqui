@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use super::forms::{Form, Forms};
 use super::index::{ByKey, Index};
-use super::lists::Hold;
+use super::lists::{Basis, Hold};
 use super::news::{Focus, ScopeNews};
 use super::people::Presence;
 
@@ -75,6 +75,8 @@ pub(super) struct Tab {
     pub(super) told: Vec<Arc<str>>,
     /// What it was last told of who else is there, as a hash; 0 for nobody.
     pub(super) people: u64,
+    /// When a part of it was last told to be read again for what its filters were made of ([`Tabs::end_later`]); 0 for never.
+    pub(super) ended: u64,
 }
 
 impl Tab {
@@ -109,6 +111,9 @@ pub(super) struct WatchSet {
     /// The tab was told that something of it changed, and is to read it again: its lists have nothing to add, and what their
     /// user may see is found anew then.
     pub(super) told: bool,
+    /// What it was read by. When that holds no more the tab is told nothing of it but to read it again, at `ends`.
+    pub(super) basis: Basis,
+    pub(super) ends: Option<u64>,
 }
 
 impl WatchSet {
@@ -183,8 +188,9 @@ pub(super) struct Limits {
     pub(super) user_records: usize,
     pub(super) tab_records: usize,
     pub(super) tab_lists: usize,
-    /// The most lists of the instance, each counted once.
-    pub(super) lists: usize,
+    /// The most memory of the lists of the instance, and of those one user has.
+    pub(super) list_bytes: usize,
+    pub(super) user_list_bytes: usize,
     pub(super) user_tabs: usize,
     pub(super) expire: u64,
 }
@@ -214,7 +220,25 @@ pub(super) struct NewSet {
     /// When what it holds was read.
     pub(super) made: u64,
     pub(super) lists: Vec<Hold>,
+    pub(super) basis: Basis,
 }
+
+/// Why a page is to be read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// The rights of its user are others.
+    Rights,
+    /// What its filters were made of is.
+    Grounds,
+}
+
+/// How many parts of pages a second are told to be read again for one change that concerns many, and how long the last of them
+/// waits at the most, in milliseconds.
+const ENDS_A_SECOND: usize = 20;
+const LAST_END: u64 = 60_000;
+/// How long a tab is left alone after it was told so, for rights that move again and for filters.
+const RIGHTS_AGAIN: u64 = 10_000;
+const GROUNDS_AGAIN: u64 = 60_000;
 
 #[derive(Default)]
 pub(super) struct Tabs {
@@ -227,6 +251,8 @@ pub(super) struct Tabs {
     users: HashMap<Arc<str>, (usize, Vec<u32>)>,
     /// The sets in the order they were made, each with its serial and when it ends.
     ends: VecDeque<(u64, u32, u64)>,
+    /// When the next part of a page is told to be read again ([`Self::end`]).
+    next_end: Option<u64>,
     watches: usize,
     serial: u64,
     pub(super) counters: Counters,
@@ -272,6 +298,7 @@ impl Tabs {
             sent: 0,
             told: Vec::new(),
             people: 0,
+            ended: 0,
         });
         self.by_key.insert(key, place);
         self.users.entry(user).or_default().1.push(place);
@@ -373,6 +400,8 @@ impl Tabs {
             passed: false,
             lists,
             told: false,
+            basis: new.basis,
+            ends: None,
         });
         if let Some(made) = self.sets.get_mut(set) {
             for list in &mut made.lists {
@@ -440,17 +469,83 @@ impl Tabs {
         };
         if let Some(held) = self.sets.get(set) {
             let (tab, scope, load) = (held.tab, Arc::clone(&held.scope), held.load);
+            let holds = held.ends.is_none();
             if let Some(tab) = self.tabs.get_mut(tab) {
                 let news = tab
                     .news
                     .entry(Arc::clone(&scope))
                     .or_insert_with(|| ScopeNews::of(&scope, load));
+                if !holds {
+                    *news = ScopeNews::of(&scope, load);
+                }
                 news.lapsed = true;
             }
         }
         self.counters.evicted += 1;
         self.remove_set(set, index);
         true
+    }
+
+    /// The set of `scope` of the tab at `place`.
+    pub(super) fn set_of(&self, place: u32, scope: &str) -> Option<u32> {
+        let sets = &self.tabs.get(place)?.sets;
+        let of_it = |set: &&u32| self.sets.get(**set).is_some_and(|held| &*held.scope == scope);
+        sets.iter().find(of_it).copied()
+    }
+
+    /// What the sets `gone` were read by holds no more: their tabs are to read them again, not all at once, and no tab
+    /// all the time.
+    pub(super) fn end_later(&mut self, gone: &[(u32, Why)], now: u64) {
+        let waits = gone.len() / ENDS_A_SECOND;
+        let spread = u64::try_from(waits)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(1_000)
+            .min(LAST_END);
+        for (set, why) in gone {
+            let Some(held) = self.sets.get_mut(*set).filter(|held| held.ends.is_none()) else {
+                continue;
+            };
+            // sets made one after the other are far from each other so
+            let mut at = now + (held.serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) % (spread + 1);
+            let last = self.tabs.get(held.tab).map_or(0, |tab| tab.ended);
+            let again = match why {
+                Why::Rights => RIGHTS_AGAIN,
+                Why::Grounds => GROUNDS_AGAIN,
+            };
+            if last > 0 {
+                at = at.max(last + again);
+            }
+            held.ends = Some(at);
+            self.next_end = Some(self.next_end.map_or(at, |next| next.min(at)));
+        }
+    }
+
+    pub(super) fn next_end(&self) -> Option<u64> {
+        self.next_end
+    }
+
+    /// Tell the tabs to read again what ends now, and nothing else of it. Answers how many parts of pages those are.
+    pub(super) fn end(&mut self, now: u64, index: &Index) -> usize {
+        if self.next_end.is_none_or(|next| next > now) {
+            return 0;
+        }
+        let ends = |(set, held): (u32, &WatchSet)| held.ends.is_some_and(|at| at <= now).then_some(set);
+        let due: Vec<u32> = self.sets.iter().filter_map(ends).collect();
+        for set in &due {
+            let Some(held) = self.sets.get(*set) else {
+                continue;
+            };
+            let (scope, load) = (Arc::clone(&held.scope), held.load);
+            if let Some(tab) = self.tabs.get_mut(held.tab) {
+                tab.ended = now;
+                let mut news = ScopeNews::of(&scope, load);
+                news.lapsed = true;
+                tab.news.insert(scope, news);
+            }
+            self.remove_set(*set, index);
+        }
+        self.next_end = self.sets.iter().filter_map(|(_, held)| held.ends).min();
+        due.len()
     }
 
     pub(super) fn remove_set(&mut self, place: u32, index: &Index) {
@@ -595,6 +690,7 @@ impl Tabs {
             .map(|(_, set)| {
                 set.keys.len() * 8
                     + set.lists.len() * std::mem::size_of::<Hold>()
+                    + std::mem::size_of_val(&set.basis.grounds[..])
                     + set.focus.len() * std::mem::size_of::<Focus>()
                     + set.scope.len()
             })

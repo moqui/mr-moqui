@@ -12,19 +12,19 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! When what a user may see may be another now: their groups, what those may do, the entity filters or their active
-//! organization changed. A list of a page is held with the filter it was found by, which counts only as long as it is the
-//! one its user would get now, so their lists end there ([`super::Watches::rights_moved`]) and are made again as the page is
-//! read again.
+//! organization changed. A page is read by the filters its user had, which count only as long as they are the ones the user
+//! would get now. So it is told nothing more from then on ([`super::Watches::rights_moved`]) but that it is to be read again.
 //!
-//! An application's own rules (who works for an organization, which place someone sees) come to a filter by the records that
-//! a page reads for them as it is made. Those are watched as its other records are: with one of them changed the tab is to
-//! read the page again, and its lists say nothing more until then.
+//! An application's own rules (who works for an organization, which place someone sees) come to a filter by the records its map
+//! reads: those are followed apart ([`super::grounds`]). Of an entity whose records are not watched only that something of it
+//! changed is known, and is noted here.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 
 use moqui_lib::object::to_plain_string;
 
+use super::super::cache;
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
 use super::note::in_sim;
@@ -57,15 +57,30 @@ fn of(entity: &str) -> Option<Of> {
     })
 }
 
-/// The users whose rights moved, or none for everyone.
-type Users = Option<Vec<Arc<str>>>;
+/// What a transaction may move.
+#[derive(Clone)]
+enum Move {
+    /// The rights of these users, or with none of everyone.
+    Rights(Option<Vec<Arc<str>>>),
+    /// What filters were made of the entity with this number.
+    Grounds(u32),
+}
+
+impl Move {
+    fn apply(&self, facade: &EntityFacade) {
+        match self {
+            Self::Rights(users) => facade.watches().rights_moved(users.as_deref()),
+            Self::Grounds(entity) => facade.watches().doubt_all(*entity),
+        }
+    }
+}
 
 thread_local! {
     /// The users the records written are of, from a write until the notice that its entity changed; none among them for one
     /// that is not known.
     static WHOSE: RefCell<Vec<Option<Arc<str>>>> = const { RefCell::new(Vec::new()) };
-    /// Whose rights the transaction frames in place move when they commit.
-    static MOVES: RefCell<Vec<(u64, Users)>> = const { RefCell::new(Vec::new()) };
+    /// What the transaction frames in place move when they commit.
+    static MOVES: RefCell<Vec<(u64, Move)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A record of `entity` (its full name) with at least the key values in `values` was written, here or by another server. Whose
@@ -88,37 +103,48 @@ pub(crate) fn note(entity: &str, values: &FieldMap) {
 /// The notice that `entity` changed, after what is kept of rights elsewhere was told: with the commit of the transaction in
 /// place, or now with none.
 pub(crate) fn changed(facade: &EntityFacade, entity: &str) {
-    let Some(of) = of(entity) else {
+    let of = of(entity);
+    let watches = facade.watches();
+    if of.is_none() && !watches.has_grounds(entity) {
         return;
-    };
+    }
     let whose = WHOSE.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
-    let users = match of {
-        Of::Preference if whose.is_empty() => return,
-        Of::Everyone => None,
-        Of::ItsUser if whose.is_empty() => None,
-        Of::ItsUser | Of::Preference => whose.into_iter().collect(),
-    };
     if in_sim(entity) {
         return;
     }
+    let mut moves = Vec::new();
+    match of {
+        Some(Of::Preference) if whose.is_empty() => {}
+        Some(Of::Everyone) => moves.push(Move::Rights(None)),
+        Some(Of::ItsUser) if whose.is_empty() => moves.push(Move::Rights(None)),
+        Some(Of::ItsUser | Of::Preference) => moves.push(Move::Rights(whose.into_iter().collect())),
+        None => {}
+    }
+    // of one whose records are watched the rows written say which
+    if watches.has_grounds(entity) && !matches!(cache::watch_plan(facade, entity), Ok(Some(_))) {
+        moves.push(Move::Grounds(watches.number(entity)));
+    }
     let tx = facade.transactions_for(entity).ok();
-    let Some((tx, frame)) = tx.and_then(|tx| tx.frame_token().map(|frame| (tx, frame))) else {
-        facade.watches().rights_moved(users.as_deref());
-        return;
-    };
-    MOVES.with(|slot| slot.borrow_mut().push((frame, users.clone())));
-    let watches = Arc::clone(facade.watches());
-    // again when the others that keep rights were told, for a list found in between
-    if let Err(err) = tx.on_commit(move || watches.rights_moved(users.as_deref())) {
-        tracing::warn!("The lists of open pages were not told that rights changed: {err}");
-        facade.watches().rights_moved(None);
+    let in_place = tx.and_then(|tx| tx.frame_token().map(|frame| (tx, frame)));
+    for moved in moves {
+        let Some((tx, frame)) = &in_place else {
+            moved.apply(facade);
+            continue;
+        };
+        MOVES.with(|slot| slot.borrow_mut().push((*frame, moved.clone())));
+        let own = facade.clone();
+        // again when the others that keep rights were told, for a page read in between
+        if let Err(err) = tx.on_commit(move || moved.apply(&own)) {
+            tracing::warn!("The open pages were not told that rights changed: {err}");
+            facade.watches().rights_moved(None);
+        }
     }
 }
 
-/// The frame committed: whose rights it moved have the new ones before anyone is told what else it wrote.
+/// The frame committed: what it moved is so before anyone is told what else it wrote.
 pub(crate) fn committed(facade: &EntityFacade, frame: u64) {
-    for users in taken(frame) {
-        facade.watches().rights_moved(users.as_deref());
+    for moved in taken(frame) {
+        moved.apply(facade);
     }
 }
 
@@ -127,16 +153,16 @@ pub(crate) fn rolled_back(frame: u64) {
     drop(taken(frame));
 }
 
-fn taken(frame: u64) -> Vec<Users> {
+fn taken(frame: u64) -> Vec<Move> {
     MOVES.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_empty() {
             return Vec::new();
         }
-        let (of_it, others) = std::mem::take(&mut *slot).into_iter().partition(|(of, _)| *of == frame);
+        let (of_it, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *slot).into_iter().partition(|(of, _)| *of == frame);
         *slot = others;
-        let of_it: Vec<(u64, Users)> = of_it;
-        of_it.into_iter().map(|(_, users)| users).collect()
+        of_it.into_iter().map(|(_, moved)| moved).collect()
     })
 }
 

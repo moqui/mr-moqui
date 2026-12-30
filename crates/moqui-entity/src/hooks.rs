@@ -478,12 +478,22 @@ pub fn trace_statement(sql: &str) -> Option<Box<dyn StatementTrace>> {
 /// [`crate::testing::json_fields::VIEWERS`].
 #[cfg(test)]
 pub(crate) mod viewer {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use super::EntityHooks;
+    use crate::entity::watch::Origin;
 
     thread_local! {
         static USER: Cell<Option<&'static str>> = const { Cell::new(None) };
+        static ORIGIN: RefCell<Origin> = RefCell::default();
+    }
+
+    /// Run `body` as the request of the tab that `origin` names.
+    pub(crate) fn as_writer<T>(origin: Origin, body: impl FnOnce() -> T) -> T {
+        ORIGIN.replace(origin);
+        let result = body();
+        ORIGIN.take();
+        result
     }
 
     /// Run `body` as `user`: `member` is in every group, and `admin` in none and administers the custom fields.
@@ -497,6 +507,7 @@ pub(crate) mod viewer {
     inventory::submit! {
         EntityHooks {
             user_id: || USER.get().map(str::to_string),
+            origin: || ORIGIN.with_borrow(Clone::clone),
             in_group: |_| Ok(USER.get() == Some("member")),
             has_permission: |permission| {
                 Ok(USER.get() == Some("admin") && permission == crate::entity::custom_fields::ADMIN_PERMISSION)

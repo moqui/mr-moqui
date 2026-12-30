@@ -22,7 +22,7 @@ use moqui_lib::object::Value;
 
 use super::super::column::Column;
 use super::super::facet::node;
-use super::{at, with_now, Answer, Cell, Cells, Moment, Node};
+use super::{at, with_now, Answer, Cell, Cells, Judging, Moment, Node};
 use crate::entity::EntityFacade;
 use crate::testing;
 
@@ -72,7 +72,7 @@ impl Row {
 }
 
 impl Cells for Row {
-    fn cell(&self, field: &str) -> Cell<'_> {
+    fn cell(&self, field: &str, _joined: bool) -> Cell<'_> {
         self.0.get(field).map_or(Cell::Unknown, Cell::Value)
     }
 }
@@ -94,13 +94,22 @@ impl Hashed {
 }
 
 impl Cells for Hashed {
-    fn cell(&self, field: &str) -> Cell<'_> {
+    fn cell(&self, field: &str, _joined: bool) -> Cell<'_> {
         self.0.get(field).map_or(Cell::Unknown, |hash| Cell::Hash(*hash))
     }
 }
 
 fn answer(node: &Node, row: &dyn Cells) -> Answer {
-    node.judge(row, &Moment::since(Timestamp::UNIX_EPOCH)).answer()
+    judge_since(node, row, Timestamp::UNIX_EPOCH)
+}
+
+fn judge_since(node: &Node, row: &dyn Cells, since: Timestamp) -> Answer {
+    let judging = Judging::new(1_000_000);
+    let moment = Moment {
+        since,
+        judging: &judging,
+    };
+    node.judge(row, moment).answer()
 }
 
 /// Checks each condition on `row`, by its values and by their hashes.
@@ -323,7 +332,7 @@ fn now_is_the_time_of_the_find_or_any_after_it() {
     let node = node(&facade, KIND, &marked);
     let of = |time: Timestamp| {
         let row = Row::of(&[("fromDate", Value::Timestamp(time))]);
-        node.judge(&row, &Moment::since(before)).answer()
+        judge_since(&node, &row, before)
     };
     assert_eq!(of(before - SignedDuration::from_mins(5)), Yes);
     assert_eq!(of(now + SignedDuration::from_mins(5)), No);
@@ -394,7 +403,7 @@ fn the_equalities_of_a_condition_are_those_every_row_of_it_has() {
     let facade = open();
     let terms = |condition: Condition| {
         let mut out = Vec::new();
-        node(&facade, KIND, &condition).terms(&mut out);
+        node(&facade, KIND, &condition).terms(false, &mut out);
         out.iter()
             .map(|term| (Arc::clone(&term.field), term.hashes.len()))
             .collect::<Vec<_>>()

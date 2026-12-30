@@ -19,9 +19,9 @@ use moqui_lib::node::MNode;
 /// What one watch costs in the index and its set, for the limit worked out from the memory limit (measured by the
 /// `watch_scale` test).
 pub const BYTES_PER_WATCH: u64 = 48;
-/// What a list takes with its condition, ready for the rows of its entity, and its place among the others, about: one of two
-/// equalities took 3,200 bytes.
-pub(super) const BYTES_PER_LIST: usize = 3_500;
+/// The least that the lists of an instance may take together. One of two equalities takes about 3,000 bytes; a page of lists
+/// of work for one whose filter names 50 projects takes 700,000 with all that the filter reads.
+pub(super) const LEAST_LIST_BYTES: usize = 16 * 1_024 * 1_024;
 /// The bounds of a limit that is worked out (`max-records` empty).
 pub const LEAST_RECORDS: usize = 50_000;
 pub const MOST_RECORDS: usize = 2_000_000;
@@ -33,7 +33,7 @@ pub struct Settings {
     pub expire_minutes: u64,
     /// The most watches of the instance; `None` is a share of the memory limit.
     pub max_records: Option<usize>,
-    /// The most of them one user may hold, in percent.
+    /// The most of them one user may hold, in percent, and of the memory of lists.
     pub max_user_percent: usize,
     pub max_tab_records: usize,
     pub max_user_tabs: usize,
@@ -43,7 +43,8 @@ pub struct Settings {
     pub max_tab_lists: usize,
     /// The conditions of one entity judged whole; one more is judged by an equality of it alone.
     pub max_entity_lists: usize,
-    /// The rows of lists the database is asked for in one turn, half a second: whether a list's user may see them.
+    /// The questions to the database in one turn, half a second: whether a list's user may see a row, and whether what a
+    /// filter was made of is another now. So many of one user may wait for the next.
     pub max_turn_asks: usize,
     /// Those of one tab.
     pub max_tab_asks: usize,

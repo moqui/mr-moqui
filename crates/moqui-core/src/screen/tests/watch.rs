@@ -394,7 +394,7 @@ fn a_terminal_in_this_process_watches_by_its_link() {
         let context = page.world.factory.new_context();
         let _entered = context.enter();
         crate::user::internal_login_user("ada").unwrap();
-        let asked = crate::watch::of_link(&link, checks);
+        let asked = crate::watch::of_link(page.world.factory.entity().as_ref(), &link, checks);
         let output = crate::screen::make_render(&page.world.factory)
             .root_screen(page.root.as_str())
             .screen_path(path)

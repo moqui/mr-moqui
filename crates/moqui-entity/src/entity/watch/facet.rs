@@ -27,12 +27,16 @@ use moqui_db::dialect::Dialect;
 use moqui_db::model::{AliasExpr, EntityDefinition, EntityModel, MemberEntity};
 use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
+use moqui_lib::object::Value;
 
 use super::super::cache;
 use super::super::facade::EntityFacade;
 use super::super::find::FindValues;
-use super::answer::{with_now, Answer, Cells, Moment, Node, Outcomes, Place, Places, Term, NOW_SPAN};
+use super::answer::{
+    bytes_of, with_now, Answer, Cell, Cells, Field, Judging, Moment, Node, Outcomes, Place, Places, Term, NOW_SPAN,
+};
 use super::column::Column;
+use super::grounds::{Again, Ground};
 use super::key::HashKey;
 
 /// How deep the members of views that are views themselves are looked into.
@@ -46,11 +50,37 @@ pub(super) struct List {
     /// The list's own condition, with a mark for each now in it; the view's own is not in it.
     pub(super) own: Option<Condition>,
     /// The user's entity filter.
-    pub(super) filter: Option<Condition>,
+    pub(super) filter: Option<Arc<Filter>>,
     /// When the first that holds it was made, and a little before.
     pub(super) since: Timestamp,
-    /// Tells the lists there were at a write from those that came later.
-    pub(super) serial: u64,
+    /// For a find that a user's entity filter was made of ([`super::grounds`]): nobody is told of its rows.
+    pub(super) ground: Option<Ground>,
+    /// The entities of a list with no filter: told when some records of one of them changed, which ones is not known.
+    pub(super) wide: Box<[u32]>,
+    /// About how much memory it takes, its facets with it but not its filter.
+    pub(super) bytes: usize,
+}
+
+/// The entity filter of a user for finds of one entity or view. It may name very many records, and all of the user's lists of
+/// that entity have the same: it is held, and made ready for the rows, once for all of them.
+pub(super) struct Filter {
+    pub(super) key: u64,
+    pub(super) condition: Condition,
+    /// For each entity whose rows make those of the find.
+    parts: Vec<Arc<OfRows>>,
+    /// About how much memory it takes.
+    pub(super) bytes: usize,
+}
+
+/// A filter as it is for the rows of one entity.
+struct OfRows {
+    /// Where the entity is in the find's view ([`Leaf::place`]).
+    place: String,
+    whole: Node,
+    /// For an entity that may have no row: the part that is on its own rows, which hides them, and the rest.
+    hides: Option<Node>,
+    others: Option<Node>,
+    uses: Uses,
 }
 
 /// The find of a list, as it is made.
@@ -62,6 +92,8 @@ pub(super) struct ListFind<'a> {
     /// The fields it is in the order of.
     pub(super) order: Vec<&'a str>,
     pub(super) now: Timestamp,
+    /// For one that a filter is made of ([`List::ground`]).
+    pub(super) ground: Option<Again>,
 }
 
 /// The fields of an entity that a list goes by.
@@ -82,24 +114,53 @@ impl Uses {
     fn is_empty(&self) -> bool {
         !self.any && self.names.is_empty()
     }
+
+    fn add_all(&mut self, other: &Self) {
+        self.any |= other.any;
+        for name in &other.names {
+            if !self.names.contains(name) {
+                self.names.push(Arc::clone(name));
+            }
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.names.len() * 40
+    }
 }
 
 /// One entity whose rows a list is of, and what the list says of such a row.
 pub(super) struct Facet {
     pub(super) list: Arc<List>,
     own: Option<Node>,
-    filter: Option<Node>,
+    /// What the joins of a view ask of the row: one that does not meet it is not there for the view.
+    join: Option<Node>,
+    filter: Option<Arc<OfRows>>,
+    /// For an entity that may have no row where the view has one.
+    missing: Option<Box<Missing>>,
     uses: Uses,
     /// The equalities it can be found by, and the one it is.
     pub(super) terms: Vec<Term>,
     found_by: OnceLock<usize>,
-    /// The key fields of the entity and the names the find knows them by; none when it does not.
-    pub(super) keys: Option<Vec<(String, String)>>,
+    /// The key fields of the entity and what the find knows them by; none when it does not.
+    pub(super) keys: Option<Vec<(String, FieldRef)>>,
+}
+
+/// What a list says of an optional member of its view beside its rows: a row of another member that has none of it, or none
+/// any more, may be in the list for that.
+struct Missing {
+    /// Whether a row without it can be in the list where one with it is not.
+    counts: bool,
+    /// The fields by which it is joined, those of the join's own condition among them.
+    joins: Vec<Arc<str>>,
+    /// The fields of the member it is joined from, each with the one of this that is equal; none for one within a view that
+    /// is a member itself.
+    from: Option<Vec<(FieldRef, String)>>,
 }
 
 /// What a state of a row is to a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stand {
+enum Stand {
     /// Not in it, or hidden from its user.
     Out,
     /// In it or perhaps, and its user may see the row.
@@ -108,30 +169,190 @@ pub(super) enum Stand {
     Ask,
 }
 
+/// What is known of a row at one time.
+pub(super) trait Version {
+    /// The field `name`. With `sure` only a value that was read or written in the transaction of the write: one that was read
+    /// before may be another one by now.
+    fn cell(&self, name: &str, sure: bool) -> Cell<'_>;
+}
+
+/// A row that was written: before the first write of a transaction and after the last.
+pub(super) struct Wrote<'a> {
+    /// None for a row that was not there.
+    pub(super) was: Option<&'a dyn Version>,
+    pub(super) is: Option<&'a dyn Version>,
+    /// The fields written; none when which ones is not known.
+    pub(super) fields: Option<&'a [Arc<str>]>,
+}
+
+/// By what the database is asked whether the user may see a row ([`super::ask`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum By {
+    /// The row by its key, with the whole condition of the list.
+    Key,
+    /// So with the user's filter alone: a row that was in the list for having none of the optional member has this one now.
+    KeySeen,
+    /// The row that this one was joined to, which has none now.
+    Joined,
+}
+
+/// What is to be said of a row that was written to those who have a list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Verdict {
+    /// They are told: it is or was in the list, or perhaps, and they may see it.
+    pub(super) told: bool,
+    /// The database is asked about it as it is.
+    pub(super) ask: Option<By>,
+    /// So about the row it was joined to.
+    pub(super) ask_joined: bool,
+    /// It may have been in the list, and nobody can say who might see it there.
+    pub(super) silent: bool,
+}
+
+impl Verdict {
+    /// Whether the row may have to do with the list at all.
+    pub(super) fn is_any(self) -> bool {
+        self.told || self.ask.is_some() || self.ask_joined || self.silent
+    }
+}
+
+/// The cells of `version` for a condition.
+struct Of<'a> {
+    version: &'a dyn Version,
+    sure: bool,
+    /// The row is not there: it has no values but those of the row it was joined to.
+    missing: bool,
+}
+
+impl Cells for Of<'_> {
+    fn cell(&self, name: &str, joined: bool) -> Cell<'_> {
+        if self.missing && !joined {
+            return Cell::Value(&Value::Null);
+        }
+        self.version.cell(name, self.sure)
+    }
+}
+
 impl Facet {
-    pub(super) fn stand(&self, row: &dyn Cells, moment: &Moment) -> Stand {
-        let judge = |node: &Option<Node>| {
-            node.as_ref()
-                .map_or(Answer::Yes, |node| node.judge(row, moment).answer())
+    /// What is to be said of `row`. A part of the filter that the values do not say is never taken for a yes.
+    pub(super) fn judge(&self, row: &Wrote<'_>, judging: &Judging) -> Verdict {
+        let moment = Moment {
+            since: self.list.since,
+            judging,
         };
-        if judge(&self.own) == Answer::No {
-            return Stand::Out;
+        let answer =
+            |node: Option<&Node>, of: &Of<'_>| node.map_or(Answer::Yes, |node| node.judge(of, moment).answer());
+        let (own, join, filter) = (self.own.as_ref(), self.join.as_ref(), self.filter.as_deref());
+        // what a filter was made of is not to be missed for a value that is an old one
+        let sure = self.list.ground.is_some();
+        let stand = |version: Option<&dyn Version>| {
+            let Some(version) = version else {
+                return Stand::Out;
+            };
+            let of = |sure| Of {
+                version,
+                sure,
+                missing: false,
+            };
+            if answer(own, &of(sure)) == Answer::No || answer(join, &of(sure)) == Answer::No {
+                return Stand::Out;
+            }
+            match answer(filter.map(|filter| &filter.whole), &of(true)) {
+                Answer::Yes => Stand::In,
+                Answer::No => Stand::Out,
+                Answer::Perhaps => Stand::Ask,
+            }
+        };
+        let (was, is) = (stand(row.was), stand(row.is));
+        let mut verdict = Verdict {
+            told: was == Stand::In || is == Stand::In,
+            ask: (is == Stand::Ask).then_some(By::Key),
+            ask_joined: false,
+            silent: was == Stand::Ask && is == Stand::Out,
+        };
+        let Some(missing) = self.missing.as_deref().filter(|_| !verdict.told) else {
+            return verdict;
+        };
+        let moved = row.was.is_none()
+            || row.is.is_none()
+            || row
+                .fields
+                .is_none_or(|fields| missing.joins.iter().any(|name| fields.contains(name)));
+        if !moved || !(missing.counts || was == Stand::Ask) {
+            return verdict;
         }
-        match judge(&self.filter) {
-            Answer::Yes => Stand::In,
-            Answer::No => Stand::Out,
-            Answer::Perhaps => Stand::Ask,
+        // whether the row it is joined to may be in the list without it
+        let lacks = |version: &dyn Version| {
+            let with = Of {
+                version,
+                sure,
+                missing: false,
+            };
+            let without = Of { missing: true, ..with };
+            answer(join, &with) != Answer::No && answer(own, &without) != Answer::No
+        };
+        // a member that is hidden from the user is as one that is not there: it comes and goes unsaid
+        let seen = |version: &dyn Version| {
+            let with = Of {
+                version,
+                sure: true,
+                missing: false,
+            };
+            let without = Of { missing: true, ..with };
+            let hides = filter.and_then(|filter| filter.hides.as_ref());
+            let others = filter.and_then(|filter| filter.others.as_ref());
+            (answer(hides, &with), answer(others, &without))
+        };
+        if let Some(version) = row.is.filter(|version| missing.counts && lacks(*version)) {
+            match seen(version) {
+                (Answer::No, _) | (_, Answer::No) => {}
+                (Answer::Yes, Answer::Yes) => verdict.told = true,
+                _ => verdict.ask = Some(By::KeySeen),
+            }
         }
+        if let Some(version) = row.was.filter(|version| lacks(*version)) {
+            let is_named = |from: &Vec<(FieldRef, String)>| {
+                from.iter()
+                    .all(|(_, name)| matches!(version.cell(name, true), Cell::Value(value) if !value.is_null()))
+            };
+            match seen(version) {
+                (Answer::No, _) | (_, Answer::No) => {}
+                (Answer::Yes, Answer::Yes) => verdict.told = true,
+                (Answer::Yes, Answer::Perhaps) if missing.from.as_ref().is_some_and(is_named) => {
+                    verdict.ask_joined = true;
+                    verdict.silent = false;
+                }
+                _ => verdict.silent = true,
+            }
+        }
+        verdict
     }
 
     /// Whether an update of `fields` (none: which ones is not known) may move a row in or out of the list, or in it.
-    pub(super) fn goes_by(&self, fields: Option<&[String]>) -> bool {
-        self.uses.any
-            || fields.is_none_or(|fields| {
-                fields
-                    .iter()
-                    .any(|name| self.uses.names.iter().any(|held| **held == **name))
-            })
+    pub(super) fn goes_by(&self, fields: Option<&[Arc<str>]>) -> bool {
+        self.uses.any || fields.is_none_or(|fields| fields.iter().any(|name| self.uses.names.contains(name)))
+    }
+
+    /// The fields whose values it is judged by, or that a question names a row by.
+    pub(super) fn values(&self) -> Vec<Arc<str>> {
+        let mut out = Vec::new();
+        let filter = self.filter.as_deref().map(|filter| &filter.whole);
+        for node in [self.own.as_ref(), self.join.as_ref(), filter].into_iter().flatten() {
+            node.fields(&mut out);
+        }
+        if let Some(missing) = &self.missing {
+            for name in &missing.joins {
+                if !out.contains(name) {
+                    out.push(Arc::clone(name));
+                }
+            }
+        }
+        out
+    }
+
+    /// The fields of the member it is joined from, with those of this that are equal ([`By::Joined`]).
+    pub(super) fn joined_from(&self) -> Option<&[(FieldRef, String)]> {
+        self.missing.as_ref()?.from.as_deref()
     }
 
     /// It stands in the table under the hashes of the term `at`.
@@ -196,14 +417,34 @@ struct Leaf<'a> {
     entity: &'a EntityDefinition,
 }
 
+impl Leaf<'_> {
+    /// The members that lead to it, and its entity.
+    fn place(&self) -> String {
+        let members = self.path.iter().map(|(_, member)| member.entity_alias.as_str());
+        let mut place: Vec<&str> = members.collect();
+        place.push(&self.entity.full_name);
+        place.join("/")
+    }
+
+    /// Whether the find may have a row that has none of it.
+    fn may_be_missing(&self) -> bool {
+        self.path.iter().any(|(view, member)| view.may_be_missing(member))
+    }
+}
+
+/// Add the leaves of `view` to `out`; false when there are more of them than are looked for. With `groups` those of a view
+/// whose rows are groups too.
 fn leaves<'a>(
     model: &'a EntityModel,
     view: &'a EntityDefinition,
+    groups: bool,
     path: &mut Vec<(&'a EntityDefinition, &'a MemberEntity)>,
     out: &mut Vec<Leaf<'a>>,
-) {
+) -> bool {
+    let mut is_all = true;
     for member in &view.member_entities {
         let Ok(entity) = model.entity(&member.entity_name) else {
+            is_all = false;
             continue;
         };
         path.push((view, member));
@@ -212,11 +453,14 @@ fn leaves<'a>(
                 path: path.clone(),
                 entity,
             });
-        } else if path.len() < DEPTH && !aggregates(entity) {
-            leaves(model, entity, path, out);
+        } else if path.len() < DEPTH && (groups || !aggregates(entity)) {
+            is_all &= leaves(model, entity, groups, path, out);
+        } else {
+            is_all = false;
         }
         path.pop();
     }
+    is_all
 }
 
 /// Whether the rows of `entity` are groups of others, which a list is not watched for.
@@ -260,8 +504,9 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// The field of the entity that `name` of the view `at` of the path is, or of the entity past the last.
-    fn resolve(&self, at: usize, field: &FieldRef) -> Option<(Arc<str>, Column)> {
+    /// The field of the entity that `name` of the view `at` of the path is, or of the entity past the last. None for one that
+    /// is not of it, and for one whose values are not compared here: encrypted, or a document.
+    fn resolve(&self, at: usize, field: &FieldRef) -> Option<(Field, Column)> {
         let whole = |name: &str| {
             // of a key of a document, the document
             name.split_once('.').map(|(document, _)| document.to_string())
@@ -280,7 +525,11 @@ impl<'a> Fields<'a> {
             }
             self.uses.borrow_mut().add(&field.name);
             let column = Column::of(self.key, self.leaf.entity, &field.name, self.dialect, self.model)?;
-            return Some((Arc::from(field.name.as_str()), column));
+            let of_it = Field {
+                name: Arc::from(field.name.as_str()),
+                joined: false,
+            };
+            return column.is_compared().then_some((of_it, column));
         };
         let (of, name) = match &field.entity_alias {
             Some(of) => (of.clone(), field.name.clone()),
@@ -308,14 +557,24 @@ impl<'a> Fields<'a> {
         }
         let wanted = (of, name);
         let (_, own) = self.equal[at].iter().find(|(other, _)| *other == wanted)?;
-        self.resolve(at + 1, &FieldRef::new(own.as_str()))
+        let (field, column) = self.resolve(at + 1, &FieldRef::new(own.as_str()))?;
+        Some((Field { joined: true, ..field }, column))
+    }
+
+    /// `make`, and whether something in it is of this entity in a way that is not known.
+    fn unknown_in<T>(&self, make: impl FnOnce() -> T) -> (T, bool) {
+        let before = std::mem::take(&mut self.uses.borrow_mut().any);
+        let made = make();
+        let is_unknown = std::mem::replace(&mut self.uses.borrow_mut().any, before);
+        self.uses.borrow_mut().any |= is_unknown;
+        (made, is_unknown)
     }
 }
 
 impl Places for Level<'_> {
     fn place(&self, field: &FieldRef) -> Place {
         match self.fields.resolve(self.at, field) {
-            Some((name, column)) => Place::Field(name, column),
+            Some((field, column)) => Place::Field(field, column),
             None => Place::Elsewhere,
         }
     }
@@ -429,32 +688,57 @@ fn makes_rows(model: &EntityModel, view: &EntityDefinition, member: &MemberEntit
 pub(super) struct Made {
     pub(super) entity: String,
     own: Option<Node>,
-    filter: Option<Node>,
+    join: Option<Node>,
+    filter: Option<Arc<OfRows>>,
+    missing: Option<Box<Missing>>,
     uses: Uses,
-    keys: Option<Vec<(String, String)>>,
+    terms: Vec<Term>,
+    keys: Option<Vec<(String, FieldRef)>>,
 }
 
 impl Made {
+    /// About how much memory its facet takes, without the filter.
+    pub(super) fn bytes(&self) -> usize {
+        let nodes = [&self.own, &self.join].into_iter().flatten().map(Node::bytes);
+        let terms = self
+            .terms
+            .iter()
+            .map(|term| std::mem::size_of::<Term>() + term.hashes.len() * 8);
+        let of_missing = |missing: &Missing| {
+            let from = missing.from.as_ref().map_or(0, |from| from.len() * KEY_BYTES);
+            std::mem::size_of::<Missing>() + missing.joins.len() * 16 + from
+        };
+        nodes.chain(terms).sum::<usize>()
+            + std::mem::size_of::<Facet>()
+            + self.missing.as_deref().map_or(0, of_missing)
+            + self.uses.bytes()
+            + self.keys.as_ref().map_or(0, |keys| keys.len() * KEY_BYTES)
+            + FACET_BYTES
+    }
+
     pub(super) fn of_list(self, list: &Arc<List>) -> Facet {
-        let mut terms = Vec::new();
-        for node in [&self.own, &self.filter].into_iter().flatten() {
-            node.terms(&mut terms);
-        }
-        terms.shrink_to_fit();
         Facet {
             list: Arc::clone(list),
             own: self.own,
+            join: self.join,
             filter: self.filter,
+            missing: self.missing,
             uses: self.uses,
-            terms,
+            terms: self.terms,
             found_by: OnceLock::new(),
             keys: self.keys,
         }
     }
 }
 
-/// Each entity whose rows can change the list of `find`. None for a list that is not watched: of groups. `own` is the
-/// condition it is judged by; the fields of the find's whole one count for an update.
+/// A field of a key, with its name.
+const KEY_BYTES: usize = 130;
+/// What a facet takes in the tables and in small allocations, beside what [`Made::bytes`] counts.
+const FACET_BYTES: usize = 600;
+
+/// Each entity whose rows can change the list of `find`. None for a list that is not watched, one of groups, and for a ground
+/// of which some entity is not known. `own` is the condition it is judged by; the fields of the find's whole one count for
+/// an update. `filter` is the find's, made ready.
 ///
 /// # Errors
 ///
@@ -464,26 +748,118 @@ pub(super) fn made(
     key: HashKey,
     find: &ListFind<'_>,
     own: Option<&Condition>,
+    filter: Option<&Filter>,
 ) -> Result<Vec<Made>, Error> {
+    let ground = find.ground.is_some();
     facade.with_entity(find.name, |entity, dialect, model| {
-        if aggregates(entity) {
+        if !ground && aggregates(entity) {
             return Ok(Vec::new());
         }
-        let mut found = Vec::new();
-        if entity.is_view {
-            leaves(model, entity, &mut Vec::new(), &mut found);
-        } else {
-            found.push(Leaf {
-                path: Vec::new(),
-                entity,
-            });
+        let (found, is_all) = leaves_of(model, entity, ground);
+        if !is_all && ground {
+            return Ok(Vec::new());
         }
         let mut out = Vec::new();
         for leaf in &found {
-            out.extend(made_of(&Fields::of(key, dialect, model, leaf), entity, find, own)?);
+            let part = match filter {
+                None => None,
+                Some(filter) => match filter.part(&leaf.place()) {
+                    Some(part) => Some(part),
+                    // its entities were defined anew since: a row is never judged without the filter
+                    None => return Ok(Vec::new()),
+                },
+            };
+            out.extend(made_of(
+                &Fields::of(key, dialect, model, leaf),
+                entity,
+                find,
+                own,
+                part,
+            )?);
         }
         Ok(out)
     })
+}
+
+/// The entities whose rows make those of `entity`, and whether they are all.
+fn leaves_of<'a>(model: &'a EntityModel, entity: &'a EntityDefinition, groups: bool) -> (Vec<Leaf<'a>>, bool) {
+    if entity.is_view {
+        let mut found = Vec::new();
+        let is_all = leaves(model, entity, groups, &mut Vec::new(), &mut found);
+        return (found, is_all);
+    }
+    let path = Vec::new();
+    (vec![Leaf { path, entity }], true)
+}
+
+impl Filter {
+    /// `condition`, the filter of finds of `name`, made ready.
+    ///
+    /// # Errors
+    ///
+    /// The entity is not there.
+    pub(super) fn made(
+        facade: &EntityFacade,
+        key: HashKey,
+        (number, name, condition): (u64, &str, &Condition),
+        groups: bool,
+    ) -> Result<Self, Error> {
+        facade.with_entity(name, |entity, dialect, model| {
+            let (found, _) = leaves_of(model, entity, groups);
+            let parts: Vec<Arc<OfRows>> = found
+                .iter()
+                .map(|leaf| Arc::new(OfRows::made(&Fields::of(key, dialect, model, leaf), condition)))
+                .collect();
+            let of_parts = parts.iter().map(|part| part.bytes()).sum::<usize>();
+            Ok(Self {
+                key: number,
+                condition: condition.clone(),
+                parts,
+                bytes: std::mem::size_of::<Self>() + bytes_of(condition) + of_parts,
+            })
+        })
+    }
+
+    fn part(&self, place: &str) -> Option<&Arc<OfRows>> {
+        self.parts.iter().find(|part| part.place == place)
+    }
+}
+
+impl OfRows {
+    fn made(fields: &Fields<'_>, condition: &Condition) -> Self {
+        let whole = Node::of(condition, &Level { fields, at: 0 });
+        let (hides, others) = if fields.leaf.may_be_missing() {
+            parts_of(fields, condition)
+        } else {
+            (None, None)
+        };
+        let mut uses = fields.uses.take();
+        uses.names.shrink_to_fit();
+        Self {
+            place: fields.leaf.place(),
+            whole,
+            hides,
+            others,
+            uses,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        let parts = [&self.hides, &self.others].into_iter().flatten();
+        std::mem::size_of::<Self>()
+            + self.place.len()
+            + self.uses.bytes()
+            + parts.chain([&self.whole]).map(Node::bytes).sum::<usize>()
+    }
+}
+
+/// One node of all of `nodes`, held for as long as the page is.
+fn all_of(mut nodes: Vec<Node>) -> Option<Node> {
+    if nodes.len() > 1 {
+        nodes.shrink_to_fit();
+        return Some(Node::And(nodes));
+    }
+    nodes.pop()
 }
 
 fn made_of(
@@ -491,10 +867,14 @@ fn made_of(
     entity: &EntityDefinition,
     find: &ListFind<'_>,
     own: Option<&Condition>,
+    filter: Option<&Arc<OfRows>>,
 ) -> Result<Option<Made>, Error> {
     let (model, leaf) = (fields.model, fields.leaf);
     let top = Level { fields, at: 0 };
-    let mut nodes: Vec<Node> = own.map(|own| Node::of(own, &top)).into_iter().collect();
+    let ((mut owns, mut joins), is_unknown) = fields.unknown_in(|| {
+        let owns: Vec<Node> = own.map(|own| Node::of(own, &top)).into_iter().collect();
+        (owns, Vec::new())
+    });
     let narrowed = find.own.as_ref().filter(|whole| Some(*whole) != own);
     if let Some(whole) = narrowed {
         // for the fields it goes by
@@ -509,24 +889,49 @@ fn made_of(
             .map(|own| (&own.conditions, Some(*member)));
         for (conditions, joined) in of_view.into_iter().chain(of_join) {
             if let Some(condition) = conditions.build(view, model, joined, &FindValues)? {
-                nodes.push(Node::of(&with_now(&condition, find.now), &level));
+                let node = Node::of(&with_now(&condition, find.now), &level);
+                // the condition of a view that is a member itself is one of whether the member is there
+                if at == 0 && joined.is_none() {
+                    owns.push(node);
+                } else {
+                    joins.push(node);
+                }
             }
         }
     }
-    let filter = find.filter.as_ref().map(|filter| Node::of(filter, &top));
+    if let Some(filter) = filter {
+        fields.uses.borrow_mut().add_all(&filter.uses);
+    }
     for name in &find.order {
         fields.resolve(0, &FieldRef::new(*name));
     }
+    if let Some(again) = &find.ground {
+        // what is read of its rows makes the filter
+        if again.selected.is_empty() && !again.counts {
+            fields.uses.borrow_mut().any = true;
+        }
+        for name in &again.selected {
+            fields.resolve(0, &FieldRef::new(name.as_str()));
+        }
+        for order in &again.order {
+            fields.resolve(0, &order.field);
+        }
+    }
     let makes = leaf.path.iter().all(|(view, member)| makes_rows(model, view, member));
-    if !makes && fields.uses.borrow().is_empty() {
+    if !makes && find.ground.is_none() && fields.uses.borrow().is_empty() {
         return Ok(None);
+    }
+    let mut joined_by = Vec::new();
+    for join in &joins {
+        join.fields(&mut joined_by);
     }
     // which rows it is joined to are the list's too
     for (at, (view, member)) in leaf.path.iter().enumerate() {
         for joined in &view.member_entities {
             for (from, field) in model.join_pairs(joined) {
                 if joined.entity_alias == member.entity_alias {
-                    fields.resolve(at + 1, &FieldRef::new(field));
+                    let own = fields.resolve(at + 1, &FieldRef::new(field));
+                    joined_by.extend(own.map(|(field, _)| field.name));
                 } else if joined.join_from_alias.as_deref() == Some(member.entity_alias.as_str()) {
                     fields.resolve(at + 1, &FieldRef::new(from));
                 }
@@ -537,42 +942,127 @@ fn made_of(
         // it stands for other lists too, which go by fields of their own
         fields.uses.borrow_mut().any = true;
     }
+    let (own, join) = (all_of(owns), all_of(joins));
+    let missing = leaf.may_be_missing().then(|| {
+        joined_by.sort_unstable();
+        joined_by.dedup();
+        Box::new(Missing {
+            counts: is_unknown || own.as_ref().is_some_and(may_lack),
+            joins: joined_by,
+            from: joined_from(model, leaf),
+        })
+    });
+    // a row that is not there meets none of those the entity's own fields are asked for
+    let only_joined = missing.as_deref().is_some_and(|missing: &Missing| missing.counts);
+    let mut terms = Vec::new();
+    let of_filter = filter.map(|filter| &filter.whole);
+    for (node, only_joined) in [(own.as_ref(), only_joined), (join.as_ref(), false), (of_filter, false)] {
+        if let Some(node) = node {
+            node.terms(only_joined, &mut terms);
+        }
+    }
+    terms.shrink_to_fit();
     let keys = keys_of(model, entity, leaf);
-    // held for as long as the page is
-    let own = if nodes.len() > 1 {
-        nodes.shrink_to_fit();
-        Some(Node::And(nodes))
-    } else {
-        nodes.pop()
-    };
     let mut uses = fields.uses.take();
     uses.names.shrink_to_fit();
     Ok(Some(Made {
         entity: leaf.entity.full_name.clone(),
         own,
-        filter,
+        join,
+        filter: filter.cloned(),
+        missing,
         uses,
+        terms,
         keys,
     }))
 }
 
-/// The key fields of the leaf's entity, each with the name the find knows it by.
-fn keys_of(model: &EntityModel, entity: &EntityDefinition, leaf: &Leaf<'_>) -> Option<Vec<(String, String)>> {
+/// Whether a row that has none of the entity may meet `own`, which asks something of the entity's own fields.
+fn may_lack(own: &Node) -> bool {
+    struct Nothing;
+    impl Cells for Nothing {
+        fn cell(&self, _: &str, joined: bool) -> Cell<'_> {
+            if joined {
+                Cell::Unknown
+            } else {
+                Cell::Value(&Value::Null)
+            }
+        }
+    }
+    let judging = Judging::new(usize::MAX);
+    let moment = Moment {
+        since: Timestamp::UNIX_EPOCH,
+        judging: &judging,
+    };
+    own.names_own() && own.judge(&Nothing, moment).answer() != Answer::No
+}
+
+/// The parts of the filter `filter` that ask something of the entity's own rows, and the others. One of which that is not known
+/// is among the first.
+fn parts_of(fields: &Fields<'_>, filter: &Condition) -> (Option<Node>, Option<Node>) {
+    fn parts<'c>(condition: &'c Condition, out: &mut Vec<&'c Condition>) {
+        match condition {
+            Condition::And(all) => all.iter().for_each(|part| parts(part, out)),
+            one => out.push(one),
+        }
+    }
+    let member = fields.leaf.path.first().map(|(_, member)| member.entity_alias.as_str());
+    let mut all = Vec::new();
+    parts(filter, &mut all);
+    let (mut hides, mut others) = (Vec::new(), Vec::new());
+    for part in all {
+        let (node, is_unknown) = fields.unknown_in(|| Node::of(part, &Level { fields, at: 0 }));
+        let is_its = matches!(part, Condition::OfMember(alias, _) if Some(alias.as_str()) == member);
+        if is_its || is_unknown || node.names_own() {
+            hides.push(node);
+        } else {
+            others.push(node);
+        }
+    }
+    (all_of(hides), all_of(others))
+}
+
+/// The fields of the member that the leaf's is joined from, each with the leaf's own that is equal.
+fn joined_from(model: &EntityModel, leaf: &Leaf<'_>) -> Option<Vec<(FieldRef, String)>> {
+    let [(_, member)] = leaf.path.as_slice() else {
+        return None;
+    };
+    let from = member.join_from_alias.as_deref()?;
+    let pairs: Vec<(FieldRef, String)> = model
+        .join_pairs(member)
+        .into_iter()
+        .map(|(field, own)| (FieldRef::aliased(from, field), own))
+        .collect();
+    (!pairs.is_empty()).then_some(pairs)
+}
+
+/// The key fields of the leaf's entity, each with what the find knows it by.
+fn keys_of(model: &EntityModel, entity: &EntityDefinition, leaf: &Leaf<'_>) -> Option<Vec<(String, FieldRef)>> {
+    let own = || leaf.entity.pk_field_names().into_iter().map(str::to_string);
     let Some((view, member)) = leaf.path.first() else {
         let own = entity.pk_field_names().into_iter();
-        return Some(own.map(|name| (name.to_string(), name.to_string())).collect());
+        return Some(own.map(|name| (name.to_string(), FieldRef::new(name))).collect());
     };
+    if leaf.path.len() == 1 {
+        let named = |name: String| {
+            let of_member = FieldRef::aliased(member.entity_alias.as_str(), name.as_str());
+            (name, of_member)
+        };
+        return Some(own().map(named).collect());
+    }
     let keys = model.member_keys(view).into_iter().find(|key| {
-        key.entity_alias == member.entity_alias
-            && key.entity_name == leaf.entity.full_name
-            && key.nested == (leaf.path.len() > 1)
+        key.entity_alias == member.entity_alias && key.entity_name == leaf.entity.full_name && key.nested
     })?;
     // of a member that may not be there, one by a field of another one says nothing of whether it is
     let itself = keys.fields.iter().any(|(_, name)| {
         view.alias(name)
             .is_some_and(|alias| alias.entity_alias.as_deref() == Some(member.entity_alias.as_str()))
     });
-    (itself || !view.may_be_missing(member)).then_some(keys.fields)
+    let fields = keys
+        .fields
+        .into_iter()
+        .map(|(field, name)| (field, FieldRef::new(name)));
+    (itself || !view.may_be_missing(member)).then(|| fields.collect())
 }
 
 /// The earliest that a find made at `now` may have been given as now.

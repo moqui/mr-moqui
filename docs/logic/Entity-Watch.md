@@ -365,31 +365,60 @@ A write with SQL of your own is told only when the code says so, with `ec.entity
 ### Lists
 
 A page that shows a list is told of a row that comes into it, leaves it or moves in it, whoever made, changed or deleted the row on
-this server. Each `list` and `iterator` find of a page is held by its condition, from before its query until the page is gone, and
-each write is judged by the conditions of its entity, from the values it has at hand. It is told as any other change: that the
-page may have changed, not which row or why.
+this server. Each `list` and `iterator` find of a page is held by its condition, from before its query until the page is gone, and at
+its commit each transaction is judged by the conditions of the entities it wrote: each row once, as it was before the transaction and
+as it is in the end. It is told as any other change: that the page may have changed, not which row or why.
 
 - **Yes, no or perhaps.** Where the values do not say how the database would answer (raw SQL, full text, a comparison of texts by
   their order, a field that the write did not read, a term of another member of a view), the tab is told and looks for itself. An update that
   wrote no field of the condition or the order is not told.
 - **The user's entity filter is judged apart, and never guessed.** Of a row it hides nobody is told, as they could learn from it that
-  there is one. Where the values do not say (a filter through another record), the database is asked after the commit for that row, with the
-  whole condition, and the tab is told when it is found.
-- **The rights of now.** When a user's groups, what those may do, the entity filters or the user's active organization change, their lists
-  tell nothing more until the page is read again, and so when a record changed that the page had read. A membership that ends by its
-  date is noticed when the page is read next.
-- **What is not told.** A row that was deleted, or that left the list, under a filter that the values do not answer: nobody can say
-  any more who could see it. An update may be missed when the row was read without a lock and another write changed the same row
-  meanwhile, as it is judged by the values that were read. A write that began while nobody had a page open is told only to lists with no entity
-  filter, and so is one of more than 5,000 rows.
-- **What is no list:** `one` and `count` finds, distinct and grouped ones, those of a view made in a script or with a `having` condition,
+  there is one. The values say it only when they were written or read in the transaction of the write: a value read before may be old. Where
+  they do not (also for a filter through another record), the database is asked after the commit for that row, with the whole condition, and the
+  tab is told when it is found.
+- **A member that may be missing.** In a view with a `join-optional` member a row can be in the list for having none of it (`is-null`, `not-equals`). When
+  the member's row comes, goes, or stops meeting its join, the row it is joined to counts as changed. A member's row that the filter hides
+  from the user comes and goes untold. In a view within a view such a row is told of only where the values say who may see it.
+- **What a write costs.** A transaction keeps the values of the fields that lists of the entity go by, and none with no list. Judging has a limit of
+  steps for a commit (some milliseconds), whatever is searched for and however many lists there are. Past it, or for more than 8 MB of
+  values, it is as for one of very many rows, below.
+- **What is not told.** A row that was deleted or left the list, where the values do not say that the user could see it: nobody can say it
+  any more. A row past the limits for questions. An update may be missed when the row was read without a lock (`for-update`) and
+  another transaction changed it between that read and the write, as it is judged by the values that were read.
+- **Very many rows.** Of a transaction that wrote more than 5,000 rows of an entity, or that began while nobody had a page open, it is not known which
+  rows they were. It is told to the lists with no entity filter, and to the pages that show a record of the entity, also when the filter of their
+  user hides all the rows written: they learn that something of the entity changed. So a row that is made or deleted counts as a change of
+  the record that owns it (an order and its lines) also for one who may not see the row.
+- **What is no list:** `one` and `count` finds, distinct and grouped ones, those of a view with an aggregate or made in a script, or with a `having` condition,
   nearest-vector finds, and any that is not made with the user's own authorization. Those of a request that is no page of a tab (REST,
-  an export) leave nothing behind, nor do those of a page that fails.
-- **On this server only.** The lists of tabs on another member of a cluster are not told yet.
+  an export) leave nothing behind, nor do those of a page that fails. A condition longer than 128 KB is not watched.
+- **On this server only.** The lists of tabs on another member of a cluster are not told yet, nor are those of a page that another
+  member rendered than the one that has the tab's socket.
 
 Equal conditions of equal filters are held once, however many tabs show them, and "now" in a date filter is the same condition at any time.
-One takes about 3.5 KB, and all of them no more than the records may ([Settings](#settings)): one more is not watched. A condition is held in
-memory only; it is in no message and no log.
+One takes about 3 KB with a short condition. The filter of a user is held once for all of their lists of an entity: one that names what they
+may see of 50 projects takes some 70 KB, and a page of such lists 0.7 MB with all that the filter read. All of them take no more than the
+records may, and 16 MB with `max-records` empty and little memory ([Settings](#settings)): one more is not watched. Why a list is not, or why
+the map of a filter is not followed, is in the log at `debug`, with the name of the entity only. A condition is held in memory only; it is in no
+message and no log.
+
+### The rights of now
+
+A page is told of changes by the rights and the entity filters it was read with. When its user would be given others now it is told
+nothing more but that it is to be read again, never why.
+
+- **Rights:** the user's groups, what groups may do, the entity filters and the user's active organization. A membership that ends by its date is
+  noticed when the page is read next.
+- **What the map of a filter read** (`filter-map`): each of its finds is held as a list is. When a write may have changed what one answers, the database is
+  asked for it again, and only another answer ends the page. What there is to tell waits meanwhile, half a second or so.
+- **A map that cannot be followed** (SQL of its own, an `iterator`, a find by similarity, one of more than 5,000 rows, more than 60 finds for a page):
+  the lists with that filter are not watched by their conditions. The records of the page are, as of one with no filter. What a map takes from
+  elsewhere than the database (the session, a remote service) is not followed either and ends nothing, so a map should read what a right
+  goes by with finds.
+- **Not all at once.** A change of rights that concerns many pages has them read again over up to a minute. For its filters a tab is told that once a minute
+  at most.
+- **In a cluster** a change of rights ends the pages on every member. Of an entity that another member wrote it is not known which rows, so
+  the maps that read it are asked for again: when something waits for them, and else within ten seconds.
 
 ## What a screen is about
 
@@ -408,16 +437,17 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 | `enabled` | `true` | Off drops the registry and watches nothing |
 | `expire-minutes` | `15` | How long a watch lasts at most |
 | `max-records` | | The most watches of this server. Empty: 1% of the memory it may use, from 50,000 to 2,000,000 |
-| `max-user-percent` | `10` | The part of them one user may hold |
+| `max-user-percent` | `10` | The part of them one user may hold, and of the memory for lists |
 | `max-tab-records` | `2000` | The most of one tab |
 | `max-user-tabs` | `50` | The most tabs of one user |
 | `max-find-rows` | `250` | The rows of one find that are watched |
 | `max-tab-lists` | `60` | The lists of one tab that are watched by their conditions. `0` for none |
 | `max-entity-lists` | `1000` | The different conditions of one entity that are judged whole. Up to as many more are judged by one equality and the user's filter, so their tabs look more often than they need to; any after those are not watched |
-| `max-turn-asks` | `100` | How many times in a turn (at most two a second) the database is asked whether users may see rows that came into their lists. Past it they are not told |
+| `max-turn-asks` | `100` | How many times in a turn (at most two a second) the database is asked whether users may see rows that came into their lists, up to 50 rows of one list together. Users take turns, and what is left waits for the next one: as many questions for each user, and 1,000 rows for one. Past that they are not told |
 | `max-tab-asks` | `10` | The most of them for one tab |
 | `co-edit` | `true` | Whether forms may be edited together. Pages, whiteboards and sheets are, whatever it says |
 
 At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
 and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)). The status counts the lists too: how many are held, were
-left out at a limit or are judged by one equality, how often the database was asked, and for how many rows nobody could be told.
+left out at a limit or are judged by one equality, how often the database was asked, for how many rows nobody could be told, and how
+many parts of pages were to be read again for rights or a filter.

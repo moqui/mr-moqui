@@ -43,7 +43,6 @@ use super::field_rw;
 use super::params::{entity_columns, map_row};
 use super::value::{json_fields, FieldMap, JsonFields};
 use super::value::{EntityList, EntityValue};
-use super::watch::note::RowOf;
 use super::watch::plan::Plan;
 use super::watch::rows::MemberPlan;
 use super::watch::written::RowWrite;
@@ -1576,9 +1575,7 @@ fn note_localized(facade: &EntityFacade, full_name: &str) {
 /// transaction the clear runs again at commit or rollback, and the publish waits for commit.
 pub fn on_write(facade: &EntityFacade, entity_name: &str, operation: &str, values: &FieldMap) -> Result<(), Error> {
     let write = RowWrite::of(operation, None);
-    let result = write_hooks(facade, entity_name, RowOf::Own(values), &write, || {
-        Arc::new(values.clone())
-    });
+    let result = write_hooks(facade, entity_name, values, &write, || Arc::new(values.clone()));
     note_changed(facade, Some(entity_name));
     result
 }
@@ -1592,7 +1589,7 @@ pub(crate) fn on_write_shared(
     values: &Arc<FieldMap>,
     write: &RowWrite<'_>,
 ) -> Result<(), Error> {
-    write_hooks(facade, entity_name, RowOf::Shared(values), write, || Arc::clone(values))
+    write_hooks(facade, entity_name, values, write, || Arc::clone(values))
 }
 
 /// [`on_write_shared`] for the rows one statement of a bulk delete removed, by their primary keys
@@ -1621,8 +1618,9 @@ pub(crate) fn on_delete_keys(
         })?;
     }
     // with what was read of the rows beside their keys, which the lists of pages go by
-    let rows = rows.iter().map(|row| RowOf::Own(row.fields()));
-    frame.write(facade, &meta.full_name, &RowWrite::of("delete", None), rows);
+    let mut write = RowWrite::of("delete", None);
+    write.was.sure = rows.first().is_some_and(|row| row.was_read_in(frame.token));
+    frame.write(facade, &meta.full_name, &write, rows.iter().map(EntityValue::fields));
     (crate::hooks::get().cluster_note_writes)(facade, entity_name, &meta.pk_fields, keys).map_err(Error::from)
 }
 
@@ -1651,7 +1649,7 @@ pub(crate) fn on_create_rows(facade: &EntityFacade, entity_name: &str, rows: &[A
     } else {
         note_frame_write(facade, entity_name, &meta.full_name, || None)?;
     }
-    let created = rows.iter().map(RowOf::Shared);
+    let created = rows.iter().map(|row| &**row);
     frame.write(facade, &meta.full_name, &RowWrite::of("create", None), created);
     (crate::hooks::get().cluster_note_writes)(facade, entity_name, &meta.pk_fields, rows).map_err(Error::from)
 }
@@ -1659,11 +1657,11 @@ pub(crate) fn on_create_rows(facade: &EntityFacade, entity_name: &str, rows: &[A
 fn write_hooks(
     facade: &EntityFacade,
     entity_name: &str,
-    row: RowOf<'_>,
+    values: &FieldMap,
     write: &RowWrite<'_>,
     shared: impl FnOnce() -> Arc<FieldMap>,
 ) -> Result<(), Error> {
-    let (operation, values) = (write.operation, row.values());
+    let operation = write.operation;
     let meta = read_meta(facade, entity_name)?;
     super::watch::rights::note(&meta.full_name, values);
     let frame = watched_frame(facade, entity_name, &meta.full_name)?;
@@ -1677,7 +1675,7 @@ fn write_hooks(
             values: shared(),
         })
     })?;
-    frame.write(facade, &meta.full_name, write, std::iter::once(row));
+    frame.write(facade, &meta.full_name, write, std::iter::once(values));
     (crate::hooks::get().cluster_note_write)(facade, entity_name, &meta.pk_fields, values).map_err(Error::from)
 }
 
@@ -2731,7 +2729,7 @@ pub(super) fn note_watch(
     let frame = watched_frame(facade, entity_name, &meta.full_name)?;
     note_frame_write(facade, entity_name, &meta.full_name, || None)?;
     let write = RowWrite::of(operation, fields);
-    frame.write(facade, &meta.full_name, &write, std::iter::once(RowOf::Own(values)));
+    frame.write(facade, &meta.full_name, &write, std::iter::once(values));
     Ok(())
 }
 
@@ -2771,7 +2769,7 @@ impl WatchedFrame {
         facade: &EntityFacade,
         full_name: &str,
         write: &RowWrite<'_>,
-        rows: impl Iterator<Item = RowOf<'a>>,
+        rows: impl Iterator<Item = &'a FieldMap>,
     ) {
         if self.noting {
             super::watch::note::write(facade, full_name, write, rows, self.token, self.wrote);

@@ -29,7 +29,7 @@ use super::super::value::FieldMap;
 use super::news::{Change, Origin};
 use super::plan::Plan;
 use super::ring::Record;
-use super::written::{RowWrite, Written, STAMP};
+use super::written::{Grounds, RowWrite, Written, STAMP};
 use super::Watches;
 
 /// The records of one entity kept for one transaction; past it the commit says that the entity changed.
@@ -41,31 +41,10 @@ struct Notes {
     wide: bool,
     origin: Origin,
     records: Vec<(Record, Arc<Change>)>,
-    /// What the rows are to the lists of pages.
+    /// What the lists of pages are judged by.
     written: Written,
-}
-
-/// A row as a write has it. One that the write keeps too is not copied.
-#[derive(Clone, Copy)]
-pub(crate) enum RowOf<'a> {
-    Shared(&'a Arc<FieldMap>),
-    Own(&'a FieldMap),
-}
-
-impl RowOf<'_> {
-    pub(crate) fn values(&self) -> &FieldMap {
-        match self {
-            Self::Shared(values) => values,
-            Self::Own(values) => values,
-        }
-    }
-
-    pub(super) fn shared(&self) -> Arc<FieldMap> {
-        match self {
-            Self::Shared(values) => Arc::clone(values),
-            Self::Own(values) => Arc::new((*values).clone()),
-        }
-    }
+    /// What filters were made of was looked at already ([`doubt_grounds`]).
+    is_grounded: bool,
 }
 
 thread_local! {
@@ -79,7 +58,7 @@ pub(crate) fn write<'a>(
     facade: &EntityFacade,
     full_name: &str,
     write: &RowWrite<'_>,
-    rows: impl Iterator<Item = RowOf<'a>>,
+    rows: impl Iterator<Item = &'a FieldMap>,
     frame: Option<u64>,
     began_unnoted: bool,
 ) {
@@ -95,7 +74,8 @@ pub(crate) fn write<'a>(
             origin: (crate::hooks::get().origin)(),
             ..Notes::default()
         };
-        add(watches, &mut notes, &plan, write, rows, false);
+        add(watches, &mut notes, &plan, write, rows);
+        doubt(watches, &notes, &plan);
         finish(watches, notes, &plan);
         return;
     };
@@ -106,7 +86,7 @@ pub(crate) fn write<'a>(
             origin: (crate::hooks::get().origin)(),
             ..Notes::default()
         });
-        add(watches, notes, &plan, write, rows, true);
+        add(watches, notes, &plan, write, rows);
     });
 }
 
@@ -115,8 +95,7 @@ fn add<'a>(
     notes: &mut Notes,
     plan: &Plan,
     write: &RowWrite<'_>,
-    rows: impl Iterator<Item = RowOf<'a>>,
-    waits: bool,
+    rows: impl Iterator<Item = &'a FieldMap>,
 ) {
     let (operation, fields) = (write.operation, write.fields);
     if notes.wide {
@@ -125,17 +104,11 @@ fn add<'a>(
     let change = change_of(notes, operation, fields);
     // a row that comes or goes changes what is shown of the record it belongs to
     let owners = plan.full && operation != "update";
-    let judges = waits || !watches.lists.is_empty();
-    for row in rows {
-        let values = row.values();
+    for values in rows {
         match plan.maker.key(values) {
             Some(key) => {
                 notes.records.push((Record::Key(key), Arc::clone(&change)));
-                if judges {
-                    notes
-                        .written
-                        .add(&watches.lists, plan, (key, row), write, &change, waits);
-                }
+                notes.written.add(&watches.lists, plan, key, values, write, &change);
             }
             // a raw write that names no row: all of the entity
             None => notes.wide = true,
@@ -178,22 +151,76 @@ fn change_of(notes: &Notes, operation: &str, fields: Option<&[String]>) -> Arc<C
 /// Say what is noted. A list is told that some rows changed, which ones is not known, only when it has no filter: of any
 /// other that would say that there are rows its user may not see ([`super::Watches::take_news`]).
 fn finish(watches: &Watches, notes: Notes, plan: &Plan) {
-    if !notes.wide {
-        watches.publish(&notes.records);
-        watches.publish_lists(notes.written.finish(&watches.lists, plan));
+    let any = |origin| {
+        Arc::new(Change {
+            origin,
+            fields: Vec::new(),
+        })
+    };
+    if notes.wide {
+        watches.publish(&[(Record::AnyOf(plan.entity), any(notes.origin))], plan.entity);
         return;
     }
-    let change = Arc::new(Change {
-        origin: notes.origin,
-        fields: Vec::new(),
+    watches.publish(&notes.records, plan.entity);
+    let mut news = notes.written.finish(&watches.lists, plan);
+    if news.is_wide {
+        let change = any(notes.origin);
+        for list in watches.lists.unfiltered(plan.entity) {
+            if !news.told.iter().any(|(told, _)| *told == list) {
+                news.told.push((list, Arc::clone(&change)));
+            }
+        }
+        news.silent += 1;
+    }
+    watches.publish_lists(news);
+}
+
+/// Put in doubt what filters were made of and `notes` may change.
+fn doubt(watches: &Watches, notes: &Notes, plan: &Plan) {
+    let grounds = if notes.wide {
+        Grounds::All
+    } else {
+        notes.written.grounds(&watches.lists, plan)
+    };
+    match grounds {
+        Grounds::Of(lists) => watches.doubt(&lists),
+        Grounds::All => watches.doubt_all(plan.entity),
+    }
+}
+
+/// So for all that the frame wrote, before anyone is told of any of it.
+fn doubt_grounds(facade: &EntityFacade, frame: u64) {
+    let watches = facade.watches();
+    if !watches.has_any_grounds() {
+        return;
+    }
+    let names: Vec<String> = NOTES.with(|slot| {
+        let slot = slot.borrow();
+        let of_it = slot
+            .iter()
+            .filter(|((of, _), notes)| *of == frame && !notes.is_grounded);
+        of_it.map(|((_, name), _)| name.clone()).collect()
     });
-    watches.publish(&[(Record::AnyOf(plan.entity), change)]);
+    for name in names {
+        let Ok(Some(plan)) = cache::watch_plan(facade, &name) else {
+            continue;
+        };
+        NOTES.with(|slot| {
+            if let Some(notes) = slot.borrow_mut().get_mut(&(frame, name)) {
+                doubt(watches, notes, &plan);
+                notes.is_grounded = true;
+            }
+        });
+    }
 }
 
 /// The frame committed its writes of the entity `full_name`: say so. With nothing noted, all of them were written before
 /// anyone watched. `in_sim` is whether the writes were a simulation's.
 pub(crate) fn committed(facade: &EntityFacade, frame: u64, full_name: &str, in_sim: bool) {
     super::rights::committed(facade, frame);
+    if !in_sim {
+        doubt_grounds(facade, frame);
+    }
     let notes = take(frame, full_name);
     let watches = facade.watches();
     if in_sim || !watches.noting() {
@@ -207,6 +234,9 @@ pub(crate) fn committed(facade: &EntityFacade, frame: u64, full_name: &str, in_s
         origin: (crate::hooks::get().origin)(),
         ..Notes::default()
     });
+    if !notes.is_grounded {
+        doubt(watches, &notes, &plan);
+    }
     finish(watches, notes, &plan);
 }
 

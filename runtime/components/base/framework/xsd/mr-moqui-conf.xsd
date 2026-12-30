@@ -2690,7 +2690,8 @@ along with this software (see the LICENSE.md file). If not, see
                         ones read longest ago. Empty is 1% of the memory this process may use at 48 bytes each, and
                         from 50,000 to 2,000,000.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-user-percent" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
-                        The most of max-records one user may hold, in percent.</xs:documentation></xs:annotation></xs:attribute>
+                        The most of max-records one user may hold, in percent, and of the memory for the conditions of
+                        lists.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-tab-records" type="non-neg-int-expandable" default="2000"/>
                     <xs:attribute name="max-user-tabs" type="non-neg-int-expandable" default="50"/>
                     <xs:attribute name="max-find-rows" type="non-neg-int-expandable" default="250"><xs:annotation><xs:documentation>
@@ -2703,8 +2704,9 @@ along with this software (see the LICENSE.md file). If not, see
                         judged by one equality of theirs alone, so their tabs look again more often than they need to.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-turn-asks" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>
                         How many times in one turn, each half second at the most, the database is asked whether a user
-                        may see a row that came into a list of theirs, where their entity filter goes by another record.
-                        Past it they are not told of the row.</xs:documentation></xs:annotation></xs:attribute>
+                        may see rows that came into a list of theirs, where their entity filter goes by another record.
+                        Users take turns, and what is left waits for the next turn, as many questions for each user.
+                        Past it they are not told of the rows.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max-tab-asks" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
                         The most of them for one tab.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="co-edit" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>

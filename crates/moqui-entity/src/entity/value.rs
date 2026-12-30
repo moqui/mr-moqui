@@ -286,6 +286,9 @@ struct Read {
     /// optimistic locking it is the version the database holds. Boxed: every value carries the slot, and most never
     /// write.
     stamp: Option<Box<Value>>,
+    /// The transaction frame it was read in, while pages are watched ([`EntityValue::read_in`]); 0 for one that is not
+    /// known.
+    frame: u64,
 }
 
 impl ReadState {
@@ -295,6 +298,7 @@ impl ReadState {
             before: BTreeMap::new(),
             given: None,
             stamp: None,
+            frame: 0,
         }))
     }
 
@@ -887,9 +891,22 @@ impl EntityValue {
 
     /// What each field set since the value was read or written held then; `None` when the value was not read from
     /// the database, so that an update writes every field it holds.
-    pub(crate) fn read_before(&self) -> Option<BTreeMap<Arc<str>, Option<Value>>> {
+    pub(crate) fn read_before(&self) -> Option<Before> {
         let read = self.read.get();
-        read.from_db.then(|| read.before.clone())
+        read.from_db
+            .then(|| Before::new(read.before.clone(), Some(read.frame).filter(|frame| *frame != 0)))
+    }
+
+    /// The value was read by a query in the transaction frame `frame`, of the database that is written. A write in that frame
+    /// may go by what it holds of the fields it leaves; for any other the row may be another one by then.
+    pub(crate) fn read_in(mut self, frame: u64) -> Self {
+        self.read.get_mut().frame = frame;
+        self
+    }
+
+    /// Whether it was read so in the frame `frame`.
+    pub(crate) fn was_read_in(&self, frame: Option<u64>) -> bool {
+        frame.is_some_and(|frame| self.read.get().frame == frame)
     }
 
     /// The fields a write of this value writes: [`Self::fields`], with the `lastUpdatedStamp` its last create or update
@@ -968,7 +985,7 @@ impl EntityValue {
 
     pub fn refresh(&mut self, facade: &EntityFacade) -> Result<(), Error> {
         let fresh = facade.refresh_value(&self.entity_name, &self.fields)?;
-        self.read = ReadState::read();
+        self.read = fresh.read;
         self.fields = fresh.fields;
         self.sealed = fresh.sealed;
         self.opened = Opened::default();
@@ -1027,7 +1044,7 @@ impl EntityList {
         self.values.get(index)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &EntityValue> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &EntityValue> {
         self.values.iter()
     }
 
@@ -1206,7 +1223,7 @@ impl EntityFacade {
         &self,
         copy: &EntityValue,
         keys: &FieldMap,
-        before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
+        before: Option<&Before>,
     ) -> Result<Option<Value>, Error> {
         if self.create_if_missing(copy)? {
             return Ok(copy.read.get().stamp.as_deref().cloned());
@@ -1398,7 +1415,7 @@ impl EntityFacade {
         entity_name: &str,
         values: &FieldMap,
         known: Option<FieldMap>,
-        before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
+        before: Option<&Before>,
     ) -> Result<Option<Value>, Error> {
         self.reject_view(entity_name, "update")?;
         // as the caller set them, for the ECA rules
@@ -1415,7 +1432,7 @@ impl EntityFacade {
         })?;
         let rules = load_feed::match_rules_with(self, entity_name, "update");
         // A value read and not set since has nothing to write, unless a default or a run-before rule sets a field.
-        let untouched = before.is_some_and(BTreeMap::is_empty) && !has_defaults && rules.is_empty();
+        let untouched = before.is_some_and(|before| before.is_empty()) && !has_defaults && rules.is_empty();
         // Decided before missing fields are filled from the current row: its stamp is not the caller's version.
         let no_version = guarded && !untouched && values.get(STAMP).is_none_or(Value::is_null);
         let reads_row = !untouched
@@ -1688,12 +1705,7 @@ impl EntityFacade {
     /// are not skipped. A probe that updates no row leaves no feed touch, cache clear, or ECA run behind.
     ///
     /// `before` is as for [`Self::write_update`]: a value read from the database sets only the fields that changed.
-    fn update_if_exists(
-        &self,
-        entity_name: &str,
-        values: &FieldMap,
-        before: Option<&BTreeMap<Arc<str>, Option<Value>>>,
-    ) -> Result<Probe, Error> {
+    fn update_if_exists(&self, entity_name: &str, values: &FieldMap, before: Option<&Before>) -> Result<Probe, Error> {
         let before = self.same_row(entity_name, values, before)?;
         let json = self.with_entity(entity_name, |entity, _, _| Ok(gives_json(entity, values, before)))?;
         if !self.writes_unread(
@@ -2361,8 +2373,12 @@ impl EntityFacade {
             fields: write_columns.as_deref(),
             was: Was {
                 stored: stored.as_ref(),
-                before,
+                before: before.map(|before| &**before),
                 unread: before.is_none(),
+                // the row, or the value the caller read before, in this transaction and not a while ago
+                sure: tx
+                    .frame_token()
+                    .is_some_and(|frame| stored.is_some() || before.is_some_and(|before| before.frame == Some(frame))),
             },
         };
         if let Err(err) = cache::on_write_shared(self, entity_name, &cache_values, &write) {
@@ -3007,7 +3023,7 @@ fn field_changes<'a>(
 /// primary key is the one read ([`EntityFacade::same_row`]).
 fn modified_fields(entity: &EntityDefinition, before: &Before, plain: &FieldMap) -> BTreeSet<Arc<str>> {
     let mut names = BTreeSet::new();
-    for (name, old) in before {
+    for (name, old) in before.iter() {
         let (Some(field), Some(value)) = (entity.field(name), plain.get(name)) else {
             continue;
         };

@@ -476,6 +476,11 @@ impl DbDriver for MemDriver {
 }
 
 impl DbConnection for MemConn {
+    /// Nothing to set: it is not held to it.
+    fn set_transaction_read_only(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
         self.wait()?;
         Ok(self.apply(sql, params)?.0)

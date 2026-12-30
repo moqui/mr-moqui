@@ -196,9 +196,27 @@ impl Column {
         }
     }
 
+    /// [`Self::order`] of the values of two fields of a row, whose columns may be of two types: with blanks at the end of one
+    /// the texts are held to be equal by some and not by others.
+    pub(super) fn order_of_fields(&self, left: &Value, right: &Value, fold: bool) -> Orders {
+        if let (Value::String(left), Value::String(right)) = (left, right) {
+            let has_blanks = left.ends_with(' ') || right.ends_with(' ');
+            if has_blanks && left.trim_end_matches(' ') == right.trim_end_matches(' ') {
+                return Orders::ANY;
+            }
+        }
+        self.order(left, right, fold)
+    }
+
     /// Which of two texts comes first is the collation's to say, so unequal ones may stand either way.
     fn text_order(&self, row: &str, asked: &str, fold: bool) -> Orders {
-        if row == asked {
+        // the upper case of some letters is of another length here than there (ß)
+        if fold && !(plain(row) && plain(asked)) {
+            return Orders::ANY;
+        }
+        // that of a column of a fixed length has no blanks at its end
+        let is_sure = !(fold && (row.ends_with(' ') || asked.ends_with(' ')));
+        if row == asked && is_sure {
             return Orders::EQUAL;
         }
         let same = if self.rules.exact && !fold {
@@ -208,7 +226,7 @@ impl Column {
         } else {
             return Orders::ANY;
         };
-        if same {
+        if same && is_sure {
             return Orders::EQUAL;
         }
         // blanks at the end count in some column types and collations, and not in others
@@ -258,21 +276,22 @@ impl Column {
     }
 
     /// Whether `row` may match `pattern` and whether it may not. None where the column is no text, which some databases
-    /// refuse and others convert.
+    /// refuse and others convert, and where finding out takes too long.
     pub(super) fn like(&self, row: &Value, pattern: &Pattern, fold: bool) -> Option<(bool, bool)> {
         let (Kind::Text, Value::String(row)) = (self.kind, row) else {
             return None;
         };
         if self.rules.exact_like && !fold {
-            let matched = pattern.matches(row, false);
+            let matched = pattern.matches(row, false)?;
             return Some((matched, !matched));
         }
-        if !plain(row) || !pattern.is_plain() {
+        if !plain(row) || !pattern.plain {
             return None;
         }
         // without regard to case where the condition says so; else as the collation has it
-        let (exact, loose) = (pattern.matches(row, false), pattern.matches(row, true));
-        Some(if fold { (loose, !loose) } else { (loose, !exact) })
+        let loose = pattern.matches(row, true)?;
+        let exact = if fold { loose } else { pattern.matches(row, false)? };
+        Some((loose, !exact))
     }
 
     /// Whether a value of the column has a hash, but for some.
@@ -304,6 +323,11 @@ impl Column {
             _ => 0,
         };
         number.scale() > kept && number.normalize().scale() > kept
+    }
+
+    /// Whether its values are compared here: not those of an encrypted field, bytes or a document.
+    pub(super) fn is_compared(&self) -> bool {
+        self.kind != Kind::Other
     }
 
     pub(super) fn is_stamp(&self) -> bool {
@@ -349,18 +373,81 @@ fn near(row: &Value, asked: &Value) -> Orders {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
-    /// `%`
-    Any,
-    /// `_`
-    One,
-    Char(char),
+/// A text between two `%` of a pattern.
+#[derive(Clone, Debug)]
+struct Piece {
+    text: Box<str>,
+    /// The same for a comparison without regard to case.
+    lower: Box<str>,
+    /// Its `_` stand for any character.
+    ones: bool,
 }
 
-/// The pattern of a `LIKE`.
+/// What a piece with a `_` in it may cost to look for: the characters of the row's text by those of its own.
+const ONES: usize = 4_096;
+
+impl Piece {
+    fn of(text: &str, ones: bool) -> Self {
+        Self {
+            text: Box::from(text),
+            lower: text.to_ascii_lowercase().into_boxed_str(),
+            ones: ones && text.contains('_'),
+        }
+    }
+
+    fn text(&self, loose: bool) -> &str {
+        if loose {
+            &self.lower
+        } else {
+            &self.text
+        }
+    }
+
+    /// What follows it in `text`, which begins with it. None when it does not.
+    fn begins<'a>(&self, text: &'a str, loose: bool) -> Option<&'a str> {
+        let own = self.text(loose);
+        if !self.ones {
+            return text.strip_prefix(own);
+        }
+        let mut left = text.chars();
+        own.chars()
+            .all(|wanted| left.next().is_some_and(|one| wanted == '_' || wanted == one))
+            .then_some(left.as_str())
+    }
+
+    /// Whether `text` ends with it.
+    fn ends(&self, text: &str, loose: bool) -> bool {
+        if !self.ones {
+            return text.ends_with(self.text(loose));
+        }
+        let more = text.chars().count().checked_sub(self.text.chars().count());
+        let from = more.and_then(|more| text.char_indices().map(|(at, _)| at).nth(more));
+        from.is_some_and(|from| self.begins(&text[from..], loose).is_some_and(str::is_empty))
+    }
+
+    /// What follows it in `text` where it is first; none within where it is not in it, and none at all where looking takes
+    /// too long.
+    fn find<'a>(&self, text: &'a str, loose: bool) -> Option<Option<&'a str>> {
+        let own = self.text(loose);
+        if !self.ones {
+            return Some(text.find(own).map(|at| &text[at + own.len()..]));
+        }
+        if text.len().saturating_mul(own.len()) > ONES {
+            return None;
+        }
+        Some(text.char_indices().find_map(|(at, _)| self.begins(&text[at..], loose)))
+    }
+}
+
+/// The pattern of a `LIKE`: the texts between its `%`, of which a row has the first at its beginning, the last at its end
+/// and the others between, each looked for after the one before. So the time it takes grows with the length of the texts and
+/// not with their product.
 #[derive(Clone, Debug)]
-pub(super) struct Pattern(Vec<Part>);
+pub(super) struct Pattern {
+    /// One for a pattern with no `%`.
+    pieces: Vec<Piece>,
+    plain: bool,
+}
 
 impl Pattern {
     /// The pattern `text` as it is written in SQL. None for one that databases read apart: with a backslash, or a class.
@@ -368,54 +455,55 @@ impl Pattern {
         if text.contains(['\\', '[']) {
             return None;
         }
-        let part = |one| match one {
-            '%' => Part::Any,
-            '_' => Part::One,
-            other => Part::Char(other),
-        };
-        Some(Self(text.chars().map(part).collect()))
+        Some(Self {
+            pieces: text.split('%').map(|piece| Piece::of(piece, true)).collect(),
+            plain: plain(text),
+        })
     }
 
     /// The text `text` at the beginning, or with `anywhere` at any place.
     pub(super) fn with_text(text: &str, anywhere: bool) -> Self {
-        let mut parts = Vec::with_capacity(text.len() + 2);
-        parts.extend(anywhere.then_some(Part::Any));
-        parts.extend(text.chars().map(Part::Char));
-        parts.push(Part::Any);
-        Self(parts)
+        let mut pieces = Vec::with_capacity(3);
+        pieces.extend(anywhere.then(|| Piece::of("", false)));
+        pieces.push(Piece::of(text, false));
+        pieces.push(Piece::of("", false));
+        Self {
+            pieces,
+            plain: plain(text),
+        }
     }
 
-    fn is_plain(&self) -> bool {
-        self.0.iter().all(|part| match part {
-            Part::Char(one) => *one == ' ' || one.is_ascii_graphic(),
-            _ => true,
-        })
-    }
-
-    fn matches(&self, text: &str, loose: bool) -> bool {
-        let text: Vec<char> = text.chars().collect();
-        let fits = |part: &Part, one: char| match part {
-            Part::Any => false,
-            Part::One => true,
-            Part::Char(wanted) => *wanted == one || (loose && wanted.eq_ignore_ascii_case(&one)),
+    /// Whether `text` matches; none when finding out takes too long.
+    fn matches(&self, text: &str, loose: bool) -> Option<bool> {
+        let lower;
+        let text = if loose {
+            lower = text.to_ascii_lowercase();
+            &lower
+        } else {
+            text
         };
-        // the last `%` met, and how much of the text it takes: a mismatch gives it one more
-        let (mut at, mut part, mut last) = (0, 0, None);
-        while at < text.len() {
-            if self.0.get(part) == Some(&Part::Any) {
-                last = Some((part, at));
-                part += 1;
-            } else if self.0.get(part).is_some_and(|part| fits(part, text[at])) {
-                part += 1;
-                at += 1;
-            } else if let Some((any, taken)) = last {
-                last = Some((any, taken + 1));
-                part = any + 1;
-                at = taken + 1;
-            } else {
-                return false;
+        let (first, others) = self.pieces.split_first()?;
+        let Some(mut left) = first.begins(text, loose) else {
+            return Some(false);
+        };
+        let Some((last, between)) = others.split_last() else {
+            return Some(left.is_empty());
+        };
+        for piece in between {
+            match piece.find(left, loose)? {
+                Some(rest) => left = rest,
+                None => return Some(false),
             }
         }
-        self.0[part..].iter().all(|part| *part == Part::Any)
+        Some(last.ends(left, loose))
+    }
+
+    /// How long it is, for what it costs to look for it.
+    pub(super) fn len(&self) -> usize {
+        self.pieces.iter().map(|piece| piece.text.len()).sum()
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.pieces.capacity() * std::mem::size_of::<Piece>() + 2 * self.len()
     }
 }

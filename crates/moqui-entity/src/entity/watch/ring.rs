@@ -56,8 +56,10 @@ pub(super) struct Ring {
     last: u64,
     /// When the last change that is not here any more was made; none while all are.
     dropped_at: Option<u64>,
-    /// The rows written, each by its hashes, with its time.
-    prints: VecDeque<(u64, Arc<Print>)>,
+    /// The rows written, by their hashes, those of one commit together with its time.
+    prints: VecDeque<(u64, Arc<[Print]>)>,
+    /// How many there are.
+    prints_len: usize,
     /// Those after this time are all here; none while they are not kept.
     prints_from: Option<u64>,
 }
@@ -70,13 +72,21 @@ impl Ring {
         }
     }
 
-    pub(super) fn push_prints(&mut self, now: u64, prints: Vec<Arc<Print>>) {
-        for print in prints {
-            if self.prints.len() >= KEPT {
-                self.prints_from = self.prints.pop_front().map(|(at, _)| at);
-            }
-            self.prints.push_back((now, print));
+    pub(super) fn push_prints(&mut self, now: u64, prints: Vec<Print>) {
+        self.prints_len += prints.len();
+        self.prints.push_back((now, prints.into()));
+        while self.prints_len > KEPT {
+            self.drop_prints();
         }
+    }
+
+    /// Drop the oldest.
+    fn drop_prints(&mut self) {
+        let Some((at, prints)) = self.prints.pop_front() else {
+            return;
+        };
+        self.prints_len -= prints.len();
+        self.prints_from = Some(at);
     }
 
     /// Prints are kept from now on.
@@ -84,14 +94,22 @@ impl Ring {
         self.prints_from = Some(now);
     }
 
-    /// The prints since `lag` milliseconds before `mark`. `Err` when some of them are not here.
-    pub(super) fn prints_since(&self, mark: Mark, lag: u64) -> Result<impl Iterator<Item = &Arc<Print>>, ()> {
+    /// No print is kept any more.
+    pub(super) fn end_prints(&mut self) {
+        self.prints = VecDeque::new();
+        self.prints_len = 0;
+        self.prints_from = None;
+    }
+
+    /// The prints since `lag` milliseconds before `mark`, the last ones first: to be looked at without the ring. None when some
+    /// of them are not here.
+    pub(super) fn prints_since(&self, mark: Mark, lag: u64) -> Option<Vec<Arc<[Print]>>> {
         let from = mark.at.saturating_sub(lag);
         if self.prints_from.is_none_or(|at| at >= from) {
-            return Err(());
+            return None;
         }
-        let since = self.prints.iter().rev().take_while(move |(at, _)| *at >= from);
-        Ok(since.map(|(_, print)| print))
+        let since = self.prints.iter().rev().take_while(|(at, _)| *at >= from);
+        Some(since.map(|(_, prints)| Arc::clone(prints)).collect())
     }
 
     pub(super) fn push(&mut self, now: u64, record: Record, change: &Arc<Change>) {
@@ -130,6 +148,7 @@ impl Ring {
         self.last += 1;
         self.dropped_at = Some(now);
         self.prints = VecDeque::new();
+        self.prints_len = 0;
         self.prints_from = self.prints_from.map(|_| now);
     }
 
@@ -142,12 +161,13 @@ impl Ring {
             self.entries = VecDeque::new();
         }
         while self.prints.front().is_some_and(|(at, _)| at + age < now) {
-            self.prints_from = self.prints.pop_front().map(|(at, _)| at);
+            self.drop_prints();
         }
     }
 
     pub(super) fn bytes(&self) -> usize {
         self.entries.capacity() * std::mem::size_of::<Entry>()
-            + self.prints.capacity() * std::mem::size_of::<(u64, Arc<Print>)>()
+            + self.prints.capacity() * std::mem::size_of::<(u64, Arc<[Print]>)>()
+            + self.prints_len * std::mem::size_of::<Print>()
     }
 }

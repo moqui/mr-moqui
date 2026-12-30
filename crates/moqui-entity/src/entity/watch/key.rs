@@ -118,9 +118,9 @@ impl KeyMaker {
         })
     }
 
-    /// Whether `field` is of the primary key.
-    pub(crate) fn has(&self, field: &str) -> bool {
-        self.fields.iter().any(|(name, _)| &**name == field)
+    /// The names of the primary key's fields.
+    pub(crate) fn names(&self) -> impl ExactSizeIterator<Item = &Arc<str>> {
+        self.fields.iter().map(|(name, _)| name)
     }
 
     /// The key of the record whose key values are in `values` under their own names; none when one is missing.
