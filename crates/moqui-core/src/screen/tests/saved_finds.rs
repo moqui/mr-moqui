@@ -463,6 +463,22 @@ fn a_find_the_request_names_is_the_users_or_a_groups_and_the_servers_is_anyones(
     assert!(site.get_as("bob", &[]).contains("a=bar"), "their default");
     assert!(site.get_as("bob", &named).contains("a=bar"), "and still their default");
 
+    // shared with them no more, a default is not applied; back, it is
+    let shared = [("formListFindId", id.as_str()), ("userGroupId", "FIND_GROUP")];
+    let of_group = "moqui.screen.form.FormListFindUserGroup";
+    site.post_as(
+        "cy",
+        "/formSaveFind",
+        &format!("formLocation=Rows&formListFindId={id}&MakeDefault=Y"),
+    );
+    assert!(site.get_as("cy", &[]).contains("a=foo"));
+    site.rows(of_group, "formListFindId", &id)[0]
+        .delete(&site.world.facade)
+        .unwrap();
+    assert!(site.get_as("cy", &[]).contains("a= size"));
+    site.make(of_group, &shared);
+    assert!(site.get_as("cy", &[]).contains("a=foo"));
+
     // a schedule of the server's own, which runs with nobody signed in
     let output = crate::screen::make_render(&site.world.factory)
         .root_screen(site.root.clone())
@@ -471,6 +487,62 @@ fn a_find_the_request_names_is_the_users_or_a_groups_and_the_servers_is_anyones(
         .render()
         .unwrap();
     assert!(output.body_text().contains("a=foo"), "{}", output.body_text());
+}
+
+/// A page of a link whose saved find is not used says so, in the same words for one that is another's and one that is not
+/// there: in tui (as in html) by a message of the page, but not on the list's next page, and in qvt by a header of the page
+/// and of its list's rows. An export and a render by the server's code say nothing.
+#[test]
+fn a_link_whose_saved_find_is_not_used_says_so() {
+    let site = Site::new("not-used");
+    site.world.user("bob", None);
+    let id = site.save_find("Ada's");
+    let answer = |username: &str, path: &str, query: &[(&str, &str)]| {
+        let mut get = request("GET", path);
+        let query = query.iter();
+        get.query = query
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        get.set_header("authorization", basic(username));
+        let response = serve_at(&site.world.factory, get, &site.root);
+        assert_eq!(response.status, 200, "{}", response.body_text());
+        let header = response.header("X-Moqui-Saved-Find").map(str::to_string);
+        (header, response.body_text())
+    };
+    let info = |username: &str, query: &[(&str, &str)]| {
+        let query = [&[("renderMode", "tui")], query].concat();
+        let page: serde_json::Value = serde_json::from_str(&answer(username, "/", &query).1).unwrap();
+        page["messages"]["info"].clone()
+    };
+    let words = info("bob", &[("formListFindId", &id)]);
+    assert_eq!(words.as_array().map(Vec::len), Some(1), "{words}");
+    assert_eq!(info("bob", &[("formListFindId", "NO_SUCH")]), words);
+    let none = serde_json::json!([]);
+    assert_eq!(info("bob", &[("formListFindId", &id), ("pageIndex", "1")]), none);
+    assert_eq!(info("bob", &[]), none);
+    assert_eq!(info("bob", &[("formListFindId", "_clear")]), none);
+    assert_eq!(info("ada", &[("formListFindId", &id)]), none);
+
+    let not_used = Some("not-used".to_string());
+    let qvt = [("renderMode", "qvt"), ("formListFindId", id.as_str())];
+    let rows = [("formListFindId", id.as_str())];
+    assert_eq!(answer("bob", "/", &qvt).0, not_used);
+    assert_eq!(answer("bob", "/actions/Rows", &rows).0, not_used);
+    assert_eq!(answer("ada", "/", &qvt).0, None);
+    assert_eq!(answer("ada", "/actions/Rows", &rows).0, None);
+    let csv = answer("bob", "/", &[("renderMode", "csv"), ("formListFindId", &id)]);
+    assert!(csv.0.is_none() && !csv.1.contains("saved find"), "{csv:?}");
+
+    let context = site.world.factory.new_context();
+    let _entered = context.enter();
+    crate::user::internal_login_user("bob").unwrap();
+    crate::screen::make_render(&site.world.factory)
+        .root_screen(site.root.clone())
+        .render_mode("tui")
+        .parameters([("formListFindId".to_string(), Value::string(id.clone()))].into())
+        .render()
+        .unwrap();
+    assert!(context.message().messages().is_empty());
 }
 
 /// An agent's list with a field that is kept from AI shows no rows when the user's saved find finds or sorts by it, as when

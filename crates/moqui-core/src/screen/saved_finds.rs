@@ -238,11 +238,42 @@ fn find_is_users(facade: &EntityFacade, find_id: &str) -> Result<bool, Error> {
     Ok(own || find_by_group(facade, find_id)?)
 }
 
+/// What the page of a link says when it does not use the link's saved find: the same for one that is another's and one that
+/// is not there, so that it tells nobody which finds there are.
+const NOT_USED: &str = "The saved find of this link was not used: it is not there, or it is not shared with you.";
+
+/// The header by which the page in the browser says [`NOT_USED`] in the qvt modes, whose parts are answered one by one: the
+/// page says it once (`moqui.onSavedFindNotUsed`).
+const NOT_USED_HEADER: &str = "X-Moqui-Saved-Find";
+
+/// Tell a person at a browser or a terminal that the saved find their request names is not used: in html and tui by a message
+/// of the page, but not again on the list's next pages, else by a header. An export says nothing, nor does a render by code.
+fn tell_not_used(state: &super::render::RenderState) {
+    if !super::gate::current_origin().is_some_and(|origin| origin.is_interactive()) {
+        return;
+    }
+    // the data of a page in qvt, or the rows of its list
+    if state.url_info.target_transition_name.is_some() {
+        crate::web::add_header(NOT_USED_HEADER, "not-used");
+        return;
+    }
+    match state.render_mode.as_str() {
+        "html" | "tui" => {
+            if context_text("pageIndex").is_empty() {
+                let words = crate::l10n::localize(NOT_USED).unwrap_or_else(|_| NOT_USED.to_string());
+                ExecutionContext::with_current(|ec| ec.message().add_message(words));
+            }
+        }
+        "qvt" => crate::web::add_header(NOT_USED_HEADER, "not-used"),
+        _ => {}
+    }
+}
+
 /// At the start of a render: the saved find the server renders with, else the one the request names, which is as if it
-/// named none when it is not the user's ([`find_is_users`]), else the user's default for the target screen; `_clear` is
-/// none. The find's parameters apply when the request has none of its own (the screen's own parameters do not count).
-/// Then `pageSize`: a request value is saved as the `screen.user.page.size` preference, and with none the preference is
-/// the page size.
+/// named none when it is not the user's ([`find_is_users`]), else the user's default for the target screen, if it is still
+/// theirs; `_clear` is none. The find's parameters apply when the request has none of its own (the screen's own parameters
+/// do not count). Then `pageSize`: a request value is saved as the `screen.user.page.size` preference, and with none the
+/// preference is the page size.
 pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), Error> {
     let Ok(facade) = facade() else {
         return Ok(());
@@ -259,6 +290,7 @@ pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), 
         if !find_is_users(&facade, &find_id)? {
             find_id.clear();
             script::set_context_name("formListFindId", Value::Null)?;
+            tell_not_used(state);
         }
     }
     if find_id.is_empty() {
@@ -270,8 +302,12 @@ pub(crate) fn apply_on_render(state: &super::render::RenderState) -> Result<(), 
                 &[("userId", user), ("screenLocation", &target.location)],
             )?;
             if let Some(found) = default.first() {
-                find_id = text(found, "formListFindId");
-                script::set_context_name("formListFindId", Value::string(find_id.clone()))?;
+                // one that was theirs when they made it the default may be shared with them no more
+                let id = text(found, "formListFindId");
+                if find_is_users(&facade, &id)? {
+                    script::set_context_name("formListFindId", Value::string(id.clone()))?;
+                    find_id = id;
+                }
             }
         }
     }

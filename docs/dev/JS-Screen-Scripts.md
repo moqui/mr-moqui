@@ -52,7 +52,8 @@ For a request to a screen path (`render.rs` `render_screens`):
 
 1. The request parameters are put in a context frame, and the saved find the request names (or the user's default
    one for the target screen) is applied. A find that is neither the user's own nor shared with a group of theirs is as
-   if the request named none. Only server code renders with any other (`savedFind` of
+   if the request named none, and a page in html, qvt or tui says that the link's find was not used, in the same words
+   whether it is another's or is not there. A default find goes by the same test. Only server code renders with any other (`savedFind` of
    [`ec.screen.render`](JS-Core-API.md#ecscreen)), as a schedule does.
 2. `always-actions` run for every screen on the path, the root first. Once one leaves an error (a record-scope guard's
    `<return error="true">`), the screens below run none of theirs.
