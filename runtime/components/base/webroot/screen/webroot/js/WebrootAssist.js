@@ -37,7 +37,7 @@
     const reactive = (obj) => (root.Vue && root.Vue.reactive ? root.Vue.reactive(obj) : obj);
 
     // the transition parameters a page state never carries, as the screen context leaves them out
-    const META_FIELDS = ["moquiFormName", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
+    const META_FIELDS = ["moquiFormName", "moquiPageValues", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
     // the widgets that never follow and are never sent
     const CLOSED_TYPES = ["hidden", "password", "file"];
     // what a card and a canvas write's confirmation say of the characters nobody sees, each marked in its place: how many
