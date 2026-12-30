@@ -814,7 +814,7 @@ once the page is of another suite.
 `{keys, label, run(event), action, when(), notInEditor}`, keys like `Mod+K` (Ctrl or Cmd), `Ctrl+Shift+A`, `Esc`, `?` or the chord `g c`
 (1.5 s). A screen's or `.qvue` component's scope is tried before `global`; a text input, select or editable element keeps the single keys it
 types; while a dialog is open single keys wait. The shell's own: Mod+K the palette, Esc closes the top back layer, else the tray, when no
-dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now, `c` the current app's first `+` kind. The apps' `keymap` providers: an empty or `global`
+dialog or menu is open (Quasar closes those), `?` the overlay of the keys on now (a scope's name is its heading there, in the user's language), `c` the current app's first `+` kind. The apps' `keymap` providers: an empty or `global`
 scope everywhere, another while its app is the current one. The `KEYMAP` user preference (`config.preferences`) changes keys:
 `{"global": {"palette": "Mod+P", "g c": "g x"}}`, by scope, the binding's `action` or else its keys.
 
@@ -2170,6 +2170,7 @@ unmounted() { if (this.stopListening) this.stopListening(); },
 | `disableDisplay()`, `enableDisplay()` | Alerts off and on (do not disturb); the listeners still get every message |
 | `onState(fn)` | `fn(state, client)` as the socket opens (`"open"`) and closes (`"closed"`); returns a function that removes it. The chat store sends what waited and reads what it missed on `"open"`. `isOpen()` says whether it is open now |
 | `wake()` | Opens a socket that is closed or gave up, at once and with its six tries again |
+| `renew()` | Another socket in place of the one there is, for a user who signed in again on the page: the listeners of `onState` hear `"closed"`, then `"open"` |
 | `send(message)` | The object as a JSON text frame: true when it went now, false when it waits for the next open (the last 200 wait, and go after that open's subscribe). Without a socket it opens one. `m-coedit` sends its frames this way |
 
 A closed socket tries again after 30 seconds, six times; the browser coming back online (the window's `online` event) reopens it at once,
