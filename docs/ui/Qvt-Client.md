@@ -1079,7 +1079,7 @@ whose id is `2026-07` and needs no label or year, or one group without a label. 
 one, at most 500 at a time, when they come near the view. Functions given anew by the page are not a change; another `source-key`
 (the filters as text) starts over, with nothing selected (`update:selected` with an empty list). Days of a few photos share a row, each with its day above it.
 
-- `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `fit` `cover` or `contain`, `lines` the
+- `kind="covers"` has equal cells: `ratio` is the picture's width by its height (1; 0.667 for a book), `cover-icon` what stands where there is no picture (`album`), `fit` `cover` or `contain`, `lines` the
   height of the text below (2), and the slot `card` (`item`, `selected`, `active`) what is in it. A button of a card's own does not open the item;
   give it `tabindex="-1"`, as the keys are the grid's.
 - It is as high as the rest of the page (`height` for a height of its own), and scrolls in itself, with the slot `header` above the pictures;

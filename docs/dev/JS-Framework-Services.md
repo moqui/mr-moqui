@@ -301,7 +301,7 @@ What a photo says of itself (when and where it was taken, camera, rating, keywor
 ([A copy without metadata](../interfaces/Media-Helper.md#a-copy-without-metadata)). What a sound file says of itself (title, artist, album, chapters, length) is its
 `read#SoundInfo` ([Sound files](../interfaces/Media-Helper.md#sound-files)). The pictures of a page of many photos, videos or covers are
 its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)). An e-book is read by its
-`read#BookPackage`, `get#BookMember` and `search#Book` ([Books](../interfaces/Books.md)).
+`read#BookPackage`, `get#BookMember` and `search#Book`, and `read#PdfInfo` says the title and the count of pages of a PDF ([Books](../interfaces/Books.md)).
 
 ### ExpressionServices: decimal formulas
 

@@ -784,6 +784,7 @@
     // The address that is shown and then opened, which are one: of the web and in full, or none. What a browser would complete by the page
     // it is on (https:qapps/logout) is so an address of another site.
     const outside = (href) => { try { const url = new root.URL(String(href)); return url.protocol === "https:" || url.protocol === "http:" ? url.href : ""; } catch (err) { return ""; } };
+    const countText = (count, isMore) => (isMore ? L("{count} places so far", { count }) : count === 1 ? L("One place##Search") : L("{count} places", { count }));
     const inField = (el) => !!el && !!el.closest && !!el.closest("input, textarea, select, [contenteditable='true'], .q-menu, .q-slider, [role=tab]");
 
     const Reader = {
@@ -1102,7 +1103,7 @@
                 this.finds = this.finds.concat((answer.matchList || []).map((one) => ({ spineIndex: one.spineIndex, cfi: String(one.cfi), label: text(one.label), before: text(one.before), words: text(one.words), after: text(one.after) })));
                 this.after = answer.after || null;
                 this.unread = answer.unreadCount || 0;
-                this.said = this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found");
+                this.said = this.finds.length ? countText(this.finds.length, this.after) : L("Nothing was found");
                 if (this.engine) this.engine.applyFinds();
             },
             // A PDF is looked through a page at a time, by its engine, until there are so many places more or it is at its end
@@ -1120,7 +1121,7 @@
                     this.engine.applyFinds();
                 } while (after && this.finds.length < most);
                 Object.assign(this, { isSearching: false, progress: null });
-                this.said = this.isSilent ? L("This file is of pictures and has no text to search.") : this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : L("Nothing was found");
+                this.said = this.isSilent ? L("This file is of pictures and has no text to search.") : this.finds.length ? countText(this.finds.length, this.after) : L("Nothing was found");
             },
             endSearch() { Object.assign(this, { query: "", asked: "", finds: [], found: null, after: null }); if (this.engine) this.engine.applyFinds(); },
             goFind(one) { this.found = one; if (this.engine) this.engine.applyFinds(); this.visit(one); },
@@ -1190,13 +1191,13 @@
             drawSearch() {
                 return [h("form", { class: "m-book-ask", role: "search", onSubmit: (event) => { event.preventDefault(); this.search(); } }, [h(part("q-input"), { modelValue: this.query, "onUpdate:modelValue": (value) => { this.query = String(value || ""); }, dense: true, outlined: true, dark: this.theme === "dark", type: "search", maxlength: 200, label: L("Words in the book"), class: "col", "data-book-query": "" }), this.button("search", L("Search"), () => this.search())]),
                     this.searchProblem ? h("p", { class: "m-book-none", role: "alert" }, this.searchProblem) : null,
-                    this.asked && !this.isSearching && !this.searchProblem ? h("p", { class: "m-book-none" }, [this.finds.length ? L(this.after ? "{count} places so far" : "{count} places", { count: this.finds.length }) : this.isSilent ? L("This file is of pictures and has no text to search.") : L("Nothing was found"), this.unread && !this.isSilent ? " " + L("Pages that could not be searched: {count}", { count: this.unread }) : ""]) : null,
+                    this.asked && !this.isSearching && !this.searchProblem ? h("p", { class: "m-book-none" }, [this.finds.length ? countText(this.finds.length, this.after) : this.isSilent ? L("This file is of pictures and has no text to search.") : L("Nothing was found"), this.unread && !this.isSilent ? " " + L("Pages that could not be searched: {count}", { count: this.unread }) : ""]) : null,
                     h("ul", { class: "m-book-lines" }, this.finds.map((one, n) => h("li", { key: n }, h("button", { type: "button", class: ["m-book-line", one === this.found ? "is-now" : ""], "aria-current": one === this.found ? "true" : undefined, "data-book-find": n, onClick: () => this.goFind(one) }, [one.label && (!n || this.finds[n - 1].label !== one.label) ? h("div", { class: "m-book-under" }, one.label) : null, h("div", {}, ["…" + one.before, h("strong", {}, one.words), one.after + "…"])])))),
                     this.isSearching ? h("div", { class: "m-book-none" }, [h(part("q-spinner"), { size: "24px" }), this.progress ? " " + L("Page {page} of {pages}", { page: this.progress.read, pages: this.progress.count }) : ""]) : this.after ? h(part("q-btn"), { flat: true, noCaps: true, color: "primary", label: L("More"), onClick: () => this.search(true) }) : null];
             },
             drawPanel() {
                 if (!this.panel) return null;
-                const tabs = TABS.filter(([name]) => (name !== "search" || this.searchBook) && (!this.isReadOnly || !["bookmarks", "notes"].includes(name)));
+                const tabs = TABS.filter(([name]) => (name !== "search" || this.canSearch) && (!this.isReadOnly || !["bookmarks", "notes"].includes(name)));
                 const draw = { contents: this.drawContents, bookmarks: this.drawBookmarks, notes: this.drawNotes, search: this.drawSearch }[this.panel];
                 const move = (event) => { const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key]; if (!by) return; event.preventDefault(); const at = tabs.findIndex(([name]) => name === this.panel); this.panel = tabs[(at + by + tabs.length) % tabs.length][0]; this.$nextTick(() => { const el = this.$refs.panel.querySelector("[role=tab][aria-selected=true]"); if (el) el.focus(); }); };
                 return h("aside", { ref: "panel", class: "m-book-panel", "aria-label": L("Contents") }, [

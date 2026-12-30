@@ -185,6 +185,7 @@ fn registry_keys_are_the_function_paths() {
         "moqui_core::resource::upload::open_upload_parts",
         "moqui_core::resource::upload::replace_upload_parts",
         "moqui_core::service::book::get_book_member",
+        "moqui_core::service::book::pdf::read_pdf_info",
         "moqui_core::service::book::read_book_package",
         "moqui_core::service::book::search_book",
         "moqui_core::service::photo::copy_image_without_metadata",

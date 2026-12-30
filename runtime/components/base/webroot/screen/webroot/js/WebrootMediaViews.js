@@ -337,6 +337,8 @@
             // of covers: the picture's width by its height, whether it is cut to it (cover) or shown whole (contain), and the height of the
             // card's text in lines
             ratio: { type: Number, default: 1 },
+            // where a cover has no picture
+            coverIcon: { type: String, default: "album" },
             fit: { type: String, default: "cover" },
             lines: { type: Number, default: 2 },
             // v-model:selected, the ids; v-model:size, -2 (small) to 2
@@ -1179,7 +1181,7 @@
                     "aria-selected": this.selectable ? String(isChosen) : undefined, "aria-setsize": this.m.total, "aria-posinset": index + 1, "aria-label": views.labelOf(item) + (item.isFavorite ? ", " + L("favorite") : "") },
                 [h("div", { class: ["m-media-box", this.fit === "contain" && look.isCovers ? "m-media-box--whole" : ""], style: { height: height + "px" } }, [
                     h(Picture, { src: picture ? picture.url : "", placeholder: item.placeholder, rank: this.rankOf, at: row.top + row.height / 2 }),
-                    !picture ? h("span", { class: "m-media-none" }, [icon(item.kind === "video" ? "movie" : look.isCovers ? "album" : "image")]) : null,
+                    !picture ? h("span", { class: "m-media-none" }, [icon(item.kind === "video" ? "movie" : look.isCovers ? this.coverIcon : "image")]) : null,
                     marks.length ? h("span", { class: "m-media-marks" }, marks) : null,
                     this.selectable ? h("span", { class: "m-media-check" }, [icon(isChosen ? "check_circle" : "radio_button_unchecked")]) : null]), card]);
             },

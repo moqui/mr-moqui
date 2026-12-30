@@ -459,7 +459,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Derived pictures (HM-DERIVED of IronStone HOME's Media; docs/interfaces/Media-Helper.md, "Derived pictures"), in
         moqui-core (src/service/derived) and so in every package, with no helper but for a video's poster. -->
     <service verb="get" noun="DerivedPicture" type="rust" location="moqui_core::service::derived::get_derived_picture" transaction="ignore">
-        <description>A photo, a video's poster, a cover's image file or the cover in a sound file as a picture that fits size by size, for a page of many:
+        <description>A photo, a video's poster, a cover's image file, the cover in a sound file or in an EPUB, or the first page of a PDF, as a picture that fits size by size, for a page of many:
             upright, in sRGB, without metadata, never larger than the file's own; a JPEG, or a lossless WebP where some of it is
             transparent. Made at the first request, with the smaller sizes, and kept (media/derived-pictures) until
             the room is needed: under the content, so a moved file keeps its pictures and equal files share them. The size and
@@ -474,7 +474,7 @@ along with this software (see the LICENSE.md file). If not, see
             The access is checked as for the other services here, and a refused request adds an error. All else answers a
             reasonCode and message with no error: busy (others are being made; ask again in a second or two, with the
             placeholder shown until then, which is answered too when it is known), unsupported (no picture of a kind that is
-            read, a sound file with no cover), notAvailable (a video without the media helper, a HEIC or any picture in a build that reads none,
+            read, a sound file or a book with no cover), notAvailable (a video without the media helper, a PDF without the program that prints one, a HEIC or any picture in a build that reads none,
             no store), badInput (damaged), refused (over 64 megapixels or 183 MiB), failed, and for a video what
             make#Thumbnail answers. badInput, unsupported and refused are answered again for six hours without another try.
 
@@ -607,6 +607,28 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="structureTag"><description>A hash of what a saved place depends on: the pages of the spine in their order, each
                 by its path, size and checksum. Another title, cover or style leaves it as it is.</description></parameter>
             <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+    <service verb="read" noun="PdfInfo" type="rust" location="moqui_core::service::book::pdf::read_pdf_info" transaction="ignore">
+        <description>How many pages a PDF has, and what it says of itself, which is often the name of a program or of a draft: a
+            stranger's plain text of limited length. The file is read by the program that prints a PDF (Chromium), so without one the
+            answer is notAvailable, and up to screen-facade/pdf@preview-max-size, past which it is refused. The source, the access and
+            the refusals are as of read#BookPackage. Its first page as a picture is get#DerivedPicture's.</description>
+        <in-parameters>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="location"/>
+            <parameter name="versionName"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="title"/>
+            <parameter name="author"/>
+            <parameter name="language"/>
+            <parameter name="pageCount" type="Integer"/>
+            <parameter name="structureTag"><description>pages:&lt;how many&gt;, as m-book-reader has it of a PDF</description></parameter>
+            <parameter name="reasonCode"><description>unsupported, badInput (damaged, or locked with a password), refused (too
+                large), notAvailable, failed</description></parameter>
             <parameter name="message"/>
         </out-parameters>
     </service>
