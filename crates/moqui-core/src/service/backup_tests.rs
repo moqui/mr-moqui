@@ -79,11 +79,54 @@ fn a_destination_other_than_a_jobs_needs_the_download_permission() {
     ])));
     assert!(!refused(call(&[("systemMessageRemoteId", "JobMirror")])));
     assert!(!refused(call(&[])));
+    assert!(refused(call(&[("dailyCount", "2")])));
+    assert!(!refused(call(&[("dailyCount", "20")])));
     {
         let _authz = ctx.disable_authz();
         assert!(!refused(call(&[("systemMessageRemoteId", "TakerMirror")])));
+        assert!(!refused(call(&[("dailyCount", "2")])));
     }
     crate::user::logout().unwrap();
+}
+
+/// SEC-TLS-240: how few archives a run may keep is the stored job's to say, or the defaults' where there is none.
+#[test]
+fn a_run_keeps_at_least_what_the_stored_job_or_the_defaults_do() {
+    let params = |pairs: &[(&str, &str)]| -> BTreeMap<String, Value> {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+            .collect()
+    };
+    let none: &[BTreeMap<String, Value>] = &[];
+    assert!(super::keeps_enough(&params(&[]), none));
+    assert!(super::keeps_enough(&params(&[("dailyCount", "30")]), none));
+    assert!(!super::keeps_enough(&params(&[("dailyCount", "6")]), none));
+    // every yearly archive is kept until a count says otherwise
+    assert!(!super::keeps_enough(&params(&[("yearlyCount", "3")]), none));
+
+    let jobs = [params(&[
+        ("systemMessageRemoteId", "JobMirror"),
+        ("dailyCount", "10"),
+        ("weeklyCount", "2"),
+        ("yearlyCount", "3"),
+    ])];
+    let same = [("dailyCount", "10"), ("weeklyCount", "2"), ("yearlyCount", "3")];
+    assert!(super::keeps_enough(&jobs[0], &jobs), "a run of the job itself");
+    assert!(
+        super::keeps_enough(&params(&same), &jobs),
+        "the job's directory, no mirror"
+    );
+    assert!(!super::keeps_enough(&params(&[]), &jobs), "the default is 7 daily ones");
+    // archives in a directory and a mirror no job writes to are held to the defaults
+    let elsewhere = params(&[("backupDir", "other"), ("dailyCount", "7")]);
+    assert!(super::keeps_enough(&elsewhere, &jobs));
+    let mirror = params(&[
+        ("backupDir", "other"),
+        ("systemMessageRemoteId", "JobMirror"),
+        ("dailyCount", "7"),
+    ]);
+    assert!(!super::keeps_enough(&mirror, &jobs));
 }
 
 #[test]

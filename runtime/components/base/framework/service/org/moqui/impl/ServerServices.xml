@@ -148,12 +148,18 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="BackupDestination" type="rust" location="moqui_core::service::backup::get_backup_destination"
             allow-remote="false">
-        <description>The parameters of backup#EmbeddedDatabase that say where its archives go (parameterNameList), that
-            service's name and the permission that sets them (ADMIN_BACKUP_DOWNLOAD), kept once in Rust for the security
-            rules on the job and remote rows (Security.eecas.xml BackupDestination*, BackupDestination.js;
-            plans/archive/Security-Review-Medium.md SEC-TLS-83).</description>
+        <description>The parameters of backup#EmbeddedDatabase that say where its archives go (parameterNameList) and how
+            many it keeps (retentionNameList), that service's name and the permission that sets them
+            (ADMIN_BACKUP_DOWNLOAD), kept once in Rust for the security rules on the job and remote rows
+            (Security.eecas.xml BackupDestination*, BackupDestination.js; plans/archive/Security-Review-Medium.md
+            SEC-TLS-83). keepsFewer is whether a backup job with jobParameters, its parameters as a write would
+            leave them (none for a job without any), would keep fewer archives than the stored jobs do, or than the
+            defaults where there is none.</description>
+        <in-parameters><parameter name="jobParameters" type="Map"/></in-parameters>
         <out-parameters>
             <parameter name="parameterNameList" type="List"/>
+            <parameter name="retentionNameList" type="List"/>
+            <parameter name="keepsFewer" type="Boolean"/>
             <parameter name="serviceName"/>
             <parameter name="permissionId"/>
         </out-parameters>
