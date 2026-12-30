@@ -2557,9 +2557,14 @@
             does; a tab in use reads again before. max-records: the most records watched, all tabs together; empty is 1% of
             the memory limit, 50,000 to 2,000,000, with max-user-percent the most of them one user holds. max-tab-records,
             max-user-tabs: the most of one tab, and tabs of one user. max-find-rows: the rows of one find that are watched.
+            max-tab-lists: the lists of one tab watched by their conditions, for rows that come into them; 0 for none.
+            max-entity-lists: the different conditions of one entity judged whole, any more by one equality alone.
+            max-turn-asks, max-tab-asks: how many times each half second the database is asked whether a user may see a row
+            that came into their list, in all and for one tab; past it they are not told of the row.
             co-edit false turns off editing one form together; pages, boards and sheets go on being edited together -->
         <entity-watch enabled="true" expire-minutes="15" max-records="" max-user-percent="10" max-tab-records="2000"
-                max-user-tabs="50" max-find-rows="250" co-edit="true"/>
+                max-user-tabs="50" max-find-rows="250" max-tab-lists="60" max-entity-lists="1000" max-turn-asks="100"
+                max-tab-asks="10" co-edit="true"/>
 
         <!-- How the vectors of the entities' type="vector" fields are made and stored (docs/data/Vector-Search.md). A
             field names a profile with embed-profile. With no profile named default, the default is 1024 dimensions as

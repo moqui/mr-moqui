@@ -31,6 +31,7 @@ use super::exec::{after_statement, execute_deferred_row_tx, execute_deferred_tx,
 use super::facade::EntityFacade;
 use super::field_rw;
 use super::load_feed::EcaRule;
+use super::watch::written::{RowWrite, Was};
 
 use super::{cache, fk, load_feed, sequence};
 
@@ -1298,7 +1299,7 @@ impl EntityFacade {
         self.require_pk(&value.entity_name, &plain)?;
         fk::enforce(self, &value.entity_name, &plain, stack)?;
         self.reject_view(&value.entity_name, "create")?;
-        self.finish_write(&value.entity_name, operation, plain, None, None, None, None)
+        self.finish_write(&value.entity_name, operation, plain, None, None, None, None, None)
     }
 
     /// Fill the fields an entity definition gives a `default`, as Java's `checkSetFieldDefaults` on create.
@@ -1517,6 +1518,7 @@ impl EntityFacade {
             stored,
             modified.as_ref(),
             given.as_ref(),
+            before,
         )
         .map(|written| written.stamp)
     }
@@ -1727,6 +1729,7 @@ impl EntityFacade {
             None,
             modified.as_ref(),
             None,
+            before,
         )?;
         Ok(if updated.rows > 0 {
             Probe::Updated
@@ -1756,12 +1759,9 @@ impl EntityFacade {
             field_rw::drop_unopened(entity, &mut plain);
             Ok(())
         })?;
-        let operation = if value.read_before().is_none() {
-            "delete-by-key"
-        } else {
-            "delete"
-        };
-        self.finish_write(entity_name, operation, plain, None, None, None, None)
+        let before = value.read_before();
+        let operation = if before.is_none() { "delete-by-key" } else { "delete" };
+        self.finish_write(entity_name, operation, plain, None, None, None, None, before.as_ref())
             .map(|written| written.rows)
     }
 
@@ -1861,7 +1861,7 @@ impl EntityFacade {
             load_feed::note_touch(self, entity_name, "delete", Some(key), None);
         }
         // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the deletes already ran.
-        if let Err(err) = cache::on_delete_keys(self, entity_name, &keys) {
+        if let Err(err) = cache::on_delete_keys(self, entity_name, &keys, rows) {
             tracing::error!(error = %err, "Could not clear or publish the cache for the deletes of {entity_name}");
         }
         after_statement(self, &tx, true);
@@ -1988,7 +1988,7 @@ impl EntityFacade {
         let mut stack = HashSet::new();
         fk::enforce(self, entity_name, &plain, &mut stack)?;
         self.reject_view(entity_name, "create")?;
-        self.finish_write(entity_name, "upsert", plain, None, None, None, None)
+        self.finish_write(entity_name, "upsert", plain, None, None, None, None, None)
             .map(|_| ())
     }
 
@@ -1997,7 +1997,8 @@ impl EntityFacade {
     /// first; an update returns 0 without writing when [`Self::update_columns`] finds nothing to write. `modified` is
     /// the fields an update of a value read from the database changed (see [`Self::write_update`]); a field a run-before
     /// rule sets is added to it. `given` is the fields of an update's caller, for its ECA rules (see
-    /// [`Self::write_update`]); `None` when the caller set each field of `plain`. The ECA rules, the cache and the data
+    /// [`Self::write_update`]); `None` when the caller set each field of `plain`. `before` is what each field set since the
+    /// value was read held then, for the pages that list the row (`watch/written.rs`). The ECA rules, the cache and the data
     /// feed get every field of `plain`; an update writes (and audits, and holds in a transaction cache) only its columns.
     #[allow(clippy::too_many_arguments)]
     fn finish_write(
@@ -2009,6 +2010,7 @@ impl EntityFacade {
         stored: Option<FieldMap>,
         modified: Option<&BTreeSet<Arc<str>>>,
         given: Option<&BTreeSet<Arc<str>>>,
+        before: Option<&Before>,
     ) -> Result<Written, Error> {
         let grant = grant_period::grant(entity_name).filter(|_| !operation.starts_with("delete"));
         if grant.is_some() {
@@ -2016,7 +2018,7 @@ impl EntityFacade {
             let tx = self.transactions_for(entity_name)?;
             if !tx.in_transaction() {
                 return tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-                    self.finish_write(entity_name, operation, plain, rules, stored, modified, given)
+                    self.finish_write(entity_name, operation, plain, rules, stored, modified, given, before)
                 });
             }
         }
@@ -2373,8 +2375,16 @@ impl EntityFacade {
             )?;
         }
         // As Java's `EntityCache`, a cache clear or cluster publish that fails is logged; the write already ran.
-        if let Err(err) = cache::on_write_shared(self, entity_name, operation, &cache_values, write_columns.as_deref())
-        {
+        let write = RowWrite {
+            operation,
+            fields: write_columns.as_deref(),
+            was: Was {
+                stored: stored.as_ref(),
+                before,
+                unread: before.is_none(),
+            },
+        };
+        if let Err(err) = cache::on_write_shared(self, entity_name, &cache_values, &write) {
             tracing::error!(error = %err, "Could not clear or publish the cache for {operation} of {entity_name}");
         }
         after_statement(self, &tx, true);

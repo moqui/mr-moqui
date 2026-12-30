@@ -364,7 +364,7 @@ pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -
     if check::checking() && facade.watches().may_check(&part.key, scope) {
         check::set_uncounted();
     }
-    let reader = read::start(&facade)?;
+    let reader = read::start_page(&facade)?;
     Some(Reading {
         facade,
         member: tab.member.to_string(),

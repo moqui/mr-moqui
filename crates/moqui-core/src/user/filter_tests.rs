@@ -1174,6 +1174,141 @@ fn a_remote_invalidation_and_a_whole_clear_read_the_filter_sets_again() {
     session::reset_session();
 }
 
+/// The list on a page is watched with the entity filter of its user: they hear of a row that comes into it when they may see
+/// it, of one they may not see nothing, and once their right to the list was taken away nothing at all.
+#[test]
+fn a_page_hears_of_a_row_in_its_list_by_the_filter_of_its_user() {
+    use crate::watch::{read, Credential, Live, Part, TabKey};
+
+    const BOOKS: &str = "test.product.ProductBooks";
+    session::reset_session();
+    clear_context_stack();
+    let runtime = temp_dir("filter-list-runtime");
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let factory = {
+        let _lock = crate::user::session::cookie_property_lock();
+        ExecutionContextFactory::boot_with_framework(runtime.path(), &framework).expect("boot")
+    };
+    let (facade, _model_dir) = product_facade();
+    factory.set_entity(facade.clone());
+    let context = factory.new_context();
+    let _entered = context.enter();
+    session::set_user("list-user", "list-user");
+    let watches = facade.watches();
+    {
+        let _guard = context.disable_authz();
+        seed(&facade);
+        create(
+            &facade,
+            "moqui.security.ArtifactGroupMember",
+            &[
+                ("artifactGroupId", "TEST_ORG"),
+                ("artifactName", BOOKS),
+                ("artifactTypeEnumId", "AT_ENTITY"),
+                ("nameIsPattern", "N"),
+            ],
+        );
+        let authz = facade.find("moqui.security.ArtifactAuthz").unwrap();
+        let authz = authz
+            .eq("artifactAuthzId", Value::string("TEST_ORG_AUTHZ"))
+            .one()
+            .unwrap();
+        let mut authz = authz.unwrap();
+        authz.set("userGroupId", Value::string("TEST_STAFF"));
+        authz.update(&facade).unwrap();
+        let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+        member.set("userGroupMemberId", Value::string("TEST_MEMBER"));
+        member.set("userGroupId", Value::string("TEST_STAFF"));
+        member.set("userId", Value::string("list-user"));
+        member.set("fromDate", Value::Timestamp("2020-01-01T00:00:00Z".parse().unwrap()));
+        member.create(&facade).unwrap();
+    }
+    let orgs = Value::List(vec![Value::string("ORG1"), Value::string("ORG2")]);
+    context.user_context().insert("filterOrgIds".to_string(), orgs);
+
+    let page = |body: &dyn Fn()| {
+        let reader = read::start_page(&facade).unwrap();
+        body();
+        let key = TabKey {
+            user: "list-user".into(),
+            tab: "tab1".into(),
+        };
+        let part = Part {
+            key: key.clone(),
+            credential: Credential::Session("s1".into()),
+            scope: "page".into(),
+            load: 1,
+        };
+        assert!(watches.register(part, reader.finish()));
+        let live = Live {
+            visible: true,
+            editing: false,
+            scopes: vec![("page".into(), 1)],
+            up_to: 1,
+            heard: None,
+        };
+        watches.show(key, Credential::Session("s1".into()), 1, live);
+    };
+    let list = || facade.find(VIEW).unwrap().list().map(|list| list.len());
+    let make = |name: &str, fields: &[(&str, &str)]| {
+        let _guard = context.disable_authz();
+        create(&facade, name, fields);
+        // as the server does, on a thread with no context
+        std::thread::scope(|scope| scope.spawn(|| watches.answer_asks(&facade)).join().unwrap());
+        watches.take_news().len()
+    };
+    let write = |id: &str, owner: &str| make("test.product.Product", &[("productId", id), ("ownerPartyId", owner)]);
+    page(&|| assert_eq!(list().unwrap(), 0));
+    assert_eq!(watches.stats().lists, 1);
+    assert_eq!(write("P1", "ORG9"), 0, "of an organization that is not theirs");
+    assert_eq!(write("P2", "ORG1"), 1);
+    // where the filter goes by the owner of another record, the database says whether they may see the row
+    let books = || assert!(facade.find(BOOKS).unwrap().list().unwrap().is_empty());
+    page(&books);
+    for (id, told) in [("P1", 0), ("P2", 1)] {
+        let book = [("productId", id), ("organizationPartyId", "ORG1")];
+        assert_eq!(make("test.product.ProductBook", &book), told, "{id}");
+    }
+    let counts = watches.stats().of_lists;
+    assert_eq!((counts.asked, counts.found), (2, 1));
+
+    page(&|| assert_eq!(list().unwrap(), 1));
+    let orgs = |orgs: &[&str]| Value::List(orgs.iter().map(|org| Value::string(*org)).collect());
+    // the filter as it is when the page is made
+    context
+        .user_context()
+        .insert("filterOrgIds".to_string(), orgs(&["ORG9"]));
+    page(&|| assert_eq!(list().unwrap(), 1));
+    assert_eq!(write("P3", "ORG1"), 0);
+    assert_eq!(write("P4", "ORG9"), 1);
+
+    // what the page reads with authorization disabled is not the user's to hear of
+    page(&|| {
+        let _guard = context.disable_authz();
+        assert_eq!(list().unwrap(), 4);
+    });
+    assert_eq!((watches.stats().lists, write("P5", "ORG9")), (0, 0));
+
+    page(&|| assert_eq!(list().unwrap(), 3));
+    {
+        let _guard = context.disable_authz();
+        let member = facade.find("moqui.security.UserGroupMember").unwrap();
+        let member = member
+            .eq("userGroupMemberId", Value::string("TEST_MEMBER"))
+            .one()
+            .unwrap();
+        member.unwrap().delete(&facade).unwrap();
+    }
+    assert_eq!(write("P6", "ORG9"), 0, "they are of the group no more");
+    // the page read again is refused the list, and goes on without it
+    page(&|| assert!(list().is_err()));
+    assert_eq!((watches.stats().lists, write("P7", "ORG9")), (0, 0));
+
+    context.user_context().clear();
+    clear_context_stack();
+    session::reset_session();
+}
+
 fn seed(facade: &EntityFacade) {
     create(
         facade,

@@ -26,9 +26,9 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use super::EntityFind;
-use crate::entity::load_feed;
 use crate::entity::value::{EntityList, EntityValue};
-use crate::entity::EntityFacade;
+use crate::entity::watch::note::KEPT;
+use crate::entity::{cache, load_feed, EntityFacade};
 use crate::transaction::TransactionAttribute;
 
 /// Rows a bulk write reads in one query, unless [`EntityFind::bulk_chunk`] sets another.
@@ -60,6 +60,10 @@ struct KeyPager {
     done: bool,
     /// Chunks read so far.
     reads: usize,
+    /// Fields that lists of pages go by ([`list_fields`]), read beside the others while the rows are few enough to be
+    /// told of one by one.
+    of_lists: Vec<String>,
+    rows: usize,
 }
 
 impl KeyPager {
@@ -75,8 +79,18 @@ impl KeyPager {
         if let Some(chunk) = self.chunk {
             find.limit = Some(chunk);
         }
-        let list = find.list_internal("list")?;
+        if self.rows < KEPT {
+            for name in &self.of_lists {
+                find = find.select_field(name);
+            }
+        }
+        let list = {
+            // no list of a page, whoever is writing
+            let _paused = crate::entity::watch::read::pause_lists();
+            find.list_internal("list")?
+        };
         self.reads += 1;
+        self.rows += list.len();
         let full = self
             .chunk
             .is_some_and(|chunk| i64::try_from(list.len()).is_ok_and(|len| len >= chunk));
@@ -230,6 +244,31 @@ fn after_key(pk: &[String], last: &[Value]) -> Condition {
     }
 }
 
+/// The fields of `entity_name` that lists of open pages go by, so that a row of a bulk write is judged by them as one
+/// written alone is: none while no page lists its rows. Not one that is encrypted, or a document.
+fn list_fields(facade: &EntityFacade, entity_name: &str) -> Result<Vec<String>, Error> {
+    let watches = facade.watches();
+    if !watches.noting() {
+        return Ok(Vec::new());
+    }
+    let Some(plan) = cache::watch_plan(facade, entity_name)? else {
+        return Ok(Vec::new());
+    };
+    let names = watches.list_fields(plan.entity);
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    facade.with_entity(entity_name, |entity, _, _| {
+        let plain = |name: &str| {
+            entity
+                .field(name)
+                .is_some_and(|field| !field.is_json() && !field.encrypt)
+        };
+        let names = names.iter().map(|name| name.to_string());
+        Ok(names.filter(|name| plain(name)).collect())
+    })
+}
+
 /// Each field `condition` compares with a value or a field, a null test left aside.
 fn compared(condition: &Condition, visit: &mut impl FnMut(&FieldRef)) {
     match condition {
@@ -342,6 +381,12 @@ impl EntityFind {
                 self = self.select_field(name);
             }
         }
+        // beside the fields it selects already: a find of whole rows has them
+        let of_lists = if self.select_fields.is_empty() || !paged {
+            Vec::new()
+        } else {
+            list_fields(&self.facade, &self.entity_name)?
+        };
         // A projected bulk update is itself the reader of the version it intends to change.
         if !delete && guarded && !self.select_fields.is_empty() {
             self = self.select_field("lastUpdatedStamp");
@@ -357,6 +402,8 @@ impl EntityFind {
             after: None,
             done: false,
             reads: 0,
+            of_lists,
+            rows: 0,
         })
     }
 

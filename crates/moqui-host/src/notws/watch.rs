@@ -162,6 +162,7 @@ async fn run(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let mut swept = tokio::time::Instant::now();
+    let mut asking: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         tokio::select! {
             changed = shutdown.changed() => {
@@ -179,6 +180,12 @@ async fn run(
         let sweep = swept.elapsed() >= SWEEP;
         if sweep {
             swept = tokio::time::Instant::now();
+        }
+        // apart from the turn, which waits for no query, and one at a time
+        let waits = factory.entity().is_some_and(|facade| facade.watches().asks_wait());
+        if waits && asking.as_ref().is_none_or(tokio::task::JoinHandle::is_finished) {
+            let factory = Arc::clone(&factory);
+            asking = Some(tokio::task::spawn_blocking(move || ask(&factory)));
         }
         if let Err(err) = tokio::task::spawn_blocking(move || turn(&factory, sweep)).await {
             tracing::error!("Entity Watch: a turn failed: {err}");
@@ -208,6 +215,14 @@ fn turn(factory: &ExecutionContextFactory, sweep: bool) {
         }
     }
     super::form::turn(factory, sweep);
+}
+
+/// Ask the database for the rows that came into a list, where only it can say whether the user may see them. What it finds
+/// goes out with a later turn.
+fn ask(factory: &ExecutionContextFactory) {
+    if let Some(facade) = factory.entity() {
+        facade.watches().answer_asks(&facade);
+    }
 }
 
 fn people_text(news: &PeopleNews) -> String {

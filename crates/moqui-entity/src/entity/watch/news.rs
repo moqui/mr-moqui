@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+use super::tabs::TabKey;
+
 /// Who wrote, as the thread's context had it at a frame's first write. No values: a tab reads the screen again under its
 /// own user's authorization.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,6 +40,16 @@ pub struct Change {
     pub origin: Origin,
     /// The names of the fields written; empty for a created or deleted record, or when they are not known.
     pub fields: Vec<Arc<str>>,
+}
+
+impl Change {
+    /// Whether the tab `tab` may go on without reading its page again for this: it made the change itself, or a document that
+    /// is edited together was saved, which who has it open sees already.
+    pub(super) fn is_seen_by(&self, tab: Option<&TabKey>) -> bool {
+        let own =
+            |tab: &TabKey| self.origin.tab.as_ref() == Some(&tab.tab) && self.origin.user.as_ref() == Some(&tab.user);
+        self.origin.document.is_some() || tab.is_some_and(own)
+    }
 }
 
 /// A record a screen is about: who else has it as one is told, and who changed it.

@@ -22,25 +22,32 @@
 //! ([`Watches::take_news`]). News say that something changed, never what to: the tab reads its screen again, as its own
 //! user.
 //!
+//! The lists a page shows are held by their conditions ([`lists`]): a row that another write puts into one or takes out is
+//! news as well, judged from the values the write has ([`written`], [`answer`]).
+//!
 //! With no tab open and no collector running, a write costs one atomic load ([`Watches::noting`]).
 
 mod answer;
+mod ask;
 mod column;
 mod facet;
 mod forms;
 mod index;
 mod key;
+mod lists;
 mod news;
 pub(crate) mod note;
 mod people;
 pub(crate) mod plan;
 pub mod read;
+pub(crate) mod rights;
 mod ring;
 pub(crate) mod rows;
 mod settings;
 mod share;
 mod standing;
 mod tabs;
+pub(crate) mod written;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -52,6 +59,7 @@ use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
 
 pub use forms::{Form, Shown};
 pub use key::HashKey;
+pub use lists::ListCounters;
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
 pub use people::{People, PeopleNews, Person, Present};
@@ -62,11 +70,15 @@ pub use share::{Shared, SharedChange};
 pub use standing::StandingNews;
 pub use tabs::{Counters, Credential, Live, TabKey};
 
+use ask::Asks;
+use facet::Stand;
 use index::Index;
+use lists::Lists;
 use ring::{Record, Ring};
 use share::Outgoing;
 use standing::Standing;
 use tabs::{Limits, NewSet, Tabs};
+use written::ListNews;
 
 /// How long a change is kept for a render that began before it: longer than any transaction or request runs.
 const RING_AGE: u64 = 15 * 60_000;
@@ -95,6 +107,9 @@ impl InForce {
             records,
             user_records: (records / 100).saturating_mul(settings.max_user_percent).max(1),
             tab_records: settings.max_tab_records,
+            tab_lists: settings.max_tab_lists,
+            // as much memory again as the watches of records may take
+            lists: records.saturating_mul(BYTES_PER_WATCH as usize) / settings::BYTES_PER_LIST,
             user_tabs: settings.max_user_tabs,
             expire: settings.expire_minutes.saturating_mul(60_000),
         };
@@ -122,9 +137,12 @@ pub struct Stats {
     /// The records watched, each counted once.
     pub records: usize,
     pub limit: usize,
+    /// The conditions of lists held, each counted once.
+    pub lists: usize,
     /// About how much memory it all takes.
     pub bytes: usize,
     pub counters: Counters,
+    pub of_lists: ListCounters,
 }
 
 /// The part of a tab's screen a set of watches is for.
@@ -161,7 +179,7 @@ pub struct Watches {
     hash_key: OnceLock<Option<HashKey>>,
     entities: RwLock<Entities>,
     index: Index,
-    // the order of the locks: tabs, then a shard of the index, or the ring; never the other way
+    // the order of the locks: tabs, then a shard of the index, the ring or those of the lists; never the other way
     tabs: Mutex<Tabs>,
     ring: Mutex<Ring>,
     /// Entities of which some records changed and which ones is not known, resolved when the news are taken.
@@ -171,6 +189,10 @@ pub struct Watches {
     outgoing: Mutex<Option<Outgoing>>,
     sharing: AtomicBool,
     standing: Standing,
+    /// The lists of the pages, by their conditions.
+    lists: Arc<Lists>,
+    /// The rows the database is to be asked for ([`Watches::answer_asks`]).
+    asks: Mutex<Asks>,
     /// The checks of each user that were not counted: when the minute they are in began, and how many.
     checks: Mutex<HashMap<Arc<str>, (u64, u32)>>,
 }
@@ -190,6 +212,8 @@ impl Default for Watches {
             outgoing: Mutex::new(None),
             sharing: AtomicBool::new(false),
             standing: Standing::default(),
+            lists: Arc::default(),
+            asks: Mutex::default(),
             checks: Mutex::default(),
         }
     }
@@ -324,16 +348,49 @@ impl Watches {
             forms: Vec::new(),
             mark: self.mark(),
             replica: false,
+            lists: Vec::new(),
         }
+    }
+
+    /// The most lists held, each counted once.
+    fn list_limit(&self) -> usize {
+        read_lock(&self.in_force).limits.lists
+    }
+
+    /// The number of the rights in force, asked before a user's entity filter is made ([`Self::rights_moved`]).
+    pub(crate) fn rights(&self) -> u64 {
+        self.lists.rights()
+    }
+
+    /// What `users` may see may have changed, or with none what everyone may: their groups, the filters, their active
+    /// organization. Their lists tell nothing more until each page is read again, as a filter counts as it is now. Said
+    /// after the change is committed and what is kept of rights elsewhere is dropped.
+    pub fn rights_moved(&self, users: Option<&[Arc<str>]>) {
+        self.lists.rights_moved(users, now());
+    }
+
+    fn begin_prints(&self) {
+        lock(&self.ring).begin_prints(now());
+    }
+
+    /// The fields of `entity` that lists go by, for a write of many rows that reads no more than it needs.
+    pub(crate) fn list_fields(&self, entity: u32) -> Vec<Arc<str>> {
+        if self.lists.is_empty() {
+            return Vec::new();
+        }
+        self.lists.fields(entity)
     }
 
     /// Register what a render read as the watches of `part`, in the place of what it had. False when the tab left that
     /// part meanwhile, or watching is off. What was committed since the render began is news at once.
-    pub fn register(&self, part: Part, seen: read::Seen) -> bool {
+    pub fn register(&self, part: Part, mut seen: read::Seen) -> bool {
         let in_force = Arc::clone(&read_lock(&self.in_force));
         if !in_force.settings.enabled {
             return false;
         }
+        // one whose user's rights moved meanwhile tells nothing
+        seen.lists.retain(lists::Hold::in_force);
+        let behind = self.lists_behind(&seen);
         let mut entities: Vec<u32> = seen.records.iter().map(|(_, entity)| *entity).collect();
         entities.sort_unstable();
         entities.dedup();
@@ -348,6 +405,7 @@ impl Watches {
                     focus: seen.focus,
                     forms: seen.forms,
                     made: seen.mark.at,
+                    lists: seen.lists,
                 },
                 now(),
                 &in_force.limits,
@@ -373,15 +431,107 @@ impl Watches {
             Some(changes) => changes.iter().fold(false, |told, (record, change)| match record {
                 Record::Key(key) => tell(tabs, set, Some(*key), change) || told,
                 Record::AnyOf(entity) => {
-                    (entities.binary_search(entity).is_ok() && tell(tabs, set, None, change)) || told
+                    (entities.binary_search(entity).is_ok() && tell(tabs, set, None, change))
+                        || tell_list(tabs, set, |list| list.wide.contains(entity), change)
+                        || told
                 }
+                Record::List(key) => tell_list(tabs, set, |list| list.key == *key, change) || told,
             }),
             None => tell(tabs, set, None, &Arc::default()),
+        });
+        let told = behind.iter().fold(told, |told, (key, change)| {
+            self.with_tabs(|tabs| tell_list(tabs, set, |list| list.key == *key, change)) || told
         });
         if told {
             self.wake();
         }
         true
+    }
+
+    /// The lists of `seen` that were read as they were a while ago, from a replica, and that a row written since or a little
+    /// before may be of. Judged by the prints of the rows, so where only the database can say whether the user may
+    /// see one nothing is told.
+    fn lists_behind(&self, seen: &read::Seen) -> Vec<(u64, Arc<Change>)> {
+        let mut out = Vec::new();
+        for list in seen.lists.iter().filter(|list| list.behind) {
+            let facets = self.lists.facets(list.key);
+            let ring = lock(&self.ring);
+            let Ok(prints) = ring.prints_since(seen.mark, REPLICA_LAG) else {
+                // which rows were written is not known: as for an entity some records of which changed
+                if !list.wide.is_empty() {
+                    out.push((list.key, Arc::default()));
+                }
+                continue;
+            };
+            for print in prints {
+                let of_it = facets.iter().filter(|(entity, _)| *entity == print.entity);
+                if of_it.into_iter().any(|(_, facet)| print.stand(facet) == Stand::In) {
+                    out.push((list.key, Arc::clone(print.change())));
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Say what a commit did to the lists of pages: which of them are to be told, and which rows the database is asked for.
+    fn publish_lists(&self, news: ListNews) {
+        if !news.prints.is_empty() {
+            // the other members of a cluster are not sent these yet: from here they would be
+            lock(&self.ring).push_prints(now(), news.prints);
+        }
+        self.lists.count_silent(news.silent);
+        self.tell_lists(&news.told);
+        self.keep_asks(news.asks);
+    }
+
+    /// Tell the tabs that show the lists with these keys, each of its change.
+    fn tell_lists(&self, told: &[(u64, Arc<Change>)]) {
+        if told.is_empty() {
+            return;
+        }
+        {
+            // for a page that is still being made
+            let now = now();
+            let mut ring = lock(&self.ring);
+            for (key, change) in told {
+                ring.push(now, Record::List(*key), change);
+            }
+        }
+        let mut hits: Vec<(u32, u64, &Arc<Change>)> = Vec::new();
+        let mut sets = Vec::new();
+        for (key, change) in told {
+            sets.clear();
+            self.lists.sets(*key, &mut sets);
+            hits.extend(sets.iter().map(|set| (*set, *key, change)));
+        }
+        let told = !hits.is_empty()
+            && self.with_tabs(|tabs| {
+                hits.iter().fold(false, |told, (set, key, change)| {
+                    tell_list(tabs, *set, |list| list.key == *key, change) || told
+                })
+            });
+        if told {
+            self.wake();
+        }
+    }
+
+    /// The tabs that are to be told when a row of the list `key` is found: those whose page was told nothing yet, by the
+    /// rights in force. Empty when only a page that is still being made holds it, and none when nobody would be told.
+    fn tabs_to_ask_for(&self, key: u64) -> Option<Vec<u32>> {
+        let mut sets = Vec::new();
+        let being_made = self.lists.sets(key, &mut sets);
+        let mut out = Vec::new();
+        {
+            let tabs = lock(&self.tabs);
+            for held in sets.iter().filter_map(|set| tabs.sets.get(*set)) {
+                let waits = !held.told && held.lists.iter().any(|list| list.key == key && list.in_force());
+                if waits && !out.contains(&held.tab) {
+                    out.push(held.tab);
+                }
+            }
+        }
+        (being_made > 0 || !out.is_empty()).then_some(out)
     }
 
     /// Say that these records changed, each with its change, after the commit.
@@ -419,6 +569,8 @@ impl Watches {
                     lock(&self.wide).insert(*entity, Arc::clone(change));
                     wide = true;
                 }
+                // told by `tell_lists`
+                Record::List(_) => {}
             }
         }
         let told = !hits.is_empty()
@@ -438,14 +590,24 @@ impl Watches {
         let wide = std::mem::take(&mut *lock(&self.wide));
         let mut sets = Vec::new();
         let mut hits: Vec<(u32, Arc<Change>)> = Vec::new();
+        let mut lists: Vec<(u32, u32, Arc<Change>)> = Vec::new();
         for (entity, change) in wide {
             sets.clear();
             self.index.sets_of_entity(entity, &mut sets);
             hits.extend(sets.iter().map(|set| (*set, Arc::clone(&change))));
+            // those with no filter: of any other it is not known whether its user may see a row of them
+            sets.clear();
+            for key in self.lists.unfiltered(entity) {
+                self.lists.sets(key, &mut sets);
+            }
+            lists.extend(sets.iter().map(|set| (*set, entity, Arc::clone(&change))));
         }
         self.with_tabs(|tabs| {
             for (set, change) in &hits {
                 tell(tabs, *set, None, change);
+            }
+            for (set, entity, change) in &lists {
+                tell_list(tabs, *set, |list| list.wide.contains(entity), change);
             }
             let ready: Vec<u32> = tabs
                 .tabs
@@ -662,6 +824,9 @@ impl Watches {
     fn sweep_at(&self, now: u64) {
         self.with_tabs(|tabs| tabs.sweep(now, &self.index));
         lock(&self.ring).trim(now, RING_AGE);
+        // no list is held for longer than a render takes and its watch lasts
+        let expire = read_lock(&self.in_force).limits.expire;
+        self.lists.forget_rights(now.saturating_sub(expire + RING_AGE));
         lock(&self.checks).retain(|_, (began, _)| *began + 60_000 > now);
         self.index.shrink();
     }
@@ -671,15 +836,19 @@ impl Watches {
         let limit = read_lock(&self.in_force).limits.records;
         let (records, index) = (self.index.records(), self.index.bytes());
         let ring = lock(&self.ring).bytes();
+        let mut of_lists = self.lists.counters();
         let tabs = lock(&self.tabs);
+        of_lists.left_out += tabs.counters.lists_left_out;
         Stats {
             tabs: tabs.tabs.len(),
             sets: tabs.sets.len(),
             watches: tabs.watches(),
             records,
             limit,
-            bytes: index + ring + tabs.bytes(),
+            lists: self.lists.len(),
+            bytes: index + ring + tabs.bytes() + self.lists.bytes(),
             counters: tabs.counters,
+            of_lists,
         }
     }
 }
@@ -702,6 +871,7 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
         held.old = !is_own;
         held.passed |= is_own;
     }
+    held.told |= !change.is_seen_by(tabs.tabs.get(held.tab).map(|tab| &tab.key));
     let Some(held) = tabs.sets.get(set) else {
         return false;
     };
@@ -718,6 +888,29 @@ fn tell(tabs: &mut Tabs, set: u32, key: Option<u64>, change: &Arc<Change>) -> bo
     if let Some(focus) = focus {
         tabs.changed_by(focus.key, change.origin.user.as_ref());
     }
+    true
+}
+
+/// Leave a change for the tab of `set`, which shows a list that `is_it`: of no record its screen is about, so the tab only
+/// looks whether it shows something else now. False when the set holds no such list, when the rights moved that its filter was
+/// made by, or when the tab is to read the page again already.
+fn tell_list(tabs: &mut Tabs, set: u32, is_it: impl Fn(&lists::Hold) -> bool, change: &Arc<Change>) -> bool {
+    let Some(held) = tabs.sets.get_mut(set) else {
+        return false;
+    };
+    if held.told || !held.lists.iter().any(|list| is_it(list) && list.in_force()) {
+        return false;
+    }
+    let Some(tab) = tabs.tabs.get_mut(held.tab) else {
+        return false;
+    };
+    held.told = !change.is_seen_by(Some(&tab.key));
+    let news = tab
+        .news
+        .entry(Arc::clone(&held.scope))
+        .or_insert_with(|| ScopeNews::of(&held.scope, held.load));
+    news.load = held.load;
+    news.add(&tab.key.user, &tab.key.tab, change, None);
     true
 }
 

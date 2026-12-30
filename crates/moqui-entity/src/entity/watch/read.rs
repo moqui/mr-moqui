@@ -18,10 +18,14 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
+use moqui_db::sql::Condition;
+
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
+use super::facet::{typed, ListFind};
 use super::forms::Form;
 use super::index::ByKey;
+use super::lists::{Hold, Holder};
 use super::news::Focus;
 use super::ring::Mark;
 use super::{Interest, Watches};
@@ -39,6 +43,9 @@ struct Reading {
     /// The most records noted, and the most of one find.
     most: usize,
     find_rows: usize,
+    /// The lists of a page of a tab, and the most of them; none for what no tab will show.
+    lists: Vec<Hold>,
+    most_lists: usize,
     /// Writes are noted from before the first read on.
     _interest: Interest,
 }
@@ -58,6 +65,8 @@ pub struct Seen {
     pub(super) forms: Vec<Arc<Form>>,
     pub(super) mark: Mark,
     pub(super) replica: bool,
+    /// The lists, each by its condition. They go with this when no tab takes it.
+    pub(super) lists: Vec<Hold>,
 }
 
 impl Seen {
@@ -105,6 +114,14 @@ pub struct Reader {
     _thread: std::marker::PhantomData<*const ()>,
 }
 
+/// [`start`] for a part of a tab's page, whose lists are watched by their conditions too ([`list`]).
+pub fn start_page(facade: &EntityFacade) -> Option<Reader> {
+    let reader = start(facade)?;
+    let most = facade.watches().settings().max_tab_lists;
+    set_most_lists(most);
+    Some(reader)
+}
+
 /// Note what the finds of `facade` on this thread read from now on. None when the conf turns watching off.
 pub fn start(facade: &EntityFacade) -> Option<Reader> {
     let watches = facade.watches();
@@ -123,6 +140,8 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
         replica: false,
         most: settings.max_tab_records,
         find_rows: settings.max_find_rows,
+        lists: Vec::new(),
+        most_lists: 0,
         _interest: interest,
     };
     let before = READING.with(|slot| slot.borrow_mut().replace(reading));
@@ -141,6 +160,10 @@ impl Reader {
         let reading = READING.with(|slot| slot.borrow_mut().take());
         match reading {
             Some(mut reading) => Seen {
+                lists: {
+                    reading.lists.shrink_to_fit();
+                    reading.lists
+                },
                 focus: {
                     for focus in &mut reading.focus {
                         focus.read |= reading.records.get(&focus.key).is_some_and(|(_, own)| *own);
@@ -169,6 +192,7 @@ impl Reader {
                 forms: Vec::new(),
                 mark: Mark { number: 0, at: 0 },
                 replica: false,
+                lists: Vec::new(),
             },
         }
     }
@@ -226,6 +250,104 @@ pub(crate) fn own() -> bool {
     }
     let user = (hooks.user_id)();
     READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.user == user))
+}
+
+/// Whether a list found now is watched: for a page of a tab, by a find held to its user's own authorization.
+pub(crate) fn wants_lists() -> bool {
+    on() && READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.most_lists > 0)) && own()
+}
+
+/// The lists of the page made on this thread are not held while it lives; its records are.
+#[must_use = "lists are left out only while the guard lives"]
+pub(crate) struct ListsPaused(usize);
+
+pub(crate) fn pause_lists() -> ListsPaused {
+    ListsPaused(set_most_lists(0))
+}
+
+impl Drop for ListsPaused {
+    fn drop(&mut self) {
+        set_most_lists(self.0);
+    }
+}
+
+fn set_most_lists(most: usize) -> usize {
+    READING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        slot.as_mut()
+            .map_or(0, |reading| std::mem::replace(&mut reading.most_lists, most))
+    })
+}
+
+/// A list that a page is about to read.
+pub(crate) struct Listed<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) own: Option<Condition>,
+    /// The entity filter of the user.
+    pub(crate) filter: Option<Condition>,
+    pub(crate) order: Vec<&'a str>,
+    /// It may be read as it was a while ago: from a replica.
+    pub(crate) behind: bool,
+    /// [`Watches::rights`] from before the filter was made.
+    pub(crate) rights: u64,
+}
+
+/// A list held for a page that does not show it yet: gone when it is dropped.
+#[must_use = "the list is let go with this"]
+pub(crate) struct HeldList(Hold);
+
+/// Hold a list for the page made on this thread. Before its query: of a row that is committed later its tab is told, and one
+/// committed before is among those it reads.
+pub(crate) fn list(facade: &EntityFacade, listed: Listed<'_>) -> Option<HeldList> {
+    // not held while the condition is made ready, which may evaluate an expression
+    let page = READING.with(|slot| {
+        let slot = slot.borrow();
+        let reading = slot.as_ref()?;
+        let user: Arc<str> = Arc::from(reading.user.as_deref()?);
+        Some((
+            Arc::clone(&reading.watches),
+            user,
+            reading.lists.len() < reading.most_lists,
+        ))
+    });
+    let (watches, user, has_room) = page?;
+    if !has_room {
+        watches.lists.count_left_out(1);
+        return None;
+    }
+    let key = watches.hash_key()?;
+    let now = jiff::Timestamp::now();
+    let find = ListFind {
+        name: listed.name,
+        own: typed(facade, listed.name, listed.own, now),
+        filter: typed(facade, listed.name, listed.filter, now),
+        order: listed.order,
+        now,
+    };
+    let holder = Holder {
+        user,
+        rights: listed.rights,
+        behind: listed.behind,
+        most: watches.settings().max_entity_lists,
+        most_of_all: watches.list_limit(),
+    };
+    if holder.behind && watches.lists.keep_prints() {
+        watches.begin_prints();
+    }
+    watches.lists.hold(facade, key, &find, &holder).map(HeldList)
+}
+
+/// The page made on this thread shows the list.
+pub(crate) fn show_list(list: Option<HeldList>) {
+    let Some(HeldList(hold)) = list else {
+        return;
+    };
+    with_reading(|reading| {
+        if !reading.lists.iter().any(|held| held.same_as(&hold)) {
+            reading.lists.push(hold);
+        }
+        true
+    });
 }
 
 /// Note the records of `keys`, all of the entity with the number `entity`; `own`, when the user's own authorization gave them.

@@ -25,6 +25,9 @@ use crate::entity::{EntityFacade, FieldMap};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
 
+#[path = "lists_tests.rs"]
+mod lists;
+
 const THING: &str = "moqui.test.WatchThing";
 const LINE: &str = "moqui.test.WatchLine";
 
@@ -73,6 +76,19 @@ fn open() -> EntityFacade {
             <field name="fromDate" type="date-time" is-pk="true"/><field name="amount" type="number-decimal" is-pk="true"/>
             <field name="count" type="number-integer" is-pk="true"/><field name="label" type="text-medium"/>
         </entity>
+        <entity entity-name="WatchTask" package="moqui.test">
+            <field name="taskId" type="id" is-pk="true"/><field name="thingId" type="id"/><field name="statusId" type="id"/>
+            <field name="label" type="text-medium"/><field name="amount" type="number-decimal"/>
+            <field name="fromDate" type="date-time"/>
+        </entity>
+        <view-entity entity-name="WatchTaskThing" package="moqui.test">
+            <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
+            <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing" join-from-alias="TSK" join-optional="true">
+                <key-map field-name="thingId"/></member-entity>
+            <alias name="taskId" entity-alias="TSK"/><alias name="statusId" entity-alias="TSK"/>
+            <alias name="thingId" entity-alias="TSK"/><alias name="ownerId" entity-alias="THG"/>
+            <alias name="thingLabel" entity-alias="THG" field="label"/>
+        </view-entity>
         <view-entity entity-name="WatchThingLine" package="moqui.test">
             <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing"/>
             <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine" join-from-alias="THG">

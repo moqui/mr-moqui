@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::news::Change;
+use super::written::Print;
 
 /// The changes kept. A render that began before the oldest is told to check.
 const KEPT: usize = 16_384;
@@ -37,6 +38,8 @@ pub(super) enum Record {
     Key(u64),
     /// Records of this entity, which ones is not known.
     AnyOf(u32),
+    /// A row came into this list, left it or moved in it: the list's key ([`super::lists`]). Of this server's pages alone.
+    List(u64),
 }
 
 /// Where a reader stands: the changes after it are news to what it read.
@@ -53,6 +56,10 @@ pub(super) struct Ring {
     last: u64,
     /// When the last change that is not here any more was made; none while all are.
     dropped_at: Option<u64>,
+    /// The rows written, each by its hashes, with its time.
+    prints: VecDeque<(u64, Arc<Print>)>,
+    /// Those after this time are all here; none while they are not kept.
+    prints_from: Option<u64>,
 }
 
 impl Ring {
@@ -61,6 +68,30 @@ impl Ring {
             number: self.last,
             at: now,
         }
+    }
+
+    pub(super) fn push_prints(&mut self, now: u64, prints: Vec<Arc<Print>>) {
+        for print in prints {
+            if self.prints.len() >= KEPT {
+                self.prints_from = self.prints.pop_front().map(|(at, _)| at);
+            }
+            self.prints.push_back((now, print));
+        }
+    }
+
+    /// Prints are kept from now on.
+    pub(super) fn begin_prints(&mut self, now: u64) {
+        self.prints_from = Some(now);
+    }
+
+    /// The prints since `lag` milliseconds before `mark`. `Err` when some of them are not here.
+    pub(super) fn prints_since(&self, mark: Mark, lag: u64) -> Result<impl Iterator<Item = &Arc<Print>>, ()> {
+        let from = mark.at.saturating_sub(lag);
+        if self.prints_from.is_none_or(|at| at >= from) {
+            return Err(());
+        }
+        let since = self.prints.iter().rev().take_while(move |(at, _)| *at >= from);
+        Ok(since.map(|(_, print)| print))
     }
 
     pub(super) fn push(&mut self, now: u64, record: Record, change: &Arc<Change>) {
@@ -98,6 +129,8 @@ impl Ring {
         self.entries = VecDeque::new();
         self.last += 1;
         self.dropped_at = Some(now);
+        self.prints = VecDeque::new();
+        self.prints_from = self.prints_from.map(|_| now);
     }
 
     /// Forget changes older than `age` milliseconds: no render takes that long.
@@ -108,9 +141,13 @@ impl Ring {
         if self.entries.is_empty() {
             self.entries = VecDeque::new();
         }
+        while self.prints.front().is_some_and(|(at, _)| at + age < now) {
+            self.prints_from = self.prints.pop_front().map(|(at, _)| at);
+        }
     }
 
     pub(super) fn bytes(&self) -> usize {
         self.entries.capacity() * std::mem::size_of::<Entry>()
+            + self.prints.capacity() * std::mem::size_of::<(u64, Arc<Print>)>()
     }
 }

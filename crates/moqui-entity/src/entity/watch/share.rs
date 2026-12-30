@@ -102,6 +102,8 @@ impl Watches {
                 match record {
                     Record::Key(key) => last.keys.push(key),
                     Record::AnyOf(entity) => last.entities.push(self.name(entity)),
+                    // of the pages of this server; the others judge the rows by their own lists
+                    Record::List(_) => {}
                 }
             }
         }
@@ -162,6 +164,7 @@ impl Watches {
                 at: mark.at.saturating_sub(age),
             },
             replica: true,
+            lists: Vec::new(),
         }
     }
 }

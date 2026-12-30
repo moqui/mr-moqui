@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use super::forms::{Form, Forms};
 use super::index::{ByKey, Index};
+use super::lists::Hold;
 use super::news::{Focus, ScopeNews};
 use super::people::Presence;
 
@@ -103,6 +104,18 @@ pub(super) struct WatchSet {
     pub(super) old: bool,
     /// The tab itself changed it since.
     pub(super) passed: bool,
+    /// The lists it shows, each by its condition.
+    pub(super) lists: Vec<Hold>,
+    /// The tab was told that something of it changed, and is to read it again: its lists have nothing to add, and what their
+    /// user may see is found anew then.
+    pub(super) told: bool,
+}
+
+impl WatchSet {
+    /// What it counts for in the limits.
+    fn size(&self) -> usize {
+        self.keys.len() + self.lists.len()
+    }
 }
 
 /// Values in numbered places, a freed one used again.
@@ -169,6 +182,9 @@ pub(super) struct Limits {
     pub(super) records: usize,
     pub(super) user_records: usize,
     pub(super) tab_records: usize,
+    pub(super) tab_lists: usize,
+    /// The most lists of the instance, each counted once.
+    pub(super) lists: usize,
     pub(super) user_tabs: usize,
     pub(super) expire: u64,
 }
@@ -179,6 +195,8 @@ pub struct Counters {
     pub evicted: u64,
     /// Records left out of a set because its tab was at its limit.
     pub left_out: u64,
+    /// Lists left out of a set for that.
+    pub lists_left_out: u64,
     /// Sets not taken because the tab had left the screen already.
     pub late: u64,
 }
@@ -195,6 +213,7 @@ pub(super) struct NewSet {
     pub(super) forms: Vec<Arc<Form>>,
     /// When what it holds was read.
     pub(super) made: u64,
+    pub(super) lists: Vec<Hold>,
 }
 
 #[derive(Default)]
@@ -313,13 +332,16 @@ impl Tabs {
         let mut records = new.records;
         records.sort_unstable();
         records.dedup_by_key(|(key, _)| *key);
-        let held: usize = self.tabs.get(place).map_or(0, |tab| {
-            tab.sets
-                .iter()
-                .filter_map(|set| self.sets.get(*set))
-                .map(|set| set.keys.len())
-                .sum()
+        let (held, held_lists) = self.tabs.get(place).map_or((0, 0), |tab| {
+            let sets = tab.sets.iter().filter_map(|set| self.sets.get(*set));
+            sets.fold((0, 0), |(keys, lists), set| {
+                (keys + set.keys.len(), lists + set.lists.len())
+            })
         });
+        let mut lists = new.lists;
+        let room = limits.tab_lists.saturating_sub(held_lists);
+        self.counters.lists_left_out += lists.len().saturating_sub(room) as u64;
+        lists.truncate(room);
         let room = limits.tab_records.saturating_sub(held);
         if records.len() > room {
             // what the screen is about stays; any others go
@@ -333,7 +355,8 @@ impl Tabs {
             records = kept;
         }
         let user = Arc::clone(&self.tabs.get(place)?.key.user);
-        self.make_room(&user, records.len(), limits, index);
+        let size = records.len() + lists.len();
+        self.make_room(&user, size, limits, index);
 
         self.serial += 1;
         let serial = self.serial;
@@ -348,7 +371,14 @@ impl Tabs {
             made: new.made,
             old: false,
             passed: false,
+            lists,
+            told: false,
         });
+        if let Some(made) = self.sets.get_mut(set) {
+            for list in &mut made.lists {
+                list.shown_by(set);
+            }
+        }
         self.add_forms(set);
         for (key, entity) in &records {
             index.insert(*key, set, *entity);
@@ -362,8 +392,8 @@ impl Tabs {
             }
         }
         self.presence.keep_changers(changers);
-        self.watches += records.len();
-        self.users.entry(user).or_default().0 += records.len();
+        self.watches += size;
+        self.users.entry(user).or_default().0 += size;
         if let Some(tab) = self.tabs.get_mut(place) {
             tab.sets.push(set);
         }
@@ -402,7 +432,7 @@ impl Tabs {
             .flat_map(|tab| tab.sets.iter().copied())
             .filter_map(|set| {
                 let held = self.sets.get(set)?;
-                (!held.keys.is_empty()).then_some((held.serial, set))
+                (held.size() > 0).then_some((held.serial, set))
             })
             .min();
         let Some((_, set)) = oldest else {
@@ -443,11 +473,11 @@ impl Tabs {
             }
         }
         self.remove_forms(place, &set.forms);
-        self.watches -= set.keys.len();
+        self.watches -= set.size();
         if let Some(tab) = self.tabs.get_mut(set.tab) {
             tab.sets.retain(|held| *held != place);
             if let Some((watches, _)) = self.users.get_mut(&tab.key.user) {
-                *watches -= set.keys.len();
+                *watches -= set.size();
             }
         }
     }
@@ -562,7 +592,12 @@ impl Tabs {
         let sets: usize = self
             .sets
             .iter()
-            .map(|(_, set)| set.keys.len() * 8 + set.focus.len() * std::mem::size_of::<Focus>() + set.scope.len())
+            .map(|(_, set)| {
+                set.keys.len() * 8
+                    + set.lists.len() * std::mem::size_of::<Hold>()
+                    + set.focus.len() * std::mem::size_of::<Focus>()
+                    + set.scope.len()
+            })
             .sum();
         sets + self.sets.items.capacity() * std::mem::size_of::<Option<WatchSet>>()
             + self.tabs.items.capacity() * std::mem::size_of::<Option<Tab>>()

@@ -122,6 +122,7 @@ impl Standing {
                         .filter(|(_, records)| records.iter().any(|(_, number)| number == entity));
                     news.extend(of_it.map(|(watch, _)| told(watch, None, change, at)));
                 }
+                Record::List(_) => {}
             }
         }
         news
@@ -180,6 +181,7 @@ impl Watches {
                         let (key, held) = match entry.record {
                             Record::Key(key) => (Some(key), records.iter().any(|(held, _)| *held == key)),
                             Record::AnyOf(entity) => (None, records.iter().any(|(_, number)| *number == entity)),
+                            Record::List(_) => return None,
                         };
                         held.then(|| told(&watch, key, &entry.change, epoch(now.saturating_sub(entry.at))))
                     })

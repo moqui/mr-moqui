@@ -577,15 +577,19 @@ impl EntityFind {
             return Ok(None);
         }
         let _authz = self.authz_guard();
+        let rights = self.list_rights(operation);
         if authorization_filters() && (crate::hooks::get().entity_filters_apply)(&self.entity_name) {
             return Ok(None);
         }
         // with no filter that applies, the combined condition is the find's own, made once and moved into the lookup
         let lookup = self.lookup_unfiltered();
+        let list = rights.and_then(|rights| self.held_list(lookup.condition.as_ref(), rights));
         let Some(cached) = cache::shared_cache_hit(&self.facade, &lookup)? else {
             return Ok(None);
         };
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
+        // not before it is known that the user may view the entity
+        watch::read::show_list(list);
         watch::rows::note_rows(&self.facade, &self.entity_name, cached.iter().map(EntityValue::fields));
         Ok(Some(self.attach_l10n(cached)))
     }
@@ -602,7 +606,9 @@ impl EntityFind {
         let _authz = self.authz_guard();
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
         cache::sim_check_find(&self.facade, &self.entity_name)?;
+        let rights = self.list_rights(operation);
         let condition = self.combined();
+        watch::read::show_list(rights.and_then(|rights| self.held_list(condition.as_ref(), rights)));
         let lookup = self.lookup(condition.as_ref());
         if let Some(schema) = self.sim_view_schema(false)? {
             let plan = self.plan(false, condition)?;
@@ -949,7 +955,9 @@ impl EntityFind {
         }
         let _authz = self.authz_guard();
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", "iterator")?;
+        let rights = self.list_rights("list");
         let condition = self.combined();
+        watch::read::show_list(rights.and_then(|rights| self.held_list(condition.as_ref(), rights)));
         let lookup = self.lookup(condition.as_ref());
         if let Some(cached) = self.before_query(&lookup)? {
             return Ok(EntityListIterator::memory(self.facade, self.entity_name, cached));
@@ -1057,6 +1065,34 @@ impl EntityFind {
             return condition;
         }
         (crate::hooks::get().entity_filters)(&self.entity_name, condition)
+    }
+
+    /// The number of the rights in force, asked before the user's entity filter is made, when this find's list is one to
+    /// hold for the page of a tab (docs/logic/Entity-Watch.md). Not one of groups or distinct rows, which are not records.
+    fn list_rights(&self, operation: &str) -> Option<u64> {
+        let of_records = operation == "list" && !self.distinct && self.having.is_empty() && self.nearest.is_none();
+        let wanted = of_records && watch::read::wants_lists() && !watch::note::in_sim(&self.entity_name);
+        wanted.then(|| self.facade.watches().rights())
+    }
+
+    /// Hold this find's list, before its query. `condition` is the one it runs with, the user's entity filter in it, and
+    /// `rights` those from before that was made.
+    fn held_list(&self, condition: Option<&Condition>, rights: u64) -> Option<watch::read::HeldList> {
+        let (own, filter) = split_filter(self.unfiltered(), condition);
+        let named = self.order.iter().map(|order| &order.field);
+        let order = named.filter(|field| field.expr.is_none() && field.entity_alias.is_none());
+        let replica = self.use_clone && !self.lock.is_locking() && !watch::read::reads_primary();
+        let replica = replica && self.facade.reads_clone(&self.entity_name);
+        let listed = watch::read::Listed {
+            name: &self.entity_name,
+            own,
+            filter,
+            order: order.map(|field| field.name.as_str()).collect(),
+            // the snapshot of a transaction is behind too
+            behind: replica || self.facade.snapshot_frame(&self.entity_name),
+            rights,
+        };
+        watch::read::list(&self.facade, listed)
     }
 
     /// Read the rows nearest to a vector of the entity's `type="vector"` field `field` (docs/data/Vector-Search.md),
@@ -1582,6 +1618,19 @@ fn lone_pk_equals(
             Some(moqui_db::sql::typed_value(Some(&key.java_type), value.clone()))
         }
         _ => None,
+    }
+}
+
+/// A find's own condition and the user's entity filter, of `combined`, which the hook made of both: `own` and the filter in an
+/// `And`, or the filter alone where there is no other. Anything else counts whole as the filter, which says less.
+fn split_filter(own: Option<Condition>, combined: Option<&Condition>) -> (Option<Condition>, Option<Condition>) {
+    match (own, combined) {
+        (own, None) => (own, None),
+        (Some(own), Some(combined)) if own == *combined => (Some(own), None),
+        (Some(own), Some(Condition::And(parts))) if parts.len() == 2 && parts[0] == own => {
+            (Some(own), Some(parts[1].clone()))
+        }
+        (_, Some(combined)) => (None, Some(combined.clone())),
     }
 }
 

@@ -118,6 +118,11 @@ impl KeyMaker {
         })
     }
 
+    /// Whether `field` is of the primary key.
+    pub(crate) fn has(&self, field: &str) -> bool {
+        self.fields.iter().any(|(name, _)| &**name == field)
+    }
+
     /// The key of the record whose key values are in `values` under their own names; none when one is missing.
     pub(crate) fn key(&self, values: &FieldMap) -> Option<u64> {
         self.key_by(|name| values.get(name))
