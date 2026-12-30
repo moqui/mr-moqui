@@ -61,6 +61,8 @@ feature("a required drop-down refuses an empty choice and submits a chosen one; 
         assert.equal(page.evaluate(() => requests.length), 0, 'an empty choice is refused')
         page.locator('#staff-project').click()
         page.locator('.q-menu').getByText('Support', {exact: true}).click()
+        // a menu that closes gives the focus back to its field
+        page.waitFor(() => !document.querySelector('.q-menu'))
         page.locator('#staff-submit').click()
         page.waitFor(() => document.activeElement.id === 'staff-why' && document.activeElement.closest('.q-field').textContent.includes('Required'))
         assert.equal(page.evaluate(() => requests.length), 0, 'an empty required text is refused')
