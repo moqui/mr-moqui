@@ -25,6 +25,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::definition::{ParameterDef, ResponseKind, ScreenDef, TransitionDef};
+use super::page_values;
 use super::render::parameter_value;
 use super::sri::{self, active_screen_path, NodeLit};
 use super::url::{encode_path, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
@@ -66,6 +67,9 @@ pub struct UrlInstance {
     pub is_transition: bool,
     /// The HTTP method of the transition, lower case, empty for a screen.
     pub transition_method: String,
+    /// The parameters the screens of the path declare that a row gave their values, not named by the link itself
+    /// ([`page_values`]).
+    pub(super) row_parameters: Vec<String>,
     /// The resolved path, shared with the URL cache: its screens and the transition it ends on, for `getDisableLink`.
     pub info: Option<Arc<ScreenUrlInfo>>,
 }
@@ -170,6 +174,35 @@ impl UrlInstance {
             out.push_str(&moqui_lib::string::url_encode(value));
         }
         out
+    }
+
+    /// What a link posts to this URL: its parameters, and in a row what the page itself was opened with where a declared
+    /// parameter has the row's value ([`page_values`]).
+    pub fn post_parameters(&self) -> IndexMap<String, String> {
+        let mut out = self.parameters.clone();
+        if let Some(said) = self.page_values() {
+            out.insert(page_values::PARAMETER.to_string(), said);
+        }
+        out
+    }
+
+    fn page_values(&self) -> Option<String> {
+        let posts = self.is_transition && self.transition_method != "get";
+        if !posts || self.row_parameters.is_empty() {
+            return None;
+        }
+        super::with_current_render(|state| page_values::of_link(state, &self.row_parameters, &self.parameters))
+            .flatten()
+    }
+
+    /// [`Self::url_with_params`] of [`Self::post_parameters`], for a client that posts what the query says.
+    pub fn post_url_with_params(&self) -> String {
+        let url = self.url_with_params("");
+        let Some(said) = self.page_values() else {
+            return url;
+        };
+        let joined = if url.contains('?') { '&' } else { '?' };
+        format!("{url}{joined}{}={}", page_values::PARAMETER, moqui_lib::string::url_encode(&said))
     }
 
     pub fn path_with_params(&self) -> String {
@@ -605,7 +638,11 @@ pub(super) fn resolve_names_at(
             } else {
                 info.minimal_path.clone()
             };
+            let in_row = script::context_in_row();
             for item in info.parameter_items.values() {
+                if in_row && is_rows(item) && !info.has_page_parameter(&item.name) {
+                    url.row_parameters.push(item.name.clone());
+                }
                 if let Some(value) = parameter_value(item)? {
                     let text = l10n::sent_text(&value);
                     if !text.is_empty() {
@@ -658,6 +695,16 @@ pub(super) fn resolve_names_at(
         Err(err) => return Err(err),
     }
     Ok(url)
+}
+
+/// Whether a link in a row gets the value of a declared parameter from the row: its name is the row's, or its `from` is
+/// evaluated there.
+fn is_rows(item: &ParameterDef) -> bool {
+    match (&item.from, &item.value) {
+        (Some(_), _) => true,
+        (None, Some(_)) => false,
+        (None, None) => script::context_from_row(&item.name),
+    }
 }
 
 /// The in-parameter names of a service, or the primary key fields of the entity of an implicit entity-auto service.
@@ -954,6 +1001,7 @@ pub fn make_url_by_type(
                 for (key, value) in map {
                     if key != "context" {
                         url.add_parameter(&key, &value);
+                        url.row_parameters.retain(|name| *name != key);
                     }
                 }
             }
@@ -969,6 +1017,7 @@ pub fn make_url_by_type(
             if !is_empty(&value) || !value.is_null() {
                 url.add_parameter(name, &value);
             }
+            url.row_parameters.retain(|given| given != name);
         }
     }
     Ok(url)

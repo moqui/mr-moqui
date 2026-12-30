@@ -1,0 +1,81 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! What a page is opened with, kept over a post of a row's link (docs/dev/Practices-App-Dev.md, "A link in a row").
+//!
+//! A link has the parameters its target's screens declare, from the context. In a row (a list's, a card's, an entry of a
+//! section-iterate) that context is the row's: a link to a transition of a page that declares `statusId` posts the row's
+//! status, which the transition may read. An answer `url="."` then named the row's values as the page's, so the list was
+//! limited to that row's status, or a detail page opened another record.
+//!
+//! So such a link says what the page itself was opened with, for each declared parameter where that is another value and
+//! the link does not name it: [`PARAMETER`] is a query string of them, a name with no value for one the page had none of.
+//! The answer `url="."` has the page's own value where the transition left the row's as it was and the response does not
+//! name the parameter ([`own`]).
+//!
+//! The name is taken out of the request where it is read ([`take`]), so it is no parameter of anything: no script,
+//! service, saved find, history or log has it. Anybody may send one. All it does is choose what the answer's own address
+//! says of a parameter the screen declares, as anybody may write it into the address.
+
+use std::collections::BTreeMap;
+
+use indexmap::IndexMap;
+use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::string::url_encode;
+
+use super::render::RenderState;
+use crate::{l10n, web};
+
+/// The field a row's link posts.
+pub(crate) const PARAMETER: &str = "moquiPageValues";
+
+/// Take the field out of `parameters`. One of an address (`query`) says nothing: no link writes one there.
+pub(crate) fn take(parameters: &mut BTreeMap<String, Value>, query: &[(String, String)]) -> Vec<(String, String)> {
+    let Some(value) = parameters.remove(PARAMETER) else {
+        return Vec::new();
+    };
+    if query.iter().any(|(name, _)| name == PARAMETER) {
+        return Vec::new();
+    }
+    web::form_pairs(&to_plain_string(&value))
+}
+
+/// What a post of a link carries of the page for the declared parameters `names` of a row, `posted` being the link's
+/// parameters. `None` where the page has the same values.
+pub(super) fn of_link(state: &RenderState, names: &[String], posted: &IndexMap<String, String>) -> Option<String> {
+    let said: Vec<String> = names
+        .iter()
+        .filter_map(|name| {
+            let own = web::address_parameter(name)
+                .map(|value| l10n::sent_text(&value))
+                .filter(|value| !value.is_empty())
+                .or_else(|| state.url_info.inline_parameters.get(name).cloned())
+                .unwrap_or_default();
+            let differs = posted.get(name).map_or("", String::as_str) != own;
+            differs.then(|| format!("{}={}", url_encode(name), url_encode(&own)))
+        })
+        .collect();
+    (!said.is_empty()).then(|| said.join("&"))
+}
+
+/// The value the answer `url="."` has of a declared parameter that the response does not name, `value` being the context's:
+/// the page's own, empty for none, where the context still has what the link posted. `None` where the link said nothing of it
+/// or the transition changed it.
+pub(super) fn own(name: &str, value: &str) -> Option<String> {
+    let page = web::page_value(name)?;
+    let posted = web::parameter(name)
+        .map(|value| to_plain_string(&value))
+        .unwrap_or_default();
+    (posted == value).then_some(page)
+}

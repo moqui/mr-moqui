@@ -57,8 +57,8 @@ pub use runtime::{
     set_widget_wrap, take_context_value, top_context_entries,
 };
 pub(crate) use runtime::{
-    context_combined, invoke_web_handler, mark_request_thread, put_context_all, value_entity_name, value_field,
-    with_real_ec, with_screen_runner, WidgetWrap,
+    context_combined, context_from_row, context_in_row, invoke_web_handler, mark_request_thread, put_context_all,
+    value_entity_name, value_field, with_real_ec, with_screen_runner, WidgetWrap,
 };
 pub use runtime::{
     engine_stats, eval_condition, expand_localized, expand_localized_url, ContextFrame, DeadlineGuard, EngineMemory,

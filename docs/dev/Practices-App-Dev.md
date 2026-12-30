@@ -558,6 +558,10 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   that is in the context, so a copied block of parameters carries stale values to other screens (Accounting's
   delete of a draft went back to a list filtered by the deleted id). A response then needs no `parameter` list beyond
   what the target lacks.
+- **A link in a row** (a `form-list`'s, a `section-iterate`'s) posts the row's values of the parameters its screen declares, and
+  the transition has them. The answer `url="."` keeps the page as it was opened all the same: a parameter that the transition left
+  as posted, and that neither the link (`parameter`, `parameter-map`) nor the response names, has the page's own value, or none. Name
+  it in the response to show the row's record; what the transition sets, or sets to null, is what the page then has.
 - **What an app's page is opened for is a parameter of its root**, not a preference or a session attribute: one organization or
   household of several, which two tabs may have open at once. Declare it on the app root, settle and check it in the root's
   always-actions, and say `required-on-write` when a write must name it; forms, links, requests and Clear carry it

@@ -2142,6 +2142,10 @@ interface MoquiScreenUrl {
     getPassThroughParameterMap(): MoquiMap;
     /** The parameters that are page parameters of the URL's app root, with a value (docs/ui/Qvt-Client.md, "Page parameters"). */
     getPageParameterMap(): MoquiMap;
+    /** What a link posts: its parameters, and in a row what the page itself was opened with (`moquiPageValues`), where a parameter the page declares has the row's value and the link does not name it. */
+    getPostParameterMap(): MoquiMap;
+    /** getUrlWithParams with getPostParameterMap's parameters, for a client that posts what the query says. */
+    getPostUrlWithParams(): string;
 }
 
 interface MoquiScreenDefInfo {

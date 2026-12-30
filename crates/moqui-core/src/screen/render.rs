@@ -290,7 +290,12 @@ impl ScreenRender {
             }
             _ => None,
         };
+        let page_values = super::page_values::take(&mut self.parameters, &[]);
         let _web = web::install_with(self.parameters.clone(), self.base_url.clone());
+        web::set_page_values(page_values);
+        if !self.method.eq_ignore_ascii_case("post") {
+            web::set_all_in_address();
+        }
         for (name, value) in &self.session {
             user::session::set_session_attribute(name, Some(&moqui_lib::object::to_plain_string(value)));
         }
@@ -3020,7 +3025,7 @@ fn respond(
         }
         // The parameters of the screens on the target path from the context, as Java's `UrlInstance.getParameterMap`: a transition of
         // a screen with a required parameter redirects back with it.
-        for (name, value) in path_parameters(info, &prepared.names)? {
+        for (name, value) in path_parameters(info, &prepared.names, again.then_some(&parameters))? {
             parameters.entry(name).or_insert(value);
         }
         let base = web::base_url();
@@ -3185,7 +3190,14 @@ fn send_json_redirect(
 }
 
 /// The non-empty values of the `parameter` entries of the screens on the path `names`, from the context or the request.
-fn path_parameters(info: &ScreenUrlInfo, names: &[String]) -> Result<BTreeMap<String, String>, Error> {
+///
+/// `again` is the parameters the response names, for the screen shown again (`url="."`): one that it does not name and that a
+/// row's link only posted is what the page had, not the row's ([`super::page_values`]).
+fn path_parameters(
+    info: &ScreenUrlInfo,
+    names: &[String],
+    again: Option<&BTreeMap<String, String>>,
+) -> Result<BTreeMap<String, String>, Error> {
     let mut out = BTreeMap::new();
     let (Some(root), Some(factory)) = (
         info.path_defs.first(),
@@ -3199,11 +3211,17 @@ fn path_parameters(info: &ScreenUrlInfo, names: &[String]) -> Result<BTreeMap<St
         Err(err) => return Err(err),
     };
     for item in target.parameter_items.values() {
-        if let Some(value) = parameter_value(item)? {
-            let text = moqui_lib::object::to_plain_string(&value);
-            if !text.is_empty() {
-                out.insert(item.name.clone(), text);
+        let mut text = parameter_value(item)?
+            .map(|value| moqui_lib::object::to_plain_string(&value))
+            .unwrap_or_default();
+        let unnamed = again.is_some_and(|named| !named.contains_key(&item.name));
+        if unnamed && !target.has_page_parameter(&item.name) {
+            if let Some(own) = super::page_values::own(&item.name, &text) {
+                text = own;
             }
+        }
+        if !text.is_empty() {
+            out.insert(item.name.clone(), text);
         }
     }
     Ok(out)

@@ -1,0 +1,326 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! A link in a row posts the row's values and the page keeps its own over the answer `url="."` (`screen/page_values.rs`),
+//! in each render mode that builds the link.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde_json::Value as Json;
+
+use super::forms::form_post;
+use super::{basic, request, World};
+use crate::screen::page_values::PARAMETER;
+use crate::screen::serve_at;
+use crate::web::WebResponse;
+
+/// A list of payments that a payment's own page has: `paymentId` is the page's record, `statusId` a limit of the list, and
+/// each row has both of its own.
+const PAYMENT: &str = r#"<screen>
+    <parameter name="paymentId"/>
+    <parameter name="statusId"/>
+    <transition name="unapply"><actions><script>ec.message.addMessage('unapplied ' + paymentId + ' ' + statusId)</script></actions><default-response url="."/></transition>
+    <transition name="named"><actions><set field="done" value="Y"/></actions>
+        <default-response url="."><parameter name="paymentId"/></default-response></transition>
+    <transition name="post"><actions><set field="statusId" value="Posted"/></actions><default-response url="."/></transition>
+    <transition name="forget"><actions><set field="statusId" from="null"/></actions><default-response url="."/></transition>
+    <transition name="leave"><actions><set field="done" value="Y"/></actions><default-response url="../Payment"/></transition>
+    <transition name="told"><actions><script>
+        ec.web.sendJsonResponse({names: Object.keys(ec.web.parameters).sort(), context: ec.context.get('moquiPageValues') || null, paymentId: paymentId})
+    </script></actions><default-response type="none"/></transition>
+    <transition name="look" read-only="true"><actions><set field="done" value="Y"/></actions><default-response url="."/></transition>
+    <actions><script>rows = [{key: 'A', paymentId: 'P2', statusId: 'Open'}, {key: 'B', paymentId: 'P1', statusId: null}]</script></actions>
+    <widgets>
+        <link url="unapply" text="Page"/>
+        <form-list name="Rows" list="rows" skip-form="true">
+            <field name="key"><default-field><display/></default-field></field>
+            <field name="act"><default-field>
+                <link url="unapply" text="Row ${key}"/>
+                <link url="unapply" text="Says ${key}" parameter-map="{statusId: statusId}"><parameter name="paymentId"/></link>
+                <link url="look" text="Look ${key}"/>
+            </default-field></field>
+        </form-list>
+        <section-iterate name="Cards" list="rows" entry="card"><actions><set field="paymentId" from="card.paymentId"/></actions><widgets>
+            <link url="unapply" text="Card ${card.key}"/>
+        </widgets></section-iterate>
+    </widgets>
+</screen>"#;
+
+type Fields = BTreeMap<String, String>;
+
+struct Site {
+    dir: PathBuf,
+    root: String,
+    world: World,
+}
+
+impl Site {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("moqui-page-values-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Root")).unwrap();
+        std::fs::write(
+            dir.join("Root.xml"),
+            r#"<screen require-authentication="false"><subscreens/><widgets><subscreens-active/></widgets></screen>"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("Root/Payment.xml"), PAYMENT).unwrap();
+        let world = World::open("");
+        world.user("ann", None);
+        let root = dir.join("Root.xml").to_string_lossy().into_owned();
+        Self { dir, root, world }
+    }
+
+    fn page(&self, mode: &str, query: &[(&str, &str)]) -> String {
+        let mut get = request("GET", if mode == "qvt" { "/Payment.qvt" } else { "/Payment" });
+        get.query = query
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect();
+        if mode == "tui" {
+            get.query.push(("renderMode".to_string(), "tui".to_string()));
+        }
+        get.set_header("authorization", basic("ann"));
+        let response = serve_at(&self.world.factory, get, &self.root);
+        assert_eq!(response.status, 200, "{}", response.body_text());
+        response.body_text()
+    }
+
+    fn post(&self, transition: &str, body: &str, json: bool) -> WebResponse {
+        let mut post = form_post(&format!("/Payment/{transition}"), body);
+        post.set_header("authorization", basic("ann"));
+        if json {
+            post.set_header("accept", "application/json");
+        }
+        serve_at(&self.world.factory, post, &self.root)
+    }
+
+    /// The answer of a post: its `screenParameters` and its `screenUrl`.
+    fn answer(&self, transition: &str, fields: &Fields) -> (Json, String) {
+        let response = self.post(transition, &body_of(fields), true);
+        assert_eq!(response.status, 200, "{}", response.body_text());
+        let answer: Json = serde_json::from_str(&response.body_text()).unwrap();
+        let url = answer["screenUrl"].as_str().unwrap_or_default().to_string();
+        (answer["screenParameters"].clone(), url)
+    }
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn body_of(fields: &Fields) -> String {
+    let pairs: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{name}={}", moqui_lib::string::url_encode(value)))
+        .collect();
+    pairs.join("&")
+}
+
+fn fields(pairs: &[(&str, &str)]) -> Fields {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+        .collect()
+}
+
+/// What the link with this text posts, as each client reads it from the page.
+fn posted(mode: &str, page: &str, text: &str) -> Fields {
+    let mut out = if mode == "tui" {
+        let doc: Json = serde_json::from_str(page).unwrap();
+        let link = find_link(&doc, text).unwrap_or_else(|| panic!("no link {text} in {page}"));
+        assert_eq!(link["method"], "post", "{link}");
+        let url = link["url"].as_str().unwrap();
+        crate::web::form_pairs(url.split_once('?').map_or("", |(_, query)| query))
+            .into_iter()
+            .collect::<Fields>()
+    } else {
+        let forms = regex::Regex::new(r"(?s)<(m-form|form)\s.*?</(m-form|form)>").unwrap();
+        // the button of a link in a list's row is in the row and names its form
+        let button = regex::Regex::new(&format!(r#"<(q-btn|button)\s[^>]* form="([^"]*)"[^>]*>{text}<"#)).unwrap();
+        let of_button = button.captures(page).map(|found| format!("id=\"{}\"", &found[2]));
+        let input = regex::Regex::new(r#"<input[^>]*type="hidden"[^>]*name="([^"]*)"[^>]*value="([^"]*)""#).unwrap();
+        let form = forms
+            .find_iter(page)
+            .map(|form| form.as_str())
+            .find(|form| {
+                of_button
+                    .as_ref()
+                    .map_or_else(|| form.contains(text), |id| form.contains(id))
+            })
+            .unwrap_or_else(|| panic!("no form of {text} in {page}"));
+        input
+            .captures_iter(form)
+            .map(|found| {
+                (
+                    found[1].to_string(),
+                    found[2].replace("&amp;", "&").replace("&#61;", "="),
+                )
+            })
+            .collect()
+    };
+    out.remove("moquiSessionToken");
+    out
+}
+
+fn find_link<'a>(node: &'a Json, text: &str) -> Option<&'a Json> {
+    if node["t"] == "link" && node["text"] == text {
+        return Some(node);
+    }
+    match node {
+        Json::Array(items) => items.iter().find_map(|item| find_link(item, text)),
+        Json::Object(map) => map.values().find_map(|item| find_link(item, text)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_rows_link_says_what_the_page_was_opened_with_where_that_differs() {
+    let site = Site::new("link");
+    for mode in ["qvt", "html", "tui"] {
+        let page = site.page(mode, &[("paymentId", "P1")]);
+        let link = |text: &str| posted(mode, &page, text);
+        // the row's values as before, the page's own record, and that the page had no status
+        assert_eq!(
+            link("Row A"),
+            fields(&[
+                ("paymentId", "P2"),
+                ("statusId", "Open"),
+                (PARAMETER, "paymentId=P1&statusId=")
+            ]),
+            "{mode}"
+        );
+        // the row has what the page has, so there is nothing to say
+        assert_eq!(link("Row B"), fields(&[("paymentId", "P1")]), "{mode}");
+        // what the link names itself is what it is for
+        assert_eq!(
+            link("Says A"),
+            fields(&[("paymentId", "P2"), ("statusId", "Open")]),
+            "{mode}"
+        );
+        // an entry of a section-iterate is a row; a link of the page itself is in none
+        assert_eq!(
+            link("Card A"),
+            fields(&[("paymentId", "P2"), (PARAMETER, "paymentId=P1")]),
+            "{mode}"
+        );
+        assert_eq!(link("Page"), fields(&[("paymentId", "P1")]), "{mode}");
+        // a link that opens an address has no place for it: the one to `look` is the only GET here
+        let look = page
+            .find("/look")
+            .map(|at| &page[at..(at + 120).min(page.len())])
+            .unwrap();
+        assert!(!look.contains(PARAMETER), "{mode}: {look}");
+        // a page opened with other values says those
+        let page = site.page(mode, &[("paymentId", "P 9"), ("statusId", "Open")]);
+        assert_eq!(posted(mode, &page, "Row A")[PARAMETER], "paymentId=P+9", "{mode}");
+        assert_eq!(
+            posted(mode, &page, "Row B")[PARAMETER],
+            "paymentId=P+9&statusId=Open",
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn the_answer_for_the_same_screen_has_the_pages_values_and_not_the_rows() {
+    let site = Site::new("answer");
+    let row = fields(&[
+        ("paymentId", "P2"),
+        ("statusId", "Open"),
+        (PARAMETER, "paymentId=P1&statusId="),
+    ]);
+    // the transition has the row's record; the page that loads anew by the address of the answer keeps its own
+    let response = site.post("unapply", &body_of(&row), true);
+    let answer: Json = serde_json::from_str(&response.body_text()).unwrap();
+    assert!(
+        answer["messageInfos"].to_string().contains("unapplied P2 Open"),
+        "{answer}"
+    );
+    assert_eq!(
+        answer["screenParameters"],
+        serde_json::json!({ "paymentId": "P1" }),
+        "{answer}"
+    );
+    assert!(
+        answer["screenUrl"].as_str().unwrap().ends_with("/Payment?paymentId=P1"),
+        "{answer}"
+    );
+    let redirect = site.post("unapply", &body_of(&row), false);
+    assert_eq!(redirect.status, 302, "{}", redirect.body_text());
+    let location = redirect.header("Location").unwrap().to_string();
+    assert!(location.ends_with("/Payment?paymentId=P1"), "{location}");
+
+    // named by the response: the row's, and the other as before
+    let (parameters, _) = site.answer("named", &row);
+    assert_eq!(parameters, serde_json::json!({ "paymentId": "P2" }));
+    // changed by the transition, or set to null
+    let (parameters, _) = site.answer("post", &row);
+    assert_eq!(
+        parameters,
+        serde_json::json!({ "paymentId": "P1", "statusId": "Posted" })
+    );
+    let opened = fields(&[
+        ("paymentId", "P2"),
+        ("statusId", "Open"),
+        (PARAMETER, "paymentId=P1&statusId=Closed"),
+    ]);
+    let (parameters, _) = site.answer("unapply", &opened);
+    assert_eq!(
+        parameters,
+        serde_json::json!({ "paymentId": "P1", "statusId": "Closed" })
+    );
+    let (parameters, _) = site.answer("forget", &opened);
+    assert_eq!(parameters, serde_json::json!({ "paymentId": "P1" }));
+    // a screen named by its path is opened for what the link posted
+    let (parameters, _) = site.answer("leave", &row);
+    assert_eq!(parameters, serde_json::json!({ "paymentId": "P2", "statusId": "Open" }));
+    // nothing said, as from a link that names its parameters or from another program: as before
+    let (parameters, _) = site.answer("unapply", &fields(&[("paymentId", "P2")]));
+    assert_eq!(parameters, serde_json::json!({ "paymentId": "P2" }));
+}
+
+#[test]
+fn what_a_link_says_of_the_page_is_no_parameter_and_names_only_declared_ones() {
+    let site = Site::new("reserved");
+    let row = fields(&[("paymentId", "P2"), (PARAMETER, "paymentId=P1&other=x")]);
+    let response = site.post("told", &body_of(&row), true);
+    let told: Json = serde_json::from_str(&response.body_text()).unwrap();
+    assert!(!told.to_string().contains(PARAMETER), "{told}");
+    assert_eq!(told["context"], Json::Null, "{told}");
+    assert_eq!(told["paymentId"], "P2", "{told}");
+    // a name the screen does not declare is in no answer
+    let (parameters, _) = site.answer("unapply", &row);
+    assert_eq!(parameters, serde_json::json!({ "paymentId": "P1" }));
+    // in an address it says nothing, and the page has no trace of it
+    let page = site.page("html", &[("paymentId", "P1"), (PARAMETER, "paymentId=P7")]);
+    assert!(!page.contains("P7"), "{page}");
+    assert_eq!(posted("html", &page, "Row A")[PARAMETER], "paymentId=P1&statusId=");
+}
+
+/// A find too long for an address is posted: its values are not the address's, so no answer writes them there.
+#[test]
+fn a_value_the_page_got_in_a_body_is_not_put_into_the_address() {
+    let site = Site::new("body");
+    let mut asked = form_post("/Payment.qvt", "statusId=Secret&paymentId=P5");
+    asked.query.push(("paymentId".to_string(), "P1".to_string()));
+    asked.set_header("authorization", basic("ann"));
+    let response = serve_at(&site.world.factory, asked, &site.root);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let link = posted("qvt", &response.body_text(), "Row A");
+    assert_eq!(link[PARAMETER], "paymentId=P1&statusId=");
+}
