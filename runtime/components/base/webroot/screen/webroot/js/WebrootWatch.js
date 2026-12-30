@@ -1004,39 +1004,44 @@
             const given = names.filter((name) => ![undefined, null, ""].includes(form.fieldsOriginal[name]));
             return names.length && given.length === names.length ? Object.fromEntries(names.map((name) => [name, String(form.fieldsOriginal[name])])) : null;
         },
-        // What a row (or a form of one) is known by: those, since another value of a row may be of its place. Else the key fields of the
-        // entity its list is of, as the server names them (data-key-fields), and what it posts and does not show, as a view may lack a
-        // part of the key. For rows a script made, or that do not post the key, all it has that no control shows, as one cannot tell
-        // which of these are of its key: with another count or status than before it is taken for another row, so what was typed in it
-        // is offered to be copied, and never put in a row that may be of another record. No version (VERSION), nor how long ago
-        // something was.
-        rowKey(form, suffix) {
-            const key = {};
-            const listed = suffix ? null : watch.listKey(form);
-            if (listed) return listed;
+        // A value of a row as it is stored, as text: none is "", and how long ago something was is no difference.
+        stored(form, name) {
+            const values = own(form.watchSaved_ || {}, name) ? form.watchSaved_ : form.fieldsOriginal;
+            return watch.timeless(even(values[name] === null || values[name] === undefined ? "" : String(values[name])));
+        },
+        // the names a row has, without its ending: not the client's own, nor the text shown for a value it has too
+        rowNames(form, suffix) {
             const values = form.fieldsOriginal;
-            const given = (name) => ![undefined, null, ""].includes(values[name]);
+            return Object.keys(values).filter((name) => !suffix || name.endsWith(suffix)).map((name) => (suffix ? name.slice(0, -suffix.length) : name))
+                .filter((name) => !/^moqui|^pageIndex$|^orderByField$|^_/i.test(name) && !(name.endsWith("_display") && own(values, name.replace(/_display$/, "") + suffix)));
+        },
+        // What a row (or a form of one) is known by: {known, is: {name: value}, names}. known: the server names its key fields, those of
+        // the view its list has (listKey) or of the entity it is of (data-key-fields); then is has these, and of the last what the row posts
+        // and does not show too, as a view may lack a part of the key, but for versions (VERSION). Of any other row one cannot tell what is of
+        // its key, so is has all it has, also what is empty: with one other value it may be another record, and what was typed in it is offered
+        // to be copied, never put in a row by a guess.
+        rowKey(form, suffix) {
+            const listed = suffix ? null : watch.listKey(form);
+            if (listed) return { known: true, is: Object.fromEntries(Object.keys(listed).map((name) => [name, watch.stored(form, name)])), names: Object.keys(listed) };
             const el = form.$el;
             const table = el && el.closest && (el.closest("[data-key-fields]") || el.querySelector("[data-key-fields]"));
-            const named = table ? table.getAttribute("data-key-fields").split(" ") : [];
-            const known = named.length > 0 && named.every((name) => given(name + suffix) && !watch.control(form, name + suffix));
-            Object.keys(values).forEach((name) => {
-                if (suffix && !name.endsWith(suffix)) return;
-                const bare = suffix ? name.slice(0, -suffix.length) : name;
-                // the text shown for a value is no more than that
-                const of = bare.replace(/_display$/, "");
-                const shown = of !== bare || own(values, bare + "_display" + suffix);
-                if (!(known && named.includes(bare)) && ((known ? shown : of !== bare && own(values, of + suffix)) || VERSION.test(of) ||
-                    /^moqui|^pageIndex$|^orderByField$|^_/i.test(bare) || watch.control(form, name))) return;
-                if (given(name)) key[bare] = watch.timeless(String(values[name]));
-            });
-            return Object.keys(key).length ? key : null;
+            const keyed = table ? table.getAttribute("data-key-fields").split(" ") : [];
+            const known = keyed.length > 0 && keyed.every((name) => watch.stored(form, name + suffix) && !watch.control(form, name + suffix));
+            const names = watch.rowNames(form, suffix);
+            const shown = (name) => own(form.fieldsOriginal, name + "_display" + suffix) || name.endsWith("_display") || !!watch.control(form, name + suffix);
+            const of = known ? names.filter((name) => keyed.includes(name) || !(VERSION.test(name) || shown(name))) : names;
+            const is = Object.fromEntries(of.map((name) => [name, watch.stored(form, name + suffix)]));
+            // the row to add with has it all empty; one that has nothing but what the user sees tells nothing
+            return names.some((name) => !watch.control(form, name + suffix)) ? { known, is, names } : null;
         },
         // whether a form, or a row of one that is a whole list (suffix), has the values a row was known by
-        holds: (form, suffix, key) => Object.keys(key).every((name) => watch.timeless(String(form.fieldsOriginal[name + suffix])) === key[name]),
+        holds: (form, suffix, key) => Object.keys(key.is).every((name) => watch.stored(form, name + suffix) === key.is[name]) &&
+            (key.known || watch.rowNames(form, suffix).every((name) => key.names.includes(name) || !watch.stored(form, name + suffix))),
         // the rows of such a form with a field of that name, as their endings, that have them
         rowsWith: (form, field, key) => Object.keys(form.fieldsOriginal).filter((one) => one.startsWith(field + "_") && /^\d+$/.test(one.slice(field.length + 1)))
             .map((one) => one.slice(field.length)).filter((suffix) => watch.holds(form, suffix, key)),
+        // the forms of rows of that name and place that have them
+        rowForms: (formName, box, key) => watch.forms().filter((one) => inRow(nameOf(one)) && rowless(nameOf(one)) === formName && boxOf(one) === box && watch.holds(one, "", key)),
         // What the user typed in the forms of a part, to be put in the forms made in their place.
         keepOf(part) {
             const out = [];
@@ -1054,7 +1059,7 @@
                 const formName = row ? rowless(nameOf(form)) : nameOf(form);
                 // one that another row has too tells nothing
                 const alone = (key, others) => (key && !others(key) ? key : null);
-                const rowKey = row ? alone(watch.rowKey(form, ""), (key) => watch.forms().some((one) => one !== form && inRow(nameOf(one)) && rowless(nameOf(one)) === formName && boxOf(one) === box && watch.holds(one, "", key))) : undefined;
+                const rowKey = row ? alone(watch.rowKey(form, ""), (key) => watch.rowForms(formName, box, key).some((one) => one !== form)) : undefined;
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
                     const bare = at ? name.slice(0, -at[0].length) : name;
@@ -1074,7 +1079,7 @@
             // what another put in that is not what the user typed
             const typed = now === form ? null : watch.typedNames(now);
             watch.saved(now, typed ? Object.fromEntries(Object.entries(sent).filter(([name]) => typed.includes(name))) : sent);
-            watch.kept = [];
+            watch.kept = watch.kept.filter((item) => item.out);
             // until the next is made
             watch.went = raw({ vm: now, until: watch.now() + 2 * MINUTE });
         },
@@ -1119,7 +1124,7 @@
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
             const here = moqui.stillHere();
-            watch.kept = kept.filter(keepable).map((item) => Object.assign(item, { here }));
+            watch.kept = watch.kept.filter((item) => item.out).concat(kept.filter(keepable).map((item) => Object.assign(item, { here })));
             watch.keptUntil = watch.now() + KEPT_FOR;
             watch.reopen = new Set(parts.reduce((all, part) => all.concat(watch.dialogsIn(part).map((dialog) => dialog.id)), []));
             const followed = new Map();
@@ -1208,7 +1213,7 @@
             watch.merging(vm);
         },
         keep(typed) {
-            watch.kept = watch.kept.filter((item) => !typed.some((other) => other.form && other.form === item.form)).concat(typed);
+            watch.kept = watch.kept.filter((item) => item.out || !typed.some((other) => other.form && other.form === item.form)).concat(typed);
             const wait = () => {
                 watch.keptUntil = watch.now() + KEPT_FOR + SECOND;
                 clearTimeout(watch.lostTimer);
@@ -1229,8 +1234,7 @@
                 watch.went = went.again ? raw({ vm: form, until: went.until }) : null;
             }
             if (watch.now() > watch.keptUntil) return;
-            const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form) &&
-                watch.holds(form, "", one.row || {}));
+            const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form) && (!inRow(nameOf(form)) || (!!one.row && watch.holds(form, "", one.row))));
             if (wrong) {
                 watch.errors = watch.errors.filter((one) => one !== wrong);
                 Object.assign(form.fieldErrorValues, wrong.values);
@@ -1239,25 +1243,50 @@
             if (!watch.kept.length) return;
             const name = nameOf(form);
             const values = form.fieldsOriginal;
+            // what was typed in a row waits until all of them are there: which one it is of is seen then
+            if (inRow(name) && watch.kept.some((item) => item.row)) watch.rowsCome(form);
             watch.kept = watch.kept.filter((item) => {
+                if (item.row) return true;
                 if (now ? item.form !== form : !keepable(item) || item.box !== boxOf(form) || !sameShown(item.shown, shownIn(form)) || (item.here && !item.here())) return true;
-                const row = item.row && inRow(name);
-                if ((row ? rowless(name) : name) !== item.formName) return true;
+                if (name !== item.formName) return true;
                 let at = item.name;
-                if (item.row && !watch.holds(form, "", item.key)) return true;
                 if (item.inRow) {
                     const rows = watch.rowsWith(form, item.name, item.key);
                     if (rows.length !== 1) return true;
                     at = item.name + rows[0];
                 }
                 if (!own(form.fields, at) && !own(values, at) && item.inRow) return true;
-                form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
-                const theirs = copy(values[at]);
-                if (same(even(theirs), even(item.base)) || same(even(theirs), even(item.mine)) || (moqui.together && moqui.together.settled(form, at))) form.fields[at] = item.mine;
-                else watch.conflict(form, at, { value: item.mine, text: item.mineText, label: item.label, typed: item.text });
+                watch.put(form, at, item);
                 return false;
             });
         },
+        // What was typed is in the form again, or is asked about when another gave the field another value.
+        put(form, at, item) {
+            form.watchCarried_ = Object.assign({}, form.watchCarried_, { [at]: true });
+            const theirs = copy(form.fieldsOriginal[at]);
+            if (same(even(theirs), even(item.base)) || same(even(theirs), even(item.mine)) || (moqui.together && moqui.together.settled(form, at))) form.fields[at] = item.mine;
+            else watch.conflict(form, at, { value: item.mine, text: item.mineText, label: item.label, typed: item.text });
+        },
+        // The form of a row is there with what is stored: once all that come with it are, what was typed in a row is put in the one that is
+        // known to be it. When two are like it none is. What has no row then is out: it waits to be shown (settle).
+        rowsCome(form) {
+            watch.came.add(form);
+            if (watch.came.size > 1) return;
+            root.Vue.nextTick(() => {
+                const { came } = watch;
+                watch.came = new Set();
+                watch.kept = watch.kept.filter((item) => {
+                    if (!item.row || !keepable(item) || item.out || (item.here && !item.here())) return true;
+                    const rows = watch.rowForms(item.formName, item.box, item.key).filter((one) => sameShown(item.shown, shownIn(one)));
+                    const [row] = rows;
+                    if (rows.length === 1 && came.has(row) && (own(row.fields, item.name) || !!watch.control(row, item.name))) { watch.put(row, item.name, item); return false; }
+                    // the row it was typed in is another now, or gone
+                    if (came.has(item.form) || !watch.forms().includes(item.form)) item.out = true;
+                    return true;
+                });
+            });
+        },
+        came: new Set(),
         // The user and another gave a field two values: it shows the other's now, and is asked about soon, with any others.
         // mine: {value, text (as it was shown), label, typed (it is a text)}.
         conflict(form, name, mine) {

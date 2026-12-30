@@ -311,11 +311,11 @@ save adds or removes something before it.
   wait to be saved ([List views](#the-changes-of-the-lanes-and-of-a-tree)).
 - **What it does** (`inPlace.answer`): the dialogs and menus the form is in close, the screen is asked for once, and its text is put in
   (`inPlace.put`, through `moqui.watch.redraws`). The form saved goes on from what the page says now, so a hidden version or operation
-  key is the new one; what was typed in other forms stays, in a list by the row's record (`moqui.watch.rowKey`): the key fields of its
-  view, or those the list names (`data-key-fields`) with what the row posts and does not show, else all its values that no control
-  shows but for versions (`...Revision`, `...Hash`, `...Stamp`, `expected...`). What was typed in a row that cannot be told by them is
-  offered to be copied. Every form, one without a transition too,
-  holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
+  key is the new one; what was typed in other forms stays. In a list it goes back by itself only into the one row that is known to be the
+  same record (`moqui.watch.rowKey`), else it is offered to be copied. The row is known by the key fields of its view, or by those the list
+  names (`data-key-fields`) with what the row posts and does not show, but for versions (`...Revision`, `...Hash`, `...Stamp`,
+  `expected...`); in any other list all that the row has must be as it was, also what was empty and the versions. Two rows that are alike
+  are not known. Every form, one without a transition too, holds what a page loaded anew would (`moqui.watch.merge`): a field its new data lacks is not posted, nor any of a row that left a
   list that is one form, and what was typed in such a row is offered to be copied. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
 - **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.

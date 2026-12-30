@@ -490,7 +490,7 @@ feature("a row that left a list is not posted by a later save, nor a field its f
 const ROWS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1',4],['R2',4],['R3',4],['',7],['',7]];window.turn=1;window.keyed='';")
     .replace("'<div class=\"tbody\">'+order.lines", `'<div class="tbody"'+(keyed?' data-key-fields="orderId rowId"':'')+'>'+rows.map(([id,left],at)=>'<m-form id="Row_'+at+'" name="Row_'+at+'" action="/note" :fields-initial="{orderId:\\'O1\\',rowId:\\''+id+'\\',hash:\\'h'+turn+'\\',expectedRevision:\\''+turn+'\\',lastChangeDate:\\'179'+turn+'\\',whenText:\\''+turn+' min ago\\',whenText_display:\\''+turn+' min ago\\',left:\\''+left+'\\',left_display:\\''+left+'\\',note:\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form>').join('')+'</div>'+
             '<div class="tbody">'+order.lines`)
-feature("what is typed in a row stays with its record though a save changes its hash, its revision and how long ago it was; in another record, one that may be another, or one of two alike it is not put, but can be copied", {
+feature("what is typed in a row of a list that names its key fields stays with its record though a save changes its hash, its revision and how long ago it was; without them, and in another record or one of two alike, it is not put, but can be copied", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
         page.setContent(ROWS)
@@ -519,8 +519,59 @@ feature("what is typed in a row stays with its record though a save changes its 
     },
     then({ first, other, keyed }) {
         keyed == ["R7=,R2=of R2,=", "of R1,of none"]
-        first == ["R2=of R2,R3=,=,=", "of R1,of R3,of none,of none"]
+        // another hash and no key fields: they may be other records
+        first == ["R2=,R3=,=,=", "of R1,of R2,of R3,of none,of none"]
         other == ["R9=", "of R2"]
+    }
+})
+
+// rows as they are given, the names in ctl with a control, each a form of its own (Row_0) and again all in one form (All)
+const GIVEN = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[];window.ctl=['note'];window.keyed='';window.first=(one)=>JSON.stringify(one).replace(/\"/g,'&quot;');")
+    .replace("'<div class=\"tbody\">'+order.lines", `'<div'+(keyed?' data-key-fields="'+keyed+'"':'')+'>'+rows.map((one,at)=>'<m-form id="Row_'+at+'" name="Row_'+at+'" action="/note" :fields-initial="'+first(Object.assign({note:''},one))+'" v-slot="f">'+ctl.map((n)=>line(n,n)).join('')+'</m-form>').join('')+
+            '<m-form id="All" name="All" action="/note" :fields-initial="'+first(Object.assign({_isMulti:'true'},...rows.map((one,at)=>Object.fromEntries(Object.entries(Object.assign({note:''},one)).map(([k,v])=>[k+'_'+at,v])))))+'" v-slot="f">'+rows.map((one,at)=>ctl.map((n)=>line(n+'_'+at,n)).join('')).join('')+'</m-form></div>'+
+            '<div class="tbody">'+order.lines`)
+// what was typed in the rows that were (its place there), by the rows that are now, and what is offered: [was, now, in, offered, key fields, names with a control]
+const ROW_CASES = {
+    "another record that differs in its revision alone": [[{ postId: "P1", revision: "5" }], [{ postId: "P1", revision: "6" }], "-", "0"],
+    "another that differs in its hash alone": [[{ repo: "R", commitHash: "a" }], [{ repo: "R", commitHash: "b" }], "-", "0"],
+    "two rows of two hashes in the other order": [[{ repo: "R", commitHash: "a" }, { repo: "R", commitHash: "b" }], [{ repo: "R", commitHash: "b" }, { repo: "R", commitHash: "a" }], "1,0", ""],
+    "a new row like it before it": [[{ orderId: "O1", productId: "A", lineRevision: "1" }], [{ orderId: "O1", productId: "A", lineRevision: "9" }, { orderId: "O1", productId: "A", lineRevision: "2" }], "-,-", "0"],
+    "a new row that is the same but for its place": [[{ orderId: "O1", productId: "A" }], [{ orderId: "O1", productId: "A" }, { orderId: "O1", productId: "A" }], "-,-", "0"],
+    "a row without its id, then a record that has one": [[{ orderId: "O1", lineId: "" }], [{ orderId: "O1", lineId: "L7" }], "-", "0"],
+    "the row to add with, after a record was added": [[{ itemId: "I1" }, { itemId: "" }], [{ itemId: "I1" }, { itemId: "I2" }, { itemId: "" }], "0,-,1", ""],
+    "a record's row that went, before the row to add with": [[{ itemId: "I1" }, { itemId: "" }], [{ itemId: "" }], "1", "0"],
+    "another value than the row had": [[{ orderId: "O1" }], [{ orderId: "O1", lineId: "L7" }], "-", "0"],
+    "a key that the user sees in a control": [[{ orderId: "O1", code: "X" }], [{ orderId: "O1", code: "Y" }], "-", "0", "code", ["note", "code"]],
+    "the same, in two rows": [[{ orderId: "O1", code: "X" }], [{ orderId: "O1", code: "X" }, { orderId: "O1", code: "X" }], "-,-", "0", "code", ["note", "code"]],
+    "the same record by its key fields, with another hash and at another place": [[{ lineId: "L1", hash: "a" }], [{ lineId: "L2", hash: "b" }, { lineId: "L1", hash: "b" }], "-,0", "", "lineId"],
+    "two rows with those key fields": [[{ lineId: "L1", hash: "a" }], [{ lineId: "L1", hash: "b" }, { lineId: "L1", hash: "c" }], "-,-", "0", "lineId"]
+}
+feature("what is typed in a row goes back by itself only into the one row that is known to be the same record, in a form for each row and in one for the whole list; else it is offered to be copied", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(GIVEN)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async (cases) => {
+            const wrong = []
+            let turn = 0
+            const drawn = async () => { const name = "Turn " + ++turn; order.name = name; moqui.inPlace.reload(vm.activeContainers.Panel); while (text("Title") !== name || !idle()) await new Promise((done) => setTimeout(done, 5)); await new Promise((done) => setTimeout(done, 20)) }
+            const input = (kind, at) => document.querySelector(kind === "each" ? "#Row_" + at + ' input[name="note"]' : '#All input[name="note_' + at + '"]')
+            for (const [name, [was, now, into, offered, key, controls]] of Object.entries(cases)) for (const kind of ["each", "all"]) {
+                Object.assign(window, { rows: was, keyed: key || "", ctl: controls || ["note"] })
+                await drawn()
+                moqui.watch.kept = []
+                was.forEach((row, at) => { const el = input(kind, at); el.focus(); el.value = String(at); el.dispatchEvent(new Event("input", { bubbles: true })) })
+                rows = now
+                await drawn()
+                const found = [now.map((row, at) => input(kind, at).value || "-").join(), moqui.watch.kept.map((item) => item.mineText).join(), moqui.watch.state.conflicts.length].join(" | ")
+                if (found !== [into, offered, 0].join(" | ")) wrong.push(name + ", " + kind + ": " + found)
+            }
+            return { wrong, turn }
+        }, ROW_CASES)
+    },
+    then({ wrong, turn }) {
+        wrong == []
+        turn == 52
     }
 })
 
