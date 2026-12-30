@@ -360,6 +360,50 @@ fn what_is_no_news_to_the_user_is_not_told() {
     assert_eq!(changed(&session), "Changed, F5 reads it");
 }
 
+/// News of load `load` of the screen, `at` that many milliseconds from now.
+fn hears(session: &mut Session, server: &Server, load: u64, news: Value, at: u64) {
+    let (tab, scope, _) = part(server);
+    let mut one = json!({ "scope": scope, "load": load, "changed": false, "own": false });
+    one.as_object_mut().unwrap().extend(news.as_object().unwrap().clone());
+    push(
+        session,
+        json!({ "watch": "news", "tab": tab, "number": 1, "scopes": [one] }),
+    );
+    session.on_time(Instant::now() + Duration::from_millis(at));
+    session.run_now(server);
+}
+
+/// What the user saved is shown by itself, once it is heard that nothing of another's is in it; with a change of another's
+/// it waits for F5 as any does, whichever is told first.
+#[test]
+fn a_change_of_anothers_is_told_with_the_users_own_save() {
+    let server = Server::new();
+    let mut session = open(&server);
+    let load = part(&server).2;
+    *server.name.lock().unwrap() = "Wall".to_string();
+    hears(&mut session, &server, load, json!({ "own": true }), 1900);
+    assert_eq!(
+        (server.looks(), session.buffer("F.name")),
+        (1, "Fence"),
+        "it waits for the news"
+    );
+    session.on_time(Instant::now() + Duration::from_millis(1200));
+    session.run_now(&server);
+    assert_eq!((session.buffer("F.name"), changed(&session)), ("Wall", String::new()));
+
+    // the others' news come after the look, and are of the load before it
+    let load = part(&server).2;
+    *server.name.lock().unwrap() = "Do not ship".to_string();
+    hears(&mut session, &server, load, json!({ "own": true }), 1900);
+    assert!(part(&server).2 > load, "looked at");
+    let theirs = json!({ "changed": true, "records": by_ana()["records"] });
+    hears(&mut session, &server, load, theirs, 100);
+    session.on_time(Instant::now() + Duration::from_secs(3));
+    session.run_now(&server);
+    assert_eq!(session.buffer("F.name"), "Wall", "not without a word");
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
 fn lapsed() -> Value {
     json!({ "changed": false, "lapsed": true })
 }

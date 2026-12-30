@@ -63,6 +63,9 @@ const RENEW_SHARED: Duration = Duration::from_secs(110);
 const SIZED: [&str; 2] = ["pageSize", "_uiType"];
 /// A body whose text others write is read again no sooner than this after the last time.
 const FOLLOW: Duration = Duration::from_secs(2);
+/// After a look that the user's own save made another, news of others' changes that may be in it are waited for this long:
+/// the server tells of a change within half a second.
+const HEAR: Duration = Duration::from_secs(1);
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -134,6 +137,9 @@ struct Part {
     step: usize,
     looked: Option<Instant>,
     failed: u8,
+    /// It is another by the user's own save, as far as is known: until when news are waited for ([`HEAR`]) before it is shown,
+    /// and the load that others' changes in it may be told of.
+    own_until: Option<(Instant, u64)>,
     /// Another look than the one shown, to be seen a second time before it counts: some screens are another each time.
     doubt: Option<Look>,
     restless: bool,
@@ -162,6 +168,7 @@ impl Part {
             step: 0,
             looked: None,
             failed: 0,
+            own_until: None,
             doubt: None,
             restless: false,
             changed: None,
@@ -712,8 +719,20 @@ impl Session {
             .find(|part| part.scope == scope && part.is_watched());
         // the server has nothing for one it let go, which it said before
         let part = part.filter(|part| !(why == Why::Missing && part.lapsed));
-        if let Some(part) = part.filter(|part| load == 0 || load >= part.load) {
+        let Some(part) = part else {
+            return;
+        };
+        let others = told.changed;
+        if load == 0 || load >= part.load {
             part.tell(told, why, spread, now);
+        } else if others && part.own_until.is_some_and(|(_, from)| load >= from) {
+            // of the load before the look, which has the change in it
+            part.told.get_or_insert_default().add(told);
+        } else {
+            return;
+        }
+        if others && part.own_until.take().is_some() {
+            part.due = Some(now);
         }
     }
 
@@ -770,6 +789,17 @@ impl Session {
         };
         if part.lapsed && in_hand {
             part.due = Some(now + FOLLOW);
+            self.watch_schedule();
+            return;
+        }
+        if part.own_until.is_some_and(|(until, _)| until <= now) {
+            // nobody else changed it: it is shown as it is
+            if in_hand {
+                part.due = Some(now + FOLLOW);
+            } else {
+                (part.own_until, part.told, part.due) = (None, None, None);
+                self.watch_redraw(&key);
+            }
             self.watch_schedule();
             return;
         }
@@ -915,7 +945,7 @@ impl Session {
 
     fn watch_compare(&mut self, flown: &Flown, result: Result<Watched, LinkError>) {
         let now = Instant::now();
-        let (in_hand, has_rows) = (self.is_in_hand(), self.watch_has_rows(&flown.key));
+        let in_hand = self.is_in_hand();
         let Some(part) = self.watch.parts.get_mut(&flown.key) else {
             return;
         };
@@ -970,21 +1000,20 @@ impl Session {
                 return;
             }
         };
-        part.load = flown.load;
+        let shown = std::mem::replace(&mut part.load, flown.load);
         part.at = now;
         if part.look.as_ref().is_some_and(|shown| shown.alike(&look)) {
             part.look = Some(look);
-            part.doubt = None;
+            (part.doubt, part.own_until) = (None, None);
             // someone took it back
             part.changed = None;
             self.watch_name_changer();
             self.together_looked();
             return;
         }
-        let own = told.own && !told.changed;
-        if lapsed || (own && has_rows && part.changed.is_none()) {
+        if lapsed {
             if in_hand {
-                (part.told, part.lapsed, part.due) = (Some(told), lapsed, Some(now + FOLLOW));
+                (part.told, part.lapsed, part.due) = (Some(told), true, Some(now + FOLLOW));
             } else {
                 self.watch_redraw(&flown.key);
             }
@@ -995,11 +1024,14 @@ impl Session {
             self.watch_name_changer();
             return;
         }
-        if own {
-            // the user's own save here: what it answered with is what they saw
-            part.look = Some(look);
+        if told.own && !told.changed {
+            // The user's own save here, and maybe another's change with it that is not told yet. What is not shown is not taken
+            // for seen.
+            let from = part.own_until.map_or(shown, |(_, from)| from.min(shown));
+            (part.told, part.own_until, part.due) = (Some(told), Some((now + HEAR, from)), Some(now + HEAR));
             return;
         }
+        part.own_until = None;
         if told.records.is_empty() {
             if part.restless {
                 return;
@@ -1047,29 +1079,6 @@ impl Session {
         self.overlays.iter().any(is_open)
             || self.index.components.iter().any(is_moving)
             || self.lanes.any_waiting(on_its_way)
-    }
-
-    /// Whether the part `key` shows a list, or a board or another view of its rows.
-    fn watch_has_rows(&self, key: &Key) -> bool {
-        let nodes = match key {
-            Key::Leaf => Some(&self.model().c),
-            Key::Parent(path) => {
-                let mut parents = self.nav.parents().iter();
-                parents
-                    .find(|level| level.model.screen.path == *path)
-                    .map(|level| &level.model.c)
-            }
-            Key::Fragment(id) => self.fragments.get(id),
-        };
-        let mut found = false;
-        crate::model::walk(nodes.map_or(&[], Vec::as_slice), &mut |node| {
-            found |= match node {
-                Node::FormList { .. } => true,
-                Node::Component { name, .. } => crate::components::find(name).is_some_and(|one| one.shows_rows()),
-                _ => false,
-            };
-        });
-        found
     }
 
     /// Read the part `key` again and show it as it is now, without a word.
