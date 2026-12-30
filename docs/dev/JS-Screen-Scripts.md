@@ -356,7 +356,7 @@ So a map with an expression that may be null, as `{facilityId:asset?.facilityId}
 `asset?.facilityId ?? facilityId` where that is meant. A response's `parameter-map` has the same rule. An empty text (`''`) is a
 value: a post sends it, and an address leaves it out. A `parameter` element with no value changes nothing. In a link the
 [page parameters](../ui/Qvt-Client.md#page-parameters) of an app root stay whatever the map says, as the page is still of them; a
-response with a null leaves them. With `pass-through-parameters` those of the request come last, over the map. In a
+response with a null takes them off too. With `pass-through-parameters` those of the request come last, over the map. In a
 form's `hidden-parameters` a null only adds nothing. A script's `addParameter(name, null)` changes nothing either: it has
 `removeParameter`.
 
