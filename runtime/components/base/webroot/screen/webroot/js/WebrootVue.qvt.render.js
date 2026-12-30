@@ -10975,7 +10975,7 @@
               }, 8, ["onSubmit", "onReset"]))
             }
         } },
-        "m-form-list": { hash: "3cd3f5c9", make: function (Vue) {
+        "m-form-list": { hash: "acdfdf43", make: function (Vue) {
             const { renderList: _renderList, Fragment: _Fragment, openBlock: _openBlock, createElementBlock: _createElementBlock, renderSlot: _renderSlot, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createCommentVNode: _createCommentVNode, createElementVNode: _createElementVNode, createVNode: _createVNode, normalizeClass: _normalizeClass, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -10992,7 +10992,7 @@
                 (!_ctx.multi && !_ctx.skipForm)
                   ? (_openBlock(true), _createElementBlock(_Fragment, { key: 0 }, _renderList(_ctx.rowList, (fields, rowIndex) => {
                       return (_openBlock(), _createBlock(_component_m_form, {
-                        key: rowIndex,
+                        key: _ctx.rowKeys[rowIndex],
                         name: _ctx.idVal+'_'+rowIndex,
                         id: _ctx.idVal+'_'+rowIndex,
                         action: _ctx.action,
@@ -11031,7 +11031,7 @@
                           return _renderSlot(_ctx.$slots, "rowForm", {
                             fields: fields,
                             rowIndex: rowIndex
-                          }, undefined, undefined, rowIndex)
+                          }, undefined, undefined, _ctx.rowKeys[rowIndex])
                         }), 128))
                       ]),
                       _: 3
@@ -11128,7 +11128,9 @@
                       class: "tbody"
                     }, [
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.rowList, (fields, rowIndex) => {
-                        return (_openBlock(), _createElementBlock(_Fragment, { key: rowIndex }, [
+                        return (_openBlock(), _createElementBlock(_Fragment, {
+                          key: _ctx.rowKeys[rowIndex]
+                        }, [
                           _createElementVNode("div", {
                             role: "row",
                             class: _normalizeClass(["tr", {selected:_ctx.selected[rowIndex]}]),
@@ -19834,8 +19836,8 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "444380c1", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementBlock: _createElementBlock, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
+        "m-watch-layer": { hash: "16aaf9a4", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementVNode: _createElementVNode, createVNode: _createVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_watch_notice = _resolveComponent("m-watch-notice")
@@ -19869,59 +19871,56 @@
                       }, null, 8, ["bar", "class"]))
                     : _createCommentVNode("", true)
                 ], 8, ["to", "disabled"])),
-                (_ctx.s.lists || (_ctx.s.notice && _ctx.s.postponed) || (_ctx.peopleChip && !_ctx.s.peopleOpen))
-                  ? (_openBlock(), _createElementBlock("div", {
-                      key: 0,
-                      class: "m-watch-chips",
-                      role: "status"
-                    }, [
-                      (_ctx.peopleChip && !_ctx.s.peopleOpen)
-                        ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 0,
-                            dense: "",
-                            rounded: "",
-                            unelevated: "",
-                            "no-caps": "",
-                            color: "secondary",
-                            icon: "sym_o_group",
-                            class: "q-px-sm",
-                            "data-watch": "people",
-                            label: _ctx.peopleChip,
-                            onClick: _ctx.people
-                          }, null, 8, ["label", "onClick"]))
-                        : _createCommentVNode("", true),
-                      (_ctx.s.notice && _ctx.s.postponed)
-                        ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 1,
-                            dense: "",
-                            rounded: "",
-                            unelevated: "",
-                            "no-caps": "",
-                            color: "primary",
-                            icon: "sym_o_sync",
-                            class: "q-px-sm",
-                            "data-watch": "again",
-                            label: _ctx.t('Page changed'),
-                            onClick: _ctx.again
-                          }, null, 8, ["label", "onClick"]))
-                        : _createCommentVNode("", true),
-                      (_ctx.s.lists)
-                        ? (_openBlock(), _createBlock(_component_q_btn, {
-                            key: 2,
-                            dense: "",
-                            rounded: "",
-                            unelevated: "",
-                            "no-caps": "",
-                            color: "primary",
-                            icon: "refresh",
-                            class: "q-px-sm",
-                            "data-watch": "lists",
-                            label: _ctx.t('List changed: refresh'),
-                            onClick: _ctx.refresh
-                          }, null, 8, ["label", "onClick"]))
-                        : _createCommentVNode("", true)
-                    ]))
-                  : _createCommentVNode("", true),
+                _createElementVNode("div", {
+                  class: "m-watch-chips",
+                  role: "status"
+                }, [
+                  (_ctx.peopleChip && !_ctx.s.peopleOpen)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 0,
+                        dense: "",
+                        rounded: "",
+                        unelevated: "",
+                        "no-caps": "",
+                        color: "secondary",
+                        icon: "sym_o_group",
+                        class: "q-px-sm",
+                        "data-watch": "people",
+                        label: _ctx.peopleChip,
+                        onClick: _ctx.people
+                      }, null, 8, ["label", "onClick"]))
+                    : _createCommentVNode("", true),
+                  (_ctx.s.notice && _ctx.s.postponed)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 1,
+                        dense: "",
+                        rounded: "",
+                        unelevated: "",
+                        "no-caps": "",
+                        color: "primary",
+                        icon: "sym_o_sync",
+                        class: "q-px-sm",
+                        "data-watch": "again",
+                        label: _ctx.t('Page changed'),
+                        onClick: _ctx.again
+                      }, null, 8, ["label", "onClick"]))
+                    : _createCommentVNode("", true),
+                  (_ctx.s.lists)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 2,
+                        dense: "",
+                        rounded: "",
+                        unelevated: "",
+                        "no-caps": "",
+                        color: "primary",
+                        icon: "refresh",
+                        class: "q-px-sm",
+                        "data-watch": "lists",
+                        label: _ctx.t('Something changed: refresh'),
+                        onClick: _ctx.refresh
+                      }, null, 8, ["label", "onClick"]))
+                    : _createCommentVNode("", true)
+                ]),
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.s.conflictShow,
                   "onUpdate:modelValue": $event => ((_ctx.s.conflictShow) = $event),

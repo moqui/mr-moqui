@@ -786,7 +786,7 @@ test("another's change that comes with the user's own save is offered as any oth
     assert.deepEqual([$("#title").textContent, watch.state.notice, part().text === text, part().load > load], [title, null, true, true], "not shown, and not taken for seen");
     // the news of it are of the load that was shown
     theirs(load);
-    await until("the notice", () => watch.state.notice);
+    assert.equal((await until("the notice", () => watch.state.notice)).by, "user", "and who it was");
     assert.equal($("#title").textContent, title);
     await press("apply");
     assert.equal($("#title").textContent, order.name);

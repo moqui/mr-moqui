@@ -8,7 +8,7 @@ const PAGE = files.read("test/client/pages/WebrootInPlace.html")
 
 // a list whose rows have only a button that posts; the browser gives the click to the element that was pressed, whichever record it is of by then
 const PRESSED = PAGE.replace("window.asked=[];", "window.asked=[];window.posted=[];window.rows=[['R1','One'],['R2','Two'],['R3','Three']];")
-    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="table" id="Bare"><div class="tbody">'+rows.map(([id],at)=>'<div class="tr" tabindex="'+(at?-1:0)+'"><b>'+id+'</b><m-form id="Cut_'+at+'" name="Cut_'+at+'" action="/cut"><input type="hidden" name="rowId" value="'+id+'"><q-btn type="submit" label="Cut"></q-btn></m-form></div>').join('')+'</div></div><m-dynamic-container id="Panel"`)
+    .replace("'<m-dynamic-container id=\"Panel\"", `'<div class="table" id="Bare"><div class="tbody">'+rows.map(([id],at)=>'<div class="tr" tabindex="'+(at?-1:0)+'"><b>'+id+'</b><m-form id="Cut_'+at+'" name="Cut_'+at+'" action="/cut"><input type="hidden" name="rowId" value="'+id+'"><q-btn type="submit" label="Cut"></q-btn></m-form><i class="plain" role="button" tabindex="0">+</i></div>').join('')+'</div></div><m-dynamic-container id="Panel"`)
     .replace("'/hold':()=>{", "'/cut':()=>{posted.push(window.body.get('rowId'));return '/apps/Order?orderId=O1';},'/hold':()=>{")
 feature("a page is not drawn in place while a button in it is pressed, by pointer or key, so the click goes to the record that was pressed; one that was held for longer than the page waits does nothing", {
     when() {
@@ -131,11 +131,20 @@ feature("after a page was drawn that nobody asked for, a press does nothing wher
                 dragged.push(inPlace.isBusy())
             }
             out.dragged = dragged.map(Number).join("")
-            // the browser gives a click for each time that Enter repeats
+            // the browser gives a button that is none of Quasar's a click for each time that Enter repeats
             const key = (el, name, more) => el.dispatchEvent(new KeyboardEvent(name, Object.assign({ bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13 }, more)))
             const click = (el) => { const event = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }); event.qKeyEvent = true; el.dispatchEvent(event) }
-            const enter = async () => { const el = button(0); el.focus(); key(el, "keydown"); click(el); await wait(40); key(button(0), "keydown", { repeat: true }); click(button(0)); await wait(40); key(button(0), "keyup"); return posted.splice(0).join() }
-            out.held = [await enter(), await enter()].join("|")
+            const el = document.querySelector("#Bare .plain")
+            let clicks = 0
+            el.addEventListener("click", () => { clicks++ })
+            const enter = () => {
+                el.focus()
+                key(el, "keydown"); click(el)
+                for (let left = 2; left; left--) { key(el, "keydown", { repeat: true }); click(el) }
+                key(el, "keyup")
+                return clicks
+            }
+            out.held = [enter(), enter()].join()
             return out
         })
     },
@@ -147,6 +156,6 @@ feature("after a page was drawn that nobody asked for, a press does nothing wher
         out.asked == "R3"
         out.busy == "01000100"
         out.dragged == "101010"
-        out.held == "R3|R3"
+        out.held == "1,2"
     }
 })

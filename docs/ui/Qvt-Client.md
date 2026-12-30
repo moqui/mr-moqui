@@ -364,8 +364,14 @@ save adds or removes something before it.
   `m-list-views`). A page's answer waits while a card or an event is dragged or a move is on its way (15 s at most, `inPlace.WAIT`), and is
   asked for again when that was saved meanwhile (`inPlace.saves`). It also waits while something is pressed, by pointer or
   by a key on a button, until the click was handled (2 s at most, `inPlace.PRESS`), as the browser gives the click to the element that was pressed, which may be another
-  record's once the page is drawn; a click whose page was drawn meanwhile does nothing. A change in lanes or a tree that waits to be saved
+  record's once the page is drawn; a click whose page was drawn meanwhile does nothing. `inPlace.pressing()` is the one place that knows of a
+  press, with a drag of the browser's own; a key's lasts until it goes up, and of the clicks it gives while it is held only the first one counts.
+  What nobody asked for (`moqui.watch.drawSoon`) waits while `inPlace.isBusy()`: also while the mouse goes over a row or a card
+  (`inPlace.pointed`), and for half a second after it a press where another record is than before does nothing (`inPlace.aimed`, `isMissed`).
+  A change in lanes or a tree that waits to be saved
   stays where it was put and goes on from the page's rows ([List views](#the-changes-of-the-lanes-and-of-a-tree)). The open card of an event follows its event.
+- **The template** of each page drawn is compiled in the browser with `moqui.qvt.compile`: `Vue.compile` keeps the render function of every text it
+  was given for as long as the page is open, about 0.9 MB for a text of 160 KB, and this keeps none.
 - **What is given once** (a link just made, a code, a draft in a form's fields) has the class `m-shown-once` on the element with it. The page is
   always drawn as it is now, so the next answer takes it away, as a page load does. An answer that has such an element is drawn though another
   save crossed it, and then the page is asked for again. An answer the user did not ask for (that one, `moqui.inPlace.reload`, a panel's
@@ -2083,6 +2089,8 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   closes when its page is left (Back), and nothing is sent. An in-place edit (`m-editable`)
   saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
   its `id`.
+- An entry of a `section-iterate` is in no list, so its dialog goes by what it sends, else by what it says. A page made anew opens a row's dialog
+  again where its record is, and that of an entry not (`moqui.watch.reopens`).
 - A card of a board, like a step or a row of the tree, is its record's where the key fields are known, so its cells and what is open over it
   go with it when its number is another.
 - The focus goes with its record as the rows move: that of the row that the row keys act on, of a button or a link in a row, and of a field with

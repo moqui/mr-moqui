@@ -31,14 +31,18 @@ can see says nothing; the stamps the forms send are renewed without a word.
 - **A row that comes, goes or moves** counts as a change of its list. The numbers around a list go with it: how many are open, a
   tab's title, a badge. So a page where only a list and such numbers are others has the chip. A word, a name, a status or a date outside
   the lists, a number in a field, or a change of a record that the page is about opens the window. When a list gets its first row or loses its
-  last one, the paragraphs and links outside the lists are not looked at: they say that there is none and what to do then.
-- **What the user made or changed in this tab** is not offered to them. A list that has not shown it yet draws it by itself, also where it
-  takes the row out of the list. What they do in another tab is offered as others' changes are.
+  last one, the paragraphs and links outside the lists that are only there or only gone are passed over: they say that there is none and
+  what to do then. One that is another now ("Cancelled, do not ship") opens the window.
+- **What the user made or changed in this tab** is not offered to them: what has not shown it yet is drawn by itself, a page, a list and a
+  screen that loads its own data alike. That waits up to a second for the news of what others changed meanwhile, which came with the same
+  answer: with such news it is offered as any change is, and nothing counts as seen before it is drawn. Where it would take something typed
+  with it, it comes with the next change. What they do in another tab is offered as others' changes are.
 - **When a right of the user's ended** ([The rights of now](#the-rights-of-now)) the page is read again, and what is another is drawn at once
   with no reason shown. Nothing is said when nothing is another. What they typed and has no place any more is offered to be copied, and a
   dialog over a record that is gone closes. A page they may not see any more shows what it shows one who opens it, and is not asked for
   again until they load it.
-- **What is drawn unasked** waits while the user drags a card or a row, and in a tab nobody used for five minutes until it is used.
+- **What is drawn unasked** waits while the user presses or drags something and while the mouse goes over a row or a card (15 s at most), and
+  in a tab nobody used for five minutes until it is used. For half a second after it a press does nothing where another record is than before.
 
 Apply shows the page as it is now and keeps what was typed:
 
@@ -54,7 +58,12 @@ Apply shows the page as it is now and keeps what was typed:
   to, or that a link loaded in a container. When the page itself gives a container another record, the text goes with the
   container.
 - The row the user looks at stays where it is on the screen when rows come in above it.
-- An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
+- An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed. A row's dialog
+  is known by the row's number: it closes when the row is another record's by then, also where its own record only has another place, and
+  what was typed in it is offered to be copied. So is one of an entry of a `section-iterate`. A page that is made anew opens it again where
+  its record is.
+- What the same change made of another part of the page is taken with it, though that is looked at a little later.
+- The focus goes back to the field or the row it was in before the chip or the window was pressed, else to the list, and never to a button.
 
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
