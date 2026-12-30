@@ -324,6 +324,9 @@ save adds or removes something before it.
   has been in it (`moqui.watch.quiet`). What no form can take any more is offered at once, with
   what is offered already; what waits for a form that is still to come is offered after 4 s, or when the page has loaded. When a further save is answered meanwhile
   the page is asked for again. When the request fails the page stays as it was, the error shows and the form can be sent again.
+- **Another script**: a `<script>` in a screen's text runs once, as it is put in the page. When the answer has other scripts than the text shown
+  (another text or `src`, one more or less, also in a closed dialog), what shows it (the level of the page or the container) is made anew, with what
+  was typed put back (`inPlace.anew`). A script that is the same does not run again, though what it reads from the page may be another.
 - **What an agent may do in it** is told as for the same page made anew ([Assist, Acts in the page](../ai/Assist.md#acts-in-the-page)): `inPlace.templateOf`
   and `inPlace.slotOf` answer for the components and slots made here alone, and what an act loads into a container goes with the act (`refresh`'s `load`).
 - **A default tab the app does not offer**: where the last screen shown has no place for a subscreen, that screen is the page.

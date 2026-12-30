@@ -405,6 +405,41 @@ feature("a container goes on from the address a link gave it, drawn in place as 
     }
 })
 
+// a page and its panel, each with a script that draws something of the data once
+const DRAWS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<u id="Chart"></u><m-container-dialog id="ChartDialog" button-text="Chart"><p>Closed</p>'+(order.chart===false?'':'<script>document.getElementById("Chart").textContent="'+order.lines.length+' lines"<\\/script>')+'</m-container-dialog>'+
+        '<m-dynamic-container id="Panel"`)
+    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", `'<i id="PanelText">'+order.status+'</i><m-form id="Ask" name="Ask" action="/note" :fields-initial="{ask:\\'\\'}" v-slot="f">'+line('ask','Ask')+'</m-form><u id="Small"></u>'+(order.small?'<script>document.getElementById("Small").textContent="'+order.small+'"<\\/script>':'')`)
+    .replace("at.pathname==='/apps/Order.qvt'?{", "at.pathname!=='/none'?{").replace("['m-form',", "['m-form','m-script',")
+feature("a page or a container whose script is another now is made anew, so that it draws what is there now, with what was typed kept; with the script as it was it is drawn in place", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(DRAWS)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(() => {
+            const wait = (left = 100) => new Promise((resolve) => setTimeout(resolve, 10)).then(() => (left && !idle() ? wait(left - 1) : new Promise((resolve) => setTimeout(resolve, 60))))
+            const now = () => [text("Title"), text("Chart"), text("Small"), input("Note").value, input("Ask").value, input("Edit").value].join("|")
+            const save = (name) => { type("Edit", name); named("Save").click(); return wait() }
+            const out = {}
+            let [title, small] = [null, null]
+            const marks = () => { title = document.getElementById("Title"); small = document.getElementById("Small") }
+            const stay = () => [title.isConnected, small.isConnected].join()
+            // the script is in a closed dialog, which does not run it
+            document.getElementById("Chart").textContent = "a chart"
+            type("Note", "half a note"); type("Ask", "half a question"); marks()
+            return save("Second").then(() => { out.same = now() + " " + stay(); order.lines.pop(); order.small = "7"; marks(); return save("Third") })
+                .then(() => { out.other = now() + " " + stay(); marks(); order.small = "8"; asked.length = 0; vm.activeContainers.Panel.reload(); return wait() })
+                .then(() => { out.panel = now() + " " + stay() + " " + asked.join(); marks(); order.chart = false; return save("Fourth") }).then(() => { out.gone = now() + " " + stay(); return out })
+        })
+    },
+    then({ same, other, panel, gone }) {
+        same == "Second|a chart||half a note|half a question|Second true,true"
+        other == "Third||7|half a note|half a question|Third false,false"
+        // the panel alone, asked for once
+        panel == "Third||8|half a note|half a question|Third true,false Panel.qvt"
+        gone == "Fourth||8|half a note|half a question|Fourth false,false"
+    }
+})
+
 feature("a container that is sent to another record and on from there, or read again, before that record has come: the one shown is not drawn as the other", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })

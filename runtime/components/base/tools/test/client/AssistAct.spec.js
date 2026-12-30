@@ -206,6 +206,15 @@ feature("a page drawn in place is judged as the same page made anew, by the text
                 moqui.inPlace.put(at(), viewed.replace("A fold", "Another fold"), false)
                 return Vue.nextTick().then(() => page.perform({ action: "act", kind: "click", ref, label: "", maxChars: 300 })).then((act) => { out.ref = [act.problem, el.isConnected, /Another fold/.test(lineOf("Another fold"))] })
             }).then(() => {
+                // a script put a listener on a control, and the next answer has no script
+                const heard = window.heard = []
+                moqui.inPlace.put(at(), viewed + "<script>document.querySelector('[data-ai-act] button').addEventListener('click', () => heard.push('old'))</script>", false)
+                return Vue.nextTick().then(() => { out.script = [say("Only shows")]; moqui.inPlace.put(at(), viewed, false); return Vue.nextTick() }).then(() => {
+                    out.script.push(say("Only shows"))
+                    document.querySelector("[data-ai-act] button").click()
+                    out.script.push(heard.length)
+                })
+            }).then(() => {
                 // a script of the screen's own that says it is such a page
                 fixtures.declared = Vue.markRaw({ name: "mInPlace", template: viewed, mqInPlace: { text: () => "<p></p>", take() {} }, mounted() { document.addEventListener("moquiNone", () => post("heard")) } })
                 return show("declared").then(() => { out.own = say("Expand A fold"); return out })
@@ -218,6 +227,7 @@ feature("a page drawn in place is judged as the same page made anew, by the text
         found.viewed == []
         found.view == ["press", "it may open a part of the screen's own", "it may open a part of the screen's own", "it may open a part of the screen's own", "press"]
         found.ref == ["gone", true, true]
+        found.script == ["it may open a part of the screen's own", "press", 0]
         found.own == "the screen's own script may hear it"
     },
 })

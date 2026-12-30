@@ -1404,6 +1404,10 @@
     // component any name and any key.
     const madeInPlace = new WeakMap();
     const slotsWrapped = new WeakMap();
+    // one that was made anew for what vm shows in place (inPlace.put), to the first of them
+    const madeAgain = new WeakMap();
+    // The scripts in a screen's text, with what they are loaded from. They run once, as they are put in the page.
+    const scriptsIn = (text) => (String(text || "").match(/<script\b[^>]*\/>|<script\b[\s\S]*?<\/script>/g) || []).join("\n");
     // A page updated in place (docs/ui/Qvt-Client.md, Pages updated in place): the answer of a screen that does not say update-in-place="false"
     // (X-Moqui-In-Place) is a component that takes another answer of the same screen (take). Vue then compares the two, so only what
     // differs is drawn, and the components that are in both stay, with what was typed in them. After a save that is answered with the
@@ -1561,20 +1565,45 @@
         }),
         // Another answer of its screen in vm. What was typed in its forms is put back in them, by their records (WebrootWatch.js). unasked:
         // the user did not ask for it, so what it takes away that is shown only once is offered to be copied.
-        put(vm, text, unasked) {
-            const { take } = inPlace.of(vm);
+        // One with other scripts than the text before it is made anew: a script does not run again in place, and what it did stays with the
+        // elements (a chart with the numbers of before, a listener that no script of the page is there for). By the text, as one in a closed
+        // dialog counts too. kept: what was typed is kept already (WebrootWatch.js, apply). True when it is drawn in place.
+        put(vm, text, unasked, kept) {
+            const { take, text: shown } = inPlace.of(vm);
             const once = unasked && moqui.watch ? inPlace.shownOnce() : [];
+            const stays = scriptsIn(text) === scriptsIn(shown());
             // a form that comes with it does not take the cursor
             formFocus.reload();
-            if (moqui.watch) moqui.watch.redraws(vm, () => take(text)); else take(text);
+            if (!stays) inPlace.anew(vm, text, kept);
+            else if (moqui.watch) moqui.watch.redraws(vm, () => take(text));
+            else take(text);
             // its elements stay and may be of another record now, so what an agent was told of them does not hold (WebrootAssistPage.js)
             const told = () => { if (moqui.assist && moqui.assist.page && moqui.assist.page.redrawn) moqui.assist.page.redrawn(vm.$el); };
             told();
             vm.$nextTick(told);
             if (once.length) vm.$nextTick(() => { const now = inPlace.shownOnce(); moqui.watch.offer(once.filter((one) => one && !now.includes(one))); });
+            return stays;
         },
-        // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is, or is not to be. again: run
-        // when a save was answered meanwhile and the screen is asked for once more. unasked: not for a save of the user's in a form or a
+        // What vm shows made anew of an answer that is here, with what was typed in it, also in the levels and containers that load again in it.
+        anew(vm, text, kept) {
+            const before = vm.activeComponent || vm.curComponent;
+            const comp = inPlace.component(text, vm.activeComponent ? undefined : vm.id);
+            madeAgain.set(comp, inPlace.first(before));
+            if (moqui.watch && !kept) {
+                const [here, since] = [moqui.stillHere(), Date.now()];
+                moqui.watch.keepWhile(() => here() && Date.now() - since < formFocus.MS, here);
+                moqui.watch.draws(vm);
+            }
+            if (!vm.activeComponent) { vm.curComponent = comp; return; }
+            vm.$root.activeSubscreens.splice(vm.pathIndex + 1);
+            vm.activeComponent = comp;
+            vm.useKey++;
+        },
+        // what stays the same of a component that vm shows when it is made anew
+        first: (comp) => madeAgain.get(comp) || comp,
+        // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is ("anew" when it was made anew,
+        // and what is in it loads by itself), or is not to be. again: run when a save was answered meanwhile and the screen is asked for once
+        // more. unasked: not for a save of the user's in a form or a
         // field (put). load: the act of Assist's this is for, with which what comes up of it goes as in a screen made anew (drawFor).
         refresh(vm, params, done, again, unasked, load = moqui.loadFor(vm)) {
             const rootVm_ = vm.$root;
@@ -1595,7 +1624,7 @@
                 Array.from(laneQueues.values()).forEach((queue) => queue.run());
             };
             // a container that was sent to another screen meanwhile is not asked for that one here
-            const there = () => (vm.activeComponent || vm.curComponent) === comp && !vm.$.isUnmounted && (isPage || moqui.parseHref(vm.curUrl).path === at);
+            const there = () => inPlace.first(vm.activeComponent || vm.curComponent) === inPlace.first(comp) && !vm.$.isUnmounted && (isPage || moqui.parseHref(vm.curUrl).path === at);
             rootVm_.loading++;
             let since = 0;
             const take = (now) => {
@@ -1617,11 +1646,12 @@
                 if (next) {
                     vm.inPlaceBehind_ = late || behind;
                     vm.load_ = load;
-                    moqui.drawFor(load, vm, () => inPlace.put(vm, next.text(), mine.unasked || late));
+                    let stays = true;
+                    moqui.drawFor(load, vm, () => { stays = inPlace.put(vm, next.text(), mine.unasked || late); });
                     vm.$nextTick(() => {
                         const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];
                         if (dialog && "isShown" in dialog) dialog.isShown = true;
-                        over(true);
+                        over(stays ? true : "anew");
                     });
                     // the page of now is on its way already, or is asked for
                     if (late && vm.inPlaceAsked_) vm.inPlaceAsked_.unasked = true;
@@ -3336,12 +3366,16 @@
                     this.placed_ = url;
                     this.curUrl = url;
                 }
-                inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => { if (drawn) { if (this.curUrl === url) this.shownUrl = url; inPlace.panels(this); } }, null, unasked === true);
+                inPlace.refresh(this, moqui.searchToObj(moqui.parseHref(url).search), (drawn) => {
+                    if (!drawn) return;
+                    if (this.curUrl === url) this.shownUrl = url;
+                    if (drawn === true) inPlace.panels(this);
+                }, null, unasked === true);
                 return true;
             },
             // changes made elsewhere (WebrootWatch.js)
             watchTake(answer) {
-                if (inPlace.of(this)) inPlace.put(this, answer.text, true); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
+                if (inPlace.of(this)) inPlace.put(this, answer.text, true, true); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
             },
             watchReload() { this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
@@ -8328,7 +8362,7 @@
             },
             // changes made elsewhere (WebrootWatch.js): the levels below register and load again
             watchTake(answer) {
-                if (inPlace.of(this)) { inPlace.put(this, answer.text, true); return; }
+                if (inPlace.of(this)) { inPlace.put(this, answer.text, true, true); return; }
                 this.$root.activeSubscreens.splice(this.pathIndex + 1);
                 this.activeComponent = moqui.mergedFragmentComponent(answer.text);
                 this.useKey++;
