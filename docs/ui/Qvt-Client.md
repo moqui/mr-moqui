@@ -1198,7 +1198,7 @@ is sent after the answer has the new `revision`, and until then the old one.
 **A video** is one element, `moqui.media.videoElement()`. `const giveBack = moqui.media.showVideo(box)` puts it into an element of the page, whose size it takes; `giveBack()` returns it to the bar, where it goes on as a small picture,
 and `giveBack({pause: true})` stops it too. Call it when the page goes. The element has no controls of its own there. The `<track>` elements that a page adds to it are removed when another item takes its place and when it is given back.
 
-**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, `m-media-chapters` the chapters of the whole and `m-media-left` what is left of the chapter and of the book, for such a page.
+**A page of what plays** is the `page` of an item: a press on the bar's title opens it, or without one the panel with the queue. `m-media-queue` is the queue alone, `m-media-chapters` the chapters of the whole, `m-media-left` what is left of the chapter and of the book, and `m-media-tools` its speed, bookmark and sleep timer as the bar has them, for such a page.
 
 **When it cannot play.** It waits for the connection and the sign-in, and tries again by itself, later each time, for ten minutes; then it stops and says so. A copy that is being made is said to be ([A file that does not play](#a-file-that-does-not-play)); music that is not
 ready after a minute is skipped. What is gone or cannot be played is skipped with its name after three seconds, three in a row at most; a part of a book or a video is never skipped by itself. The queue has the reason beside the item (`problem`).

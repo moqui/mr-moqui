@@ -7,7 +7,7 @@
  *
  *   - moqui.media: play, add, pause, resume, next, previous, seek and the rest, its reactive state, and watch(fn) for progress;
  *   - m-media-bar, the shell's footer: what plays, with its buttons, over the page's foot and never over the page;
- *   - m-media-queue: the queue, in the bar's panel and on a page of its own; m-media-chapters and m-media-left, for a page of a book.
+ *   - m-media-queue: the queue, in the bar's panel and on a page of its own; m-media-chapters, m-media-left and m-media-tools, for a page of a book.
  *
  * The elements that sound are the page's, not a component's: two <audio>, so that the next track is loaded before the one that plays
  * is over, and one <video>, which a page takes in place (showVideo) and which the bar shows small otherwise. They are always in the
@@ -1782,6 +1782,12 @@
         }
     };
 
-    media.components = { "m-media-bar": Bar, "m-media-queue": Queue, "m-media-chapters": Chapters, "m-media-left": Left };
+    // the speed, the bookmark and the sleep timer of what plays, as the bar has them
+    const Tools = {
+        name: "mMediaTools",
+        render: () => (state.on && isSpeech(state.current) ? h("div", { class: "m-media-tools", "data-media-tools": "" }, [drawSpeed(), drawBookmark(), h(Sleep)]) : null)
+    };
+
+    media.components = { "m-media-bar": Bar, "m-media-queue": Queue, "m-media-chapters": Chapters, "m-media-left": Left, "m-media-tools": Tools };
     if (typeof module !== "undefined" && module.exports) module.exports = media;
 })(globalThis);
