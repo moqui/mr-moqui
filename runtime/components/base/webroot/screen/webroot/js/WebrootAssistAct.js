@@ -629,7 +629,8 @@
         return acted.then((act) => {
             if (act.problem) return { ok: false, problem: act.problem, detail: act.detail };
             return settled(act).then(() => {
-                const name = told.form && fieldName(el, told);
+                // not when the page was drawn in place meanwhile: the field may be another record's
+                const name = page.elementOf(p.ref) === el && told.form && fieldName(el, told);
                 if (name) { page.filled(told.form.proxy, name); assist.markField(told.form.subTree.el, name, "ui.fill"); }
                 // the screen again, with what it fills itself with
                 return told.how === "go" ? page.ready(WAIT).then((at) => settled(act).then(() => at)) : "still";
@@ -638,7 +639,7 @@
                 refocus(was);
                 // what was done is seen in the page now, and the words would cover what stands above
                 page.unmark(el);
-                const line = p.kind !== "click" && page.shown(el) ? page.lineFor(el) : shown.text.replace(/^shown to the user: /, "");
+                const line = p.kind !== "click" && page.elementOf(p.ref) === el && page.shown(el) ? page.lineFor(el) : shown.text.replace(/^shown to the user: /, "");
                 return Object.assign(found, { text: DONE[p.kind] + " " + line + "\n" + (act.refused ? "what this loads tried to write, which was refused, so a part of the page may be missing: use screen for it, or ask the user to press\n" : "") + found.text });
             });
         });

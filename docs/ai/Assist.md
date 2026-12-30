@@ -2131,7 +2131,9 @@ opens"` says the same of all that the control may open. Put either only where it
 is refused there is refused here. The shell says which component it made for such a page (`moqui.inPlace.templateOf`, by the object: a name or
 a key that a screen's own script gives a component says nothing), from which template it is drawn now, and which slot of the template is
 inside the one it draws (`slotOf`). From an answer on until it is drawn nothing is told by the text, of before or to come. Its elements stay
-while what they show may be another record's, so each gets another number, and an act or a pointer on an old one answers `gone`.
+while what they show may be another record's, so all that is held by an element or a form goes, as on a page made anew (`page.redrawn`): each
+gets another number, and an act or a pointer on an old one answers `gone`; the pointer, its rings and the marks on fields and on Save are taken
+away; what Assist filled in counts as the user's own text; and a picture that was being taken is taken again.
 
 **The fence.** While an act's own event runs, its handlers and the microtasks after them, the act is the page's load (`moqui.actLoad`).
 The shell hands it on with what loads then: `setUrl` to the menu data and the screens, a dialog to its screen, and each screen to the

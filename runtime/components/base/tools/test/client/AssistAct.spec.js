@@ -232,6 +232,64 @@ feature("a page drawn in place is judged as the same page made anew, by the text
     },
 })
 
+// rows of orders: each a form with a field and a save of its own
+const ORDERS = (list) => `<div id="aa"><div class="tbody">${list.map((n, at) => `<div class="tr"><m-form name="Order_${at}" action="/apps/setPreference" :fields-initial="{orderId: '${n}', note: ''}" v-slot:default="formProps">
+    <m-text-line name="note" label="Note ${n}" v-model="formProps.fields.note"></m-text-line><q-btn type="submit" label="Approve ${n}"></q-btn></m-form></div>`).join("")}</div></div>`
+feature("what Assist has pointed at, filled in and marked is let go when the page is drawn in place, as the same element may be another record's", {
+    expect() {
+        const found = page.evaluate(({ one, two }) => {
+            const page = moqui.assist.page, at = () => moqui.assist.vm.activeSubscreens.at(-1), out = {}
+            const button = () => document.querySelector("#aa button[type=submit]"), field = () => document.querySelector("#aa input[name=note]")
+            const refOf = (words) => /\[(e\d+)\]/.exec(lineOf(words))[1]
+            const left = () => [document.querySelectorAll(".m-assist-point-ring").length, document.querySelectorAll("[data-assist-touched], [data-assist-highlight], [data-assist-save]").length].join()
+            const form = () => moqui.watch.forms().find((one) => one.$el.contains(field()))
+            const draw = (text) => { moqui.inPlace.put(at(), text, false); return Vue.nextTick() }
+            fixtures.orders = moqui.inPlace.component(one, "")
+            return show("orders").then(() => page.point(refOf("Approve 100"), "This one is for you to press")).then((shown) => {
+                out.shown = shown.ok
+                moqui.assist.markField(form().$el, "note", "ui.fill")
+                moqui.assist.markField(form().$el, "", "ui.highlight")
+                button().setAttribute("data-assist-save", "H1")
+                form().fields.note = "by Assist"
+                page.filled(form(), "note")
+                out.before = [left(), page.typed(form(), "note"), button().textContent]
+                out.same = button()
+                moquiPicture.cover()
+                out.covered = moquiPicture.check().ok
+                return draw(two)
+            }).then(() => {
+                out.same = out.same === button()
+                // the same words, typed by the user for the other order
+                form().fields.note = "by Assist"
+                out.after = [left(), page.typed(form(), "note"), button().textContent]
+                out.drawn = moquiPicture.check().ok
+                moquiPicture.uncover()
+                // what is on its way to the element, and an act that waits for the page
+                const ref = refOf("Approve 101"), far = document.createElement("div")
+                far.style.height = "3000px"
+                document.getElementById("aa").before(far)
+                scrollTo(0, 0)
+                const pointed = page.point(ref, "")
+                return draw(one).then(() => pointed).then((shown) => { far.remove(); out.way = [shown.ok, shown.problem, left()] })
+            }).then(() => {
+                form().fields.note = ""
+                const ref = refOf("Note 100")
+                // the page is drawn as soon as the text is in the field
+                field().addEventListener("input", () => { draw(two) }, { once: true })
+                return page.perform({ action: "act", kind: "type", ref, value: "typed", label: "", maxChars: 300 }).then((act) => { out.act = [act.ok, left(), /Note 101/.test(act.text.split("\n")[0])] })
+            }).then(() => out)
+        }, { one: ORDERS([100, 101, 102]), two: ORDERS([101, 102]) })
+        found.shown == true
+        found.before == ["1,3", false, "Approve 100"]
+        found.covered == true
+        found.same == true
+        found.after == ["0,0", true, "Approve 101"]
+        found.drawn == false
+        found.way == [false, "gone", "0,0"]
+        found.act == [true, "0,0", false]
+    },
+})
+
 feature("what an act loads into a container that is drawn in place goes with the act, with all that comes up in it", {
     expect() {
         const found = page.evaluate(() => {
