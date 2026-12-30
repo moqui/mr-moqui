@@ -26,7 +26,8 @@
             find(wiki+'WikiPageAlias',{wikiSpaceId:id}).deleteAll()
             find(wiki+'WikiSpaceUser',{wikiSpaceId:id}).deleteAll()
             function remove(ref) {
-                if (!ref.exists) return
+                // thrown where it cannot be told: the space's row stays while its files may be there
+                if (!ref.tryExists()) return
                 if (ref.isDirectory()) for (const child of ref.getDirectoryEntries()) remove(child)
                 ref.delete()
             }

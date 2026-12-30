@@ -957,8 +957,9 @@ authorization disabled):
 - **What.** `refPattern`: comma-separated patterns of branches and tags (`refs/heads/*`, `main`, `refs/tags/v*`,
   `main:mirror`), every branch and tag when empty; a pattern of other refs (a merge request's head, the framework's
   `refs/moqui-*`) is refused. A push forces each ref the patterns cover to the local value; with `deleteRefs` Y the
-  refs of the mirror the patterns cover that are gone here are deleted there. It is a mirror: nothing is pushed to it
-  by hand.
+  refs of the mirror the patterns cover that are gone here are deleted there, but for a repository with a ref that cannot be
+  read, or with no branch and tag while its record has a head: such a push fails with an error and deletes nothing. It is a
+  mirror: nothing is pushed to it by hand.
 - **When.** The framework's post-receive rule (`queue#GitRepositoryMirrorPushes`, after each push, fetch, import or
   write) marks each enabled mirror due (`nextAttemptDate` now) and starts its push on the service pool; a new or
   re-enabled mirror is due at once. A failure counts (`attemptCount`), is kept (`lastResult`, `lastError`) and puts the
@@ -1653,6 +1654,8 @@ read there.
   collection removes. The service names them to who has the delete right on the repository; others with the update right get
   the numbers.
   `--sizes` does not read the content. Run it after a restore.
+  Only this check and git-lfs at the client compare the content with its id. A file that was damaged and kept its size is read
+  as it is, also while the database still has a good copy: the copy is read for a file that is missing or of another size.
 - **Backup.** The database's backup has the rows and no file of a repository on disk, neither its git objects nor its large
   files. Back up `runtime/git` (and each of `git-server` `repository-roots`) by your own means, after the database each
   time: a file with no row yet is no harm, a row with no file is a missing object. No `moqui` command copies the large files
@@ -1675,11 +1678,17 @@ read there.
 
 ### When a disk is not there
 
-A server may start before the disk of its repositories is mounted, or on a restore that is not through. What the database has of a
+A server may start before the disk of its repositories is mounted, or on a restore that is not through, and a disk may go away
+while the server runs. What the database has of a
 repository on disk (its head, its stored bytes, its updates, its large files, that it is a fork) says that it had content:
 
 - It is refused (503 to git) while its directory is missing or empty. None is made in its place, and none that was moved
   away is written to. A repository of which nothing is recorded is empty, and its directory is made at its first use.
+- An open repository is looked at each time it is asked for. When its directory is no longer the one that was opened, it is
+  opened anew by these rules, and a request that is under way ends with an error: neither says that the repository is
+  empty. A fork is refused while its parent's directory is away. Once the disk is back all goes on, without a restart.
+- A wiki page, a chat file and a voicemail are not deleted while their storage cannot say whether the file is there, and a page
+  stays in the search index.
 - `gc#GitRepositories` collects nothing of it, neither git objects nor large files, and nothing of the repositories in its fork
   network. The same holds for one whose head's commit is not there, whose refs cannot be read, or that is empty in the place
   of one that was not.
@@ -1690,6 +1699,11 @@ repository on disk (its head, its stored bytes, its updates, its large files, th
 The log has a line that begins with `Alert:`, and the nightly job fails, which the notice `ServiceJobError` tells its
 subscribers. Mount the disk, or restore the directory from the backup; nothing else is to be done. For a repository whose
 content is lost for good, delete it, or make an empty one in its place with `git init --bare` and push to it.
+
+One case looks like this and is none: git itself changed the history in the directory (`git filter-repo`, or a `git reset` or
+`git update-ref` with a prune after it), so the commit that the record has as the head is gone. The repository is read and
+pushed to as before, but it is not collected, and the error names the missing commit. Push a change to its default branch, or write a
+file of it through Moqui: that records the head it has now, and the next collection runs.
 
 ## Behind a front or edge node, and in a pool
 

@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::gc::GcOptions;
-use crate::server::tests::{define, fixture, Fixture};
+use crate::server::tests::{
+    define, fixture, git_available, git_in, git_ok, http_server, url_with, write_file, Fixture, WRITER,
+};
 use moqui_core::resource::blob::{blob_id, BlobStore};
 
 fn directory(fixture: &Fixture, id: &str) -> PathBuf {
@@ -170,4 +172,109 @@ fn a_repository_is_not_collected_while_a_fork_of_it_is_not_there() {
     assert!(!path.exists());
     std::fs::rename(&aside, &path).unwrap();
     assert!(collected(&fixture, "parent").is_ok());
+}
+
+/// Take the directory `path` away and leave an empty one, as a mount point is; and put it back.
+struct Unmounted {
+    path: PathBuf,
+    aside: PathBuf,
+}
+
+impl Unmounted {
+    fn of(path: PathBuf) -> Self {
+        let aside = path.with_extension("aside");
+        std::fs::rename(&path, &aside).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        Self { path, aside }
+    }
+
+    /// Nothing was written where the disk was.
+    fn back(self) {
+        std::fs::remove_dir(&self.path).unwrap();
+        std::fs::rename(&self.aside, &self.path).unwrap();
+    }
+}
+
+#[test]
+fn a_disk_that_goes_away_under_an_open_repository_does_not_read_as_empty() {
+    let fixture = fixture("there-open");
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    filled(&fixture, "art");
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let resources = fixture.context.factory().resource();
+    // as a request holds it to its end
+    let held = provider.repo("art").unwrap();
+    let main = held.store.read_ref("refs/heads/main").unwrap().unwrap();
+    let unknown = ObjectId::from_hex(&[b'7'; 40]).unwrap();
+    assert!(held.store.find(&unknown).unwrap().is_none());
+
+    for _ in 0..2 {
+        let unmounted = Unmounted::of(directory(&fixture, "art"));
+        let gone = held.store.list_refs("refs/").unwrap_err();
+        assert_eq!(gone.kind(), ErrorKind::Unavailable, "{}", gone.message());
+        assert!(held.store.read_ref("refs/heads/main").is_err());
+        assert!(held.store.find(&unknown).is_err());
+        assert!(held.store.write(gix::objs::Kind::Blob, b"text").is_err());
+
+        assert!(provider.repo("art").is_err());
+        assert!(resources.stat("git://art/readme.md").is_err());
+        assert!(resources.last_change("git://art/readme.md").is_err());
+        assert!(resources.write_bytes("git://art/new.md", b"new").is_err());
+        let definition = provider.definition("art").unwrap();
+        assert!(provider.lfs_to_file(&definition, &mut &b"film"[..], None, 4).is_err());
+        assert!(provider.receive_lfs(&definition, Some(4), 4).is_err());
+        unmounted.back();
+        // the same directory is there again
+        assert_eq!(held.store.read_ref("refs/heads/main").unwrap(), Some(main));
+        assert!(resources.stat("git://art/readme.md").unwrap().is_some());
+    }
+    resources.write_bytes("git://art/new.md", b"new").unwrap();
+
+    // a fork reads its parent's objects
+    let path = directory(&fixture, "fork");
+    provider
+        .fork("art", "fork", None, Some(&path.to_string_lossy()))
+        .unwrap();
+    provider.repo("fork").unwrap();
+    let unmounted = Unmounted::of(directory(&fixture, "art"));
+    assert!(resources.stat("git://fork/readme.md").is_err());
+    unmounted.back();
+    assert!(resources.stat("git://fork/readme.md").unwrap().is_some());
+}
+
+#[test]
+fn git_is_refused_while_the_disk_is_away_and_goes_on_after() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let fixture = fixture("there-git");
+    define(&fixture, "art", "local");
+    let base = http_server(fixture.context.factory());
+    let home = fixture.dir.join("home-there");
+    std::fs::create_dir_all(&home).unwrap();
+    let work = fixture.dir.join("work-there");
+    git_ok(
+        &fixture.dir,
+        &home,
+        &["clone", &url_with(&base, WRITER, "art"), &work.to_string_lossy()],
+    );
+    let commit = |name: &str| {
+        write_file(&work, name, name);
+        git_ok(&work, &home, &["add", "."]);
+        git_ok(&work, &home, &["commit", "-m", name]);
+    };
+    commit("one.md");
+    git_ok(&work, &home, &["push", "origin", "main"]);
+
+    let unmounted = Unmounted::of(directory(&fixture, "art"));
+    commit("two.md");
+    assert!(!git_in(&work, &home, &["ls-remote", "origin"]).0);
+    assert!(!git_in(&work, &home, &["push", "origin", "main"]).0);
+    assert!(!git_in(&work, &home, &["remote", "update", "--prune"]).0);
+    assert!(git_ok(&work, &home, &["branch", "-r"]).contains("origin/main"));
+    unmounted.back();
+    git_ok(&work, &home, &["push", "origin", "main"]);
+    assert!(git_ok(&work, &home, &["ls-remote", "origin"]).contains("refs/heads/main"));
 }

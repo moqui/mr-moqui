@@ -2777,6 +2777,8 @@ fn resource_entries(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .iter()
             .map(|entry| info_value(&entry.location, true, !entry.is_file, entry.is_file))
             .collect(),
+        // storage that is not there now is no empty directory
+        Err(err) if err.kind() == crate::context::ErrorKind::Unavailable => return Err(HostError::Context(err)),
         Err(_) => match resources.get(&location) {
             Ok(resource) if resource.is_directory() => resource
                 .children()
@@ -3781,7 +3783,11 @@ fn write_data_documents(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let count = match mode.as_str() {
         "text" | "userText" => {
             use crate::entity::document::{documents_json, user_documents_json};
-            let of = if mode == "text" { documents_json } else { user_documents_json };
+            let of = if mode == "text" {
+                documents_json
+            } else {
+                user_documents_json
+            };
             let (text, count) = of(&facade, &ids, condition, from, thru, pretty).map_err(HostError::Lib)?;
             out.insert("text".to_string(), Value::String(text));
             count

@@ -789,7 +789,11 @@ impl GitProvider {
             RepositoryKind::Local => {
                 // made with the first use of it, never in the place of one that had content
                 self.directory_is_there(&definition)?;
-                Box::new(fs::FsStore::init(&definition.path, &definition.branch)?)
+                let store = fs::FsStore::init(&definition.path, &definition.branch)?;
+                if definition.is_fork() && store.lacks_borrowed() {
+                    return Err(there::parent_not_there(&definition.id));
+                }
+                Box::new(store)
             }
             RepositoryKind::Db => Box::new(db::DbStore::of(self.entity()?, &definition, self.objects())),
         };
@@ -805,9 +809,19 @@ impl GitProvider {
         )
     }
 
+    /// The open repository. One on disk is looked at each time it is asked for: where its directory is no longer the one
+    /// that was opened it is opened anew, by the rules of [`there`].
     fn repo(&self, repository_id: &str) -> Result<Arc<Repo>, Error> {
-        if let Some(repo) = moqui_lib::sync::read(&self.inner.repos).get(repository_id) {
-            return Ok(Arc::clone(repo));
+        let kept = moqui_lib::sync::read(&self.inner.repos).get(repository_id).cloned();
+        if let Some(kept) = kept {
+            if kept.store.still_there().is_ok() {
+                return Ok(kept);
+            }
+            let mut repos = moqui_lib::sync::write(&self.inner.repos);
+            if repos.get(repository_id).is_some_and(|repo| Arc::ptr_eq(repo, &kept)) {
+                repos.remove(repository_id);
+                there::tell_again(repository_id);
+            }
         }
         let forgets = moqui_lib::sync::lock(&self.inner.changing).forgets;
         let repo = Arc::new(self.open(self.definition(repository_id)?)?);
@@ -1658,9 +1672,11 @@ impl GitProvider {
                 Ok(fetched.head.map(|id| id.to_string()))
             }
             Err(err) => {
+                // a head that cannot be read stays as it is recorded
                 let current = fs::FsStore::open(&definition.path)
-                    .ok()
-                    .and_then(|store| store.read_ref(&ops::branch_ref(&definition.branch)).ok().flatten());
+                    .and_then(|store| store.read_ref(&ops::branch_ref(&definition.branch)))
+                    .or_else(|_| self.recorded_head(repository_id))
+                    .unwrap_or_default();
                 self.kept(repository_id, || {
                     self.remember_fetch(&definition, current, &Err(err.message()));
                 });
@@ -2605,9 +2621,10 @@ fn change_set_message(root: &[String], changes: &[ResourceChange]) -> String {
 }
 
 /// Log a repository's place problem once in the process, as its definition is read on each use.
+static LOGGED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
 fn log_once(repository_id: &str, log: impl FnOnce()) {
-    static LOGGED: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
-        std::sync::LazyLock::new(Default::default);
     if moqui_lib::sync::lock(&LOGGED).insert(repository_id.to_string()) {
         log();
     }

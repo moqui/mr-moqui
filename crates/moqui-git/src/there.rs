@@ -26,6 +26,10 @@
 //!   one root (`runtime/git`, or one of `git-server` `repository-roots`) are missing at once, the root is not there. None
 //!   of it is collected, and none is made in it.
 //!
+//! - **A disk may go away while the server runs**, so an open repository is looked at each time it is asked for
+//!   ([`GitProvider::repo`]), and what it says is not there is believed only while its directory is the one that was
+//!   opened ([`GitStore::still_there`]).
+//!
 //! The operator is told with an alert in the log, and the nightly collection fails, which `ServiceJobError` tells.
 
 use std::collections::BTreeMap;
@@ -40,7 +44,7 @@ use super::fs::FsStore;
 use super::server::lfs::GIT_LFS_OBJECT;
 use super::store::GitStore;
 use super::{
-    events, log_once, long, repository_roots, rows_guard, text, Definition, GitProvider, RepositoryKind,
+    events, log_once, long, repository_roots, rows_guard, text, Definition, GitProvider, Repo, RepositoryKind,
     GIT_REPOSITORY, GIT_REPOSITORY_STATE,
 };
 
@@ -50,6 +54,21 @@ const ROOT_IS_GONE: usize = 2;
 /// Tell the operator, as the log's other alerts do.
 pub(crate) fn alert(text: &str) {
     tracing::error!("Alert: {text}");
+}
+
+/// The key of [`log_once`] for a repository whose directory is not there.
+fn told(repository_id: &str) -> String {
+    format!("not there: {repository_id}")
+}
+
+/// Tell the operator anew of a repository that is not there: it was, since they were told last.
+pub(crate) fn tell_again(repository_id: &str) {
+    moqui_lib::sync::lock(&super::LOGGED).remove(&told(repository_id));
+}
+
+/// The error of a fork whose parent's objects are not there.
+pub(crate) fn parent_not_there(id: &str) -> Error {
+    not_there(id, "the objects of the repository it was forked from are missing")
 }
 
 fn is_made(path: &Path) -> bool {
@@ -82,6 +101,11 @@ impl GitProvider {
             .find(GIT_REPOSITORY_STATE)?
             .eq("repositoryId", Value::string(repository_id))
             .one()?)
+    }
+
+    /// The head that the repository's row has.
+    pub(crate) fn recorded_head(&self, repository_id: &str) -> Result<Option<ObjectId>, Error> {
+        Ok(known_head(self.state_of(repository_id)?.as_ref()))
     }
 
     /// Whether a ref of the repository was ever changed, by its update log.
@@ -137,7 +161,7 @@ impl GitProvider {
         // on a cluster member with a disk of its own it is another member's
         self.may_make_on_disk(id)?;
         if self.had_something(id, definition.is_fork())? {
-            log_once(&format!("not there: {id}"), || {
+            log_once(&told(id), || {
                 alert(&format!(
                     "git repository {id} had content, and {} is no repository: is the disk mounted? It is refused, and \
                      none is made in its place",
@@ -170,6 +194,26 @@ impl GitProvider {
             .into_iter()
             .filter(|root| path.starts_with(root))
             .max_by_key(|root| root.components().count())
+    }
+
+    /// Whether the refs of `repo` may say what is to be deleted elsewhere (at a mirror): `refs` are its branches and tags.
+    ///
+    /// # Errors
+    ///
+    /// One of its refs cannot be read, or it has none and its row has a head: something is wrong with it here.
+    pub(crate) fn may_delete_elsewhere(&self, repo: &Repo, refs: &[(String, ObjectId)]) -> Result<(), Error> {
+        repo.store.refs_are_readable()?;
+        let id = repo.definition.id.as_str();
+        if refs.is_empty() && self.recorded_head(id)?.is_some() {
+            return Err(Error::of_kind(
+                ErrorKind::Unavailable,
+                format!(
+                    "git repository {id} has no branch or tag now, and its record has a head: no ref is deleted at the \
+                     mirror (see Git-Hosting, When a disk is not there)"
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// The roots that lack several of their repositories at once, with the ids of those: of all of them, or `only` one.
@@ -226,10 +270,16 @@ impl GitProvider {
         let id = definition.id.as_str();
         let store = FsStore::open(&definition.path)?;
         let refs = store.readable_refs()?;
-        let head = known_head(self.state_of(id)?.as_ref());
+        let head = self.recorded_head(id)?;
         if let Some(head) = &head {
             if store.object_size(head)?.is_none() {
-                return Err(not_there(id, &format!("the commit {head} of its head is missing")));
+                return Err(not_there(
+                    id,
+                    &format!(
+                        "the commit {head} of its head is missing. Where git itself changed the history in the directory \
+                         and pruned, nothing is lost: a push or a write through Moqui records the head it has now"
+                    ),
+                ));
             }
         }
         if refs > 0 {

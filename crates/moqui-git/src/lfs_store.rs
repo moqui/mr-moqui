@@ -365,6 +365,13 @@ impl GitProvider {
         })
     }
 
+    /// The directory that a repository's large files are written in is there: they are not put where its disk was.
+    fn lfs_directory(&self, definition: &Definition) -> Result<(), NotStored> {
+        self.repo(&definition.id)
+            .map(|_| ())
+            .map_err(|err| NotStored::new(503, err))
+    }
+
     /// Begin to take content of at most `max` bytes, of `size` where that is known.
     pub(crate) fn receive_lfs(
         &self,
@@ -378,6 +385,7 @@ impl GitProvider {
                 .map_err(NotStored::fault)?;
             return Ok(Receiving::Database(writer.limit(max)));
         }
+        self.lfs_directory(definition)?;
         let files = Self::lfs_files(definition);
         files
             .room_for(size.unwrap_or(0), Self::lfs_reserve())
@@ -394,6 +402,7 @@ impl GitProvider {
         id: Option<&str>,
         size: u64,
     ) -> Result<Arrived, NotStored> {
+        self.lfs_directory(definition)?;
         let files = Self::lfs_files(definition);
         files
             .room_for(size, Self::lfs_reserve())
