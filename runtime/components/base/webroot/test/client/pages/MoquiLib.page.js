@@ -893,9 +893,31 @@ test("a notification client tells its listeners when the socket opens and closes
         // the old socket closing late is not the client's state
         first.onclose();
         assert.deepEqual(states, ["open", "closed", "open"]);
+        // renewed, as somebody signed in again: "closed" is told before the new socket is there, once, and nothing more is heard of the old one
+        const old = sockets[1];
+        old.close = () => { old.readyState = 2; };
+        const heardWith = [];
+        const offRenew = client.onState((state) => heardWith.push(state + " " + sockets.length));
+        client.renew();
+        assert.equal(sockets.length, 3);
+        old.onclose();
+        old.onopen();
+        sockets[2].readyState = 1;
+        sockets[2].onopen();
+        assert.deepEqual(heardWith, ["closed 2", "open 3"]);
+        assert.deepEqual(sockets[2].sent, ["subscribe:orders"]);
+        // one that had closed is not told of twice
+        sockets[2].close = () => {};
+        sockets[2].readyState = 3;
+        sockets[2].onclose();
+        client.renew();
+        assert.deepEqual(heardWith, ["closed 2", "open 3", "closed 3"]);
+        assert.equal(sockets.length, 4);
+        offRenew();
+        assert.equal(states.length, 6);
         off();
-        sockets[1].onclose();
-        assert.equal(states.length, 3);
+        sockets[3].onclose();
+        assert.equal(states.length, 6);
     } finally {
         if (saved) Object.defineProperty(globalThis, "WebSocket", saved);
         else delete globalThis.WebSocket;

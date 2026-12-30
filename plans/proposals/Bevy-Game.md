@@ -15,7 +15,7 @@ Sections: [1 summary](#1-summary) · [2 why](#2-why-native-first) · [3 relation
 
 mr-three's technical design, cited below by section, is
 [design-technical.md](../../runtime/components/addon/mr-three/plan/design-technical.md) in the mr-three repository.
-mr-three is being built: its [State](../../runtime/components/addon/mr-three/README.md#state) says what runs.
+mr-three is built: its [State](../../runtime/components/addon/mr-three/README.md#state) says what runs.
 
 ---
 
@@ -283,9 +283,7 @@ as a desktop app window does. Needed with the first world (*proposed*): a mode o
 path with no header, tray or launcher, its links staying inside it, and its own authorization unchanged. Two existing
 pieces are near it and are checked first: the shell's own `screen` floats (`floats.openScreen`, a screen in a
 container of its own inside the page), and a `lastStandalone` render, which moves the server's render start down the
-path. mr-three has the same question open as its N7
-([§20](../../runtime/components/addon/mr-three/plan/design-technical.md#20-framework-and-data-needs)), so one answer
-serves both.
+path. mr-three does not need it: a link there opens its page window.
 
 ### 6.2 World and terminal data
 
@@ -317,10 +315,8 @@ mirror a list in the app and are checked against it. The HUD's notification coun
 
 ### 6.4 Later: presence and sound
 
-Other people in the world need a socket of their own (mr-three's N1: a component's socket family with a bounded queue
-that drops old frames,
-[§20](../../runtime/components/addon/mr-three/plan/design-technical.md#20-framework-and-data-needs)) and the zone rules
-of mr-three's [§13](../../runtime/components/addon/mr-three/plan/design-technical.md#13-presence). On the client that
+Other people in the world are the `room` family of `/notws` ([rooms](../../docs/tools/Comms.md#rooms)), which the framework has
+for mr-three, with the zone rules of its [§13](../../runtime/components/addon/mr-three/plan/design-technical.md#13-presence). On the client that
 is a new family in `moqui-client`'s `socket`, which holds `/notws`, `/callws` and `/termws` today. Sound in the world
 is the native audio client already in [Future-Plans](../Future-Plans.md#desktop-and-mobile-apps) (str0m, Opus,
 `sframe`), placed in 3D.
