@@ -29,6 +29,7 @@ use moqui_db::sql::{Condition, FieldRef};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
+use super::super::cache;
 use super::super::facade::EntityFacade;
 use super::super::find::FindValues;
 use super::answer::{bytes_of, Answer, Cell, Cells, Field, Judging, Moment, Node, Outcomes, Place, Places, Term};
@@ -495,6 +496,23 @@ fn aggregates(entity: &EntityDefinition) -> bool {
                 .entity_condition
                 .as_ref()
                 .is_some_and(|own| own.distinct || own.having.is_some()))
+}
+
+/// The full name of `name` when a find of its rows makes a list that can be watched: of an entity whose records are watched, or of a
+/// view that has a member of which they are, and not of groups.
+pub(super) fn listed_name(facade: &EntityFacade, name: &str) -> Option<Arc<str>> {
+    let found = facade.with_entity(name, |entity, _, model| {
+        let (leaves, _) = if aggregates(entity) {
+            Default::default()
+        } else {
+            leaves_of(model, entity, false)
+        };
+        let names: Vec<String> = leaves.iter().map(|leaf| leaf.entity.full_name.clone()).collect();
+        Ok((Arc::<str>::from(&*entity.full_name), names))
+    });
+    let (full_name, entities) = found.ok()?;
+    let is_watched = |entity: &String| matches!(cache::watch_plan(facade, entity), Ok(Some(_)));
+    entities.iter().any(is_watched).then_some(full_name)
 }
 
 /// The fields of the find as they are in the rows of one entity.

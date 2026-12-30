@@ -437,6 +437,10 @@ impl Hold {
     pub(super) fn same_as(&self, other: &Self) -> bool {
         self.list.key == other.list.key && self.behind == other.behind
     }
+
+    pub(super) fn is_of(&self, list: u64) -> bool {
+        self.list.key == list
+    }
 }
 
 impl Hold {
@@ -808,6 +812,13 @@ impl Lists {
     /// Keep no more prints when no list was read so since `before`. True when those there are can go.
     pub(super) fn end_prints(&self, before: u64) -> bool {
         self.behind_at.load(Ordering::Acquire) < before && self.prints.swap(false, Ordering::AcqRel)
+    }
+
+    /// The key of the list of `find` when it is held whole.
+    pub(super) fn key_of(key: HashKey, find: &ListFind<'_>) -> u64 {
+        let filter = find.filter.as_ref();
+        let filter = filter.map(|filter| filter_key(key, find.name, filter));
+        list_key(key, find, find.own.as_ref(), filter, false)
     }
 
     /// Hold the list of `find` for a page, or say why it is not watched by its condition: none for one of entities that are not

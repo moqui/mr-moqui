@@ -47,6 +47,8 @@ mod waits;
 
 const TASK: &str = "moqui.test.WatchTask";
 const TASK_THING: &str = "moqui.test.WatchTaskThing";
+/// How many tasks there are of each status: groups, and no records.
+const TASK_COUNT: &str = "moqui.test.WatchTaskCount";
 
 /// What `user` reads as the page of a tab.
 fn read_page(facade: &EntityFacade, user: &'static str, body: impl FnOnce()) -> Seen {
@@ -657,8 +659,15 @@ fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
         filtered(&facade, TASK, Some(Condition::And(own)), None);
     };
     page(&facade, "ann", || ["a", "b", "c"].into_iter().for_each(by_label));
-    let stats = watches.stats();
-    assert_eq!((stats.lists, stats.of_lists.left_out), (2, 1));
+    let left_out = || watches.stats().of_lists.left_out;
+    assert_eq!((watches.stats().lists, left_out()), (2, 1));
+    // what is no list, or is one of the page already, is not left out
+    page(&facade, "ann", || {
+        ["a", "b", "a"].into_iter().for_each(by_label);
+        let groups = find(&facade, TASK_COUNT).use_cache(false);
+        groups.list().unwrap();
+    });
+    assert_eq!((watches.stats().lists, left_out()), (2, 1));
     // the entity is full: the status is all that counts for these
     page(&facade, "bob", || ["d", "e"].into_iter().for_each(by_label));
     let stats = watches.stats();

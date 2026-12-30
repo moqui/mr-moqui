@@ -106,6 +106,10 @@ fn open_members<const COUNT: usize>(more: &str) -> [EntityFacade; COUNT] {
             <alias name="thingId" entity-alias="TSK"/><alias name="ownerId" entity-alias="THG"/>
             <alias name="thingLabel" entity-alias="THG" field="label"/>
         </view-entity>
+        <view-entity entity-name="WatchTaskCount" package="moqui.test">
+            <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
+            <alias name="statusId" entity-alias="TSK"/><alias name="tasks" entity-alias="TSK" field="taskId" function="count"/>
+        </view-entity>
         <view-entity entity-name="WatchThingLine" package="moqui.test">
             <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing"/>
             <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine" join-from-alias="THG">

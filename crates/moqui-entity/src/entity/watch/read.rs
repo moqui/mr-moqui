@@ -22,12 +22,12 @@ use moqui_db::sql::Condition;
 
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
-use super::facet::ListFind;
+use super::facet::{listed_name, ListFind};
 use super::forms::Form;
 use super::grounds::{self, Again, Asked, Resting};
 use super::index::ByKey;
 use super::key::HashKey;
-use super::lists::{Basis, Hold, Holder, LeftOut};
+use super::lists::{Basis, Hold, Holder, LeftOut, Lists};
 use super::news::Focus;
 use super::ring::Mark;
 use super::times::{typed, Times, Unsure};
@@ -365,14 +365,8 @@ pub(super) fn is_page() -> bool {
     page().is_some()
 }
 
-/// Hold the find of `listed`, for a list or for what a filter is made of (`again`).
-fn hold(
-    facade: &EntityFacade,
-    (watches, user): (&Arc<Watches>, Arc<str>),
-    listed: Listed<'_>,
-    again: Option<Again>,
-) -> Result<(Hold, HashKey), Option<LeftOut>> {
-    let key = watches.hash_key().ok_or(None)?;
+/// The find of `listed` made ready, for a list or for what a filter is made of (`again`).
+fn find_of<'a>(facade: &EntityFacade, listed: Listed<'a>, again: Option<Again>) -> ListFind<'a> {
     let now = jiff::Timestamp::now();
     let own = typed(facade, listed.name, listed.own);
     let filter = typed(facade, listed.name, listed.filter);
@@ -396,7 +390,7 @@ fn hold(
             read(Unsure::Wide)
         }
     };
-    let find = ListFind {
+    ListFind {
         name: listed.name,
         own,
         filter,
@@ -405,12 +399,24 @@ fn hold(
         now,
         ground: again,
         readings,
-    };
+    }
+}
+
+/// Hold the find of `listed`, for a list or for what a filter is made of (`again`).
+fn hold(
+    facade: &EntityFacade,
+    (watches, user): (&Arc<Watches>, Arc<str>),
+    listed: Listed<'_>,
+    again: Option<Again>,
+) -> Result<(Hold, HashKey), Option<LeftOut>> {
+    let key = watches.hash_key().ok_or(None)?;
+    let behind = listed.behind;
+    let find = find_of(facade, listed, again);
     let (bytes, user_bytes) = watches.list_limits();
     let settings = watches.settings();
     let holder = Holder {
         user,
-        behind: listed.behind,
+        behind,
         most: settings.max_entity_lists,
         user_most: (settings.max_entity_lists * settings.max_user_percent / 100).max(1),
         bytes,
@@ -424,23 +430,34 @@ fn hold(
 pub(crate) fn list(facade: &EntityFacade, listed: Listed<'_>) -> Option<HeldList> {
     // the collector is not held while the condition is made ready, which may evaluate an expression
     let (watches, user, room) = page()?;
+    let name = listed.name;
+    // not a find that makes no list at all, which no limit leaves out
+    let leave_out = |why| {
+        if let Some(full_name) = listed_name(facade, name) {
+            watches.lists.leave_out(&full_name, why);
+        }
+    };
     if room == 0 {
-        watches.lists.leave_out(listed.name, LeftOut::TabLists);
+        let list = watches
+            .hash_key()
+            .map(|key| Lists::key_of(key, &find_of(facade, listed, None)));
+        if !list.is_some_and(shows) {
+            leave_out(LeftOut::TabLists);
+        }
         return None;
     }
     if let Some(why) = grounds::filter_lost() {
-        watches.lists.leave_out(listed.name, why);
+        leave_out(why);
         return None;
     }
     if listed.behind && watches.lists.keep_prints(super::now()) {
         watches.begin_prints();
     }
-    let name = listed.name;
     match hold(facade, (&watches, user), listed, None) {
         Ok((hold, _)) => Some(HeldList(hold)),
         Err(why) => {
             if let Some(why) = why {
-                watches.lists.leave_out(name, why);
+                leave_out(why);
             }
             None
         }
@@ -471,6 +488,15 @@ pub(super) fn rest_on(more: &[Resting]) -> bool {
     READING.with(|slot| {
         let mut slot = slot.borrow_mut();
         slot.as_mut().is_none_or(|reading| reading.basis.add(more))
+    })
+}
+
+/// Whether the page made on this thread shows the list with the key `list` already.
+fn shows(list: u64) -> bool {
+    READING.with(|slot| {
+        let slot = slot.borrow();
+        slot.as_ref()
+            .is_some_and(|reading| reading.lists.iter().any(|held| held.is_of(list)))
     })
 }
 
