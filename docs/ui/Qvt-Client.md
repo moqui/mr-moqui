@@ -1180,7 +1180,7 @@ by moving the phone, where the browser tells the page of that. A pause always pa
 
 **Progress.** `const off = moqui.media.watch(event => ...)` hears `{type, item: {id, kind, title, line, group}, details, position, length, chapter, speed, moved}`, `details` being what the source answered, `position` and `length` those of
 the item's own file, and `moved` true where the person went there on purpose. `type` is `start` (it is heard, also again after a pause), `progress` (every 15 seconds), `pause` (also when another item takes its place), `seek`, `speed`, `end`, `conflict` (with `conflict`,
-below), and `leave` when the page is hidden or closed while it plays.
+below), `leave` when the page is hidden or closed while it plays, and `bookmark` once the server has a bookmark of `bookmark()`, with the item and `position` that it is of.
 
 **Progress on the server.** An item with a `progress` path (as `source`: a transition under `/apps`, kept over a reload) has it sent there by POST, with no page of its own open: at `start`, every 30 seconds while it plays, and at `pause`, `seek`, `speed`, `end` and `leave`, but nothing before the source answered.
 

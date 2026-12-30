@@ -96,6 +96,9 @@ test("chapters go over the parts of a book, whose lengths are known before they 
         assert.equal(media.bookmark(), true);
         const { url, id, position, chapter, clientRef } = await until(() => sent[0], "the bookmark");
         assert.deepEqual([url, id, position, chapter, !!clientRef, state.message], ["/apps/x/bookmark", "c1", 50, "Two", true, "Bookmark at 1:50"]);
+        // a page with the list of them hears that it is kept
+        const heard = await until(() => told.find((event) => event.type === "bookmark"), "it to be kept");
+        assert.deepEqual([heard.item.id, heard.item.group.id, heard.position], ["c1", "sea", 50]);
         refusal = { status: 404 };
         media.bookmark();
         await until(() => state.message === "The bookmark could not be kept", "the refusal");

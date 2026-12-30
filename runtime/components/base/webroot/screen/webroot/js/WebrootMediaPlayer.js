@@ -787,7 +787,7 @@
         if (entry.progress && moqui.mediaProgress.knows(wholeOf(entry))) send(entry, type, position, moved);
     };
     const hear = (given) => {
-        const { id, kind, title, line, group } = state.current;
+        const { id, kind, title, line, group } = state.current || {};
         const event = Object.assign({ item: { id, kind, title, line, group }, details: now.details, position: state.position, length: state.length, chapter: state.chapter, speed: state.speed, moved: false }, given);
         listeners.forEach((fn) => { try { fn(event); } catch (err) { console.error("What a page does with the player's progress failed", err); } });
     };
@@ -1209,8 +1209,8 @@
             if (!entry || !entry.bookmark || isSignedOut) return false;
             const { device, at } = places.device(), chapter = state.chapters[state.chapter], fraction = state.wholeLength > 0 ? clamp(state.wholePosition / state.wholeLength, 0, 1) : "";
             // clientRef is this bookmark's own, so that one which is sent twice is one
-            const clientRef = device + "-" + at;
-            places.send({ key: "b:" + clientRef, path: entry.bookmark, parameters: entry.parameters, isEnd: true, onRefused: () => brief(L("The bookmark could not be kept")),
+            const clientRef = device + "-" + at, { id, kind, title, line, group } = entry, { position } = state;
+            places.send({ key: "b:" + clientRef, path: entry.bookmark, parameters: entry.parameters, isEnd: true, onAnswer: () => hear({ type: "bookmark", item: { id, kind, title, line, group }, position }), onRefused: () => brief(L("The bookmark could not be kept")),
                 params: { id: entry.id, kind: entry.kind, groupId: entry.group ? entry.group.id : "", position: state.position, fraction, chapter: (chapter && chapter.title) || "", clientRef } });
             brief(L("Bookmark at {at}", { at: media.timeText(state.wholePosition) }));
             return true;
