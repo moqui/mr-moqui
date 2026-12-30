@@ -352,6 +352,8 @@ pub struct Session {
     /// The screen path and the dialog (`_openDialog`) the answer of a save drawn in place asks for, opened when that screen
     /// arrives.
     dialog_after: Option<(String, String)>,
+    /// The screen is being drawn again in place and its containers still have the bodies from before, which are asked for again.
+    bodies_before: bool,
     /// The text field a form-single's `focus-field` put the cursor in as the screen came (not after its own submit,
     /// not in a dialog): while it is empty and untouched (no key since), the screen's keys act there, as the browser's
     /// `formFocus.placed`. Any key takes it.
@@ -528,6 +530,7 @@ impl Session {
             go_wait: None,
             focus_after: None,
             dialog_after: None,
+            bodies_before: false,
             placed: None,
             start_loads: BTreeMap::new(),
             walk: None,
@@ -2477,9 +2480,11 @@ impl Session {
             self.overlays
                 .retain(|overlay| !matches!(overlay, Overlay::Find(_) | Overlay::DropDown(_)));
             self.put_fragments();
+            self.bodies_before = true;
         }
         self.reindex(!navigate);
         self.after_screen(navigate, path_changed);
+        self.bodies_before = false;
         if navigate {
             self.restoring.clear();
         }

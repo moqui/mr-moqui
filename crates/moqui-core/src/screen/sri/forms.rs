@@ -29,7 +29,7 @@ use crate::screen::render::RenderState;
 use crate::script;
 use crate::script::ContextFrame;
 
-fn form_of(state: &RenderState, name: &str) -> Result<Arc<FormInstance>, Error> {
+pub(super) fn form_of(state: &RenderState, name: &str) -> Result<Arc<FormInstance>, Error> {
     if let Some(found) = state.dynamic_forms.borrow().get(name) {
         return Ok(Arc::clone(found));
     }

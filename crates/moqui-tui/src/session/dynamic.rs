@@ -121,6 +121,8 @@ impl Session {
         }
         // A body's own containers, trees and components load as the screen's do.
         self.load_parts(false, Some(id));
+        // an editor in it that kept a text which was not saved after all goes by its field
+        self.follow_editors();
     }
 
     /// Whether `nodes`, as the body `id`, would have no field any more for a text that is typed in one which is merged as it is

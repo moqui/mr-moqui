@@ -367,6 +367,10 @@
 
         fieldValuesDiff: (fields, fieldsOriginal) => Object.keys(fields).some((name) => moqui.fieldChanged(fields, fieldsOriginal, name)),
 
+        // Whether a field that a form sends by that name has a value made anew each time the page is drawn (against a double post), which says
+        // nothing of the record. In an address an operationId is a record's.
+        isOneTime: (name) => /operationKey|^(?:operationId|createFormKey|bulkKey)(?:_\d+)?$/i.test(name),
+
         // ---- URLs ----
 
         // A list becomes repeated names. Names and values are encoded, and null and undefined are left out.

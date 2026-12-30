@@ -27,6 +27,7 @@ mod forms;
 mod layout;
 mod menu_items;
 mod options;
+mod refused;
 mod sections;
 mod theme;
 
