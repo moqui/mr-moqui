@@ -244,7 +244,7 @@ fn assist_reads_a_large_file_and_is_told_which_agent_reads_files() {
         "{}",
         screens[0]
     );
-    assert!(screens[1].contains("path=docs/Build-Test.md"), "{}", screens[1]);
+    assert!(screens[1].contains("path=docs%2FBuild-Test.md"), "{}", screens[1]);
     assert!(
         screens[2].contains("[[## Validation") || screens[2].contains("[[## validation"),
         "{}",

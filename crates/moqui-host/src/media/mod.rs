@@ -470,7 +470,7 @@ pub(crate) fn probe_result(info: &MediaInfo) -> ProbeResult {
 }
 
 /// The keys of `value`'s objects in camel case (`duration_ms` → `durationMs`), as the framework's services name
-/// fields; the tags' own keys too, which are FFmpeg's lowercase words.
+/// fields. The names of the tags stay as FFmpeg gives them, in lower case (`album_artist`).
 fn camel_case(value: serde_json::Value) -> serde_json::Value {
     match value {
         serde_json::Value::Object(fields) => serde_json::Value::Object(
@@ -489,7 +489,8 @@ fn camel_case(value: serde_json::Value) -> serde_json::Value {
                             camel.push(c);
                         }
                     }
-                    (camel, camel_case(value))
+                    let value = if key == "tags" { value } else { camel_case(value) };
+                    (camel, value)
                 })
                 .collect(),
         ),
