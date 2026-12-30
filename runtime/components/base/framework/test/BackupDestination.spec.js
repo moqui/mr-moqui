@@ -9,6 +9,7 @@
 const JOB = "backup_EmbeddedDatabase_daily"
 const REMOTE = "EmbeddedDbBackup"
 const OTHER_JOB = "SPEC_BKDEST_OTHER"
+const NEW_JOB = "SPEC_BKDEST_NEW"
 const users = {operator: "SPEC_BKDEST_OPERATOR", holder: "SPEC_BKDEST_HOLDER"}
 const groups = {operator: "SPEC_BKDEST_OPERATORS", holder: "SPEC_BKDEST_HOLDERS"}
 const ROWS = "SPEC_BKDEST_ROWS"
@@ -85,6 +86,9 @@ spec({
     },
     cleanupSpec() {
         sys(() => {
+            ec.entity.find(PARAMETER).condition("jobName", "in", [JOB, NEW_JOB]).condition("parameterName", "yearlyCount").deleteAll()
+            ec.entity.find("moqui.service.job.ServiceJob").condition("jobName", NEW_JOB).deleteAll()
+            setParameter(JOB, "dailyCount", "7")()
             ec.entity.find(PARAMETER).condition("jobName", "in", [JOB, OTHER_JOB]).condition("parameterName", "in", ["backupDir", "daysToKeep"]).deleteAll()
             ec.entity.find("moqui.service.job.ServiceJob").condition("jobName", OTHER_JOB).deleteAll()
             ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
@@ -166,5 +170,40 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         out.holderUp.includes("not a path")
         out.holder == ""
         out.holderDir == "backup-spec"
+    },
+})
+
+// SEC-TLS-240: a run removes the archives past its counts, so the sealed permission holds them too
+feature("a backup keeps fewer archives than its job only by a holder of ADMIN_BACKUP_DOWNLOAD", {
+    when() {
+        const backup = parameters => () => {
+            ec.service.sync().name("org.moqui.impl.ServerServices.backup#EmbeddedDatabase").parameters(parameters).call()
+            if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
+        }
+        const remove = (jobName, parameterName) => () =>
+            ec.entity.find(PARAMETER).condition({jobName, parameterName}).one().delete()
+        // the job writes to the default directory, as a new one does
+        sys(() => ec.entity.find(PARAMETER).condition({jobName: JOB, parameterName: "backupDir"}).deleteAll())
+        const out = as(users.operator, () => ({
+            fewer: attempt(setParameter(JOB, "dailyCount", "2")),
+            yearly: attempt(setParameter(JOB, "yearlyCount", "1")),
+            more: attempt(setParameter(JOB, "dailyCount", "9")),
+            // the default is 7
+            removed: attempt(remove(JOB, "dailyCount")),
+            second: attempt(() => make("moqui.service.job.ServiceJob", {jobName: NEW_JOB, paused: "Y",
+                serviceName: "org.moqui.impl.ServerServices.backup#EmbeddedDatabase"})),
+            run: attempt(backup({dailyCount: 2}))
+        }))
+        out.daily = one(PARAMETER, {jobName: JOB, parameterName: "dailyCount"})?.parameterValue
+        out.holder = as(users.holder, () => attempt(setParameter(JOB, "dailyCount", "3")))
+        out.holderDaily = one(PARAMETER, {jobName: JOB, parameterName: "dailyCount"})?.parameterValue
+        return out
+    },
+    then(out) {
+        ;[out.fewer, out.yearly, out.removed, out.second, out.run].every(error => error.includes("fewer archives") && error.includes("ADMIN_BACKUP_DOWNLOAD"))
+        out.more == ""
+        out.daily == "9"
+        out.holder == ""
+        out.holderDaily == "3"
     },
 })

@@ -3651,7 +3651,9 @@ Constitution domains, budgets above 0, a start path on this server, a2aSkillsJso
 permission and users existing ([Who is offered an agent](#who-is-offered-an-agent-and-where-it-may-be) for the fields that
 say so). Two fields act as other accounts and are checked as such: `runAsUserId` (its jobs and triggers) and
 `chatUserId` (its chat member) other than the caller need `ADMIN_LOGIN_AS` and an account holding nothing the caller
-lacks, as Login as does, and a change of either is logged to `moqui.monitor.audit`; and `instructionsLocation` is read
+lacks, as Login as does, and a change of either is logged to `moqui.monitor.audit` (who edits the instructions and tools
+of such an agent does not need `ADMIN_LOGIN_AS`, though they decide what it does as that account: `AgentAdmin` is an
+administrator's permission, for administrators only); and `instructionsLocation` is read
 into every prompt of the agent, and `planInstructionsLocation` into its note of [Plan](#modes), so each is a component's Markdown file (`component://name/…​.md`), never a file, database
 or other location. The page sends the `lastUpdatedStamp` it read, so a change made elsewhere since is not overwritten.
 A shipped agent (`isSystem`) can be changed; loading the seed again puts its values back.

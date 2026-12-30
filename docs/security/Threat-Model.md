@@ -58,6 +58,7 @@
 - N3 Code execution or file access by a dev tools user on a dev instance. Reason: by design; that user has the equivalent of full system administrator access, and the dev set does not load on production. A dev instance exposed outside a local network by default, or dev tools reached by someone without that access, stays wanted. Source: Dev:7-17, 44, 73; Owner.
 - N4 A weakness with no stated gain, or a gap in a second line of defence with no way to reach it, at a severity above Low. Reason: it is a hardening note. Source: Plan:226-227, 412-413.
 - N5 The classes the plan lists as not applying to this stack (Kubernetes and cloud roles, SAML, LDAP, GraphQL, smart contracts, firmware, JIT compilers and the rest of that table). Reason: not in the stack. Source: Plan:158-170.
+- N6 A start with an automatic unseal method after `moqui operator seal`, by someone who removed `runtime/db/sealed-by-operator` as the server's own OS user. Reason: that an operator sealed the server is remembered by that file alone, and the server's OS user is trusted with the files it writes. Source: Process:61; Owner (SEC-DAT-240).
 - N6 One cluster member acting against another, or one pairing against another on the same edge node, at a severity above Low. Reason: members are trusted alike, and pairings of one edge node are "not a defense against a hostile pairing", so such a report is recorded as a hardening note, never above Low. A compromised edge node acting against the server behind it stays wanted. Source: Comms:214; Cluster:83; Owner.
 
 ## Validation

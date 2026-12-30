@@ -2355,9 +2355,14 @@ fn only_a_page_read_over_http_is_redirected_to_https() {
             https-host="erp.example" https-port=""/></webapp-list></moqui-conf>"#,
     );
     let root = fixture_root();
-    let page = serve_at(&world.factory, request("GET", "/Sub"), &root);
+    let mut asked = request("GET", "/Sub");
+    asked.raw_query = Some("b=2&a=&b=1".to_string());
+    let page = serve_at(&world.factory, asked, &root);
     assert_eq!(page.status, 302, "{}", page.body_text());
-    assert_eq!(location_of_response(&page).as_deref(), Some("https://erp.example/Sub"));
+    assert_eq!(
+        location_of_response(&page).as_deref(),
+        Some("https://erp.example/Sub?b=2&a=&b=1")
+    );
     for (method, path) in [
         ("POST", "/Sub"),
         ("GET", "/goUrl"),

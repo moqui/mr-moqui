@@ -140,6 +140,18 @@ pub enum RequestVia {
     Edge,
 }
 
+/// The headers a program's credential or a session's token comes in, lowercase. A request over plain HTTP that has one is
+/// refused where https is on, not redirected: the program would go on sending it in the clear.
+pub const CREDENTIAL_HEADERS: [&str; 7] = [
+    "authorization",
+    "api_key",
+    "login_key",
+    "moquisessiontoken",
+    "sessiontoken",
+    "x-csrf-token",
+    "x-pass-client-secret",
+];
+
 /// One HTTP request, already read off the socket.
 #[derive(Clone, Debug)]
 pub struct WebRequest {

@@ -153,6 +153,9 @@ pub(crate) enum RefRules {
     Direct,
     /// A merge through a merge request: a fast-forward of the target passes.
     MergeRequest,
+    /// The deletion of a source branch that its merge request just merged, at the head that merged: where the rules allow
+    /// deletes, by whoever merges it, in its push group or not.
+    MergedSource,
     /// Not checked: an application's own write, asked for with authorization disabled.
     Bypass,
 }
@@ -541,6 +544,7 @@ impl GitProvider {
             let checked = match rules {
                 RefRules::Bypass => Ok(()),
                 RefRules::MergeRequest if change == RefChangeKind::Update => Ok(()),
+                RefRules::MergedSource if change == RefChangeKind::Delete => rules::check_delete(&found, &write.name),
                 _ => rules::check_direct(&found, &write.name, change, &rules::current_user_in),
             };
             results.push(checked);
