@@ -31,7 +31,7 @@ use super::lists::{Basis, Hold, Holder, LeftOut};
 use super::news::Focus;
 use super::ring::Mark;
 use super::times::{typed, Times, Unsure};
-use super::{Interest, Watches};
+use super::{HeldLists, Interest, Watches};
 
 struct Reading {
     watches: Arc<Watches>,
@@ -106,6 +106,12 @@ impl Seen {
     #[must_use]
     pub fn forms(&self) -> &[Arc<Form>] {
         &self.forms
+    }
+
+    /// Take the lists that it shows, for a watch that stands with no tab ([`super::Watches::stand_lists`]).
+    #[must_use]
+    pub fn take_lists(&mut self) -> HeldLists {
+        HeldLists::of(self)
     }
 
     #[must_use]

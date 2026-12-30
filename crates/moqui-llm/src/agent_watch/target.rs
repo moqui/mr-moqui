@@ -214,6 +214,8 @@ pub(crate) struct Seen {
     pub fields: Vec<String>,
     /// The records it is of, by their key and their entity's number in this process.
     pub records: Vec<(u64, u32)>,
+    /// The lists that a screen shows, for the rows that come into them.
+    pub lists: watch::HeldLists,
     /// Where in this server's changes the look began: what was committed since may not be in it.
     pub since: watch::Mark,
 }
@@ -270,6 +272,7 @@ pub(crate) fn look(
         takers: BTreeMap::new(),
         fields: Vec::new(),
         records,
+        lists: watch::HeldLists::default(),
         since,
     };
     match target {
@@ -403,7 +406,7 @@ pub(crate) fn look(
                     )));
                 }
             }
-            if records.is_empty() {
+            if records.is_empty() && shown.lists.is_empty() {
                 return Ok(Look::Refused(format!(
                     "{} reads no record that can be watched",
                     bare(path)
@@ -413,7 +416,9 @@ pub(crate) fn look(
                 whole: hash(salt, &steady(&shown.text)),
                 ..Mark::default()
             };
-            Ok(Look::Seen(Box::new(seen(mark, target.plain(), records))))
+            let mut seen = seen(mark, target.plain(), records);
+            seen.lists = shown.lists;
+            Ok(Look::Seen(Box::new(seen)))
         }
     }
 }
@@ -458,11 +463,12 @@ fn names(text: &str, id: &str) -> bool {
 struct Shown {
     text: String,
     records: Vec<(u64, u32)>,
+    lists: watch::HeldLists,
     /// The keys of the records the screen says it is about.
     about: Vec<u64>,
 }
 
-/// The screen at `path` as the terminal has it, and the records its render read; why not, where the user may not see it.
+/// The screen at `path` as the terminal has it, and the records and lists its render read; why not, where the user may not see it.
 fn rendered(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
@@ -494,7 +500,7 @@ fn rendered(
             write_fence: true,
             noted: true,
         });
-    let (output, read) = watch::noted(facade, || render.render());
+    let (output, mut read) = watch::noted(facade, || render.render());
     let output = match output {
         Ok(output) => output,
         Err(error) if refuses(ErrorKind::of(&error)) => {
@@ -507,10 +513,12 @@ fn rendered(
         401 | 403 | 404 => return Ok(Err(format!("{screen} is not there, or the user may not open it"))),
         status => return Err(Error::new(format!("{screen} answered {status}"))),
     }
+    let lists = read.as_mut().map(watch::read::Seen::take_lists);
     let read = read.as_ref();
     Ok(Ok(Shown {
         text: output.body_text(),
         records: read.map(|read| read.records().to_vec()).unwrap_or_default(),
+        lists: lists.unwrap_or_default(),
         about: read
             .map(|read| read.focus().iter().map(|focus| focus.key).collect())
             .unwrap_or_default(),

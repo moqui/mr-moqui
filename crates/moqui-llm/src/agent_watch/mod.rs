@@ -37,6 +37,7 @@ use std::time::Duration;
 use moqui_core::context::conf_env::{setting, switch_on};
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::watch;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -467,6 +468,8 @@ pub(crate) fn as_watcher<T>(
     asker: &Asker,
     body: impl FnOnce(&As) -> T,
 ) -> Result<Option<T>, Error> {
+    // what is watched of what they read counts from here on, for a right that is taken away while they are looked up
+    let _rights = watch::read::begin_request(facade);
     // the user, what is needed of them, the agent and what bounds it
     let (user_id, needs, origin, roles) = match asker {
         Asker::Run(run_id) => {

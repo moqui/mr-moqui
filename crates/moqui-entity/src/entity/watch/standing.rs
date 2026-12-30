@@ -27,16 +27,29 @@ use moqui_lib::sync::{lock, read as read_lock, wait_timeout_while, write as writ
 use super::index::ByKey;
 use super::news::Change;
 use super::ring::{Mark, Record};
+use super::standing_lists::Pages;
 use super::Watches;
 
 /// The news kept for a keeper that does not come for them; past it each watch is told that anything may have changed.
 const WAITING: usize = 10_000;
 
-/// A change of a record a standing watch holds.
+/// What news of a standing watch are of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewsOf {
+    /// A record it holds.
+    Record,
+    /// A list it holds: a row came into it, left it or moved in it.
+    List,
+    /// Nothing changed that is known: its lists are held no more, so it is to be looked at again.
+    Lapse,
+}
+
+/// A change of a record or a list that a standing watch holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandingNews {
     pub watch: Arc<str>,
-    /// The record; none when all that is known is that some record of its entity changed, or that news were lost.
+    pub of: NewsOf,
+    /// The record, or the list; none when all that is known is that some record of its entity changed, or that news were lost.
     pub key: Option<u64>,
     pub change: Arc<Change>,
     /// How many writes in a row this was.
@@ -46,13 +59,17 @@ pub struct StandingNews {
 }
 
 #[derive(Default)]
-struct Held {
+pub(super) struct Held {
     by_key: ByKey<Vec<Arc<str>>>,
     /// The records of each watch: the key and the entity's number in this process.
     records: HashMap<Arc<str>, Vec<(u64, u32)>>,
 }
 
 impl Held {
+    pub(super) fn holds(&self, watch: &str) -> bool {
+        self.records.contains_key(watch)
+    }
+
     fn remove(&mut self, watch: &str) -> bool {
         let Some(records) = self.records.remove(watch) else {
             return false;
@@ -78,13 +95,15 @@ struct Waiting {
 #[derive(Default)]
 pub(super) struct Standing {
     count: AtomicUsize,
-    held: RwLock<Held>,
+    pub(super) held: RwLock<Held>,
+    /// Their lists. Locked after `held`, and before what [`super::lists`] holds.
+    pub(super) pages: Mutex<Pages>,
     waiting: Mutex<Waiting>,
     came: Condvar,
 }
 
 impl Standing {
-    fn put(&self, news: Vec<StandingNews>) {
+    pub(super) fn put(&self, news: Vec<StandingNews>) {
         if news.is_empty() {
             return;
         }
@@ -93,6 +112,7 @@ impl Standing {
             let full = waiting.news.len() >= WAITING;
             let last = waiting.news.iter_mut().rev().take(8).find(|last| {
                 last.watch == one.watch
+                    && last.of == one.of
                     && last.key == one.key
                     && (Arc::ptr_eq(&last.change, &one.change) || last.change == one.change)
             });
@@ -113,14 +133,14 @@ impl Standing {
             match record {
                 Record::Key(key) => {
                     let watches = held.by_key.get(key).into_iter().flatten();
-                    news.extend(watches.map(|watch| told(watch, Some(*key), change, at)));
+                    news.extend(watches.map(|watch| told(watch, NewsOf::Record, Some(*key), change, at)));
                 }
                 Record::AnyOf(entity) => {
                     let of_it = held
                         .records
                         .iter()
                         .filter(|(_, records)| records.iter().any(|(_, number)| number == entity));
-                    news.extend(of_it.map(|(watch, _)| told(watch, None, change, at)));
+                    news.extend(of_it.map(|(watch, _)| told(watch, NewsOf::Record, None, change, at)));
                 }
                 Record::List(_) => {}
             }
@@ -129,9 +149,10 @@ impl Standing {
     }
 }
 
-fn told(watch: &Arc<str>, key: Option<u64>, change: &Arc<Change>, at: i64) -> StandingNews {
+pub(super) fn told(watch: &Arc<str>, of: NewsOf, key: Option<u64>, change: &Arc<Change>, at: i64) -> StandingNews {
     StandingNews {
         watch: Arc::clone(watch),
+        of,
         key,
         change: Arc::clone(change),
         times: 1,
@@ -140,7 +161,7 @@ fn told(watch: &Arc<str>, key: Option<u64>, change: &Arc<Change>, at: i64) -> St
 }
 
 /// The epoch milliseconds of `ago` milliseconds before now.
-fn epoch(ago: u64) -> i64 {
+pub(super) fn epoch(ago: u64) -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     i64::try_from(now.as_millis().saturating_sub(u128::from(ago))).unwrap_or(i64::MAX)
 }
@@ -183,14 +204,22 @@ impl Watches {
                             Record::AnyOf(entity) => (None, records.iter().any(|(_, number)| *number == entity)),
                             Record::List(_) => return None,
                         };
-                        held.then(|| told(&watch, key, &entry.change, epoch(now.saturating_sub(entry.at))))
+                        held.then(|| {
+                            told(
+                                &watch,
+                                NewsOf::Record,
+                                key,
+                                &entry.change,
+                                epoch(now.saturating_sub(entry.at)),
+                            )
+                        })
                     })
                     .collect()
             });
             changes.ok()
         };
         self.standing
-            .put(missed.unwrap_or_else(|| vec![told(&watch, None, &Arc::default(), epoch(0))]));
+            .put(missed.unwrap_or_else(|| vec![told(&watch, NewsOf::Record, None, &Arc::default(), epoch(0))]));
     }
 
     /// [`Self::stand`] with what was committed since `since`, unless the watch holds the same records already.
@@ -207,6 +236,8 @@ impl Watches {
     /// End the watch `watch`. False when it did not stand.
     pub fn stand_down(&self, watch: &str) -> bool {
         let gone = write_lock(&self.standing.held).remove(watch);
+        // the lists after it: who holds some for it now looks first whether it stands
+        lock(&self.standing.pages).forget(watch);
         if gone {
             self.standing.count.fetch_sub(1, Ordering::SeqCst);
             self.interest.fetch_sub(1, Ordering::SeqCst);
@@ -232,6 +263,11 @@ impl Watches {
     pub(super) fn tell_standing(&self, changes: &[(Record, Arc<Change>)]) {
         if self.any_standing() {
             self.standing.put(self.standing.of(changes));
+            for (record, change) in changes {
+                if let Record::AnyOf(entity) = record {
+                    self.tell_standing_wide(*entity, change);
+                }
+            }
         }
     }
 
@@ -256,7 +292,10 @@ impl Watches {
         let change = Arc::<Change>::default();
         let all = self.standing();
         let mut news = taken.news;
-        news.extend(all.iter().map(|watch| told(watch, None, &change, epoch(0))));
+        news.extend(
+            all.iter()
+                .map(|watch| told(watch, NewsOf::Record, None, &change, epoch(0))),
+        );
         news
     }
 

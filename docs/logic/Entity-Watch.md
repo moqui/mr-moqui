@@ -329,7 +329,8 @@ together by those on one server. Where only some servers do, those are left out 
 An agent can watch too: a record, a page, a sheet or what a screen shows, with the `watch` tool. It is told what changed and by whom, waits for it
 or is woken by it ([Assist, Watching for changes](../ai/Assist.md#watching-for-changes)). An agent of another program does so over MCP, and one in
 the cloud that is not at work is woken at an address that an administrator set ([MCP, Being woken](../ai/MCP.md#being-woken)). Such a watch is no tab: it lasts for hours, counts
-for none of the limits below, and shows nobody as being at a record.
+for none of the limits below, and shows nobody as being at a record. Only the [lists](#lists) of a screen that it is of are in the limits of
+lists, for its user, and are held by the same rules. When they lapse, or after `expire-minutes`, the server looks at the screen again and holds them anew.
 
 An agent that edits a page is at it, though: the window "Also here" and the line over the editor name it with the user it works for and the section it
 is on ([Assist, Pages edited together](../ai/Assist.md#pages-edited-together)). It counts as one who edits for two minutes after an edit, not

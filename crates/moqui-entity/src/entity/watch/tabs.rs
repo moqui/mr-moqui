@@ -71,7 +71,7 @@ pub(super) struct Tab {
     pub(super) seen: u64,
     pub(super) news: HashMap<Arc<str>, ScopeNews>,
     /// What waits for the database to say whether the user may hear of it, by the part it is of.
-    pub(super) waits: HashMap<Arc<str>, Batch>,
+    pub(super) waits: HashMap<Arc<str>, Batch<ScopeNews>>,
     /// The number of the last news taken for it.
     pub(super) sent: u64,
     /// The parts it was told to look at again and has not yet ([`super::Watches::may_check`]).
@@ -84,8 +84,8 @@ pub(super) struct Tab {
 
 /// News of one part of a page that wait. What comes after them is no part of them and waits for its own turn: else a page of
 /// which something changes all the time would never hear of any of it.
-pub(super) struct Batch {
-    pub(super) news: ScopeNews,
+pub(super) struct Batch<N> {
+    pub(super) news: N,
     /// The questions asked before it was closed ([`super::lists::Lists::asked`]).
     pub(super) asked: u64,
     /// When that was, in milliseconds of [`super::now`].
@@ -252,8 +252,8 @@ pub(super) enum Why {
 /// not all come at once.
 pub(super) const LAST_END: u64 = 60_000;
 /// How long a tab is left alone after it was told so, for rights that move again and for filters.
-const RIGHTS_AGAIN: u64 = 10_000;
-const GROUNDS_AGAIN: u64 = 60_000;
+pub(super) const RIGHTS_AGAIN: u64 = 10_000;
+pub(super) const GROUNDS_AGAIN: u64 = 60_000;
 
 #[derive(Default)]
 pub(super) struct Tabs {

@@ -36,6 +36,8 @@ mod limits;
 mod random;
 #[path = "lists_rows_tests.rs"]
 mod rows;
+#[path = "lists_standing_tests.rs"]
+mod standing;
 #[path = "lists_times_tests.rs"]
 mod times;
 #[path = "lists_waits_tests.rs"]

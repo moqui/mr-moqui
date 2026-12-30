@@ -22,6 +22,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::super::super::tabs::LAST_END;
+use super::super::super::NewsOf;
 use super::super::super::{grounds, now, read};
 use super::super::{create, limited, open, text, THING};
 use super::{filtered, find, read_page, show, through_thing, TASK, TASK_THING};
@@ -143,23 +144,30 @@ fn make_page(facade: &EntityFacade, rng: &mut Rng, user: &'static str) -> Page {
             (TASK_THING, Condition::OfMember("THG".to_string(), Box::new(own)))
         }
     };
-    let seen = read_page(facade, user, || {
-        grounds::begin_filter();
-        if matches!(kind, Kind::Ids | Kind::NotSecret) {
-            let _paused = read::pause();
-            let making = grounds::begin().unwrap();
-            let by = if kind == Kind::Ids {
-                Condition::equals("ownerId", text(user))
-            } else {
-                Condition::equals("label", text("secret"))
-            };
-            let rows = find(facade, THING).condition(by).use_cache(false);
-            assert_eq!(rows.select_field("thingId").list().unwrap().len(), read.len());
-            drop(making.end());
-        }
-        filtered(facade, name, own, Some(filter));
-    });
-    show(facade, user, seen);
+    let watches = facade.watches();
+    let since = watches.mark_now();
+    let look = || {
+        read_page(facade, user, || {
+            grounds::begin_filter();
+            if matches!(kind, Kind::Ids | Kind::NotSecret) {
+                let _paused = read::pause();
+                let making = grounds::begin().unwrap();
+                let by = if kind == Kind::Ids {
+                    Condition::equals("ownerId", text(user))
+                } else {
+                    Condition::equals("label", text("secret"))
+                };
+                let rows = find(facade, THING).condition(by).use_cache(false);
+                assert_eq!(rows.select_field("thingId").list().unwrap().len(), read.len());
+                drop(making.end());
+            }
+            filtered(facade, name, own.clone(), Some(filter.clone()));
+        })
+    };
+    show(facade, user, look());
+    // a watch that stands on the same is told by the same rules
+    watches.stand(user, Vec::new(), None);
+    watches.stand_lists(user, look().take_lists(), since);
     Page { user, kind, read }
 }
 
@@ -246,6 +254,13 @@ fn write(facade: &EntityFacade, rng: &mut Rng, old: &mut Vec<EntityValue>, wrote
     }
 }
 
+/// The users whose standing watches are told that a row came into a list of theirs, or left one.
+fn told_to_watches(facade: &EntityFacade) -> BTreeSet<String> {
+    let news = facade.watches().wait_standing(std::time::Duration::ZERO);
+    let of_lists = news.iter().filter(|news| news.of == NewsOf::List);
+    of_lists.map(|news| news.watch.to_string()).collect()
+}
+
 /// Whether the user of `page` may be told of what was written: a row that they see before or after.
 fn may_hear(page: &Page, wrote: &Wrote, before: &State, after: &State) -> bool {
     let read = ids_of(page.kind, page.user, after);
@@ -266,7 +281,7 @@ fn nobody_is_told_of_a_row_they_may_not_see() {
     for run in 0..12 {
         let facade = open();
         let watches = facade.watches();
-        limited(watches, r#"max-user-percent="100""#);
+        limited(watches, r#"max-user-percent="100" expire-minutes="1000""#);
         let mut rng = Rng(77 + run);
         // later each time, so that a page may be ended again
         let mut clock = 0;
@@ -299,11 +314,19 @@ fn nobody_is_told_of_a_row_they_may_not_see() {
                 }
                 news.extend(watches.take_news_at(now() + clock + wait));
             }
+            let watched = told_to_watches(&facade);
             for page in &pages {
                 let scopes = news.iter().filter(|news| *news.user == *page.user);
                 let scopes: Vec<_> = scopes.flat_map(|news| &news.scopes).collect();
                 ended += scopes.iter().filter(|scope| scope.lapsed).count();
-                if !scopes.iter().any(|scope| scope.changed) {
+                let is_told = scopes.iter().any(|scope| scope.changed);
+                let user = page.user;
+                assert_eq!(
+                    is_told,
+                    watched.contains(user),
+                    "run {run}, step {step}: a tab and a watch of {user}"
+                );
+                if !is_told {
                     continue;
                 }
                 told += 1;
@@ -375,6 +398,7 @@ fn nobody_is_told_of_more_while_the_finds_of_maps_are_in_doubt() {
                 watches.answer_asks(&facade);
             }
             drop(watches.take_news());
+            drop(told_to_watches(&facade));
             let pages: Vec<Page> = OWNERS.iter().map(|user| make_page(&facade, &mut rng, user)).collect();
             let mut heard = BTreeSet::new();
             let mut steps: Vec<Step> = Vec::new();
@@ -406,8 +430,11 @@ fn nobody_is_told_of_more_while_the_finds_of_maps_are_in_doubt() {
                     news.iter()
                         .any(|news| *news.user == *page.user && news.scopes[0].changed)
                 };
-                for page in pages.iter().filter(of) {
-                    if !heard.insert(page.user) {
+                let watched = told_to_watches(&facade);
+                for page in &pages {
+                    // a tab is told once, a watch of each
+                    let is_first = of(&page) && heard.insert(page.user);
+                    if !is_first && !watched.contains(page.user) {
                         continue;
                     }
                     told += 1;

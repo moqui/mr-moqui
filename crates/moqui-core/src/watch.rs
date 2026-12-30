@@ -202,11 +202,11 @@ pub(crate) fn origin() -> Origin {
     }
 }
 
-/// Run `work` and answer the records it read too: those of a render with [`crate::screen::RenderOptions::noted`], for a
-/// watch that stands with no tab. None when watching is off.
+/// Run `work` and answer the records and the lists it read too: those of a render with
+/// [`crate::screen::RenderOptions::noted`], for a watch that stands with no tab. None when watching is off.
 pub fn noted<T>(facade: &EntityFacade, work: impl FnOnce() -> T) -> (T, Option<read::Seen>) {
     let _primary = read::primary_only();
-    let reader = read::start(facade);
+    let reader = read::start_page(facade);
     let out = work();
     (out, reader.map(read::Reader::finish))
 }
