@@ -292,3 +292,4 @@ tokens, nonces), by directory.
 - `runtime/components/dev/dev-aide/src/agent`: `container_files.rs` hash; `plan_files.rs` hash; `propose.rs` hash
 - `runtime/components/dev/dev-aide/src/container_run`: `base.rs` hash; `tree.rs` hash
 - `runtime/components/dev/dev-aide/src/hosting`: `connect.rs` hash
+- `runtime/components/dev/example/service/example`: `GalleryBook.js` random

@@ -605,7 +605,8 @@ along with this software (see the LICENSE.md file). If not, see
             with no href, for the reader to ask about. All others are gone.
 
             noMember is a name that the manifest does not have, and changed a structureTag that is no longer the book's: read the
-            package anew.</description>
+            package anew. tooComplicated is a page that a browser would take too long to lay out or draw (docs/interfaces/Books.md,
+            Limits).</description>
         <in-parameters>
             <parameter name="driveId"/>
             <parameter name="path"/>

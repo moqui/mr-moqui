@@ -91,6 +91,7 @@ pub const RESERVED: &[Reserved] = &[
     host("llm"),
     host("v1"),
     host("channels"),
+    host("bookFrame"),
     host("xmpp-websocket"),
     host("xmpp-upload"),
     // the framework's screens and token routes
