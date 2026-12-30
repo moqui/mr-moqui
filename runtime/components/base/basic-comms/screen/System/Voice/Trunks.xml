@@ -33,7 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
                 isRegister:isRegister || 'N', emergencyCapable:emergencyCapable || 'N', inboundAddresses:inboundAddresses || '', fromDomain:fromDomain || '',
                 disabled:disabled || 'N'}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Trunk saved</message></if></actions>
-        <default-response url="."/>
+        <!-- the add dialog starts from no provider's settings any more -->
+        <default-response url="."><parameter name="presetProfile" from="null"/></default-response>
     </transition>
     <transition name="deleteTrunk" method="post">
         <service-call name="org.moqui.call.VoiceServices.delete#VoiceTrunk" in-map="{voiceTrunkId:voiceTrunkId}"/>

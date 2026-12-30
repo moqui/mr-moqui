@@ -177,6 +177,16 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Access ========== -->
 
+    <service verb="get" noun="RoomsOfTwo" allow-remote="false" authenticate="anonymous-all">
+        <description>Internal: of chatRoomIdList the rooms whose only people are two, or one, {chatRoomId, userIdList}: a direct or private room, or one of a
+            type that an application adds, never a public one or one of a record (RoomReach.js roomsOfTwo; an agent, a device and a closed account are
+            nobody). What is said and shown there is for one person by name. An application that keeps the people of a room by a rule of its own
+            takes it out of roomList in a service ECA after it (when="post-service").</description>
+        <in-parameters><parameter name="chatRoomIdList" type="List" required="true"/></in-parameters>
+        <out-parameters><parameter name="roomList" type="List"/></out-parameters>
+        <actions><script>roomList = Array.from(ec.resource.script('component://framework/service/org/moqui/chat/RoomReach.js').roomsOfTwo(Array.from(chatRoomIdList)),
+            ([chatRoomId, userIdList]) =&gt; ({chatRoomId, userIdList}))</script></actions>
+    </service>
     <service verb="get" noun="RoomAccess">
         <description>What a user (the current user; another only with authorization disabled) may do in a room. level: 0
             none, 1 read (a public room, or a record room whose record the user may see, without being a member), 2 member,
@@ -184,6 +194,8 @@ along with this software (see the LICENSE.md file). If not, see
             they are not in. canRead, canJoin (not a member and may join; not archived), canPost (a member of a room that
             is not archived), canModerate (level 3 and up in a room that is not direct), isOwner. room is the room as
             find#Rooms lists it (null when not found or not readable); member the user's member row (null when none).
+            An application may take canPost away by a rule after this service (when="post-service"): the room stays there to read,
+            and nobody posts, reacts, votes or calls in it.
             Adds no error for a room the user cannot reach, so a caller may use it as a check.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -3064,6 +3076,8 @@ along with this software (see the LICENSE.md file). If not, see
                 if (!access.canRead) { ec.message.addError(`Chat room ${chatRoomId} not found`); return }
                 if (!access.isMember) { ec.message.addError(ec.l10n.localize('Join the room to post in it')); return }
                 if (access.isArchived) { ec.message.addError(ec.l10n.localize('The room is archived')); return }
+                // an application lets nobody write here now (get#RoomAccess)
+                if (!access.canPost) { ec.message.addError(ec.l10n.localize('You cannot write in this conversation now')); return }
             }
             const senderActor = externalActor ? externalActor.chatActorId : (ec.service.sync().name('org.moqui.chat.ChatServices.get#LocalActors')
                     .parameter('userIdList', [sender]).disableAuthz().call()?.actorMap || {})[sender]

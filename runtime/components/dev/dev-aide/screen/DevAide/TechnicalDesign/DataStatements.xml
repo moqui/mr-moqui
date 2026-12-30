@@ -245,7 +245,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" text="${conceptInfo.description}" style="m-muted" condition="conceptInfo.description"/>
                 <label type="p" style="m-muted" condition="!statementRows.length" text="No statements in this concept yet."/>
                 <!-- hemp: dev-aide:outline/DataStatements#e6efs -->
-                <form-list name="StatementRows" list="statementRows" transition="updateStatement" paginate="false">
+                <form-list name="StatementRows" list="statementRows" transition="updateStatement" key-fields="statementId" paginate="false">
                     <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                         <parameter name="concept" from="conceptName"/><parameter name="view" value="concept"/><parameter name="hash" from="conceptHash"/></hidden-parameters>
                     <field name="statementId"><default-field><hidden/></default-field></field>

@@ -48,14 +48,15 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="testConnection" method="post" begin-transaction="false">
         <actions><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <!-- Fix asked for the password: after the test the account's own status says whether it is asked for again (so too below) -->
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="savePassword" method="post" begin-transaction="false">
         <service-call name="org.moqui.comms.MailSettingsServices.save#AccountConnection" in-map="{emailAccountId:emailAccountId, emailAddress:emailAddress,
                 mailPassword:mailPassword, passwordOnly:true}"/>
         <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="saveServers" method="post" begin-transaction="false">
@@ -64,7 +65,7 @@ along with this software (see the LICENSE.md file). If not, see
                 smtpHost:smtpHost, smtpPort:smtpPort, smtpSecurity:smtpSecurity, mailUsername:mailUsername, mailPassword:mailPassword,
                 smtpUsername:(smtpUsername ?? null), smtpPassword:(smtpPassword ?? null)}"/>
         <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="saveOptions" method="post">
@@ -173,7 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-call name="org.moqui.mail.EmailClientServices.update#EmailAccount" in-map="{emailAccountId:emailAccountId,
                 storeAllowPlain:(storeAllowPlain == 'Y' ? 'Y' : 'N'), mailPassword:(mailPassword || null), refuseClearing:['mailPassword']}"/>
         <actions><if condition="!ec.message.hasError()"><script>const test = ec.resource.script('component://basic-comms/template/MailTest.js'); test.run(test.ACCOUNT, emailAccountId)</script></if></actions>
-        <default-response url="."><parameter name="emailAccountId"/></default-response>
+        <default-response url="."><parameter name="emailAccountId"/><parameter name="fix" from="null"/></default-response>
         <error-response url="."/>
     </transition>
     <transition name="searchUsers" method="get" read-only="true">
@@ -393,11 +394,11 @@ along with this software (see the LICENSE.md file). If not, see
                 </box-body></container-box>
             </widgets></section>
 
-            <!-- the test of both servers -->
+            <!-- the test of both servers; m-shown-once: an answer that the user did not ask for offers what it takes away to be copied -->
             <section name="TestResult" condition="testRan"><widgets>
                 <container-box type="${testPassed ? 'success' : 'danger'}"><box-header title="${testPassed ? 'The connection works' : 'The connection did not work'}"/>
                     <box-toolbar><link url="testConnection" link-type="hidden-form" text="Test again" icon="sym_o_refresh" parameter-map="{emailAccountId:emailAccountId}"/></box-toolbar>
-                    <box-body>
+                    <box-body><container style="m-shown-once">
                         <render-mode><text type="qvt"><![CDATA[<q-list dense>]]></text><text type="tui" template="false">[]</text></render-mode>
                         <section-iterate name="AccountTestSteps" list="testSteps" entry="step"><widgets>
                             <render-mode><text type="qvt"><![CDATA[<q-item class="q-px-none"><q-item-section avatar style="min-width:32px"><q-icon name="${step.icon}" color="${step.color}"></q-icon></q-item-section><q-item-section><q-item-label class="text-weight-medium">]]></text><text type="tui" template="false">[]</text></render-mode>
@@ -417,11 +418,11 @@ along with this software (see the LICENSE.md file). If not, see
                         <section-iterate name="AccountTestFolderNotes" list="testFolderNotes" entry="note"><widgets>
                             <label type="div" text="${note.text}" style="text-caption m-muted"/>
                         </widgets></section-iterate>
-                    </box-body>
+                    </container></box-body>
                 </container-box>
             </widgets></section>
             <section name="TestError" condition="testError"><widgets>
-                <label type="p" text="${testError}" style="text-negative"/>
+                <label type="p" text="${testError}" style="m-shown-once text-negative"/>
             </widgets></section>
 
             <container-row>

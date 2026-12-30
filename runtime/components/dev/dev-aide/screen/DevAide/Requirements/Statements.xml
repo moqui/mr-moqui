@@ -100,7 +100,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="m-muted" condition="!statementRows.length &amp;&amp; !hempHead.error" id="StatementsEmpty"
                 text="No statements or ideas yet. A requirement that is not an activity and cannot be carried by the story's activities is a Requirement Statement; a high-level idea is held as an Idea to Incorporate until the story carries it."/>
         <!-- hemp: dev-aide:outline/Statements#egtuk -->
-        <form-list name="StatementRows" list="statementRows" transition="updateRequirement" paginate="false">
+        <form-list name="StatementRows" list="statementRows" transition="updateRequirement" key-fields="itemId" paginate="false">
             <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/><parameter name="hash" from="fileHash"/></hidden-parameters>
             <field name="itemId" from="id"><default-field><hidden/></default-field></field>
             <field name="kind"><default-field><hidden/></default-field></field>

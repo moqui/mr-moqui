@@ -34,7 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="planMaintenance" method="post" authz-action="all">
         <actions><script><![CDATA[
-            const tableNames = [].concat(context.tableNames || []).map(String).filter(Boolean)
+            // the list posts its ticked rows as one comma separated text
+            const tableNames = [].concat(context.tableNames || []).flatMap((names) => String(names).split(',')).filter(Boolean)
             const out = ec.service.sync().name('org.moqui.dev.DatabaseServices.plan#TableMaintenance').parameters({db, tableNames,
                 action: String(context.maintenance || ''), allowExclusiveLock: String(context.allowExclusiveLock) == 'true',
                 description: 'Maintenance (' + String(context.maintenance || '') + ') of ' + tableNames.length + ' tables'}).call() || {}

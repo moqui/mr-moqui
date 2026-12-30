@@ -89,8 +89,10 @@ module.exports = {
         // the page's own counts and status, read again
         refresh() {
             this.state = null;
-            if (this.$root.reloadSubscreens) this.$root.reloadSubscreens();
-        }
+            moqui.inPlace.reload(this);
+        },
+        // the page was drawn again in place, with its counts: a sync that runs shows on, one that ended has no more to say
+        shellRefresh() { if (this.state && this.state.done) this.state = null; }
     },
     mounted() {
         const client = this.$root.notificationClient || (moqui.webrootVue ? moqui.webrootVue.notificationClient : null);

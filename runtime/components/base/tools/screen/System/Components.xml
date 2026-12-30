@@ -111,7 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><if condition="!ec.message.hasError()">
             <message type="${(dataOut.report?.problems || []).length ? 'warning' : 'success'}">${componentName}: ${dataOut.report?.records ?? 0} records loaded, ${(dataOut.report?.problems || []).length} problems</message>
         </if></actions>
-        <default-response url="."/>
+        <default-response url="."><parameter name="dataName" from="null"/></default-response>
         <error-response url="."/>
     </transition>
 

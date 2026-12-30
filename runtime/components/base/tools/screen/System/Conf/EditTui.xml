@@ -34,8 +34,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- an error, so that the terminal keeps what was typed -->
                 <if condition="reauthOut.codeNeeded"><return error="true" message="${reauthOut.codeText}"/></if>
             </if>
-            <service-call name="org.moqui.dev.ComponentServices.save#ConfFile" out-map="saved"
-                    in-map="{fileIndex:fileIndex, text:fileText, expectedHash:expectedHash}"/>
+            <!-- the file keeps its line ends: a browser sends a form's text with CRLF -->
+            <service-call name="org.moqui.dev.ComponentServices.get#ConfFile" in-map="{fileIndex:fileIndex}" out-map="onDisk"/>
+            <check-errors/>
+            <service-call name="org.moqui.dev.ComponentServices.save#ConfFile" out-map="saved" in-map="{fileIndex:fileIndex, expectedHash:expectedHash,
+                    text:ec.resource.script('component://tools/template/ConfLineEnds.js').keep(fileText, onDisk.text)}"/>
             <if condition="!ec.message.hasError()">
                 <set field="waiting" from="(saved.report?.changes || []).filter(change =&gt; change.outcome == 'pending-restart')
                         .map(change =&gt; change.unit + (change.attribute ? '@' + change.attribute : ''))"/>

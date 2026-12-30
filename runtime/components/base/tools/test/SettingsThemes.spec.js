@@ -49,6 +49,9 @@ feature("a theme's page shows its own resources, the parent's it takes, its sche
         page.includes("/images/MoquiLogoSmall.png")
         page.includes("BREEZE")
         page.includes("Every pair reads (WCAG AA).")
+        // a list whose rows are saved names their key, by which what is typed in a row stays with its record; one that only shows does not
+        /id="SchemeList_table"[^>]* data-key-fields="colorSchemeId"/.test(page)
+        !/id="ContrastList_table"[^>]* data-key-fields=/.test(page)
     }
 })
 

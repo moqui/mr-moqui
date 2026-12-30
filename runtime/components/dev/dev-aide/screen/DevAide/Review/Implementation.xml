@@ -172,7 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
                 <label type="p" style="m-muted" condition="filtered &amp;&amp; !itemRows.length" text="No item of this round passes the filters."/>
                 <!-- hemp: dev-aide:outline/ReviewImplementation#ercr2, dev-aide:outline/ReviewImplementation#etsts -->
-                <form-list name="ReviewItems" list="itemRows" transition="markItem" paginate="false">
+                <form-list name="ReviewItems" list="itemRows" transition="markItem" key-fields="itemId" paginate="false">
                     <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                         <parameter name="story" from="storyName"/><parameter name="hash" from="reviewHash"/></hidden-parameters>
                     <field name="itemId"><default-field><hidden/></default-field></field>

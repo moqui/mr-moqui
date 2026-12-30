@@ -18,7 +18,8 @@ along with this software (see the LICENSE.md file). If not, see
     minutes, which Confirm it is you gives. -->
 <!-- hemp: basic-comms:outline/CallHandling -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Desk and soft phones" default-menu-include="false">
+        default-menu-title="Desk and soft phones" default-menu-include="false" update-in-place="false">
+    <!-- not updated in place: a phone's new password is shown once, so the page is loaded whole after a save -->
 
     <transition name="add" method="post">
         <actions><script><![CDATA[

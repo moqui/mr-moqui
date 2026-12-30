@@ -82,12 +82,12 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- hemp: basic-comms:outline/CallGroups#ey6nf -->
             <form-single name="SpamFilter" transition="updateFilter" map="filter">
                 <field name="smsSpamFilter"><default-field title="Filter"><radio><option key="Y" text="On"/><option key="N" text="Off"/></radio></default-field></field>
-                <field name="smsSpamThreshold"><default-field title="Spam at a score of" tooltip="The sum of the weights of the rules a text matches"><text-line size="6"/></default-field></field>
+                <field name="smsSpamThreshold"><default-field title="Spam at a score of" tooltip="The sum of the weights of the rules a text matches"><text-line size="6" format="0"/></default-field></field>
                 <field name="smsSpamLookup"><default-field title="The provider's number lookup"
                         tooltip="Paid per number: asked only for a first text from an unknown number when its line type can change the verdict (Twilio Lookup; not yet tested with the provider)">
                     <radio><option key="N" text="Off"/><option key="Y" text="On"/></radio></default-field></field>
-                <field name="smsSpamLookupDays"><default-field title="Keep a lookup's answer, days"><text-line size="6"/></default-field></field>
-                <field name="smsSpamLookupMaxPerDay"><default-field title="Lookups in a day at most"><text-line size="6"/></default-field></field>
+                <field name="smsSpamLookupDays"><default-field title="Keep a lookup's answer, days"><text-line size="6" format="0"/></default-field></field>
+                <field name="smsSpamLookupMaxPerDay"><default-field title="Lookups in a day at most"><text-line size="6" format="0"/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
         </box-body></container-box>

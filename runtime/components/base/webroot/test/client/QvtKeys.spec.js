@@ -82,6 +82,24 @@ feature("an m-drop-down takes the typed match on a quick ENTER or TAB, and TAB m
     },
 })
 
+feature("a date that is emptied has no value and not its mask, whatever its format: its form is as it was, it is asked for where it is required, and a date typed again goes on from the start", {
+    expect() {
+        const page = mount(`<m-form action="/x" :fields-initial="{day:'',turned:''}" v-slot="f"><m-date-time id="day" name="day" type="date" required v-model="f.fields.day"></m-date-time>
+            <m-date-time id="turned" name="turned" type="date" format="D/M/YYYY" v-model="f.fields.turned"></m-date-time></m-form>`, {})
+        const state = () => page.evaluate(() => { const form = moqui.screenForms[0]; return [form.fields.day, form.fields.turned, form.hasFieldsChanged] })
+        const type = (id, text) => { page.evaluate((id) => { const el = document.getElementById(id); el.focus(); el.setSelectionRange(0, 0); return true }, id); page.keyboard.type(text) }
+        for (const id of ["day", "turned"]) {
+            type(id, "2")
+            page.keyboard.press("Backspace")
+        }
+        assert.deepEqual(state(), ["", "", false])
+        page.waitFor(() => document.getElementById("day").closest(".q-field").textContent.includes("Required"))
+        page.evaluate(() => { document.getElementById("day").focus(); return true })
+        page.keyboard.type("20261229")
+        assert.deepEqual(state(), ["2026-12-29", "", true])
+    },
+})
+
 feature("date keys step an m-date-time input; its q-date and q-time keep their own keys", {
     expect() {
         const page = mount(`<div><m-date-time id="day" name="day" type="date" v-model="day"></m-date-time>

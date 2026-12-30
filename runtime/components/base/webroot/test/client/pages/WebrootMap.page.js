@@ -867,6 +867,65 @@ test("a package's map is drawn from its files alone: no outside request, its att
     }
 });
 
+test("the settings of a map are read again as its page is drawn in place: new places show, the map stays where it was moved to, and is not drawn again for the same, nor for features that alone changed", async () => {
+    await olLoad;
+    const realFetch = window.fetch;
+    let reads = 0;
+    let places = [{ id: "A", lon: 10, lat: 50, label: "Dock A" }];
+    window.fetch = (input, init) => {
+        if (!String(input.url || input).includes("/mapSettings")) return realFetch(input, init);
+        reads++;
+        return Promise.resolve(new Response(JSON.stringify({ points: places, center: [10, 50], zoom: 6 }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    };
+    const drawn = Vue.reactive({ count: 0 });
+    const given = Vue.reactive({ config: {} });
+    const holder = document.createElement("div");
+    holder.style.width = "480px";
+    // the map's canvas fills its frame (WebrootVue.qvt.css, not loaded here)
+    const sheet = document.createElement("style");
+    sheet.textContent = ".m-map-frame { position: relative; } .m-map-canvas { position: absolute; inset: 0; }";
+    document.head.appendChild(sheet);
+    document.body.appendChild(holder);
+    let view = null;
+    const app = Vue.createApp({ provide: { mInPlace: drawn }, render: () => Vue.h(map.components["m-map-view"], { id: "Again", config: given.config, configUrl: "/mapSettings", height: "200px", ref: (vm) => { view = vm; } }) });
+    const until = async (check, what) => {
+        for (const end = Date.now() + 5000; !check();) {
+            if (Date.now() > end) throw new Error("waited for " + what + ": " + view.fallback);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+    };
+    const labels = () => Array.from(holder.querySelectorAll(".m-map-place-label"), (el) => el.textContent).join();
+    try {
+        app.mount(holder);
+        await until(() => view && view.drawn && labels() === "Dock A", "the map");
+        view.olMap.getView().setCenter([500000, 600000]);
+        view.olMap.getView().setZoom(9);
+        places = places.concat({ id: "B", lon: 11, lat: 51, label: "Dock B" });
+        drawn.count++;
+        await until(() => view.drawn && labels() === "Dock A,Dock B", "the place added");
+        const { olMap } = view;
+        assert.deepEqual([olMap.getView().getCenter(), olMap.getView().getZoom()], [[500000, 600000], 9]);
+        drawn.count++;
+        await until(() => reads === 3, "the third read");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.ok(view.olMap === olMap, "the same settings draw nothing");
+        // features that the page read for what the map shows are drawn on it, and stay when the settings are read again
+        const shown = () => view.overlayGroup.getLayers().getArray().filter((layer) => layer.get("recordFeatures")).map((layer) => layer.getSource().getFeatures().length).join();
+        given.config = { features: { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [10, 50] } }] } };
+        await until(() => shown() === "1", "the feature");
+        drawn.count++;
+        await until(() => reads === 4, "the fourth read");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.ok(view.olMap === olMap, "nor do features draw the map again");
+        assert.equal(shown(), "1");
+    } finally {
+        window.fetch = realFetch;
+        app.unmount();
+        holder.remove();
+        sheet.remove();
+    }
+});
+
 test("a layer's file is asked for again while the server is busy, a few times and only while the layer is wanted", async () => {
     const realFetch = window.fetch;
     const pauses = map.busyPauses;

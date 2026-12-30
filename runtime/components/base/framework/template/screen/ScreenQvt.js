@@ -2037,7 +2037,8 @@
                 // with selection the grid is aria-multiselectable: its checked rows are aria-selected (listKeys.mark leaves them)
                 w(' <div role="grid" class="' + cls("table q-table", xn(at(n, "style")) || null) + '" id="' + e(formId) + '_table"' +
                     A({ "aria-multiselectable": rowSel ? "true" : null, "data-count": pageOf("Count"), "data-page-index": pageOf("PageIndex"), "data-page-size": pageOf("PageSize"),
-                        "v-m-columns": columnsInfo }) + ">");
+                        // what is typed in a row stays with its record, which the client knows by them (moqui.watch.rowKey)
+                        "data-key-fields": skipForm ? null : Array.from(sri.formListKeyFields(info)).join(" ") || null, "v-m-columns": columnsInfo }) + ">");
                 if (!skipHeader) {
                     w('<div role="rowgroup" class="thead"><div role="row" class="tr">');
                     if (rowSel) {

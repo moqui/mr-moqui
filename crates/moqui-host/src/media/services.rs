@@ -35,7 +35,7 @@ use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 
-use super::{JobError, MediaParams, MediaSource, MediaStatus, StoredMedia};
+use super::{JobError, KnownContent, MediaParams, MediaSource, MediaStatus, StoredMedia};
 
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {
@@ -160,6 +160,7 @@ fn source(parameters: &Parameters) -> Result<MediaSource, Out> {
             location,
             version_name,
             queue_wait_seconds,
+            content: known_content(parameters),
         });
     }
     if drive_id.is_empty() || path.is_empty() {
@@ -202,6 +203,17 @@ fn source(parameters: &Parameters) -> Result<MediaSource, Out> {
         location: format!("{}/{path}", root.trim_end_matches('/')),
         version_name,
         queue_wait_seconds,
+        content: None,
+    })
+}
+
+/// What a caller with authorization disabled knows the content of its location by (`define#KnownContent`).
+fn known_content(parameters: &Parameters) -> Option<KnownContent> {
+    let given = |name: &str| Some(param(parameters, name)).filter(|value| !value.is_empty());
+    Some(KnownContent {
+        name: given("contentName")?,
+        tag: given("contentTag")?,
+        quick_tag: given("quickTag"),
     })
 }
 
