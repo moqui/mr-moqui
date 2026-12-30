@@ -415,8 +415,10 @@
         const words = "This page was changed after you opened the dialog. Look at it before you send again.";
         notify(root.moqui && root.moqui.l10n && root.moqui.l10n.localize ? root.moqui.l10n.localize(words) : words);
     };
-    // where a form goes and what it says, as text
-    const saysNow = (form) => JSON.stringify([form.isConnected, form.getAttribute("action")].concat(Array.from(new FormData(form), ([name, value]) => [name, typeof value === "string" ? value : [value.name, value.size]])));
+    // the question that a button or a link asks first (data-confirm)
+    const askedBy = (control) => { const asks = control && control.closest("[data-confirm]"); return asks ? asks.dataset.confirm : null; };
+    // where a form goes, what it says and what its button asked, as text
+    const saysNow = (form, by) => JSON.stringify([form.isConnected, form.getAttribute("action"), askedBy(by)].concat(Array.from(new FormData(form), ([name, value]) => [name, typeof value === "string" ? value : [value.name, value.size]])));
     // A form whose transition needs a recent sign-in asks before it is sent, so a file in it is sent once and stays chosen when
     // the user cancels. It is sent as it was when it asked, or not at all. The server checks too.
     const initRecentAuth = (form) => {
@@ -429,9 +431,9 @@
             if (asking) return;
             asking = true;
             const submitter = event.submitter;
-            const said = saysNow(form);
+            const said = saysNow(form, submitter);
             withReAuth().then((reauth) => reauth.ensure()).finally(() => { asking = false; }).then(() => {
-                if (saysNow(form) !== said) { changedSince(); return; }
+                if (saysNow(form, submitter) !== said) { changedSince(); return; }
                 confirmed = true;
                 form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
             }, (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
@@ -443,8 +445,8 @@
     const followRecentAuth = (link) => {
         if (linkAsking) return;
         linkAsking = true;
-        const href = link.href;
-        withReAuth().then((reauth) => reauth.ensure()).finally(() => { linkAsking = false; }).then(() => { if (link.isConnected && link.href === href) root.location.assign(href); else changedSince(); },
+        const href = link.href, asked = askedBy(link);
+        withReAuth().then((reauth) => reauth.ensure()).finally(() => { linkAsking = false; }).then(() => { if (link.isConnected && link.href === href && askedBy(link) === asked) root.location.assign(href); else changedSince(); },
             (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
     };
 

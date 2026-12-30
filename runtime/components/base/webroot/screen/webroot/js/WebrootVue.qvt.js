@@ -144,6 +144,11 @@
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
     // The user agreed to something, or gave their password for it, and meanwhile the page was drawn with something else there: nothing is sent.
     const changedSince = () => notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }));
+    // the question that a button or a link asks before it does something (data-confirm on it, around it or in it): what the user agreed to
+    const askedBy = (control) => {
+        const asks = control && (control.closest("[data-confirm]") || control.querySelector("[data-confirm]"));
+        return asks ? asks.getAttribute("data-confirm") : null;
+    };
     // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form; of a
     // plain link where it goes
     const postedBy = (control) => {
@@ -192,7 +197,7 @@
         qvt.confirmClick(event, control, message, () => control.getAttribute("data-confirm") === message);
     };
     // A plain link to a transition that needs a recent sign-in (link @recent-auth: a download): the user confirms it is them, then
-    // the browser follows it, unless by then the link leads elsewhere or is gone. The server checks too, and answers a click in the middle or
+    // the browser follows it, unless by then the link leads elsewhere, asks another question or is gone. The server checks too, and answers a click in the middle or
     // without this script with its refusal.
     let linkAsking = false;
     qvt.onRecentAuthClick = (event) => {
@@ -201,8 +206,8 @@
         event.preventDefault();
         if (linkAsking) return;
         linkAsking = true;
-        const href = link.href;
-        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => { if (link.isConnected && link.href === href) root.location.assign(href); else changedSince(); }, (err) => {
+        const href = link.href, asked = askedBy(link);
+        moqui.reauth.ensure().finally(() => { linkAsking = false; }).then(() => { if (link.isConnected && link.href === href && askedBy(link) === asked) root.location.assign(href); else changedSince(); }, (err) => {
             if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
         });
     };
@@ -4336,11 +4341,13 @@
             '</fieldset></q-form>',
         computed: { hasFieldsChanged() { return moqui.fieldValuesDiff(this.fields, this.fieldsOriginal); } },
         methods: {
-            submitForm() {
+            submitForm(event) {
                 if (this.disable) return;
-                if (this.noValidate) this.submitGo();
+                // in a list the button may be outside the form
+                const by = event && event.submitter;
+                if (this.noValidate) this.submitGo(by);
                 else this.$refs.qForm.validate().then((success) => {
-                    if (success) this.submitGo();
+                    if (success) this.submitGo(by);
                     else if (this.mWizard) this.mWizard.stepRefused(this);
                 });
             },
@@ -4362,9 +4369,9 @@
             },
             // What is sent is what the form had as its button was pressed (takes), also where the user is first asked who they are: the page
             // may be drawn meanwhile with what another person saved, and the row the form is in be another record's.
-            submitGo() {
+            submitGo(by) {
                 if (this.disable || this.asking || this.heldBack()) return;
-                const going = this.takes();
+                const going = this.takes(by);
                 if (!going) return;
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
@@ -4382,22 +4389,23 @@
                 return true;
             },
             // What the form is sent for, as text: its address, and the record and version it is of (all that the user cannot change in it), the
-            // rows ticked for it, and of a form that is filled in together what it says, as that may be another's word. Null: it is gone.
-            sentFor() {
+            // rows ticked for it, the question its button (by) asked, and of a form that is filled in together what it says, as that may be another's
+            // word. Null: it is gone.
+            sentFor(by) {
                 const el = this.$refs.qForm && this.$refs.qForm.$el;
                 if (this.disable || !el || !el.isConnected) return null;
                 const is = moqui.watch ? moqui.watch.sends([this], [], true) : {};
                 const ticked = [];
                 const set = this.parentCheckboxSet;
                 if (set && set.addCheckboxParameters) set.addCheckboxParameters({ set: (name, value) => { ticked.push(...String(value).split(",")); } });
-                return JSON.stringify([this.$root.appRootPath + this.action, this.method, Object.entries(is).sort(([a], [b]) => (a < b ? -1 : 1)), ticked.sort(), this.coEdit ? this.fields : null]);
+                return JSON.stringify([this.$root.appRootPath + this.action, this.method, Object.entries(is).sort(([a], [b]) => (a < b ? -1 : 1)), ticked.sort(), askedBy(by), this.coEdit ? this.fields : null]);
             },
             // Once the user has confirmed who they are (question), what was taken as the button was pressed is sent. Nothing is where the form
             // is by then of another record or version, or gone: the user is told, and what was typed is where it was, or is offered (WebrootWatch.js).
             sendOnce(question, going, reauthed, refused) {
                 this.asking = true;
                 question.finally(() => { this.asking = false; }).then(() => {
-                    const changed = this.sentFor() !== going.is || (going.button && !going.button.isConnected);
+                    const changed = this.sentFor(going.by) !== going.is || (going.by && !going.by.isConnected);
                     if (!changed && !this.heldBack()) { this.send(going, reauthed); return; }
                     if (reauthed) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
                     if (!changed) return;
@@ -4406,9 +4414,10 @@
                 }, refused);
             },
             // The form as it is sent, taken as its button is pressed, or null when it is not to be sent.
-            takes() {
+            takes(submitter) {
                 const formEl = this.$refs.qForm.$el;
                 const button = submitButton(formEl, this.buttonClicked);
+                const by = (submitter && submitter.closest && submitter) || button;
                 let btnName = null;
                 let btnValue = null;
                 if (button) {
@@ -4432,7 +4441,7 @@
                     notify(Object.assign({}, moqui.notifyOptsInfo, { type: "warning", message: moqui.l10n ? moqui.l10n.localize("Select one or more rows first") : "Select one or more rows first" }));
                     return null;
                 }
-                return { button, formData, sent, method: this.method.toUpperCase(), target: this.$root.appRootPath + this.action, is: this.sentFor(),
+                return { button, by, formData, sent, method: this.method.toUpperCase(), target: this.$root.appRootPath + this.action, is: this.sentFor(by),
                     // A wizard draft acknowledges exactly the submitted values even if its step unmounts before the answer.
                     acknowledgeDraft: this.mWizard && this.mWizard.captureDraftSubmit ? this.mWizard.captureDraftSubmit(this) : null };
             },
@@ -4498,7 +4507,11 @@
                     // refused for want of a recent sign-in (check#RecentAuth, docs/security/Recent-Auth.md): the user confirms
                     // who they are and the same is sent once more; a cancel shows the refusal
                     if (err && err.reauth && !reauthed && moqui.reauth) {
-                        this.sendOnce(moqui.reauth.confirm(), going, true, () => this.submitRefused(err));
+                        this.sendOnce(moqui.reauth.confirm(), going, true, (no) => {
+                            // the page was left at the question: there is nobody to show the refusal to
+                            if (no && no.left) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
+                            else this.submitRefused(err);
+                        });
                         return;
                     }
                     this.submitRefused(err);

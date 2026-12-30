@@ -7,21 +7,24 @@ spec({ server: false, timeout: 60 })
 
 const pause = (page, ms) => page.evaluate((ms) => new Promise((done) => setTimeout(() => done(true), ms)), ms)
 
-const PAGE = files.read("test/client/pages/WebrootInPlace.html").replace("const app=Vue.createApp(", `
+const PAGE = files.read("test/client/pages/WebrootInPlace.html").replace("window.vm=moqui.webrootVue=", "Object.defineProperty(app.config.globalProperties,'$route',{get:()=>({fullPath:vm.currentLinkUrl})});window.vm=moqui.webrootVue=")
+    .replace('<script src="/js/WebrootVue.qvt.js">', '<script src="/js/WebrootReAuth.js"></script><script src="/js/WebrootVue.qvt.js">').replace("const app=Vue.createApp(", `
+    window.realReauth=moqui.reauth;window.price='';window.checks=0;
+    const asking=(question)=>price?' data-confirm="'+question+' '+price+'?"':'';
     window.rows=[['R1',1],['R2',1]];window.posted=[];window.notices=[];window.asks=0;window.strict=false;window.status='Open';window.target='/apps/file?of=R1';window.refusals=0;window.team=1;
     pages['/apps/Order.qvt']=()=>'<b id="Status">'+status+'</b><div class="tbody" data-key-fields="rowId">'+rows.map(([id,version],at)=>
             '<div class="tr"><m-form id="Row_'+at+'" name="Row_'+at+'" action="/row" recent-auth :fields-initial="{rowId:\\''+id+'\\',version:\\''+version+'\\',seen:\\''+status+'\\',team:\\''+team+'\\',note:\\'\\'}" v-slot="f">'+line('note','Note')+line('seen','Seen')+'<m-display name="team" label="Team" label-wrapper :model-value="f.fields.team"></m-display>'+
             '<q-btn type="submit" name="how" value="hold" label="Hold '+id+'"></q-btn><q-btn type="submit" name="how" value="pay" label="Pay '+id+'"></q-btn></m-form>'+
-            '<m-form id="Trust_'+at+'" name="Trust_'+at+'" action="/trust" recent-auth><input type="hidden" name="rowId" value="'+id+'"><q-btn type="submit" label="Trust '+id+'" data-confirm="Trust '+id+'?"></q-btn></m-form>'+
+            '<m-form id="Trust_'+at+'" name="Trust_'+at+'" action="/trust" recent-auth><input type="hidden" name="rowId" value="'+id+'"><q-btn type="submit" label="Trust '+id+'" data-confirm="Trust '+id+(price?' with '+price:'')+'?"></q-btn></m-form>'+
             '<m-form id="Late_'+at+'" name="Late_'+at+'" action="/late"><input type="hidden" name="rowId" value="'+id+'"><input type="hidden" name="version" value="'+version+'"><q-btn type="submit" label="Late '+id+'"></q-btn></m-form></div>').join('')+'</div>'+
         '<m-checkbox-set id="Ticks" checkbox-parameter="rowId" :checkbox-values="['+rows.map(([id])=>'\\''+id+'\\'').join()+']" v-slot="set"><q-checkbox v-for="n in '+rows.length+'" :key="n" :id="\\'Tick\\'+n" v-model="set.checkboxStates[n-1]"></q-checkbox>'+
-            '<m-form id="Ticked" name="Ticked" action="/ticked" recent-auth :parent-checkbox-set="set"><q-btn type="submit" label="All ticked"></q-btn></m-form></m-checkbox-set>'+
+            '<m-form id="Ticked" name="Ticked" action="/ticked" recent-auth :parent-checkbox-set="set"><q-btn type="submit" label="All ticked"'+asking('Pay all, together')+'></q-btn></m-form></m-checkbox-set>'+
         '<step-of-wizard><m-form id="Step" name="Step" action="/step" recent-auth :fields-initial="{version:\\''+team+'\\',plan:\\'\\'}" v-slot="f">'+line('plan','Plan')+'<q-btn type="submit" label="Next"></q-btn></m-form><m-form id="Shared" name="Shared" action="/step" recent-auth co-edit="Plan 1" :fields-initial="{plan:\\'\\'}" v-slot="f">'+line('plan','Plan')+'<q-btn type="submit" label="Share"></q-btn></m-form></step-of-wizard>'+
-        '<a id="File" href="'+target+'" data-recent-auth>File</a><m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container>';
+        '<a id="File" href="'+target+'" data-recent-auth'+asking('Fetch the bill of')+'>File</a><m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container>';
     const post=(name)=>()=>{const file=body.get('file');posted.push([name,...['rowId','version','note','seen','how','rowId_0','rowId_1','plan'].map((one)=>body.get(one)).filter((one)=>one!==null),file?file.name:null].filter((one)=>one!==null).join(' '));return '/apps/Order?orderId=O1';};
     ['row','trust','late','ticked','step'].forEach((name)=>{answers['/'+name]=post(name);});
     const served=window.fetch;
-    window.fetch=async(url,init)=>{if(strict&&init&&init.method==='POST'){refusals++;return new Response('{"errors":["Confirm it is you"]}',{status:403,headers:{'Content-Type':'application/json','X-Moqui-Reauth':'required'}});}return served(url,init);};
+    window.fetch=async(url,init)=>{if(url==='/ReAuth/check'){checks++;await window.checking;return new Response('{"recent":false,"method":"password"}',{headers:{'Content-Type':'application/json'}});}if(strict&&init&&init.method==='POST'){refusals++;return new Response('{"errors":["Confirm it is you"]}',{status:403,headers:{'Content-Type':'application/json','X-Moqui-Reauth':'required'}});}return served(url,init);};
     const question=()=>{asks++;return new Promise((ok,not)=>{window.yes=()=>{strict=false;ok(true);};window.no=()=>not({reasonCode:'cancelled'});});};
     moqui.reauth={ensure:question,confirm:question};
     document.addEventListener('click',moqui.qvt.onConfirmClick,true);document.addEventListener('click',(event)=>{moqui.qvt.onRecentAuthClick(event);if(event.target.closest('#File'))event.preventDefault();});
@@ -216,5 +219,69 @@ feature("a form that the server refuses for want of a recent sign-in is sent aga
         is.tickedGone == "|1"
         is.link == "|1|"
         is.linkAgain == "|0|#other"
+    }
+})
+
+feature("what a button, a link or the ticked rows of a list asked before the password is compared too: with another sum on the page by then nothing is sent, and the user is told", {
+    when() {
+        const { page, answered, drawn, out } = open()
+        drawn(() => { price = "100"; return true })
+        page.evaluate(() => { document.getElementById("Tick1").click(); return true })
+        const goes = (click, sum) => {
+            const before = page.evaluate(() => asks)
+            page.evaluate(click)
+            page.waitFor(() => !!named("Confirm"))
+            page.evaluate(() => { named("Confirm").click(); return true })
+            page.waitFor((before) => asks > before, { arg: before })
+            page.evaluate((sum) => { window.sum = sum; return true }, sum)
+            drawn(() => { price = sum; return true })
+            answered("yes")
+            page.waitFor(() => !document.querySelector(".q-dialog"))
+            return out()
+        }
+        const trust = () => { named("Trust R1").click(); return true }
+        const all = () => { named("All ticked").click(); return true }
+        const file = () => { document.getElementById("File").click(); return true }
+        return { trust: goes(trust, "900"), trustSame: goes(trust, "900"), all: goes(all, "800"), allSame: goes(all, "800"), file: goes(file, "700"), hash: page.evaluate(() => location.hash) }
+    },
+    then(is) {
+        is.trust == "|1"
+        is.trustSame == "trust R1|0"
+        is.all == "|1"
+        is.allSame == "ticked R1|0"
+        is.file == "|1"
+        is.hash == ""
+    }
+})
+
+feature("the password question closes with the page it was asked on, and does not open on the next one; nothing is sent, and the button works again", {
+    when() {
+        const { page, out } = open()
+        const is = {}
+        const asked = () => page.waitFor(() => !!document.querySelector(".q-dialog input[type=password]"))
+        const leaves = (orderId) => {
+            page.evaluate((orderId) => { vm.currentParameters = { orderId }; return true }, orderId)
+            page.waitFor(() => !document.querySelector(".q-dialog"))
+            pause(page, 60)
+            return out() + "|" + page.evaluate(() => [notices.length, !!formOf("Row_0").asking, !!formOf("Late_0").asking].join())
+        }
+        page.evaluate(() => { moqui.reauth = realReauth; named("Pay R1").click(); return true })
+        asked()
+        is.first = leaves("O2")
+        page.evaluate(() => { strict = true; named("Late R1").click(); return true })
+        asked()
+        is.refused = leaves("O3")
+        // left while the server is asked whether the user signed in just now
+        page.evaluate(() => { window.checking = new Promise((done) => { window.checked = done }); named("Pay R1").click(); return true })
+        page.waitFor(() => checks === 3)
+        page.evaluate(() => { vm.currentParameters = { orderId: "O4" }; checked(); return true })
+        pause(page, 150)
+        is.before = page.evaluate(() => document.querySelectorAll(".q-dialog").length + "," + !!formOf("Row_0").asking) + "|" + out()
+        return is
+    },
+    then(is) {
+        is.first == "|0|0,false,false"
+        is.refused == "|0|0,false,false"
+        is.before == "0,false||0"
     }
 })
