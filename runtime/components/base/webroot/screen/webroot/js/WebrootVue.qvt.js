@@ -3370,7 +3370,7 @@
             '</span>',
         methods: { show() { this.isShown = true; }, hide() { this.isShown = false; }, reload() {}, load() {} },
         watch: { isShown(shown) { if (!shown) keepOpen.close(this); } },
-        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; },
+        created() { this.keptValues = null; this.keptTyped = null; this.keptForm = null; if (moqui.watch) moqui.watch.dialogs.add(this); },
         mounted() {
             if (this.id) this.$root.addContainer(this.id, this);
             if (this.keepOpen && keepOpen.reopen(this)) return;
@@ -3383,7 +3383,8 @@
             // taken away open by the screen loading again (not closed by the user): the dialog made anew opens again
             if (this.isShown) moqui.openedDialogs.forget(this);
             if (this.id) this.$root.removeContainer(this.id, this);
-        }
+        },
+        unmounted() { if (moqui.watch) moqui.watch.dialogs.delete(this); }
     });
 
     // the address of a container's screen without the container's own id in it
