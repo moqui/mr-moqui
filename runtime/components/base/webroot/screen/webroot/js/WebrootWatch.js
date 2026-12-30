@@ -62,7 +62,11 @@
     const rowless = (name) => name.replace(/\d+$/, "");
     // The name of a value that is another after a save of the same record: a version of it, what a save expects it to be still, when it
     // was changed last.
-    const VERSION = /(?:stamp|version|revision|hash)$|operationKey|^expected|^last\w*(?:date|time)$/i;
+    const VERSION = /(?:stamp|version|revision|hash|fingerprint)$|operationKey|^expected|^last\w*(?:date|time)$/i;
+    // a version that a form is sent for, also of a row (version_2): not an operation key, which says nothing of what is stored
+    const isVersion = (name) => VERSION.test(String(name).replace(/_\d+$/, "")) && !/operationKey/i.test(name);
+    // the hidden values of a form that has them only as inputs (a link that posts), which it is sent with
+    const hiddenIn = (form) => (Object.keys(form.fields).length || !form.$el || !form.$el.querySelectorAll ? [] : Array.from(form.$el.querySelectorAll('input[type="hidden"][name]')));
     // The names of the key fields of the list that a component is in a row of: those of its view, else those the server names.
     const keyNames = (vm) => {
         for (let at = vm; at; at = at.$parent) {
@@ -1144,6 +1148,8 @@
                 else { watch.state.notice = { by: "", typed: true, blocked, lists: true }; watch.state.postponed = false; watch.drawNotice(); }
                 return false;
             }
+            // the user asked for them, and looks at them; what one of those who edit a form together saved they all saw
+            watch.forms().filter((form) => (!opts.part || form.coEdit) && watch.pageDialog(form) && parts.some((part) => watch.within(form, part.vm))).forEach((form) => { form.watchTakes_ = true; });
             const place = watch.place();
             // what is made now is not yet what a save answered with
             if (watch.went) watch.went.again = true;
@@ -1322,6 +1328,125 @@
             clearTimeout(watch.conflictTimer);
             watch.conflictTimer = setTimeout(watch.ask, watch.ASK);
         },
+        // The open dialog whose content is the page's own (mContainerDialog) that a form is in, or null
+        pageDialog(form) {
+            for (let at = form; at; at = at.$parent) {
+                const name = at.$options && at.$options.name;
+                if (name === "mContainerDialog") return at.isShown ? at : null;
+                if (name === "mDynamicDialog" || name === "mDynamicContainer") return null;
+            }
+            return null;
+        },
+        besides: (form) => { const dialog = watch.pageDialog(form); return dialog ? watch.forms().filter((one) => watch.pageDialog(one) === dialog) : []; },
+        // The versions (VERSION) that a form in an open dialog keeps as it was opened with, while the page around it is drawn with what is
+        // stored now: that may be of another person's save that the user has not seen, and the form would be posted over it without a word (a
+        // deal closed at another amount, a change approved that nobody looked at). The server refuses it once instead. It takes those of now
+        // after its own save or that of another form in the dialog, when it was refused (sent), and when the user asked for the changes (apply).
+        // One the user sees in a field is no such version, and an operation key says nothing of what is stored.
+        unseen(form, now) {
+            const takes = form.watchTakes_;
+            form.watchTakes_ = false;
+            const kept = takes || form.$options.name !== "mForm" || !watch.pageDialog(form) ? [] : Object.keys(now).filter((name) => isVersion(name) &&
+                own(form.fieldsOriginal, name) && !same(form.fieldsOriginal[name], now[name]) && !watch.control(form, name));
+            form.watchUnseen_ = kept.length ? Object.fromEntries(kept.map((name) => [name, copy(now[name])])) : null;
+            return kept;
+        },
+        // the open menu that a form is in (a link that posts, of a row or the page), or null
+        menuOf(form) {
+            for (let at = form.$parent; at; at = at.$parent) {
+                const name = at.$options && at.$options.name;
+                if (name === "QMenu") return at;
+                if (name === "mContainerDialog" || name === "mDynamicDialog" || name === "mDynamicContainer") return null;
+            }
+            return null;
+        },
+        // What forms send that the user cannot change: the key fields of their list where they are known and all there, else all but versions;
+        // all: also the versions.
+        sends(forms, keys, all) {
+            const is = {};
+            forms.forEach((form) => {
+                const of = rowless(nameOf(form)) + " ";
+                const has = {};
+                const put = (name, value) => { if (!/operationKey/i.test(name) && (all || !isVersion(name))) has[name] = value; };
+                hiddenIn(form).forEach((el) => { if (!/^moqui|^pageIndex$|^orderByField$|^_/i.test(el.name)) put(el.name, el.value); });
+                watch.rowNames(form, "").forEach((name) => { if (!watch.control(form, name)) put(name, watch.stored(form, name)); });
+                const names = keys.length && keys.every((name) => has[name]) ? keys : Object.keys(has);
+                names.forEach((name) => { is[of + name] = has[name]; });
+                is[of + "action"] = String(form.action || "");
+            });
+            return is;
+        },
+        // The page is about to be drawn in place: what is open over it and is of a row. The function it gives is called once that is done. A row's
+        // dialog or menu is known by the number of the row, which another record may have by then: it is closed, and what was typed in it is
+        // offered to be copied, as it would be saved there. So is a menu whose links would post another version. The versions that a link's form
+        // has as inputs in a dialog stay, as those of a form do (unseen).
+        staysOpen(vm, drawn, typed) {
+            const all = watch.forms().filter((form) => drawn(form) && form.$options.name === "mForm");
+            const inIt = (one, of) => () => watch.forms().filter((form) => of(form) === one);
+            const open = watch.openDialogs("mContainerDialog").filter((dialog) => dialog !== vm && drawn(dialog)).map((dialog) => {
+                const forms = inIt(dialog, watch.pageDialog);
+                const versions = forms().reduce((list, form) => list.concat(hiddenIn(form).filter((el) => isVersion(el.name)).map((el) => ({ form, el, value: el.value }))), []);
+                return { one: dialog, forms, is: inRow(dialog.id) ? () => watch.sends(forms(), keyNames(dialog)) : () => ({}), versions, there: () => dialog.isShown };
+            });
+            new Set(all.map(watch.menuOf).filter((menu) => menu)).forEach((menu) => {
+                const forms = inIt(menu, watch.menuOf);
+                open.push({ one: menu, forms, is: () => watch.sends(forms(), [], true), versions: [], there: () => forms().length > 0 });
+            });
+            // one that loads a screen of its own: that stays, but its address, which it loads again, and its title are of the row there now
+            watch.openDialogs("mDynamicDialog").filter((dialog) => dialog !== vm && drawn(dialog) && isRowDialog(dialog)).forEach((dialog) => {
+                const [forms, is] = [() => watch.forms().filter((form) => watch.within(form, dialog)), () => {
+                    const [path, search] = String(dialog.url || "").split("?");
+                    return Object.assign({ path }, Object.fromEntries(Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name))));
+                }];
+                open.push({ one: dialog, forms, is, versions: [], there: () => dialog.isShown });
+            });
+            open.forEach((item) => { item.was = item.is(); });
+            return () => open.forEach(({ one, forms, is, was, versions, there }) => {
+                if (one.$.isUnmounted || !there()) return;
+                const now = is();
+                const shared = Object.keys(was).filter((name) => own(now, name));
+                if (!Object.keys(was).length || (shared.length && shared.every((name) => was[name] === now[name]))) {
+                    versions.forEach(({ form, el, value }) => {
+                        if (!el.isConnected || el.value === value) return;
+                        if (form.watchTakes_) { delete el.watchUnseen_; return; }
+                        el.watchUnseen_ = el.value;
+                        el.value = value;
+                    });
+                    versions.forEach(({ form }) => { form.watchTakes_ = false; });
+                    return;
+                }
+                const its = forms();
+                const texts = typed.filter((item) => its.includes(item.form) && keepable(item)).map((item) => ({ form: null, label: item.label, mineText: item.mineText }));
+                watch.kept = watch.kept.filter((item) => !its.includes(item.form));
+                watch.state.conflicts = watch.state.conflicts.filter((item) => !its.includes(item.form.vm));
+                its.forEach((form) => {
+                    Object.keys(form.fields).forEach((name) => { if (own(form.fieldsOriginal, name)) form.fields[name] = copy(form.fieldsOriginal[name]); else delete form.fields[name]; });
+                });
+                // a menu that it is in goes with it
+                if (one.$options.name === "QMenu") for (let at = watch.menuOf(one); at; at = watch.menuOf(at)) at.hide();
+                one.hide();
+                if (texts.length) { watch.keep(texts); watch.settleSoon(); }
+            });
+        },
+        // m-form: it has its answer (moqui.formAnswered)
+        sent({ form, ok, json }) {
+            const some = (value) => (Array.isArray(value) ? value.length > 0 : !!value);
+            const forms = watch.besides(form);
+            if (!forms.length || !json) return;
+            if (ok) { if (json.screenUrl) forms.forEach((one) => { one.watchTakes_ = true; }); return; }
+            // only what was typed was wrong: it is sent with the same version again
+            if (!some(json.errors) && !(Array.isArray(json.validationErrors) ? json.validationErrors : []).some((one) => one && VERSION.test(one.field || ""))) return;
+            const inputs = forms.reduce((all, one) => all.concat(hiddenIn(one)), []).filter((el) => own(el, "watchUnseen_"));
+            inputs.forEach((el) => { el.value = el.watchUnseen_; delete el.watchUnseen_; });
+            const behind = forms.filter((one) => one.watchUnseen_);
+            if (!behind.length && !inputs.length) { forms.forEach((one) => { one.watchTakes_ = true; }); return; }
+            behind.forEach((one) => {
+                Object.keys(one.watchUnseen_).forEach((name) => { one.fields[name] = copy(one.watchUnseen_[name]); one.fieldsOriginal[name] = copy(one.watchUnseen_[name]); });
+                one.watchUnseen_ = null;
+            });
+            // whatever it was refused for, the next one is sent for what the page shows now
+            moqui.notifyMessages([{ type: "warning", message: moqui.t("This page was changed after you opened the dialog. Look at it before you send again.") }]);
+        },
         // m-form: its first values are others now, in a server-static screen that took the changes without being made again.
         merge(form, now) {
             if (watch.now() > (watch.mergeUntil || 0) || (watch.spared && watch.spared.has(form))) return;
@@ -1330,6 +1455,7 @@
             watch.taken.add(fields);
             root.Vue.nextTick(() => watch.taken.delete(fields));
             const typed = new Set(watch.typedNames(form));
+            const unseen = watch.unseen(form, now || {});
             // A field that is not there now would still be posted: a row that left a list saved again as it was, over what it is by now. All
             // of such a row goes, also what its controls set. What was typed in it waits (kept), to be copied.
             const row = (name) => (/_\d+$/.exec(name) || [""])[0];
@@ -1344,6 +1470,7 @@
                 delete form.fieldsOriginal[name];
             });
             Object.keys(now || {}).forEach((name) => {
+                if (unseen.includes(name)) return;
                 if (!typed.has(name)) form.fields[name] = copy(now[name]);
                 form.fieldsOriginal[name] = copy(now[name]);
             });
@@ -1376,8 +1503,10 @@
             const lost = typed.filter((item) => !keepable(item));
             lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
             if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
+            const stay = watch.staysOpen(vm, drawn, typed);
             draw();
             watch.merging(vm);
+            vm.$nextTick(stay);
             // a row that has another number now has another form
             if (typed.length) vm.$nextTick(() => watch.forms().forEach((form) => { if (watch.kept.length && drawn(form)) watch.carry(form); }));
         },
