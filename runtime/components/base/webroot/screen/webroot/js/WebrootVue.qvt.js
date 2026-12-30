@@ -882,10 +882,11 @@
             scrolled.forEach(([top, left], el) => { el.scrollTop = top; el.scrollLeft = left; });
         },
         observer: null,
-        // what the measure of a grid's rows depends on: their number and their text, not the +n control's
+        // what the measure of a grid's rows depends on: their number and their text (another of the same length may need another width),
+        // not the +n control's
         textOf(table) {
             const more = table.querySelector(":scope > .thead .m-cols-more");
-            return listColumns.rowsOf(table).length + ":" + (table.textContent.length - (more ? more.textContent.length : 0));
+            return listColumns.rowsOf(table).length + ":" + (more ? table.textContent.replace(more.textContent, "") : table.textContent);
         },
         // A grid's life (the v-m-columns directive): the box its room is read from observed for its width, its declared priorities
         // and the fields of its columns kept, and measured again when its rows or their text changed (an update that only typed in
