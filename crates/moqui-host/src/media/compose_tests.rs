@@ -99,6 +99,7 @@ fn dirs() -> JobDirs {
         work: "/job/work".to_string(),
         max_input_bytes: None,
         max_output_bytes: None,
+        windowed: None,
     }
 }
 

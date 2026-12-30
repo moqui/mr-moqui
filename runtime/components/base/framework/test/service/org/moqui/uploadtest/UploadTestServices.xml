@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- A caller of its own of UploadServices, for Uploads.spec.js: a shelf that takes files into a drive its user has no part in -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="target" noun="Shelf" allow-remote="false">
+        <implements service="org.moqui.resource.UploadServices.target#Upload"/>
+        <actions><script><![CDATA[
+            if (target.closed || (target.closesAtEnd && !isStart && ec.cache.getCache('spec.upload').get('closed'))) { ec.message.addError('The shelf is closed'); return }
+            driveId = target.driveId; path = 'shelf'; relativePath = 'as ' + fileName; asInternal = true
+        ]]></script></actions>
+    </service>
+    <service verb="written" noun="Shelf" allow-remote="false">
+        <implements service="org.moqui.resource.UploadServices.written#Upload"/>
+        <actions><script><![CDATA[
+            const told = Number(ec.cache.getCache('spec.upload').get('told') || 0) + 1
+            ec.cache.getCache('spec.upload').put('told', told)
+            if (told === 1 && target.failsOnce) { ec.message.addError('The shelf is not ready'); return }
+            more = {told, path, outcome, contentHash, modified: Number(modifiedDate)}
+        ]]></script></actions>
+    </service>
+</services>

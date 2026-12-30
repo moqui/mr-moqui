@@ -17,7 +17,7 @@
 //! own, so no crowd of joins can make their time run out.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use moqui_core::context::ExecutionContextFactory;
@@ -37,8 +37,8 @@ const AGAIN_AT_ONCE: usize = 4;
 /// The service's answer: none for one it refused, an error for no good answer.
 pub(super) type Right = Result<Option<Rights>, String>;
 
-/// Whom to ask of the service, for a join or, `again`, to go on.
-#[derive(Clone, Debug)]
+/// Whom to ask of the service, for a join or, `again`, to go on. It has one of the few places of those asked for at once, and
+/// gives it back when it is let go, answered or not: what is lost on its way keeps nobody out, and is asked for anew.
 pub(super) struct Ask {
     pub(super) visit: u64,
     pub(super) socket: u64,
@@ -46,16 +46,79 @@ pub(super) struct Ask {
     pub(super) user: Arc<str>,
     pub(super) session: String,
     pub(super) again: bool,
+    n: u64,
+    under_way: Arc<Mutex<UnderWay>>,
+}
+
+impl Drop for Ask {
+    fn drop(&mut self) {
+        let mut under_way = lock(&self.under_way);
+        if under_way.end(self) {
+            under_way.lost.push(Lost {
+                visit: self.visit,
+                socket: self.socket,
+                place: Arc::clone(&self.place),
+                again: self.again,
+            });
+        }
+    }
+}
+
+/// A copy for a test, which has no place.
+#[cfg(test)]
+impl Clone for Ask {
+    fn clone(&self) -> Self {
+        Self {
+            place: Arc::clone(&self.place),
+            user: Arc::clone(&self.user),
+            session: self.session.clone(),
+            under_way: Arc::default(),
+            ..*self
+        }
+    }
+}
+
+/// An ask that was let go with no answer.
+struct Lost {
+    visit: u64,
+    socket: u64,
+    place: Arc<str>,
+    again: bool,
+}
+
+/// What is asked for now, by the numbers of the asks. Its lock is taken after that of the places, never before it.
+#[derive(Default)]
+struct UnderWay {
+    n: u64,
+    /// The users a join is being asked for.
+    joins: HashMap<u64, Arc<str>>,
+    again: HashSet<u64>,
+    lost: Vec<Lost>,
+}
+
+impl UnderWay {
+    /// The place of `ask` is free. False when it was already.
+    fn end(&mut self, ask: &Ask) -> bool {
+        if ask.again {
+            self.again.remove(&ask.n)
+        } else {
+            self.joins.remove(&ask.n).is_some()
+        }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.n += 1;
+        self.n
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Asking {
     /// The sockets with a join nobody asked for yet.
     joins: VecDeque<u64>,
-    /// Those a join is being asked for.
-    users: HashSet<Arc<str>>,
-    again: VecDeque<Ask>,
-    asked_again: usize,
+    /// The visits to be asked for again, with their places.
+    again: VecDeque<(Arc<str>, u64)>,
+    under_way: Arc<Mutex<UnderWay>>,
 }
 
 impl Asking {
@@ -65,17 +128,13 @@ impl Asking {
         }
     }
 
-    pub(super) fn again(&mut self, ask: Ask) {
-        self.again.push_back(ask);
+    pub(super) fn again(&mut self, place: &Arc<str>, visit: u64) {
+        self.again.push_back((Arc::clone(place), visit));
     }
 
     /// `ask` was answered.
-    pub(super) fn done(&mut self, ask: &Ask) {
-        if ask.again {
-            self.asked_again = self.asked_again.saturating_sub(1);
-        } else {
-            self.users.remove(&ask.user);
-        }
+    pub(super) fn done(&self, ask: &Ask) {
+        lock(&self.under_way).end(ask);
     }
 
     /// What is to be asked now, of what still stands.
@@ -85,26 +144,51 @@ impl Asking {
         places: &mut HashMap<Arc<str>, Place>,
         todo: &mut Todo,
     ) {
-        while self.asked_again < AGAIN_AT_ONCE {
-            let Some(ask) = self.again.pop_front() else { break };
-            if places
-                .get_mut(&ask.place)
-                .is_some_and(|place| place.at(ask.visit).is_some())
+        let mut under_way = lock(&self.under_way);
+        // each before those who wait, so the last first
+        for lost in std::mem::take(&mut under_way.lost).into_iter().rev() {
+            if lost.again {
+                // a turn asks again, no sooner than after an answer that was none
+                if let Some(member) = places.get_mut(&lost.place).and_then(|place| place.at(lost.visit)) {
+                    member.asking = false;
+                }
+            } else if joining
+                .get(&lost.socket)
+                .is_some_and(|joining| joining.visit == lost.visit)
             {
-                self.asked_again += 1;
-                todo.asks.push(ask);
+                self.joins.push_front(lost.socket);
             }
         }
-        let users = &mut self.users;
+        while under_way.again.len() < AGAIN_AT_ONCE {
+            let Some((name, visit)) = self.again.pop_front() else {
+                break;
+            };
+            if let Some(member) = places.get_mut(&name).and_then(|place| place.at(visit)) {
+                let n = under_way.next();
+                under_way.again.insert(n);
+                todo.asks.push(Ask {
+                    visit,
+                    socket: member.socket,
+                    place: name,
+                    user: Arc::clone(&member.person.user),
+                    session: member.slot.session_id.clone(),
+                    again: true,
+                    n,
+                    under_way: Arc::clone(&self.under_way),
+                });
+            }
+        }
         self.joins.retain(|socket| {
             let Some(joining) = joining.get(socket) else {
                 return false;
             };
-            if users.len() >= JOINS_AT_ONCE || users.contains(joining.slot.user_id.as_str()) {
+            let is_asked_for = |user: &Arc<str>| **user == *joining.slot.user_id;
+            if under_way.joins.len() >= JOINS_AT_ONCE || under_way.joins.values().any(is_asked_for) {
                 return true;
             }
             let user: Arc<str> = Arc::from(joining.slot.user_id.as_str());
-            users.insert(Arc::clone(&user));
+            let n = under_way.next();
+            under_way.joins.insert(n, Arc::clone(&user));
             todo.asks.push(Ask {
                 visit: joining.visit,
                 socket: *socket,
@@ -112,6 +196,8 @@ impl Asking {
                 user,
                 session: joining.slot.session_id.clone(),
                 again: false,
+                n,
+                under_way: Arc::clone(&self.under_way),
             });
             false
         });
@@ -120,7 +206,8 @@ impl Asking {
 
 /// Ask the service of the place for one who joins or stays, on a request worker.
 pub(super) async fn ask_service(factory: Arc<ExecutionContextFactory>, rooms: Arc<Rooms>, ask: Ask) {
-    let (with, asked_for) = (Arc::clone(&rooms), ask.clone());
+    let ask = Arc::new(ask);
+    let (with, asked_for) = (Arc::clone(&rooms), Arc::clone(&ask));
     let asked = Instant::now();
     let of = Arc::clone(&factory);
     let answer = super::super::on_pool(&factory, move || Ok(right_of(&of, &with, &asked_for))).await;

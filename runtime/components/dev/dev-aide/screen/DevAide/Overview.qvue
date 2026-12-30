@@ -193,7 +193,7 @@ along with this software (see the LICENSE.md file). If not, see
         <a :href="listUrl" @click.prevent="go(listUrl)" id="OverviewListLink">{{ t('List') }}</a>
     </div>
     <div v-if="available && view === 'diagram' && !mapReady && !error" class="q-pa-md m-muted">{{ t('Loading the diagram…') }}</div>
-    <m-pan-zoom v-if="showMap" ref="layer" class="m-dev-overview-map" height="calc(100vh - 13rem)" controls :min-zoom="0.2" :max-zoom="2"
+    <m-pan-zoom v-if="showMap" ref="layer" class="m-dev-overview-map" height="calc(100vh - var(--m-foot, 0px) - 13rem)" controls :min-zoom="0.2" :max-zoom="2"
         :aria-label="t('The HEMP artifacts of') + ' ' + hemp.component">
         <template v-slot:under>
             <svg width="1" height="1" aria-hidden="true" class="m-dev-overview-lines">

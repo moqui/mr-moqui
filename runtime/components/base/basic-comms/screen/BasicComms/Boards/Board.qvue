@@ -19,7 +19,8 @@
     </q-banner>
     <template v-if="!pageId">
         <h1 class="text-h5 q-mt-none">{{ t('My boards') }}</h1>
-        <form class="row items-center q-gutter-sm q-mb-md" @submit.prevent="create">
+        <p v-if="canCreate === false">{{ t('Your account keeps no boards of its own here. The chats you are in have theirs.') }}</p>
+        <form v-else-if="canCreate" class="row items-center q-gutter-sm q-mb-md" @submit.prevent="create">
             <q-input outlined dense v-model="name" :label="t('Board name')"/>
             <q-btn color="primary" type="submit" :disable="busy || !name.trim()" :label="t('Create board')"/>
         </form>
@@ -81,7 +82,7 @@ module.exports = {
     // the file of the link goes from its parameters once it is added: the board stays open as it is
     mqFollowsParameters:true,
     // file: the name and kind of the file to add, or the message why it cannot be; adding, stopping, step: while it is added
-    data() { return {board:null,boards:[],changed:[],changedTitle:'',name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0,
+    data() { return {board:null,boards:[],canCreate:null,changed:[],changedTitle:'',name:'',version:'',history:false,saveDialog:false,note:'',busy:false,error:'',requestNumber:0,
         file:null,pages:'1',pagesMost:20,adding:false,stopping:false,step:'',addError:''}; },
     computed:{
         // the file to add, by its typed keys as the link has them
@@ -91,7 +92,7 @@ module.exports = {
             const file=this.file;
             if (!file) return '';
             if (file.message) return (file.name ? file.name + ': ' : '') + file.message;
-            const text = !this.pageId ? 'Choose a board for ${name}, or create one' : this.version ? 'Return to the current board to add ${name}' :
+            const text = !this.pageId ? (this.canCreate === false ? 'Choose a board for ${name}' : 'Choose a board for ${name}, or create one') : this.version ? 'Return to the current board to add ${name}' :
                 !this.board || this.canAdd ? 'Add ${name} to this board' : 'You may not change this board. Choose another for ${name}';
             return this.t(text).replace('${name}', () => file.name);
         },
@@ -154,7 +155,7 @@ module.exports = {
                 const data=await (this.pageId ? this.request('board',{wikiPageId:this.pageId,versionName:this.version}) : this.request('notesBoards',this.source ? {withChanged:true} : {}));
                 if (serial !== this.requestNumber) return;
                 if (this.pageId && moqui.watch) moqui.watch.titles.set('moqui.resource.wiki.WikiPage ' + this.pageId,data.title || '');
-                if (this.pageId) this.board=data; else { this.boards=data.boards || []; this.changed=data.changed || []; this.changedTitle=data.changedTitle || ''; }
+                if (this.pageId) this.board=data; else { this.canCreate=data.canCreate !== false; this.boards=data.boards || []; this.changed=data.changed || []; this.changedTitle=data.changedTitle || ''; }
             } catch(e) { if (serial === this.requestNumber) this.error=e.message || this.t('Could not open boards'); }
         },
         async create() {

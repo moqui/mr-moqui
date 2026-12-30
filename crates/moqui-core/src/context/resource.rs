@@ -29,8 +29,10 @@ pub use crate::resource::version::version_author;
 pub use crate::resource::version::{with_version_author, ResourceChangeInfo, ResourceVersion, VersionAuthor};
 use changes::db_file_size;
 pub use changes::millis_of;
-pub(crate) use changes::{apply_changes_each, last_change_by_stat, tree_size_by_walk};
-pub use changes::{ChangeLogEntry, ChangeSetOutcome, ResourceChange};
+pub(crate) use changes::{
+    apply_changes_each, delete_provider_tree, last_change_by_stat, not_walked, tree_total_by_walk,
+};
+pub use changes::{ChangeLogEntry, ChangeSetOutcome, ChangeSource, ResourceChange};
 
 /// A resolved resource with its logical location.
 ///
@@ -417,12 +419,13 @@ pub struct ResourceStat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContentAddress {
     pub kind: ContentKind,
-    /// The SHA-256 of the bytes (hex) for an LFS object, a content blob or a digest; the git blob id for a git object.
+    /// The SHA-256 of the bytes (hex) for an LFS object, a content blob or a digest; the git blob id for a git object;
+    /// `<bytes>-<nanoseconds>` of a file of the server's disk.
     pub id: String,
     /// The size in bytes of the content (an LFS object's, not its pointer's).
     pub size: u64,
     /// The content's [`crate::resource::source::ByteSource::tag`] as [`ResourceFacade::open`] opens it (`sha256-<hex>`,
-    /// `git-<blob id>`): the checksum a pinned response compares with the content it sends.
+    /// `git-<blob id>`, `disk-<bytes>-<nanoseconds>`): the checksum a pinned response compares with the content it sends.
     pub tag: String,
 }
 
@@ -439,10 +442,12 @@ pub enum ContentKind {
     /// Bytes kept in a row (a small `dbresource://` file or version), named by their SHA-256, read whole to work it
     /// out.
     Digest,
+    /// A file in a folder of the server (`disk://`), named by its size and its modification time, read by range.
+    FileTime,
 }
 
 impl ContentKind {
-    /// The name a script or a record keeps: `git-lfs`, `git-object`, `content-blob`, `digest`.
+    /// The name a script or a record keeps: `git-lfs`, `git-object`, `content-blob`, `digest`, `file-time`.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -450,8 +455,18 @@ impl ContentKind {
             Self::GitObject => "git-object",
             Self::ContentBlob => "content-blob",
             Self::Digest => "digest",
+            Self::FileTime => "file-time",
         }
     }
+}
+
+/// What [`ResourceFacade::storage_status`] says of the storage behind a location.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StorageStatus {
+    /// It takes no change, by the conf of this server.
+    pub read_only: bool,
+    /// Why nothing of it can be reached from this server now, in words for a user; `None` when it can.
+    pub unavailable: Option<String>,
 }
 
 /// A file opened by [`ResourceFacade::open`].
@@ -577,6 +592,32 @@ impl ResourceFacade {
     /// True when a provider (a component's scheme, or `git`) serves `location`.
     pub fn has_provider(&self, location: &str) -> bool {
         moqui_lib::sync::read(&self.providers).contains_key(scheme_of(location))
+    }
+
+    /// Whether the storage behind `location` can be reached from this server, and whether it takes changes. What tells
+    /// a `disk://` root that this server does not have, or whose folder is not mounted, from a file that is not there:
+    /// everything else asked of such a location is an error of [`super::ErrorKind::Unavailable`]. It says nothing of the
+    /// location's own file or folder. Other storage is always there and takes changes.
+    ///
+    /// # Errors
+    ///
+    /// When the storage is not open to the caller.
+    pub fn storage_status(&self, location: &str) -> Result<StorageStatus, Error> {
+        Ok(self
+            .provider(location)?
+            .map(|provider| provider.storage_status(location))
+            .unwrap_or_default())
+    }
+
+    /// [`StorageStatus::read_only`] alone, from the conf: it does not wait on a disk that does not answer.
+    ///
+    /// # Errors
+    ///
+    /// When the storage is not open to the caller.
+    pub fn storage_read_only(&self, location: &str) -> Result<bool, Error> {
+        Ok(self
+            .provider(location)?
+            .is_some_and(|provider| provider.storage_read_only(location)))
     }
 
     /// The provider that serves `location`, for whatever is read or written there: each function of the facade asks here,
@@ -1093,8 +1134,8 @@ impl ResourceFacade {
 
     /// What the storage names the content of the file at `location` by (a `#versionName` suffix: that version's), for
     /// a reader to record and pin: a Git LFS object's oid, a git object's id, a `dbresource://` content blob's SHA-256
-    /// or the digest of a small file kept in its row. `None` where the storage keeps no such address (a file on disk)
-    /// and when nothing is there.
+    /// or the digest of a small file kept in its row, the size and time of a file of a `disk://` root. `None` where the
+    /// storage keeps no such address (a `file://` one) and when nothing is there.
     pub fn content_address(&self, location: &str) -> Result<Option<ContentAddress>, Error> {
         let (path, version_name) = match split_version(location) {
             Some((path, version_name)) => (path, Some(version_name)),

@@ -30,6 +30,9 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         ec.entity.makeValue("moqui.security.UserAccount").setAll({userId, username: "spec.drivequota", userFullName: "Drive Quota"}).create()
+        // in a group, as staff are: who is in none is from outside and has no drive
+        ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: userId, description: "Spec: drive quota"}).create()
+        ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId: userId, userId, fromDate: 0}).setSequencedIdPrimary().create()
         ec.user.internalLoginUser("spec.drivequota")
         drives.own = ec.service.sync().name(F + "get#UserDrives").call().personalDriveId
         drives.shared = ec.service.sync().name(F + "create#Drive").parameters({driveName: "Spec quota"}).call().driveId
@@ -44,6 +47,7 @@ spec({
             drive.delete()
         }
         ec.user.internalLoginUser("john.doe")
+        for (const name of ["UserGroupMember", "UserGroup"]) ec.entity.find("moqui.security." + name).condition("userGroupId", userId).deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
         ec.artifactExecution.enableAuthz()
     }
@@ -75,10 +79,10 @@ feature("a user's own drive holds no more bytes and files than the deployer give
         few.second == "" && few.again == "" && few.shared == ""
         few.third.includes("would pass the quota of drive") && few.third.includes("(2 files; 2 used, 1 more)")
         small.fits == ""
-        small.over.includes("(20 bytes; 20 used, 1 more)")
+        small.over.includes("(20 B; 20 B used, 1 B more)")
         small.given == 20
         // no number is no limit by mistake: nothing more is taken
-        mistaken.includes("(0 bytes;")
+        mistaken.includes("(0 B;")
         after == ""
     }
 })

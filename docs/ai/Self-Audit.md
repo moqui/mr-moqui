@@ -95,7 +95,7 @@ the screen says so and shows both as a diff. A person's own skill of that name i
 The artifact group `SELF_AUDIT` (screens and services): denied to all users, with an Always for `ADMIN`. A grant of the System app
 does not give it. To let others run audits, give their group an Always on `SELF_AUDIT`. No agent can use it.
 
-To open an example a person also needs the permission `AgentAudit`, as for any conversation of another user. Each conversation
+To open an example a person also needs the permission `AgentAudit`, which `ADMIN` has, as for any conversation of another user. Each conversation
 read whole is in the audit log (`AgentAuditLog`), with who started the audit.
 
 People see in the drawer, at the lock of [private conversations](Assist.md#private-conversations), that conversations may be audited and when

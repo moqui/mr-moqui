@@ -46,6 +46,8 @@ along with this software (see the LICENSE.md file). If not, see
         <subscreens-item name="Handheld" menu-title="Handheld" menu-index="19" location="component://example/screen/Gallery/Handheld.xml"/>
         <!-- the nav-card element in both sizes, with and without child links -->
         <subscreens-item name="NavCards" menu-title="Nav cards" menu-index="20" location="component://example/screen/Gallery/NavCards.xml"/>
+        <!-- the grid of photos and covers, and the viewer, over made-up pictures -->
+        <subscreens-item name="Media" menu-include="false" location="component://example/screen/Gallery/Media.xml"/>
         <subscreens-item name="QuickNote" menu-include="false" location="component://example/screen/Gallery/QuickNote.xml"/>
         <subscreens-item name="QuickTask" menu-include="false" location="component://example/screen/Gallery/QuickTask.xml"/>
         <!-- an edit form whose save is refused with validation errors: what Assist's Edit in screen hands to the user -->

@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use moqui_core::resource::source::MemorySource;
 use moqui_helper::process::{Backoff, CommandSpawn, HelperChild, HelperProcess, Spawn};
 use moqui_media::fake::{FakeJob, FakeMedia, FakeMediaConfig};
 use moqui_media::proto::{
@@ -32,7 +33,7 @@ use moqui_media::proto::{
 use super::jobdir::{JobDir, JobFiles};
 use super::jobs::{Jobs, SourceInput};
 use super::memory::ResidentMemory;
-use super::pool::{Availability, JobError, Pool, PoolConfig};
+use super::pool::{Availability, Held, JobError, Pool, PoolConfig};
 use super::services::readiness_of;
 use super::settings::{admin_presets, MediaSettings};
 use super::variant::{variant_base, variant_key, Got, SourceVersion, VariantStore, Variants};
@@ -41,10 +42,10 @@ use super::{MediaStatus, PoolStatusView};
 const WAIT: Duration = Duration::from_secs(5);
 
 /// A scratch directory, removed when dropped.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new(name: &str) -> Scratch {
+    pub(super) fn new(name: &str) -> Scratch {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
             "moqui-media-{name}-{}-{}",
@@ -56,12 +57,12 @@ impl Scratch {
         Scratch(dir.canonicalize().unwrap())
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 
     /// A source file in it.
-    fn source(&self, name: &str) -> PathBuf {
+    pub(super) fn source(&self, name: &str) -> PathBuf {
         let path = self.0.join("sources").join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"not really media").unwrap();
@@ -70,7 +71,7 @@ impl Scratch {
 
     /// The entries of the job directories' base.
     /// The job directories left under the base and its workers' roots.
-    fn jobs_left(&self) -> usize {
+    pub(super) fn jobs_left(&self) -> usize {
         let names = |dir: &Path| -> Vec<(String, PathBuf)> {
             std::fs::read_dir(dir).map_or(Vec::new(), |read| {
                 read.filter_map(Result::ok)
@@ -107,7 +108,7 @@ impl ResidentMemory for FixedMemory {
     }
 }
 
-fn config() -> PoolConfig {
+pub(super) fn config() -> PoolConfig {
     let mut hello = ClientHello::new("mr-moqui", "test");
     hello.memory_limit_mb = Some(1024);
     PoolConfig {
@@ -127,7 +128,7 @@ fn config() -> PoolConfig {
     }
 }
 
-fn fake(change: impl FnOnce(&mut FakeMediaConfig)) -> FakeMedia {
+pub(super) fn fake(change: impl FnOnce(&mut FakeMediaConfig)) -> FakeMedia {
     let mut config = FakeMediaConfig {
         write_outputs: true,
         ..FakeMediaConfig::default()
@@ -136,7 +137,7 @@ fn fake(change: impl FnOnce(&mut FakeMediaConfig)) -> FakeMedia {
     FakeMedia::new(config)
 }
 
-fn start(fake: &FakeMedia, config: PoolConfig) -> Pool {
+pub(super) fn start(fake: &FakeMedia, config: PoolConfig) -> Pool {
     start_with(Arc::new(fake.clone()), config, Arc::new(FixedMemory::default()))
 }
 
@@ -144,7 +145,7 @@ fn start_with(spawn: Arc<dyn Spawn>, config: PoolConfig, memory: Arc<dyn Residen
     Pool::start(config, spawn, memory)
 }
 
-fn ready(pool: &Pool) {
+pub(super) fn ready(pool: &Pool) {
     assert_eq!(pool.settle(WAIT), Availability::Ready);
 }
 
@@ -156,7 +157,7 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-fn jobs<'a>(pool: &'a Pool, scratch: &'a Path) -> Jobs<'a> {
+pub(super) fn jobs<'a>(pool: &'a Pool, scratch: &'a Path) -> Jobs<'a> {
     Jobs {
         pool,
         base: scratch,
@@ -186,13 +187,17 @@ impl Spawn for Recording {
     }
 }
 
-fn base(scratch: &Scratch) -> PathBuf {
+fn input_of(path: &Path) -> SourceInput {
+    SourceInput::file(path).unwrap()
+}
+
+pub(super) fn base(scratch: &Scratch) -> PathBuf {
     scratch.path().join("jobs")
 }
 
 fn probe(pool: &Pool, scratch: &Scratch) -> Result<(), JobError> {
     let source = scratch.source("clip.webm");
-    jobs(pool, &base(scratch)).probe(SourceInput::File(source)).map(|_| ())
+    jobs(pool, &base(scratch)).probe(input_of(&source)).map(|_| ())
 }
 
 fn transcodes(fake: &FakeMedia) -> usize {
@@ -255,9 +260,7 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
         .iter()
         .all(|args| args[..2] == ["media", "--root"] && args[3..] == ["--require-sandbox"]));
     let source = scratch.source("clip.webm");
-    let info = jobs(&pool, &base(&scratch))
-        .probe(SourceInput::File(source.clone()))
-        .unwrap();
+    let info = jobs(&pool, &base(&scratch)).probe(input_of(&source)).unwrap();
     assert_eq!(info.duration_ms, Some(12_000));
     let probed = super::probe_result(&info);
     assert!(probed.has_video && probed.has_audio);
@@ -278,8 +281,8 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
     assert_eq!(said.hwaccels, vec!["vaapi".to_string()]);
     assert!(said.presets.contains(&"admin:small-webm".to_string()));
     assert_eq!((status.state.as_str(), status.completed), ("ready", 1));
-    // the source was copied into the job's own input directory (the helper reads nothing outside its root), the job told
-    // its most bytes, and the job's directory is gone
+    // the source is named in the job's own input directory (the helper reads nothing outside its root) and given in
+    // windows, the job told its most bytes, and the job's directory is gone
     let probe = requests
         .iter()
         .find_map(|request| match &request.command {
@@ -296,6 +299,9 @@ fn a_probe_answers_and_the_hello_carries_the_limits_the_accelerations_and_the_pr
     assert_eq!(probe.dirs.inputs.len(), 1);
     assert!(probe.input.starts_with(&probe.dirs.inputs[0]));
     assert!(!probe.input.starts_with(&*source.parent().unwrap().to_string_lossy()));
+    let windowed = probe.dirs.windowed.expect("the source in windows");
+    assert_eq!((windowed.input, windowed.bytes), (probe.input, 16));
+    assert_eq!(fake.windows(), [b"not really media"]);
     assert_eq!(probe.dirs.max_input_bytes, Some(1024 * 1024));
     assert!(probe.dirs.max_output_bytes.is_some());
     assert_eq!(scratch.jobs_left(), 0);
@@ -312,7 +318,7 @@ fn a_full_queue_is_refused_busy() {
     let first = {
         let (pool, base) = (Arc::clone(&pool), base(&scratch));
         let source = scratch.source("one.webm");
-        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+        std::thread::spawn(move || jobs(&pool, &base).probe(input_of(&source)).map(|_| ()))
     };
     wait_for("the first job runs", || pool.status().running == 1);
     assert_eq!(probe(&pool, &scratch), Err(JobError::Busy));
@@ -336,7 +342,7 @@ fn a_caller_waits_in_the_queue_only_its_own_wait_and_a_full_disk_copies_nothing(
     let first = {
         let (pool, base) = (Arc::clone(&pool), base(&scratch));
         let source = scratch.source("one.webm");
-        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+        std::thread::spawn(move || jobs(&pool, &base).probe(input_of(&source)).map(|_| ()))
     };
     wait_for("the first job runs", || pool.status().running == 1);
     // the queue has room, but this caller waits only its own 200 ms, not the job's time limit
@@ -346,9 +352,7 @@ fn a_caller_waits_in_the_queue_only_its_own_wait_and_a_full_disk_copies_nothing(
         ..jobs(&pool, &jobs_base)
     };
     let started = Instant::now();
-    let error = impatient
-        .probe(SourceInput::File(scratch.source("two.webm")))
-        .unwrap_err();
+    let error = impatient.probe(input_of(&scratch.source("two.webm"))).unwrap_err();
     assert_eq!(error, JobError::Busy);
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(scratch.jobs_left(), 1);
@@ -362,7 +366,7 @@ fn a_caller_waits_in_the_queue_only_its_own_wait_and_a_full_disk_copies_nothing(
         free: |_| Some(1024),
         ..jobs(&pool, &jobs_base)
     };
-    let error = full.probe(SourceInput::File(scratch.source("three.webm"))).unwrap_err();
+    let error = full.probe(input_of(&scratch.source("three.webm"))).unwrap_err();
     assert_eq!((error.reason_code(), scratch.jobs_left()), ("noSpace", 0));
     assert!(!fake
         .requests()
@@ -600,7 +604,7 @@ fn a_stop_waits_for_no_job_that_waits_for_a_helper() {
     let first = {
         let (pool, base) = (Arc::clone(&pool), base(&scratch));
         let source = scratch.source("one.webm");
-        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+        std::thread::spawn(move || jobs(&pool, &base).probe(input_of(&source)).map(|_| ()))
     };
     wait_for("the first job runs", || pool.status().running == 1);
     let conf = r#"<moqui-conf><tools worker-pool-max="2"/><service-facade scheduled-job-check-time="0"/></moqui-conf>"#;
@@ -610,7 +614,7 @@ fn a_stop_waits_for_no_job_that_waits_for_a_helper() {
     {
         let (pool, base, outcome) = (Arc::clone(&pool), base(&scratch), Arc::clone(&outcome));
         context.factory().service_pools().spawn("the job that waits", move || {
-            let made = |root: &Path| Ok((JobDir::new(root, 1024)?, Command::Shutdown));
+            let made = |held: &Held<'_>| Ok((JobDir::new(held.root, 1024)?, Command::Shutdown));
             let ended = pool.run(Duration::from_secs(600), &base, made, None).map(|_| ());
             *outcome.lock().unwrap() = Some(ended);
             Ok(())
@@ -683,8 +687,8 @@ fn a_job_writes_at_most_what_its_kind_allows() {
     let outcome = pool.run(
         Duration::from_secs(5),
         &base(&scratch),
-        |root| {
-            let dir = JobDir::new(root, 1024)?.writing_at_most(8);
+        |held| {
+            let dir = JobDir::new(held.root, 1024)?.writing_at_most(8);
             std::fs::write(dir.output("part", "webm"), b"longer than eight").unwrap();
             let probe = moqui_media::proto::Probe {
                 dirs: dir.dirs(),
@@ -757,14 +761,16 @@ fn ask_as(
     wait_ms: u64,
 ) -> std::thread::JoinHandle<Result<(), JobError>> {
     let (pool, base, who) = (Arc::clone(pool), base(scratch), who.to_string());
-    let source = scratch.source("one.webm");
+    // a file of its own: one written to again while a job reads it fails that job
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let source = scratch.source(&format!("{}.webm", NEXT.fetch_add(1, Ordering::SeqCst)));
     std::thread::spawn(move || {
         let jobs = Jobs {
             who: Some(who),
             queue_wait: Duration::from_millis(wait_ms),
             ..jobs(&pool, &base)
         };
-        jobs.probe(SourceInput::File(source)).map(|_| ())
+        jobs.probe(input_of(&source)).map(|_| ())
     })
 }
 
@@ -818,16 +824,11 @@ fn an_output_outside_the_work_directory_is_refused() {
         let source = scratch.source("clip.webm");
         std::thread::spawn(move || {
             let mut stored = false;
-            let made = jobs(&pool, &base).thumbnail(
-                SourceInput::File(source),
-                FrameAt::TimeMs(0),
-                320,
-                ImageFormat::Webp,
-                |_, _| {
+            let made =
+                jobs(&pool, &base).thumbnail(input_of(&source), FrameAt::TimeMs(0), 320, ImageFormat::Webp, |_, _| {
                     stored = true;
                     Ok(())
-                },
-            );
+                });
             (made, stored)
         })
     };
@@ -866,16 +867,11 @@ fn thumbnail_answered_with(scratch: &Scratch, format: ImageFormat, bytes: &'stat
         let source = scratch.source("clip.webm");
         std::thread::spawn(move || {
             let mut stored = None;
-            let made = jobs(&pool, &base).thumbnail(
-                SourceInput::File(source),
-                FrameAt::TimeMs(0),
-                320,
-                format,
-                |_, extension| {
+            let made =
+                jobs(&pool, &base).thumbnail(input_of(&source), FrameAt::TimeMs(0), 320, format, |_, extension| {
                     stored = Some(extension.to_string());
                     Ok(())
-                },
-            );
+                });
             made.map(|(_, extension)| {
                 assert_eq!(stored.as_deref(), Some(extension.as_str()));
                 extension
@@ -930,7 +926,7 @@ fn an_output_is_named_by_what_the_helper_made_not_by_what_was_asked() {
     ready(&pool);
     let (encoded, extension) = jobs(&pool, &base(&scratch))
         .transcode(
-            SourceInput::File(scratch.source("clip.mov")),
+            input_of(&scratch.source("clip.mov")),
             Preset::Poster,
             TranscodeParams::default(),
             "jpg",
@@ -943,10 +939,11 @@ fn an_output_is_named_by_what_the_helper_made_not_by_what_was_asked() {
     assert_eq!(scratch.jobs_left(), 0);
 }
 
+/// A helper of before the windows is given a copy, at most `media@max-input-mb`.
 #[test]
-fn a_spooled_source_is_bounded_and_its_job_directory_removed() {
+fn a_copied_source_is_bounded_and_its_job_directory_removed() {
     let scratch = Scratch::new("spool");
-    let fake = fake(|_| {});
+    let fake = fake(|config| config.protocol = 2);
     let pool = start(&fake, config());
     ready(&pool);
     let jobs_base = base(&scratch);
@@ -954,21 +951,17 @@ fn a_spooled_source_is_bounded_and_its_job_directory_removed() {
         max_input: 8,
         ..jobs(&pool, &jobs_base)
     };
-    let input = |bytes: &'static [u8], size| SourceInput::Stream {
-        reader: Box::new(bytes),
-        size,
+    let input = |bytes: &[u8]| SourceInput {
+        source: Arc::new(MemorySource::new(bytes.to_vec())),
         extension: "MOV?".to_string(),
     };
-    // over the most, by its size and by what is read
-    for size in [Some(100), None] {
-        let error = jobs.probe(input(b"0123456789abcdef", size)).unwrap_err();
-        assert!(
-            matches!(&error, JobError::Refused(why) if why.contains("max-input-mb")),
-            "{error:?}"
-        );
-    }
+    let error = jobs.probe(input(b"012345678")).unwrap_err();
+    assert!(
+        matches!(&error, JobError::Refused(why) if why.contains("max-input-mb")),
+        "{error:?}"
+    );
     assert_eq!(scratch.jobs_left(), 0);
-    jobs.probe(input(b"01234567", None)).unwrap();
+    jobs.probe(input(b"01234567")).unwrap();
     let probe = fake
         .requests()
         .into_iter()
@@ -978,6 +971,7 @@ fn a_spooled_source_is_bounded_and_its_job_directory_removed() {
         })
         .unwrap();
     assert!(probe.input.ends_with("/in/input.mov"), "{}", probe.input);
+    assert_eq!(probe.dirs.windowed, None);
     assert_eq!(scratch.jobs_left(), 0);
 }
 
@@ -1042,7 +1036,7 @@ fn peaks_are_made_once_for_a_version_and_its_count_then_kept() {
         );
         let local = scratch.path().join(format!("peaks-{count}.json"));
         super::variant::peaks_cached(&variants, &base, &store, &local, || {
-            jobs(&pool, &self::base(&scratch)).waveform(SourceInput::File(source.clone()), count)
+            jobs(&pool, &self::base(&scratch)).waveform(input_of(&source), count)
         })
         .unwrap()
     };
@@ -1107,7 +1101,7 @@ fn a_variant_is_made_once_for_a_version_and_a_new_version_gets_a_new_one() {
         let made = variants.get_or_make(&base, &["webm", "mp4"], &store, || {
             jobs(&pool, &self::base(&scratch))
                 .transcode(
-                    SourceInput::File(source.clone()),
+                    input_of(&source),
                     Preset::WebVideo,
                     TranscodeParams::default(),
                     "webm",
@@ -1320,7 +1314,7 @@ fn a_real_helper_probes_and_thumbnails() {
     std::fs::create_dir_all(&sources).unwrap();
     let wav = sources.join("tone.wav");
     std::fs::write(&wav, tone_wav()).unwrap();
-    let info = jobs(&pool, &base(&scratch)).probe(SourceInput::File(wav)).unwrap();
+    let info = jobs(&pool, &base(&scratch)).probe(input_of(&wav)).unwrap();
     assert_eq!(
         info.streams.first().map(|stream| stream.codec.as_str()),
         Some("pcm_s16le")
@@ -1341,7 +1335,7 @@ fn a_real_helper_probes_and_thumbnails() {
     let stored = Mutex::new(None);
     let made = jobs(&pool, &base(&scratch))
         .thumbnail(
-            SourceInput::File(video),
+            input_of(&video),
             FrameAt::BestOfMs(2000),
             32,
             ImageFormat::Jpeg,
@@ -1412,8 +1406,8 @@ fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_r
     let outcome = pool.run_cancellable(
         Duration::from_secs(5),
         &base(&scratch),
-        |root| {
-            let dir = JobDir::new(root, 1024)?;
+        |held| {
+            let dir = JobDir::new(held.root, 1024)?;
             let compose = moqui_media::proto::Compose {
                 dirs: dir.dirs(),
                 periods: vec![moqui_media::proto::Period {
@@ -1454,7 +1448,7 @@ fn a_compose_is_cancelled_by_its_caller_at_its_next_progress_and_a_manifest_is_r
     let early = pool.run_cancellable(
         Duration::from_secs(5),
         &base(&scratch),
-        |root| Ok((JobDir::new(root, 1024)?, Command::Shutdown)),
+        |held| Ok((JobDir::new(held.root, 1024)?, Command::Shutdown)),
         None,
         Some(Arc::new(std::sync::atomic::AtomicBool::new(true))),
         None,
@@ -1497,7 +1491,7 @@ fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time
     let first = {
         let (pool, base) = (Arc::clone(&pool), base(&scratch));
         let source = scratch.source("one.webm");
-        std::thread::spawn(move || jobs(&pool, &base).probe(SourceInput::File(source)).map(|_| ()))
+        std::thread::spawn(move || jobs(&pool, &base).probe(input_of(&source)).map(|_| ()))
     };
     wait_for("the first job runs", || pool.status().running == 1);
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1507,7 +1501,7 @@ fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time
             pool.run_cancellable(
                 Duration::from_secs(5),
                 &base,
-                |root| Ok((JobDir::new(root, 1024)?, Command::Shutdown)),
+                |held| Ok((JobDir::new(held.root, 1024)?, Command::Shutdown)),
                 None,
                 Some(cancel),
                 None,
@@ -1537,8 +1531,8 @@ fn a_job_waiting_for_a_helper_leaves_the_queue_when_cancelled_and_a_callers_time
     let outcome = pool.run_cancellable(
         Duration::from_secs(5),
         &base(&scratch),
-        |root| {
-            let dir = JobDir::new(root, 1024)?;
+        |held| {
+            let dir = JobDir::new(held.root, 1024)?;
             let probe = moqui_media::proto::Probe {
                 dirs: dir.dirs(),
                 input: dir.output("input", "webm"),

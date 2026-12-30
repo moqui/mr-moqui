@@ -291,7 +291,16 @@ Interface to implement: `get#ManagedScreens` (→ `screenList`, `groupList`, `re
 The image services need the `image` feature. They read and write jpg, png, gif, tiff, webp and bmp, and with the
 `heic` feature (in every package) read heic and heif, the first image of a HEIC sequence too: a HEIC is never written,
 so asked for one (or for its own format) they write a jpg, or a png when the image has alpha. An image is read upright,
-as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/archive/Media.md) §2.1).
+as its EXIF orientation (a HEIC's `irot` and `imir`) says ([Media](../../plans/archive/Media.md) §2.1), and in sRGB, as its
+color profile says, so what is written of it has the photo's colors and no profile.
+
+What a photo says of itself (when and where it was taken, camera, rating, keywords) and a copy of it without that are
+`org.moqui.media.MediaServices` `read#ImageInfo` and `copy#ImageWithoutMetadata`
+([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)); a copy of a video or sound file without that is its
+`copy#MediaWithoutMetadata`, which answers `preparing` until the media helper has made it
+([A copy without metadata](../interfaces/Media-Helper.md#a-copy-without-metadata)). The pictures of a page of many photos, videos or covers are
+its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)). An e-book is read by its
+`read#BookPackage`, `get#BookMember` and `search#Book` ([Books](../interfaces/Books.md)).
 
 ### ExpressionServices: decimal formulas
 
@@ -550,7 +559,9 @@ the reader's places, so they are never `busy`.
 
 ### FileServices
 
-A drive is a tree of files with members and permissions; every user has a personal drive.
+A drive is a tree of files with members and permissions. Every user has a personal drive but an account from outside
+(`ec.user.isOutsideAccount`): `ensure#PersonalDrive` and `create#Drive` refuse it, so ask first where your service keeps something
+in the user's own drive. In a drive that such an account has from before `canWrite` is false and `canTrash` true.
 
 | Service | |
 |---|---|
@@ -560,6 +571,7 @@ A drive is a tree of files with members and permissions; every user has a person
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
 | `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy`, `expectedDigest` → `uploadedList`, `versionName`, `conflict`, `gone`, `currentDigest`. With `expectedDigest`, for one file with `conflictPolicy` `replace`, the right to edit is asked of that file (a share of it alone is enough), and a file that is not as it was read is left as it is, and `conflict`, `gone` and `currentDigest` say so as `save#Text`'s do; `uploadedList` is then empty |
+| `UploadServices.start#Upload` | `uploadId*`, `uploadGroupId`, `fileName*`, `totalSize*`, `relativePath`, `contentType`, `modifiedDate`, `contentHash`, `driveId`, `path`, `conflictPolicy`, `versionNote`, `targetServiceName`, `writtenServiceName`, `target` → `status`, `receivedSize`, `partBytes`: a file that arrives in parts, up to 50 GB; then `send#UploadPart`, `get#Upload`, `list#Uploads`, `finish#Upload` and `cancel#Upload` by its `uploadId`, and `finish#UploadGroup` by the group's ([Uploads in parts](../data/Uploads.md)) |
 | `convert#ImageFile` | `driveId*`, `path*` → `newPath`, `name`, `size`: a picture (HEIC, TIFF, BMP, ...) as a PNG beside it, under a free name |
 | `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
@@ -589,6 +601,9 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `purge#Trash` | `daysToKeep` (`resource-facade@trash-days`), `maxSeconds` → `deletedCount`: every trash, the job's |
 
 ### WikiServices
+
+An account from outside has no notes space either: `ensure#UserNotesSpace` refuses it. `get#WikiPageAccess` answers `canDelete` beside
+`canUpdate`, as a page of its notes from before may still be deleted.
 
 | Service | |
 |---|---|

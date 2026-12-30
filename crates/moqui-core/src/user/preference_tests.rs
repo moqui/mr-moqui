@@ -453,6 +453,10 @@ fn an_account_in_no_group_or_with_the_external_permission_is_one_from_outside() 
     crate::user::internal_login_user("nobody").unwrap();
     assert!(current_user_outside());
     assert_eq!(asked(), Value::Bool(true));
+    for (given, outside) in [("'ada'", false), ("'client'", true), ("null", false)] {
+        let of_given = crate::script::eval_value(&format!("ec.user.isOutsideAccount({given})")).unwrap();
+        assert_eq!(of_given, Value::Bool(outside), "{given}");
+    }
     session::reset_session();
 }
 

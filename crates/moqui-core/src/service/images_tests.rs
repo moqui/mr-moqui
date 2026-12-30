@@ -765,3 +765,66 @@ fn a_picture_decoded_apart_is_the_one_decoded_here() {
         assert_eq!(crate::apart::tests::apart(|| read(refused)), read(refused));
     }
 }
+
+/// A picture of one color with a color profile, as `format`.
+fn with_profile(image: &DynamicImage, format: ImageFormat, profile: &moxcms::ColorProfile) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    let profile = profile.encode().unwrap();
+    macro_rules! write {
+        ($encoder:expr) => {{
+            let mut encoder = $encoder;
+            encoder.set_icc_profile(profile).unwrap();
+            image.write_with_encoder(encoder).unwrap();
+        }};
+    }
+    match format {
+        ImageFormat::Jpeg => write!(JpegEncoder::new_with_quality(&mut out, 100)),
+        ImageFormat::Png => write!(PngEncoder::new(&mut out)),
+        ImageFormat::WebP => write!(WebPEncoder::new_lossless(&mut out)),
+        _ => write!(::image::codecs::tiff::TiffEncoder::new(&mut out)),
+    }
+    out.into_inner()
+}
+
+/// What is made of a picture in a wide color space shows its colors: its profile is applied, in this process and apart. The
+/// numbers of Display P3 in sRGB are the standard's arithmetic, not moxcms's.
+#[test]
+fn a_picture_made_of_one_in_display_p3_keeps_its_colors() {
+    let near = |image: &DynamicImage, expected: [u8; 3]| {
+        let rgb = image.to_rgb8();
+        let found = rgb.get_pixel(4, 4).0;
+        found.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3)
+    };
+    let p3 = moxcms::ColorProfile::new_display_p3();
+    let coded = DynamicImage::ImageRgb8(::image::RgbImage::from_pixel(16, 16, ::image::Rgb([180, 120, 90])));
+    let shown = [190, 117, 84];
+    for format in [
+        ImageFormat::Jpeg,
+        ImageFormat::Png,
+        ImageFormat::WebP,
+        ImageFormat::Tiff,
+    ] {
+        let file = with_profile(&coded, format, &p3);
+        let (image, _) = decode(&file).unwrap();
+        assert!(near(&image, shown), "{format:?}: {:?}", image.to_rgb8().get_pixel(4, 4));
+        assert_eq!(crate::apart::tests::apart(|| decode(&file)).unwrap().0, image);
+        let rendition = jpeg_rendition(&file, 8).unwrap();
+        assert!(
+            near(&decode(&rendition.jpeg).unwrap().0, shown),
+            "{format:?} as a rendition"
+        );
+    }
+    let deep = DynamicImage::ImageRgb16(coded.to_rgb16());
+    let (deep, _) = decode(&with_profile(&deep, ImageFormat::Png, &p3)).unwrap();
+    assert!(matches!(deep, DynamicImage::ImageRgb16(_)) && near(&deep, shown));
+    // gray of another gamma, and a picture in sRGB, whose samples stay as they are
+    let gray = DynamicImage::ImageLuma8(::image::GrayImage::from_pixel(16, 16, ::image::Luma([128])));
+    let gamma = moxcms::ColorProfile::new_gray_with_gamma(1.8);
+    let (gray, _) = decode(&with_profile(&gray, ImageFormat::Png, &gamma)).unwrap();
+    assert!(matches!(gray, DynamicImage::ImageLuma8(_)) && near(&gray, [146; 3]));
+    let srgb = moxcms::ColorProfile::new_srgb();
+    assert_eq!(
+        decode(&with_profile(&halves(), ImageFormat::Png, &srgb)).unwrap().0,
+        halves()
+    );
+}

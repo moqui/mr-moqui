@@ -1291,6 +1291,46 @@ fn lfs_files_through_git_locations_are_content_blobs_behind_pointers() {
     assert_eq!((gc.blobs, gc.bytes), (1, image.len() as u64));
 }
 
+/// Content the database has as a blob already (a file that arrived in parts) is that blob in a `db` repository, as an LFS
+/// object and as a large object, and is streamed into a repository on the disk.
+#[test]
+fn stored_content_is_committed_with_no_copy_where_the_database_keeps_it() {
+    use moqui_core::resource::blob::{BlobStore, CONTENT_BLOB, CONTENT_BLOB_CHUNK};
+    let fixture = fixture("stored-content");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "kept", "db", None, None);
+    define(&fixture.entity, "disk", "local", None, None);
+    let resources = fixture.context.factory().resource();
+    crate::provider(fixture.context.factory())
+        .unwrap()
+        .setup_lfs("kept", &["*.mp4"])
+        .unwrap();
+    let blobs = BlobStore::new(fixture.entity.clone());
+    let content: Vec<u8> = (0..9_000_000u32).map(|n| (n * 7 % 251) as u8).collect();
+    let info = blobs.put_bytes(&content).unwrap();
+    let rows = |entity: &str| {
+        let _rows = super::rows_guard();
+        fixture.entity.find(entity).unwrap().list().unwrap().len()
+    };
+    let before = (rows(CONTENT_BLOB), rows(CONTENT_BLOB_CHUNK));
+    for location in ["git://kept/film.mp4", "git://kept/film.bin", "git://disk/film.mp4"] {
+        resources
+            .write_source(location, blobs.source(&info), Some("a film"), true)
+            .unwrap();
+        assert_eq!(
+            (rows(CONTENT_BLOB), rows(CONTENT_BLOB_CHUNK)),
+            before,
+            "{location}: one blob"
+        );
+        assert!(
+            resources.location_bytes(location).unwrap().unwrap() == content,
+            "{location}"
+        );
+        let version = resources.current_version(location).unwrap().unwrap();
+        assert_eq!(version.note.as_deref(), Some("a film"));
+    }
+}
+
 /// A pinned revision of an LFS file (`location#version`) opens by range from its content blob with its oid as the
 /// strong tag, never read whole (`plans/archive/Maps.md` §5); the content address tells an LFS object from a git object, at
 /// the head and at a version.
@@ -1816,5 +1856,119 @@ fn an_http_url_is_one_by_its_scheme() {
         "httpsx://h",
     ] {
         assert!(!super::http_url(url), "{url}");
+    }
+}
+
+/// A walk's pages are all of the commit the first one found; asked about an earlier commit it gives what differs, with
+/// what was deleted named, and asks for the whole tree where that cannot be told.
+#[test]
+fn a_walk_is_of_one_commit_and_gives_what_changed_since_another() {
+    use moqui_core::resource::walk::{WalkPage, WalkRequest};
+    let fixture = fixture("walk");
+    define(&fixture.entity, "WALK", "db", None, None);
+    let context = &fixture.context;
+    let resources = context.factory().resource();
+    let write = |path: &str, text: &str| {
+        resources
+            .write_bytes(&format!("git://WALK/{path}"), text.as_bytes())
+            .unwrap();
+    };
+    let walk = |location: &str, after: Option<&str>, limit: usize, since: Option<&str>| -> WalkPage {
+        let request = WalkRequest {
+            after: after.map(str::to_string),
+            limit: Some(limit),
+            since_version: since.map(str::to_string),
+        };
+        resources.walk_changes(location, &request).unwrap()
+    };
+    let paths = |page: &WalkPage| -> Vec<String> {
+        let shown = page.files.iter();
+        shown
+            .map(|file| format!("{}{}", if file.is_deleted { "-" } else { "" }, file.path))
+            .collect()
+    };
+    for path in ["lib/a/1.txt", "lib/b.txt", "lib/c.txt", "other.txt", "lib/.gitkeep"] {
+        write(path, path);
+    }
+    let first = walk("git://WALK/lib", None, 2, None);
+    assert_eq!(paths(&first), ["b.txt", "c.txt"]);
+    assert!(first.is_whole_tree);
+    let commit = first.version_name.clone().unwrap();
+    let address = resources.content_address("git://WALK/lib/b.txt").unwrap().unwrap();
+    let file = &first.files[0];
+    assert_eq!((file.size, file.tag.as_ref()), (Some(address.size), Some(&address.tag)));
+    let change = resources.last_change("git://WALK/lib/b.txt").unwrap().unwrap();
+    assert_eq!((&file.version_name, file.date), (&change.version_name, change.date));
+
+    // the branch goes on, the walk does not
+    write("lib/a/1.txt", "changed");
+    write("lib/a/2.txt", "new");
+    write("other.txt", "beside it");
+    assert!(resources.delete("git://WALK/lib/c.txt").unwrap());
+    let rest = walk("git://WALK/lib", first.after.as_deref(), 10, None);
+    assert_eq!(paths(&rest), ["a/1.txt"]);
+    assert_eq!((rest.files[0].size, &rest.after), (Some(11), &None));
+    assert_eq!(rest.version_name.as_ref(), Some(&commit));
+
+    let page = walk("git://WALK/lib", None, 2, Some(&commit));
+    assert_eq!(paths(&page), ["-c.txt", "a/1.txt"]);
+    assert!(!page.is_whole_tree && !page.whole_tree_needed);
+    let page = walk("git://WALK/lib", page.after.as_deref(), 2, Some(&commit));
+    assert_eq!((paths(&page), &page.after), (vec!["a/2.txt".to_string()], &None));
+    let head = page.version_name.clone().unwrap();
+    assert!(walk("git://WALK/lib", None, 2, Some(&head)).files.is_empty());
+    for unknown in ["0123456789012345678901234567890123456789", "none"] {
+        let page = walk("git://WALK/lib", None, 2, Some(unknown));
+        assert!(page.whole_tree_needed && page.files.is_empty());
+    }
+    let err = resources
+        .walk_changes("git://WALK/none", &WalkRequest::default())
+        .unwrap_err();
+    assert_eq!(err.kind(), moqui_core::context::ErrorKind::NotFound);
+}
+
+/// A name that is not UTF-8 has no location: what changed since a commit tells it as a problem, as the whole tree does, and
+/// a file whose name does have the replacement character is given.
+#[test]
+fn a_name_that_no_location_says_is_a_problem_of_the_walk() {
+    use gix::objs::tree::{Entry, EntryKind};
+    use gix::objs::WriteTo as _;
+    use moqui_core::resource::walk::WalkRequest;
+    let fixture = fixture("walk-names");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "NAMES", "db", None, None);
+    let resources = fixture.context.factory().resource();
+    let provider = crate::provider(fixture.context.factory()).expect("git provider");
+    resources.write_bytes("git://NAMES/lib/ok.txt", b"ok").unwrap();
+    let since = provider.branch_head("NAMES").unwrap();
+    let repo = provider.repo("NAMES").unwrap();
+    let blob = repo.store.write(gix::objs::Kind::Blob, b"named").unwrap();
+    let entries = [&b"\xef\xbf\xbd.txt"[..], b"\xff.txt"].map(|name| Entry {
+        mode: EntryKind::Blob.into(),
+        filename: name.into(),
+        oid: blob,
+    });
+    let mut tree = Vec::new();
+    gix::objs::Tree {
+        entries: entries.to_vec(),
+    }
+    .write_to(&mut tree)
+    .unwrap();
+    let tree = repo.store.write(gix::objs::Kind::Tree, &tree).unwrap();
+    let put = super::Edit::Put(vec!["lib".to_string(), "new".to_string()], EntryKind::Tree, tree);
+    provider
+        .commit(&repo, |_| Ok(Some((vec![put.clone()], "names".to_string()))))
+        .unwrap();
+    for (since, given) in [
+        (None, vec!["ok.txt", "new/\u{FFFD}.txt"]),
+        (since, vec!["new/\u{FFFD}.txt"]),
+    ] {
+        let request = WalkRequest {
+            since_version: since,
+            ..WalkRequest::default()
+        };
+        let page = resources.walk_changes("git://NAMES/lib", &request).unwrap();
+        let paths: Vec<_> = page.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!((paths, page.problems.len()), (given, 1));
     }
 }

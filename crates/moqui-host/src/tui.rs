@@ -758,6 +758,7 @@ impl Transport for InProcess {
         let options = lock(&self.options).clone();
         let gated = options.gate != moqui_core::screen::TransitionGate::Open;
         let told = ask.json && !options.origin.is_agent();
+        let is_page = ask.tui && !options.origin.is_agent();
         let attributes = Arc::clone(&self.attributes);
         let tab = tab_ask();
         let link = Arc::clone(&self.link);
@@ -794,7 +795,9 @@ impl Transport for InProcess {
             if let Some(tab) = &tab {
                 render = render.header(moqui_core::watch::TAB_HEADER, tab.header.clone());
             }
-            let rendered = render.render();
+            let rendered = render
+                .render()
+                .map_err(|err| if is_page { page_refusal(err) } else { err });
             if watched.is_some_and(|watched| watched.refused()) {
                 return Ok(RenderOutput {
                     status: 200,
@@ -1323,6 +1326,18 @@ fn link_error(err: Error) -> LinkError {
     LinkError::Remote(shown)
 }
 
+/// What the terminal says of a screen that the user does not have, whichever it is.
+const NOT_YOUR_PAGE: &str = "You do not have this page";
+
+/// The refusal of a screen in plain words; the user, the artifact and the action go to the log.
+fn page_refusal(err: Error) -> Error {
+    if err.kind() != ErrorKind::Unauthorized || err.denied().is_none() {
+        return err;
+    }
+    tracing::warn!("Terminal page refused: {}", err.message());
+    Error::of_kind(ErrorKind::Unauthorized, NOT_YOUR_PAGE)
+}
+
 fn value_map(fields: &BTreeMap<String, String>) -> BTreeMap<String, Value> {
     fields
         .iter()
@@ -1410,6 +1425,10 @@ fn carry(carried: &mut Messages, more: Messages) {
 }
 
 fn model_from(output: &RenderOutput) -> Result<ScreenModel, LinkError> {
+    if output.status == 403 {
+        tracing::warn!("Terminal page refused: {}", snippet(&output.body_text()));
+        return Err(LinkError::Remote(NOT_YOUR_PAGE.into()));
+    }
     check_status(output)?;
     let text = output.body_text();
     let mut model =

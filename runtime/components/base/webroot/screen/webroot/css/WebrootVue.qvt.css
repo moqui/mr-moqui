@@ -293,7 +293,7 @@ body.m-layout-open:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-
    scrolling in its own frame, below the room floats reserve. No transform or filter here: either would trap a fixed child. */
 body.m-page-framed:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-assist-canvas) {
     margin:calc(var(--m-layout-top, 0px) + var(--m-frame-top, 16px)) var(--m-frame-side, 48px) 0; overflow:auto;
-    height:calc(var(--m-layout-height, 100vh) - var(--m-frame-top, 16px) - var(--m-frame-bottom, 16px)) !important;
+    height:calc(var(--m-layout-height, calc(100vh - var(--m-foot, 0px))) - var(--m-frame-top, 16px) - var(--m-frame-bottom, 16px)) !important;
     min-height:0 !important; background:var(--m-page-bg);
 }
 /* a page of a set height: the wrappers around a screen are as tall as it, so its first heading's margin stays inside them */
@@ -305,7 +305,7 @@ body:is(.m-layout-open, .m-page-framed) .m-layout-page > div:not([class]) > div:
 .m-layout-handle::after { content:""; width:44px; height:4px; border-radius:4px; background:var(--m-muted, #808080); opacity:.55; }
 .m-layout-handle:is(:hover,:focus-visible,:active)::after { background:var(--q-primary); opacity:1; }
 body.m-chat-single .m-layout-handle { display:none; }
-.m-float-layer { position:fixed; inset:0; z-index:2050; pointer-events:none; }
+.m-float-layer { position:fixed; inset:0 0 var(--m-foot, 0px); z-index:2050; pointer-events:none; }
 .m-float { position:absolute; pointer-events:auto; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--m-border);
     border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.12); overflow:hidden; min-width:0; min-height:0; }
 .body--dark .m-float { box-shadow:0 8px 24px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.4); }
@@ -351,10 +351,10 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 .m-watch-person { min-height:32px; }
 .m-watch-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .m-watch-text.ellipsis { white-space:nowrap; }
-.m-watch-bar { position:fixed; left:0; right:0; bottom:0; z-index:2051; max-height:50vh; background:var(--m-panel-bg); color:var(--m-text);
+.m-watch-bar { position:fixed; left:0; right:0; bottom:var(--m-foot, 0px); z-index:2051; max-height:50vh; background:var(--m-panel-bg); color:var(--m-text);
     border-top:1px solid var(--m-border); box-shadow:0 -4px 16px rgba(0,0,0,.18); }
 .m-watch-bar--over { z-index:6001; }
-.m-watch-chips { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(12px + var(--m-layout-bottom, 0px)); z-index:2049; display:flex; gap:8px; }
+.m-watch-chips { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(12px + var(--m-layout-bottom, 0px) + var(--m-foot, 0px)); z-index:2049; display:flex; gap:8px; }
 .m-watch-conflict { border-bottom:1px solid var(--m-divider); padding-bottom:12px; }
 /* a field someone else is in, of a form filled in together (js/WebrootTogether.js) */
 [data-with] { position:relative; outline:2px solid var(--q-secondary); outline-offset:1px; border-radius:4px; }
@@ -1071,12 +1071,12 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-peek-sep:hover::after { left:2px; width:3px; background:var(--q-primary); }
 /* the pane's width (55%, or the width dragged to) gives way down to 320px when the list's 480px would not fit beside it
    (a 1280px window with the menu open) */
-.m-peek-pane { flex:0 1 auto; min-width:320px; position:sticky; top:56px; max-height:calc(100vh - 64px); overflow:auto; padding:0 4px 8px 4px; }
+.m-peek-pane { flex:0 1 auto; min-width:320px; position:sticky; top:56px; max-height:calc(100vh - var(--m-foot, 0px) - 64px); overflow:auto; padding:0 4px 8px 4px; }
 /* a side column of a row (the Book's chapter list and On this page): in view under the fixed header while the page
    scrolls, and scrolling inside the column when it is taller; below md the columns stack, so it must not stick over the
    text. The row's items-start keeps each column only as tall as itself, which is what gives sticky its range */
 @media (min-width: 1024px) {
-    .m-sticky-col { position:sticky; top:56px; align-self:flex-start; max-height:calc(100vh - 96px); overflow:auto; }
+    .m-sticky-col { position:sticky; top:56px; align-self:flex-start; max-height:calc(100vh - var(--m-foot, 0px) - 96px); overflow:auto; }
 }
 .m-peek-bar { min-height:36px; gap:4px; }
 .m-board-card--selected { border-color:var(--q-primary) !important; box-shadow:0 0 0 1px var(--q-primary); }
@@ -1147,7 +1147,7 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-lanes-saving { position:sticky; top:60px; z-index:5; height:0; display:flex; justify-content:flex-end; align-items:flex-start; pointer-events:none; }
 .m-lanes-saving > div { margin-top:4px; padding:3px 10px; border:1px solid var(--m-border); border-radius:12px; background:var(--m-panel-bg); font-size:calc(12px * var(--m-fs-small-scale)); }
 .m-lanes-linked .q-item { padding:6px 0; }
-.m-lanes-scroll { overflow:auto; max-height:max(320px, calc(100vh - 168px)); position:relative; overscroll-behavior-x:contain; border-radius:6px; }
+.m-lanes-scroll { overflow:auto; max-height:max(320px, calc(100vh - var(--m-foot, 0px) - 168px)); position:relative; overscroll-behavior-x:contain; border-radius:6px; }
 .m-lanes-sheet { min-width:100%; position:relative; }
 /* no lanes, so no columns to be as wide as */
 .m-lanes-empty { white-space:nowrap; }
@@ -1796,3 +1796,19 @@ html.m-call-panel-open #m-canvas > .q-page, html.m-call-panel-open .m-shell-view
 .m-call-elsewhere-folded { border:1px solid var(--m-border); max-width:min(280px, calc(100vw - 32px)); box-shadow:0 2px 8px rgba(0,0,0,.3); }
 .m-call-elsewhere-folded .q-btn__content { flex-wrap:nowrap; }
 .m-call-elsewhere-folded .block { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* the card of the files being sent (WebrootUploads.js): above the page, below the floating windows and the dialogs */
+.m-uploads { position:fixed; right:16px; bottom:calc(16px + var(--m-layout-bottom, 0px) + var(--m-foot, 0px) + env(safe-area-inset-bottom, 0px)); width:360px; max-width:calc(100vw - 32px); z-index:2040;
+    background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--m-border); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.12); overflow:hidden; }
+.body--dark .m-uploads { box-shadow:0 8px 24px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.4); }
+.m-uploads-head { padding:6px 8px 6px 16px; font-weight:500; min-height:40px; }
+.m-uploads-ask { padding:8px 16px 12px; display:grid; gap:8px; justify-items:start; border-top:1px solid var(--m-border); }
+.m-uploads-list { list-style:none; margin:0; padding:4px 0; max-height:min(280px, 40vh); overflow-y:auto; border-top:1px solid var(--m-border); }
+.m-uploads-list > li { padding:4px 8px 4px 16px; min-height:44px; }
+.m-uploads-file { min-width:0; padding:0 8px; }
+.m-uploads-line { font-size:12px; color:var(--m-text-muted); overflow-wrap:anywhere; }
+@media (max-width: 599.98px) {
+    .m-uploads { left:8px; right:8px; width:auto; max-width:none; bottom:calc(8px + var(--m-foot, 0px) + env(safe-area-inset-bottom, 0px)); }
+    .m-uploads .q-btn { min-width:40px; min-height:40px; }
+}
+@media print { .m-uploads { display:none!important; } }

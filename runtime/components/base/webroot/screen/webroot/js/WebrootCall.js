@@ -548,6 +548,9 @@
                 if (call.ringtone) {
                     clearInterval(call.ringtone.timer);
                     try { call.ringtone.ctx.close(); } catch (e) { /* closed */ }
+                    // music goes on after a ring that nobody answered: an answer is a call a moment later, in this tab or another
+                    const sound = call.ringtone.sound;
+                    if (sound) setTimeout(() => sound.release(), 3000);
                     call.ringtone = null;
                 }
                 return;
@@ -567,7 +570,7 @@
                 });
             };
             beep();
-            call.ringtone = { ctx, timer: setInterval(beep, 3000) };
+            call.ringtone = { ctx, timer: setInterval(beep, 3000), sound: moqui.sound && moqui.sound.claim({ kind: "ring" }) };
         },
 
         // ---- the call actions ----
@@ -1427,6 +1430,8 @@
             const video = !publishOnly && !listenOnly && options.video !== false && !state.settings.cameraOff;
             state.current = callSessionId;
             state.legId = legId;
+            // music and messages, in the user's other tabs too, are paused, and none plays until the call ends here
+            if (moqui.sound && !call.sound) call.sound = moqui.sound.claim({ kind: "call" });
             // it had gone from here to another tab or device, and this page is in it again
             if (state.movedAway && state.movedAway.callSessionId === callSessionId) state.movedAway = null;
             if (state.calls[callSessionId]) call.stageFrame(state.calls[callSessionId]);
@@ -3050,6 +3055,8 @@
             if (call.talkTail) clearTimeout(call.talkTail);
             call.talkTail = null;
             call.toldStatus = null;
+            if (call.sound) call.sound.release();
+            call.sound = null;
             Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, listenOnly: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, handOrder: 0, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
@@ -4548,12 +4555,13 @@
                 this.now = Date.now();
                 this.wholeUntil[view.callSessionId] = this.now + WHOLE_MS;
             },
-            // where a page's own foot begins that is used while it is read (data-page-foot: the composer of a chat)
+            // where a page's own foot begins that is used while it is read (data-page-foot: the composer of a chat), over the
+            // shell's own (moqui.footHeight, the player), above which Quasar puts what is sticky
             measureFoot() {
                 const height = root.innerHeight || 0;
                 const tops = Array.from(root.document.querySelectorAll("[data-page-foot]"), (el) => el.getBoundingClientRect())
                     .filter((r) => r.width && r.bottom > height / 2 && r.top < height).map((r) => r.top);
-                this.foot = tops.length ? Math.max(0, Math.round(height - Math.min(...tops))) : 0;
+                this.foot = tops.length ? Math.max(0, Math.round(height - Math.min(...tops) - (moqui.footHeight || 0))) : 0;
             },
             // a call rings while this page is in another (call waiting)
             waiting(view) { return !!this.call.current && this.call.current !== view.callSessionId; },
@@ -5254,7 +5262,7 @@
             }
         },
         template:
-            '<div class="m-call-compact column no-wrap" :class="{\'is-float\': float}" data-call-keys :style="float ? \'\' : panel ? \'min-height:calc(100vh - 140px)\' : \'min-height:calc(100vh - 16px)\'">' +
+            '<div class="m-call-compact column no-wrap" :class="{\'is-float\': float}" data-call-keys :style="float ? \'\' : panel ? \'min-height:calc(100vh - 140px - var(--m-foot, 0px))\' : \'min-height:calc(100vh - 16px - var(--m-foot, 0px))\'">' +
             '<div v-show="!call.hostPip" class="row items-center no-wrap q-mb-xs">' +
             '<q-btn flat round dense :icon="panel ? \'sym_o_open_in_full\' : \'sym_o_keyboard_arrow_down\'" class="m-call-minimize" :aria-label="panel ? t(\'Open the call full size\') : t(\'Minimize the call\')" @click="panel ? moquiCall().open(view.callSessionId) : moquiCall().minimize()">' +
             '<q-tooltip>{{panel ? t(\'Open the call full size\') : t(\'Minimize the call\')}}</q-tooltip></q-btn>' +

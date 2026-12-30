@@ -22,6 +22,9 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Runs.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Runs/RunList.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Runs/RunDetail.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/OutsideQuestions.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/OutsideQuestions/QuestionList.xml"/>
+    <link type="implements" artifact="screen:component://tools/screen/System/Llm/OutsideQuestions/QuestionDetail.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Approvals.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Approvals/ApprovalList.xml"/>
     <link type="implements" artifact="screen:component://tools/screen/System/Llm/Approvals/ApprovalDetail.xml"/>
@@ -83,6 +86,16 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="designs" ref="story/FollowAgents#aiw6q" pin="43690076"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Approvals/ApprovalDetail.xml#ApprovalDetail"/>
             <link type="implements" artifact="form:component://tools/screen/System/Llm/Approvals/ApprovalDetail.xml#ApprovalContent"/>
+        </element>
+    </section>
+    <section id="s6oqn" title="Questions of people from outside">
+        <element id="eq7ws" kind="table" label="Outside questions">
+            <shows>who asked and when, how it ended and the articles found, and never the words</shows>
+            <interaction>one read</interaction>
+            <response>its question and answer show, and the reading is on record</response>
+            <link type="designs" ref="story/FollowAgents#adgt7" pin="a543fbf5"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/OutsideQuestions/QuestionList.xml#QuestionList"/>
+            <link type="implements" artifact="form:component://tools/screen/System/Llm/OutsideQuestions/QuestionDetail.xml#QuestionWords"/>
         </element>
     </section>
     <section id="szhfz" title="Calls and traces">

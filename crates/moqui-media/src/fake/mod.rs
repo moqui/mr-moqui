@@ -18,11 +18,13 @@
 //! test set ([`FakeMediaConfig`]): canned probes and thumbnails, progress as a job goes, and the failures the server
 //! must survive ([`FakeJob`]): a job that hangs with no progress, a crash, a memory figure over the limit, a version
 //! refused. One job at a time, as the helper: a second while one runs is `busy`; `cancel` ends the running one. The
+//! asks for the windows the test set of a source in windows ([`FakeMediaConfig::reads`]) and keeps the bytes. The
 //! test reads the requests that came ([`FakeMedia::requests`]) and ends the process itself ([`FakeMedia::crash`]).
 //! Nothing here is the real helper's: it is written from the protocol alone.
 
-use std::io::{self, BufReader, PipeWriter, Write};
+use std::io::{self, BufReader, PipeWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -31,7 +33,8 @@ use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
 
 use crate::proto::{
     read_line, write_line, Accepted, Command, Encoded, ErrorCode, FromHelper, HelperHello, MediaInfo, Peaks, Preset,
-    Probed, Progress, ReadLine, Request, StreamInfo, StreamKind, Thumbnailed, EXIT_VERSION, PROTOCOL_VERSION,
+    Probed, Progress, ReadLine, ReadWindow, Request, StreamInfo, StreamKind, Thumbnailed, Window, Windowed,
+    EXIT_VERSION, PROTOCOL_VERSION,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -54,7 +57,7 @@ pub enum FakeJob {
 /// How the fake media helper answers.
 #[derive(Clone, Debug)]
 pub struct FakeMediaConfig {
-    /// The protocol version it says it agreed on.
+    /// The protocol version it says it agreed on (2: a helper that reads no windows).
     pub protocol: u32,
     /// Answers the hello with an `error` of code `version` and ends with exit code 2, as a helper whose versions do not
     /// meet ours.
@@ -71,6 +74,9 @@ pub struct FakeMediaConfig {
     pub thumbnail: (u32, u32),
     /// A waveform's peaks, repeated to the count asked for.
     pub peaks: Vec<u8>,
+    /// The windows each job asks for of a source in windows, offset and bytes, one after the other, before its progress:
+    /// [`FakeMedia::windows`] has what came.
+    pub reads: Vec<(u64, u32)>,
     /// The progress events before a job's end, each `step` apart, the fraction rising to 1.
     pub progress: u32,
     pub step: Duration,
@@ -130,6 +136,7 @@ impl Default for FakeMediaConfig {
             },
             thumbnail: (320, 180),
             peaks: vec![0, 64, 128, 255, 128, 64],
+            reads: vec![(0, 64 * 1024)],
             progress: 2,
             step: Duration::from_millis(10),
             memory_bytes: None,
@@ -144,8 +151,14 @@ struct Running {
     out: Mutex<Option<PipeWriter>>,
     /// Its exit, once it ended.
     exit: Mutex<Option<Option<i32>>>,
-    /// The running job's id and its cancel mark.
-    job: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+    job: Mutex<Option<RunningJob>>,
+}
+
+/// The running job: its id, its cancel mark, and where the windows it asked for go.
+struct RunningJob {
+    job: u64,
+    cancel: Arc<AtomicBool>,
+    windows: Sender<Window>,
 }
 
 impl Running {
@@ -168,6 +181,7 @@ struct Shared {
     config: FakeMediaConfig,
     running: Option<Arc<Running>>,
     requests: Vec<Request>,
+    windows: Vec<Vec<u8>>,
     spawns: u32,
 }
 
@@ -195,6 +209,11 @@ impl FakeMedia {
     /// The requests the running and the ended processes took, the hellos included, in order.
     pub fn requests(&self) -> Vec<Request> {
         lock(&self.shared).requests.clone()
+    }
+
+    /// The bytes of the windows its jobs asked for and were given, in order.
+    pub fn windows(&self) -> Vec<Vec<u8>> {
+        lock(&self.shared).windows.clone()
     }
 
     /// How many times it was started.
@@ -232,8 +251,8 @@ impl HelperChild for FakeChild {
 
     /// Its output closed and its job stopped; its input thread ends when the supervisor drops the input.
     fn kill(&mut self) {
-        if let Some((_, cancel)) = lock(&self.running.job).as_ref() {
-            cancel.store(true, Ordering::SeqCst);
+        if let Some(running) = lock(&self.running.job).as_ref() {
+            running.cancel.store(true, Ordering::SeqCst);
         }
         self.running.end(None);
     }
@@ -306,6 +325,7 @@ impl FakeMedia {
         if !*hello && !matches!(request.command, Command::Hello(_)) {
             return running.write(&FromHelper::error(Some(job), ErrorCode::BadRequest, "hello first"));
         }
+        let windowed = request.command.dirs().and_then(|dirs| dirs.windowed.clone());
         let result = match request.command {
             Command::Hello(client) => {
                 if config.version_error {
@@ -344,10 +364,14 @@ impl FakeMedia {
                 }));
             }
             Command::Cancel => {
-                if let Some((running_job, cancel)) = lock(&running.job).as_ref() {
-                    if *running_job == job {
-                        cancel.store(true, Ordering::SeqCst);
-                    }
+                if let Some(running) = lock(&running.job).as_ref().filter(|running| running.job == job) {
+                    running.cancel.store(true, Ordering::SeqCst);
+                }
+                return true;
+            }
+            Command::Window(window) => {
+                if let Some(running) = lock(&running.job).as_ref().filter(|running| running.job == job) {
+                    let _ = running.windows.send(window);
                 }
                 return true;
             }
@@ -388,6 +412,7 @@ impl FakeMedia {
             }
             Command::Compose(body) => encoded(&config, job, body.output),
             Command::Pcm(body) => encoded(&config, job, body.output),
+            Command::Strip(body) => encoded(&config, job, body.output),
             Command::Waveform(body) => FromHelper::Peaks(Peaks {
                 job,
                 peaks: config
@@ -404,13 +429,21 @@ impl FakeMedia {
                 duration_ms: config.info.duration_ms,
             }),
         };
-        self.start_job(running, &config, job, result);
+        self.start_job(running, &config, job, windowed, result);
         true
     }
 
     /// Runs a job in a thread of its own, so `cancel` is read while it runs; a second job while one runs is `busy`.
-    fn start_job(&self, running: &Arc<Running>, config: &FakeMediaConfig, job: u64, result: FromHelper) {
+    fn start_job(
+        &self,
+        running: &Arc<Running>,
+        config: &FakeMediaConfig,
+        job: u64,
+        windowed: Option<Windowed>,
+        result: FromHelper,
+    ) {
         let cancel = Arc::new(AtomicBool::new(false));
+        let (windows, answers) = channel();
         {
             let mut current = lock(&running.job);
             if current.is_some() {
@@ -418,17 +451,23 @@ impl FakeMedia {
                 running.write(&FromHelper::error(Some(job), ErrorCode::Busy, "a job runs"));
                 return;
             }
-            *current = Some((job, Arc::clone(&cancel)));
+            *current = Some(RunningJob {
+                job,
+                cancel: Arc::clone(&cancel),
+                windows,
+            });
         }
-        let (running, config) = (Arc::clone(running), config.clone());
+        let (fake, running, config) = (self.clone(), Arc::clone(running), config.clone());
         let _ = std::thread::Builder::new()
             .name("moqui-media-fake-job".to_string())
             .spawn(move || {
                 let cancelled = || cancel.load(Ordering::SeqCst);
                 let total = config.info.duration_ms.unwrap_or(10_000);
+                let source_read = windowed
+                    .is_none_or(|windowed| fake.read_windows(&running, &config, job, &windowed, &answers, &cancel));
                 for step in 1..=config.progress {
                     std::thread::sleep(config.step);
-                    if cancelled() {
+                    if cancelled() || !source_read {
                         break;
                     }
                     let fraction = step as f32 / config.progress as f32;
@@ -441,6 +480,12 @@ impl FakeMedia {
                 }
                 let end = if cancelled() {
                     Some(FromHelper::error(Some(job), ErrorCode::Cancelled, "cancelled"))
+                } else if !source_read {
+                    Some(FromHelper::error(
+                        Some(job),
+                        ErrorCode::Internal,
+                        "the source could not be read",
+                    ))
                 } else {
                     match &config.job {
                         FakeJob::Answer => Some(with_output(&config, result)),
@@ -462,6 +507,45 @@ impl FakeMedia {
                     running.write(&end);
                 }
             });
+    }
+}
+
+impl FakeMedia {
+    /// Asks for each of the config's windows of a job's source and keeps the bytes; false when one could not be had.
+    fn read_windows(
+        &self,
+        running: &Running,
+        config: &FakeMediaConfig,
+        job: u64,
+        windowed: &Windowed,
+        answers: &Receiver<Window>,
+        cancel: &AtomicBool,
+    ) -> bool {
+        for (read, (offset, bytes)) in (1u64..).zip(config.reads.iter().copied()) {
+            running.write(&FromHelper::Read(ReadWindow {
+                job,
+                read,
+                offset,
+                bytes,
+            }));
+            let window = loop {
+                match answers.recv_timeout(Duration::from_millis(10)) {
+                    Ok(window) if window.read == read => break window,
+                    Ok(_) => {}
+                    Err(RecvTimeoutError::Timeout) if !cancel.load(Ordering::SeqCst) => {}
+                    Err(_) => return false,
+                }
+            };
+            let Some(bytes) = window.bytes else { return false };
+            let mut content = Vec::new();
+            let read = std::fs::File::open(&windowed.file)
+                .and_then(|file| file.take(u64::from(bytes)).read_to_end(&mut content));
+            if read.is_err() || content.len() != bytes as usize {
+                return false;
+            }
+            lock(&self.shared).windows.push(content);
+        }
+        true
     }
 }
 

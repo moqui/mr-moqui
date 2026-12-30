@@ -5565,6 +5565,22 @@ pub fn derived_cookie_key(label: &str) -> Result<Vec<u8>, Error> {
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
+/// A name for `text` from which only who has the server's key finds it again, however few texts there may be: 32 hex digits
+/// of its HMAC-SHA256 under [`derived_cookie_key`] of `label`. It is the same on every server of an installation and after
+/// a restart.
+///
+/// # Errors
+///
+/// As [`derived_cookie_key`].
+pub fn keyed_name(label: &str, text: &str) -> Result<String, Error> {
+    let mut mac = SessionMac::new_from_slice(&derived_cookie_key(label)?)
+        .map_err(|_| Error::new("the session cookie key cannot be used as an HMAC key"))?;
+    mac.update(text.as_bytes());
+    let mut name = moqui_lib::codec::hex_encode(&mac.finalize().into_bytes());
+    name.truncate(32);
+    Ok(name)
+}
+
 /// The keys of a signing purpose of the keyring (plans/archive/Sealed-Secrets.md S2: `pass-handle`, `email-view`,
 /// `server-grant`, `bounce-tag`, `mcp-state`) for `label`: signed under the active version, checked under each version
 /// that still verifies. With no keyring (no seal) the one key [`derived_cookie_key`] gives for `label`, which also

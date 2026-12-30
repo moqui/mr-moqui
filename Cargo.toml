@@ -401,6 +401,8 @@ oxc_span = "0.165"
 ammonia = "4"
 # HTML to terminal text for the tui render mode. The version ammonia already locks.
 html5ever = "0.40"
+# The tokens of CSS, as a browser reads them, for cleaning that of an e-book. The version ammonia already locks. MPL-2.0.
+cssparser = { version = "0.38", default-features = false }
 # The spreadsheet engine (plans/archive/IronCalc-DB.md): the workbook model the xlsx writers fill
 # (moqui_core::workbook), XLSX read with formulas and write, and calculation (calculate#Spreadsheet). The moqui fork
 # at a pinned revision: upstream main (get_cells_block, which the sheet rooms need, is after the 0.9.1 release) with our

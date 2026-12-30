@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The questions of the last 14 days: when, whose, how each ended and the titles of the articles that were found, and never the words, which
+    QuestionDetail shows. A search takes a state and a date alone, as the count of rows would tell of the words (searchInput). -->
+<!-- hemp: tools:outline/AgentRuns -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Outside Questions" default-menu-index="1">
+
+    <transition name="questionDetail" method="get"><default-response url="../QuestionDetail"/></transition>
+    <transition name="userAccountDetail" method="get"><default-response url="../../../Security/UserAccount/UserAccountDetail"/></transition>
+
+    <actions><script><![CDATA[
+        const names = ['statusCode', 'askedDate_period', 'askedDate_poffset', 'askedDate_pdate', 'askedDate_from', 'askedDate_thru',
+            'pageIndex', 'pageSize', 'pageNoLimit']
+        ec.context.searchInput = Object.fromEntries(names.map((name) => [name, ec.context.get(name)]).filter(([, value]) => value != null))
+        ec.context.searchInput.orderByField = String(ec.context.get('orderByField') || '').split(',')
+            .filter((part) => ['askedDate', 'statusCode'].includes(part.trim().replace(/^[-+^]+/, ''))).join(',')
+        ec.context.oldestDate = new Date(Number(ec.user.nowTimestamp) - 14 * 24 * 60 * 60 * 1000)
+        ec.context.stateOptions = Object.entries(ec.context.stateNames).map(([code, name]) => ({code, name}))
+    ]]></script></actions>
+    <widgets>
+        <label type="p" style="m-muted" text="A question is kept for 14 days. Its words are shown one at a time, and each reading is logged with your name. Questions with no article found tell which titles are missing."/>
+        <!-- hemp: tools:outline/AgentRuns#eq7ws -->
+        <form-list name="QuestionList" list="questionList" skip-form="true" header-dialog="true">
+            <entity-find entity-name="moqui.agent.AgentOutsideQuestion" list="questionList">
+                <search-form-inputs default-order-by="-askedDate" input-fields-map="searchInput"/>
+                <econdition field-name="askedDate" operator="greater" from="oldestDate"/>
+                <select-field field-name="questionId,userId,askedDate,statusCode,sources"/>
+            </entity-find>
+            <row-actions>
+                <!-- the articles' titles alone, not their ids -->
+                <script><![CDATA[
+                    try { ec.context.articleTitles = JSON.parse(sources || '[]').map((article) => article.title).join('; ') } catch (error) { ec.context.articleTitles = '' }
+                    ec.context.sources = null
+                ]]></script>
+            </row-actions>
+            <field name="questionId"><default-field><ignored/></default-field></field>
+            <field name="askedDate"><header-field title="Asked" show-order-by="true"><date-period allow-empty="true"/></header-field>
+                <default-field><display/></default-field></field>
+            <field name="userId"><header-field title="Account"/><default-field>
+                <link url="userAccountDetail" text="${ec.entity.find('moqui.security.UserAccount').condition('userId', userId).useCache(true).one()?.username ?? userId}" link-type="anchor" condition="userId"/>
+            </default-field></field>
+            <field name="statusCode"><header-field title="State" show-order-by="true"><drop-down allow-empty="true">
+                    <list-options list="stateOptions" key="${code}" text="${name}"/></drop-down></header-field>
+                <default-field><display text="${stateNames[statusCode] ?? statusCode}"/></default-field></field>
+            <field name="articleTitles"><header-field title="Articles found"/><default-field><display/></default-field></field>
+            <field name="read"><header-field title="Words"/><default-field>
+                <link url="questionDetail" text="Read" link-type="anchor" parameter-map="{questionId:questionId}"/></default-field></field>
+            <field name="findButton"><header-field title="Find"><submit/></header-field><default-field><display text=" "/></default-field></field>
+            <columns type="mobile"><column><field-ref name="askedDate"/><field-ref name="userId"/></column>
+                <column><field-ref name="statusCode"/><field-ref name="articleTitles"/><field-ref name="read"/></column></columns>
+        </form-list>
+    </widgets>
+</screen>

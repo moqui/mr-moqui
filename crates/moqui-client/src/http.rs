@@ -63,6 +63,16 @@ pub(crate) fn client_with(timeout: Duration) -> Result<reqwest::blocking::Client
 
 pub(crate) use moqui_lib::remote_login::{form_body, reason};
 
+/// Why a body could not be read, as [`transport`] says it.
+pub(crate) fn reading(err: std::io::Error) -> String {
+    let kind = err.to_string();
+    match err.into_inner().map(|inner| inner.downcast::<reqwest::Error>()) {
+        Some(Ok(inner)) => transport(*inner),
+        Some(Err(other)) => other.to_string(),
+        None => kind,
+    }
+}
+
 /// A transport error as text, with no URL, and its causes, which reqwest's own text leaves out. reqwest names the URL
 /// whole in its text, the query and a token in the path (a share link) included, and the apps log what fails, which
 /// on the phone is logcat (plans/archive/Security-Review.md SEC-CLI-112).

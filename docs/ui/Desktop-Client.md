@@ -54,7 +54,21 @@ attaches again itself with how far it got, and the close's reason reaches it. A 
 server asks for the password in the app first ([Terminal](Terminal.md#the-desktop-and-mobile-apps-and-phones)).
 
 **Downloads.** An attachment or a large file is saved by the host, streamed, as for the node in process; a small one is
-Chromium's. An event stream is answered 503.
+Chromium's. Large is over 16 MiB, and over 64 MiB for what the window shows itself (a PDF in Files' preview, a picture, a film). An event stream is answered 503.
+
+<a id="media-in-parts"></a>**Media in parts** (`moqui_client::ranges`, for the desktop's schemes, the node in process among them, and
+the phone's). The runtimes take an answer whole, so no page is given more of a file at a time than the app may hold:
+
+- `<video>` and `<audio>` ask from a place to the end (`Range: bytes=N-`). The server is asked for at most 4 MiB from
+  there, with the page's `If-Range` and the account's key, and the page is given 206 with the `Content-Range` of what it has; it asks
+  again from there. Over a slow connection a part ends after a second, with at least 256 KiB, so playing begins
+  soon. A connection that breaks on the way gives what came. A range that the server refuses stays its 416.
+- A range with an end (`bytes=N-M`, as a map asks for its tiles), or of the last bytes, comes whole, however slowly, or as an
+  error when the connection breaks; at most 4 MiB of it.
+- Any other answer is given whole up to 64 MiB, and over that refused in plain words (502). That is also a file that
+  changed under an `If-Range`, and one of a server that gives no parts. A script that asks for a range reads the
+  `Content-Range`, as it may be given less than it asked for.
+- An attachment over 64 MiB is saved by the host whoever asked for it, on the phone where the page or its own fetch did ([Mobile-Client](Mobile-Client.md)).
 
 ## Accounts, keys and sign-in
 
@@ -710,7 +724,9 @@ your notes space) or a page you name as `SPACE/path`: as markdown the app makes 
 HTML of the page, links absolute, the article without the site's navigation), under a heading with the page's title,
 its address and the time (`capture#WikiPage`). A page open in the editor gets it in its next save. Make from this page
 opens quick create in the app with the page: a task or event named by its title, its address and the text you selected
-in its notes. In the app's own node, the first keep asks you to sign in once in Quick access.
+in its notes. In the app's own node, the first keep asks you to sign in once in Quick access. An account from outside the organization
+(a customer, a visitor, a project's client) cannot keep pages or files on the server: the box says so, and what you
+selected stays on the page.
 
 ## Quick access
 

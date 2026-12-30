@@ -44,16 +44,167 @@
     };
     if (root.document && root.addEventListener && root.crypto) moqui.tab = moqui.tabOf(root);
 
+    // One sound at a time, on a page and across the tabs of an account (docs/ui/Qvt-Client.md, One sound at a time). Who starts to
+    // sound claims it, and who sounded is paused:
+    //     const sound = moqui.sound.claim({ kind, pause(by), resume() });    kind: "music", "video", "voice", "ring" or "call"
+    //     sound.release();                                               it ended; release(false): the person stopped it
+    // Music that a voice message or a ring paused comes back by resume() when that ends, if nothing else sounded meanwhile. A
+    // call wins: what is claimed while one goes on is paused at once, by "call", and what a call paused does not come back.
+    // An element with data-sound="<kind>" (<audio>, <video>) needs no script.
+    const BRIEF = ["voice", "ring"];
+    const SOUND_LEFT = 10000;
+    moqui.soundOf = (channel, page = root) => {
+        // the claims of this page that sound, or wait for a brief one of any tab to end
+        const claims = new Set();
+        // brief ones that another sound took the turn of, as the rings of one call in two tabs do from each other: each still says when
+        // it is over, as music may wait for it
+        const displaced = new Set();
+        const say = (message) => { if (channel) channel.postMessage(message); };
+        const end = (claim) => { claim.isHeld = false; claim.waitsFor.clear(); claims.delete(claim); };
+        const other = (kind, id) => {
+            const others = Array.from(claims).filter((claim) => claim.id !== id);
+            const comesBack = (claim) => BRIEF.includes(kind) && !!claim.resume;
+            // who waits does so for every brief sound it hears of, before one that is paused below says that it is over
+            others.filter((claim) => claim.waitsFor.size).forEach((claim) => { if (comesBack(claim)) claim.waitsFor.add(id); else end(claim); });
+            others.filter((claim) => claim.isHeld).forEach((claim) => {
+                // a call is not paused, and it tells the claimer, in whatever tab, that it goes on
+                if (claim.kind === "call") { if (kind !== "call") say({ id: claim.id, kind: "call" }); return; }
+                claim.isHeld = false;
+                if (comesBack(claim)) claim.waitsFor.add(id); else end(claim);
+                if (BRIEF.includes(claim.kind)) displaced.add(claim);
+                claim.pause(kind);
+            });
+        };
+        const ended = (id) => claims.forEach((claim) => {
+            if (!claim.waitsFor.delete(id) || claim.waitsFor.size) return;
+            claim.isHeld = true;
+            say({ id: claim.id, kind: claim.kind });
+            claim.resume();
+        });
+        const sound = {
+            claim({ kind = "music", pause = () => null, resume = null } = {}) {
+                const claim = { id: Array.from(page.crypto.getRandomValues(new Uint32Array(2)), String).join("."), kind, pause, resume, isHeld: true, waitsFor: new Set(),
+                    release(comesBack = true) {
+                        const isBrief = displaced.delete(claim) || (claim.isHeld && BRIEF.includes(kind));
+                        end(claim);
+                        if (!isBrief) return;
+                        if (comesBack) { ended(claim.id); say({ id: claim.id, ended: true }); }
+                        else { stopped(claim.id); say({ id: claim.id, stopped: true }); }
+                    } };
+                const isInCall = kind !== "call" && Array.from(claims).some((one) => one.kind === "call");
+                if (isInCall) { claim.isHeld = false; pause("call"); return claim; }
+                other(kind, claim.id);
+                claims.add(claim);
+                say({ id: claim.id, kind });
+                return claim;
+            },
+            // The claims of an element: from when it is heard until it ended. Paused by the person for a while, nothing comes back.
+            watch(el) {
+                if (el.moquiSound) return;
+                const its = el.moquiSound = { claim: null, timer: 0 };
+                const heard = () => !el.paused && !el.muted;
+                const take = () => {
+                    page.clearTimeout(its.timer);
+                    if (!heard() || (its.claim && its.claim.isHeld)) return;
+                    const kind = el.dataset.sound, began = Date.now();
+                    if (its.claim) its.claim.release(false);
+                    its.claim = sound.claim({ kind, resume: kind === "music" ? () => { const played = el.play(); if (played) played.catch(() => null); } : null,
+                        pause: (by) => {
+                            el.pause();
+                            // a voice message that another sound took the turn of does not go on
+                            if (its.claim && its.claim.kind === "voice") its.claim.release();
+                            if (by === "call" && Date.now() - began < 1000 && moqui.notifyMessages) moqui.notifyMessages([{ message: moqui.t("This does not play during a call"), type: "info" }]);
+                        } });
+                };
+                const left = (comesBack) => { page.clearTimeout(its.timer); if (its.claim) its.claim.release(comesBack); its.claim = null; };
+                el.addEventListener("play", take);
+                el.addEventListener("volumechange", take);
+                el.addEventListener("ended", () => left(true));
+                el.addEventListener("pause", () => {
+                    page.clearTimeout(its.timer);
+                    // a pause while the person moves along the bar is short, and one by another sound is no end
+                    if (!el.ended && its.claim && its.claim.isHeld) its.timer = page.setTimeout(() => { if (el.paused) left(false); }, SOUND_LEFT);
+                });
+                take();
+            }
+        };
+        const stopped = (id) => claims.forEach((claim) => { if (claim.waitsFor.has(id)) end(claim); });
+        if (channel) {
+            channel.onmessage = ({ data }) => {
+                if (!data || !data.id) return;
+                if (data.ended) ended(data.id);
+                else if (data.stopped) stopped(data.id);
+                else other(data.kind, data.id);
+            };
+        }
+        // a page that goes sounds no more
+        page.addEventListener("pagehide", () => [...claims, ...displaced].forEach((claim) => claim.release()));
+        return sound;
+    };
+
+    // Why an <audio> or <video> did not play (its error event says no status): its address is asked once more, by a request.
+    //     const { reason, text } = await moqui.whyNoMedia(el, { signal, onPreparing() });
+    // A file that is still being made (503, as a copy of /apps/mediaFile is on its first play) is told to onPreparing, and asked for
+    // again until it is there. reason: "ready" (play it again: it was being made, or the connection broke; and once for an element that never
+    // had its metadata, as the file may have been ready since), "unreadable" (it is
+    // there, and this browser does not play it), "missing" (text has the server's words, or none), "busy" (it took too long) or "network", for
+    // which Try again helps, or "stopped" (by signal). docs/ui/Qvt-Client.md, A file that does not play
+    const MEDIA_WAIT_MOST = 600000;
+    // the addresses that were told to be played again without a sign that it helps
+    const playedAgain = new Set();
+    moqui.whyNoMedia = async (el, { signal, onPreparing = () => null } = {}) => {
+        const url = el.currentSrc || el.src;
+        // what the browser says of a connection that broke while it played
+        let isReady = !!el.error && el.error.code === 2;
+        const why = (reason, text = "") => ({ reason, text });
+        if (!url || /^(data|blob):/.test(url) || moqui.isOtherSite(url)) return why("unreadable");
+        const until = Date.now() + MEDIA_WAIT_MOST;
+        try {
+            for (;;) {
+                const answer = await root.fetch(url, { signal, credentials: "same-origin", headers: { Range: "bytes=0-0" } });
+                const isBusy = answer.status === 503 || answer.status === 429;
+                if (answer.ok || isBusy) { if (answer.body) answer.body.cancel().catch(() => null); }
+                if (answer.ok) {
+                    if (!isReady && !(el.readyState > 0) && !playedAgain.has(url)) { playedAgain.add(url); return why("ready"); }
+                    playedAgain.delete(url);
+                    return why(isReady ? "ready" : "unreadable");
+                }
+                if (!isBusy) {
+                    const type = answer.headers.get("Content-Type") || "";
+                    let text = "";
+                    if (moqui.isJsonAnswer(answer.headers)) text = (await answer.json()).errors;
+                    else if (/^text\/plain/i.test(type)) text = await answer.text();
+                    return why("missing", typeof text === "string" && text.length <= 300 ? text : "");
+                }
+                if (Date.now() > until) return why("busy");
+                isReady = true;
+                onPreparing();
+                const header = answer.headers.get("Retry-After"), seconds = header ? Number(header) : NaN;
+                await new Promise((resolve) => root.setTimeout(resolve, 1000 * (seconds >= 0 ? Math.min(30, seconds) : 2)));
+            }
+        } catch (err) { return why(signal && signal.aborted ? "stopped" : "network"); }
+    };
+
     // Full-height screens fill from their own top to the bottom of the page or floating screen. Measure as
     // if scrolled to the start. A float, a reserved page or a framed one scrolls locally, independently of the document.
     // The page as its own scroller: room reserved for windows beside it (floats.layout), or framed over what a
     // component draws behind the shell (body.m-page-framed).
     moqui.scrollingPage = ".m-layout-open .m-layout-page, .m-page-framed .m-layout-page";
+    // The height of the shell's foot (the player's bar), which is --m-foot in the styles; what measures the page is told as by a resize.
+    moqui.footHeight = 0;
+    moqui.setFootHeight = (height) => {
+        const rounded = Math.ceil(height);
+        if (rounded === moqui.footHeight) return;
+        moqui.footHeight = rounded;
+        root.document.body.style.setProperty("--m-foot", rounded + "px");
+        root.dispatchEvent(new root.Event("resize"));
+    };
     const contentParent = (el) => el.closest && el.closest(".m-float-screen, .m-float-body, .q-page");
     moqui.contentHeight = (el, minimum = 0, bottom = root.innerHeight) => {
         const parent = contentParent(el);
         const local = parent && parent.matches(".m-float-screen, .m-float-body, " + moqui.scrollingPage);
         const top = el.getBoundingClientRect().top + (local ? parent.scrollTop : root.scrollY || 0);
+        bottom = Math.min(bottom, root.innerHeight - moqui.footHeight);
         if (local) bottom = Math.min(bottom, parent.getBoundingClientRect().bottom);
         return Math.max(local ? 0 : minimum, bottom - top);
     };
@@ -567,6 +718,9 @@
         // draft names its user, in the seal or beside a text kept in the clear, and opens for no other.
         drafts: {
             IMPORTED: ["boss.chat.draft.", "ironstone.compose."],
+            // what pages keep in the same way that nobody typed: a sign-out removes it with the rest, and is not held up by it
+            NOTES: ["home.photos."],
+            prefixes() { return moqui.drafts.IMPORTED.concat(moqui.drafts.NOTES); },
             cache: null,
             loading: null,
             host() {
@@ -595,7 +749,7 @@
                 const cache = moqui.drafts.cache = moqui.drafts.cache || new Map();
                 // what is there is another user's once this page's has signed out: neither read nor removed
                 const keeps = moqui.keepsUnsent();
-                const keys = keeps ? [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix))) : [];
+                const keys = keeps ? [].concat(...moqui.drafts.prefixes().map((prefix) => moqui.drafts.localKeys(prefix))) : [];
                 if (!moqui.drafts.listening && root.addEventListener) {
                     moqui.drafts.listening = true;
                     root.addEventListener("storage", moqui.drafts.onStorage);
@@ -629,7 +783,7 @@
                 const scope = moqui.scopedKey(""), cache = moqui.drafts.cache;
                 if (!event.key || !cache || moqui.drafts.host() || event.key.indexOf(scope) !== 0 || !moqui.keepsUnsent()) return;
                 const key = event.key.slice(scope.length);
-                if (!moqui.drafts.IMPORTED.some((prefix) => key.indexOf(prefix) === 0)) return;
+                if (!moqui.drafts.prefixes().some((prefix) => key.indexOf(prefix) === 0)) return;
                 if (event.newValue === null) { cache.delete(key); return; }
                 moqui.openUnsent(event.newValue).then((value) => {
                     if (moqui.drafts.cache === cache) cache.set(key, { value, files: [], updatedMs: Date.now() });
@@ -661,7 +815,7 @@
             dropLocal() {
                 const storage = moqui.drafts.local();
                 if (!storage) return 0;
-                const keys = [].concat(...moqui.drafts.IMPORTED.map((prefix) => moqui.drafts.localKeys(prefix)));
+                const keys = [].concat(...moqui.drafts.prefixes().map((prefix) => moqui.drafts.localKeys(prefix)));
                 keys.forEach((key) => { try { storage.removeItem(moqui.scopedKey(key)); } catch (err) { /* no storage */ } });
                 if (keys.length) console.warn("drafts of this browser dropped, not moved to the app: " + keys.join(", "));
                 return keys.length;
@@ -868,7 +1022,7 @@
             [() => root.localStorage, () => root.sessionStorage].forEach((storageOf) => {
                 try {
                     const storage = storageOf(), kept = keepOutboxOf ? moqui.scopedKey(moqui.UNSENT_OUTBOX + keepOutboxOf + "/") : null;
-                    [].concat(...moqui.drafts.IMPORTED.concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
+                    [].concat(...moqui.drafts.prefixes().concat([moqui.UNSENT_OUTBOX]).map((prefix) => moqui.storageKeys(storage, prefix)))
                         .filter((key) => !kept || key.indexOf(kept) !== 0).forEach((key) => storage.removeItem(key));
                 } catch (err) { /* no storage */ }
             });
@@ -1673,4 +1827,9 @@
             this.containsKey = (key) => !!this.valueMap.get(key);
         }
     });
+
+    if (root.document && root.addEventListener && root.crypto) {
+        moqui.sound = moqui.soundOf(root.BroadcastChannel ? new root.BroadcastChannel(moqui.scopedKey("moqui.sound")) : null);
+        root.document.addEventListener("play", (event) => { if (event.target.dataset && event.target.dataset.sound) moqui.sound.watch(event.target); }, true);
+    }
 });

@@ -48,6 +48,11 @@ function makeUser(userId) {
         account.create()
     })
 }
+/** Writes rows of a fixture without entity rules: Mantle, where it is installed, gives a group for people from outside to customers' accounts alone. */
+const unruled = (run) => {
+    const wasOff = ec.artifactExecution.disableEntityEca()
+    try { return run() } finally { if (!wasOff) ec.artifactExecution.enableEntityEca() }
+}
 /** The user is a person from outside (EXTERNAL_USER, through a group of its own), or no longer. */
 function external(userId, yes) {
     const GROUP = "CAPTIONS_SPEC_EXT"
@@ -64,7 +69,7 @@ function external(userId, yes) {
         ]) {
             const row = ec.entity.makeValue(entity)
             row.setFields(fields, true, null, null)
-            row.create()
+            unruled(() => row.create())
         }
     })
 }

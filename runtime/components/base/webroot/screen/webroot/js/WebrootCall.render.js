@@ -1861,7 +1861,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "5831798d", make: function (Vue) {
+        "m-call-compact": { hash: "5d7b4575", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -1888,7 +1888,7 @@
               return (_openBlock(), _createElementBlock("div", {
                 class: _normalizeClass(["m-call-compact column no-wrap", {'is-float': _ctx.float}]),
                 "data-call-keys": "",
-                style: _normalizeStyle(_ctx.float ? '' : _ctx.panel ? 'min-height:calc(100vh - 140px)' : 'min-height:calc(100vh - 16px)')
+                style: _normalizeStyle(_ctx.float ? '' : _ctx.panel ? 'min-height:calc(100vh - 140px - var(--m-foot, 0px))' : 'min-height:calc(100vh - 16px - var(--m-foot, 0px))')
               }, [
                 _withDirectives(_createElementVNode("div", { class: "row items-center no-wrap q-mb-xs" }, [
                   _createVNode(_component_q_btn, {

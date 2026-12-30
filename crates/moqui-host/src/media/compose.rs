@@ -34,7 +34,7 @@ use moqui_media::proto::{
 
 use super::cards;
 use super::jobdir::JobDir;
-use super::jobs::{self, SourceInput};
+use super::jobs;
 use super::pool::{JobError, ProgressFn};
 use super::resources::{self, ResourceStore};
 use super::settings::MediaSettings;
@@ -211,7 +211,6 @@ pub(crate) fn request(
 struct DirInputs<'a> {
     factory: &'a ExecutionContextFactory,
     dir: &'a JobDir,
-    max_input: u64,
     copied: usize,
     /// The caller's cancel, checked before each file is copied in.
     cancel: Option<&'a AtomicBool>,
@@ -235,16 +234,11 @@ impl Inputs for DirInputs<'_> {
             location: location.to_string(),
             ..MediaSource::default()
         };
-        match resources::source_input(self.factory, &source, self.max_input)? {
-            SourceInput::File(path) => self.dir.copy_in_as(&path, &name),
-            SourceInput::Stream {
-                mut reader, extension, ..
-            } => self.dir.spool_as(&mut reader, &name, &extension),
-        }
+        self.dir.copy_in(resources::source_input(self.factory, &source)?, &name)
     }
 
     fn picture(&mut self, name: &str, png: &[u8]) -> Result<String, JobError> {
-        self.dir.spool_as(&mut &png[..], name, "png")
+        self.dir.put_in(png, name, "png")
     }
 }
 
@@ -337,16 +331,15 @@ pub fn compose(
     let (dir, answer) = pool.run_cancellable(
         EXPORT_QUEUE_WAIT,
         &base,
-        |root| {
-            if jobs::free_bytes(root).is_some_and(|free| free < total.saturating_add(jobs::DISK_MARGIN)) {
+        |held| {
+            if jobs::free_bytes(held.root).is_some_and(|free| free < total.saturating_add(jobs::DISK_MARGIN)) {
                 return Err(JobError::NoSpace);
             }
-            let dir = JobDir::new(root, max_input)?.writing_at_most(jobs::composed_most(total_ms));
+            let dir = JobDir::new(held.root, max_input)?.writing_at_most(jobs::composed_most(total_ms));
             asked = dir.output("recording", extension);
             let mut inputs = DirInputs {
                 factory,
                 dir: &dir,
-                max_input,
                 copied: 0,
                 cancel: flag.as_deref(),
             };
@@ -354,7 +347,7 @@ pub fn compose(
             // the periods in a file of the job, so a long recording's are not held to a line
             let periods = serde_json::to_vec(&request.periods)
                 .map_err(|error| JobError::Failed(format!("the periods were not written: {error}")))?;
-            request.periods_file = Some(dir.spool_as(&mut &periods[..], "periods", "json")?);
+            request.periods_file = Some(dir.put_in(&periods, "periods", "json")?);
             request.periods = Vec::new();
             Ok((dir, Command::Compose(request)))
         },

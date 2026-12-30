@@ -386,7 +386,7 @@
     if (root.document && !root.document.getElementById("m-dev-browser-style")) {
         const style = root.document.createElement("style");
         style.id = "m-dev-browser-style";
-        style.textContent = ".m-dev-artifact-browser{height:calc(100vh - 140px);min-height:24rem}.m-dev-browser-card{font-size:12px}" +
+        style.textContent = ".m-dev-artifact-browser{height:calc(100vh - 140px - var(--m-foot, 0px));min-height:24rem}.m-dev-browser-card{font-size:12px}" +
             ".m-dev-browser-center{border-width:2px;border-color:var(--q-primary)}.m-dev-browser-row{min-height:22px}" +
             ".m-dev-browser-hover{background:rgba(255,213,79,.25)}";
         root.document.head.appendChild(style);

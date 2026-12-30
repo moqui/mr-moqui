@@ -27,8 +27,12 @@ use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
 
 fn setup() -> (ExecutionContext, EntityFacade) {
+    setup_with("")
+}
+
+fn setup_with(conf_text: &str) -> (ExecutionContext, EntityFacade) {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf_text,
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
     );
@@ -38,7 +42,19 @@ fn setup() -> (ExecutionContext, EntityFacade) {
     (ctx, facade)
 }
 
+/// Somebody of the organization: in a group, so no account from outside, which has no drive of its own.
 fn user(facade: &EntityFacade, user_id: &str) {
+    account(facade, user_id);
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let mut row = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    row.set("userGroupId", Value::string("STAFF"));
+    row.set("userId", Value::string(user_id));
+    row.set("fromDate", Value::I64(0));
+    row.create(facade).unwrap();
+}
+
+/// An account in no group, as a customer's who registered.
+fn account(facade: &EntityFacade, user_id: &str) {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
     row.set("userId", Value::string(user_id));
@@ -1049,6 +1065,158 @@ fn the_sftp_tree_writes_versions_and_refuses_what_the_drive_does_not_allow() {
         b"alice's",
         "bob's writes were refused"
     );
+}
+
+/// An account from outside has no drive of its own, over WebDAV and SFTP: nothing it sends is kept but where a drive is shared
+/// with it. One from before, of somebody who left every group, is read and emptied, and takes nothing new.
+#[test]
+fn an_account_from_outside_stores_only_in_what_is_shared_with_it() {
+    use super::files::tree;
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    user(&facade, "lee");
+    account(&facade, "vic");
+    let own_drives = |user_id: &str| {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let drives = facade.find("moqui.resource.ResourceDrive").unwrap();
+        drives.eq("ownerUserId", Value::string(user_id)).count().unwrap()
+    };
+    let (_, password) = app_password("vic", "Laptop");
+    let vic = Client {
+        factory: context.factory(),
+        authorization: Some(basic("vic", &password)),
+    };
+    let home = vic.send("PROPFIND", "/dav/files/vic/", &[("Depth", "1")], "");
+    assert_eq!(home.status, 207, "{}", body(&home));
+    assert!(!body(&home).contains("My%20files"), "{}", body(&home));
+    let put = |path: &str| vic.send("PUT", &format!("/dav/files/vic/{path}"), &[], "vic's").status;
+    assert_eq!(put("My%20files/a.txt"), 404);
+    login("vic");
+    assert!(tree::list("/").unwrap().is_empty());
+    assert!(tree::write("/My files/a.txt", b"vic's".to_vec()).is_err());
+    assert_eq!(own_drives("vic"), 0);
+
+    login("alice");
+    service(
+        "org.moqui.resource.FileServices.create#Drive",
+        &[
+            ("driveName", Value::string("Together")),
+            (
+                "memberList",
+                Value::List(vec![Value::Map(indexmap::IndexMap::from_iter([
+                    ("userId".to_string(), Value::string("vic")),
+                    ("permissionEnumId".to_string(), Value::string("RdpEdit")),
+                ]))]),
+            ),
+        ],
+    );
+    assert_eq!(put("Together/a.txt"), 201);
+
+    login("lee");
+    tree::write("/My files/old.txt", b"lee's".to_vec()).unwrap();
+    let left = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let member = facade.find("moqui.security.UserGroupMember").unwrap();
+        member.eq("userId", Value::string("lee")).delete_all().unwrap()
+    };
+    assert_eq!(left, 1);
+    login("lee");
+    assert_eq!(tree::read("/My files/old.txt").unwrap(), b"lee's");
+    for refused in [
+        tree::write("/My files/old.txt", b"more".to_vec()),
+        tree::write("/My files/new.txt", b"more".to_vec()),
+        tree::make_directory("/My files/New"),
+        tree::rename("/My files/old.txt", "/My files/new.txt"),
+    ] {
+        assert!(refused.is_err());
+        let _ = ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    }
+    assert!(tree::remove("/My files/old.txt").unwrap());
+    assert!(tree::list("/My files").unwrap().is_empty());
+}
+
+/// A drive on a folder of the server (`disk://`), by WebDAV and by the SFTP tree: its files as any drive's, a delete in
+/// the trash on the same disk, what is hidden or a link not there, and a read only one refusing each change.
+#[test]
+fn a_drive_on_a_folder_of_the_server_is_served_as_any() {
+    use super::files::tree;
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-scratch")
+        .join(format!("dav-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("films")).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    std::fs::write(folder.join("films/one.mp4"), "a film").unwrap();
+    std::fs::write(folder.join("films/.secret"), "hidden").unwrap();
+    std::fs::write(folder.join("outside.txt"), "outside").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(folder.join("outside.txt"), folder.join("films/link.txt")).unwrap();
+    let (context, facade) = setup_with(&format!(
+        r#"<moqui-conf><resource-facade><disk-root name="box" path="{path}" read-only="false"/>
+            <disk-root name="shelf" path="{path}"/></resource-facade></moqui-conf>"#,
+        path = folder.display()
+    ));
+    moqui_core::resource::disk::install(context.factory()).unwrap();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    let (_, password) = app_password("alice", "Laptop");
+    login("alice");
+    {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        for (name, location) in [("Films", "disk://box/films"), ("Shelf", "disk://shelf/films")] {
+            service(
+                "org.moqui.resource.FileServices.create#Drive",
+                &[
+                    ("driveName", Value::string(name)),
+                    ("storage", Value::string("disk")),
+                    ("rootLocation", Value::string(location)),
+                ],
+            );
+        }
+    }
+    assert_eq!(tree::read("/Films/one.mp4").unwrap(), b"a film");
+    assert_eq!(
+        tree::open("/Films/one.mp4").unwrap().source.read_at(2, 4).unwrap(),
+        b"film"
+    );
+    tree::make_directory("/Films/New").unwrap();
+    tree::write("/Films/New/two.mp4", b"second".to_vec()).unwrap();
+    assert_eq!(std::fs::read(folder.join("films/New/two.mp4")).unwrap(), b"second");
+    tree::rename("/Films/New/two.mp4", "/Films/three.mp4").unwrap();
+    assert!(tree::stat("/Films/.secret").unwrap().is_none());
+    assert!(tree::stat("/Films/link.txt").unwrap().is_none());
+    assert!(tree::write("/Shelf/new.mp4", b"x".to_vec()).is_err());
+    assert!(tree::remove("/Shelf/one.mp4").is_err());
+    let _ = ExecutionContext::with_current(|ec| ec.message().clear_errors());
+    moqui_core::user::logout().unwrap();
+
+    let alice = Client {
+        factory: context.factory(),
+        authorization: Some(basic("alice", &password)),
+    };
+    let base = "/dav/files/alice/Films";
+    let listed = alice.send("PROPFIND", &format!("{base}/"), &[("Depth", "1")], "");
+    let listed = body(&listed);
+    assert!(listed.contains("three.mp4") && listed.contains("one.mp4"), "{listed}");
+    for hidden in [".secret", "link.txt", ".trash", folder.to_str().unwrap()] {
+        assert!(!listed.contains(hidden), "{hidden}: {listed}");
+    }
+    let put = alice.send("PUT", &format!("{base}/one.mp4"), &[], "another film");
+    assert!(put.status < 300, "{}: {}", put.status, body(&put));
+    let part = alice.send("GET", &format!("{base}/one.mp4"), &[("Range", "bytes=8-11")], "");
+    assert_eq!((part.status, body(&part).as_str()), (206, "film"));
+    assert_eq!(alice.send("DELETE", &format!("{base}/one.mp4"), &[], "").status, 204);
+    let trash: Vec<_> = std::fs::read_dir(folder.join("films/.trash"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(std::fs::read(trash[0].path().join("one.mp4")).unwrap(), b"another film");
+    let shelf = "/dav/files/alice/Shelf";
+    assert_eq!(alice.send("GET", &format!("{shelf}/three.mp4"), &[], "").status, 200);
+    assert_eq!(alice.send("PUT", &format!("{shelf}/three.mp4"), &[], "x").status, 403);
+    assert_eq!(std::fs::read(folder.join("films/three.mp4")).unwrap(), b"second");
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 /// SEC-FIL-86: a PROPFIND that names thousands of properties is answered for the first `MAX_ASKED_PROPS` of them, each

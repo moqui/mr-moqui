@@ -33,6 +33,7 @@ fn dirs() -> JobDirs {
         work: abs("tmp/media/7"),
         max_input_bytes: Some(1 << 30),
         max_output_bytes: Some(1 << 31),
+        windowed: None,
     }
 }
 
@@ -215,6 +216,24 @@ fn every_command_round_trips() {
             output: abs("tmp/media/7/voice.pcm"),
         }),
     ));
+    round_trip(Request::new(
+        7,
+        Command::Strip(Strip {
+            dirs: dirs(),
+            input: abs("drive/files/trip.mov"),
+            output: abs("tmp/media/7/copy"),
+        }),
+    ));
+    let mut in_windows = transcode();
+    in_windows.dirs.windowed = Some(Windowed {
+        input: in_windows.input.clone(),
+        bytes: 1 << 40,
+        file: abs("drive/files/window"),
+    });
+    round_trip(Request::new(4, Command::Transcode(in_windows)));
+    for bytes in [Some(MAX_WINDOW), Some(0), None] {
+        round_trip(Request::new(4, Command::Window(Window { read: 9, bytes })));
+    }
     round_trip(Request::new(5, Command::Cancel));
     round_trip(Request::new(8, Command::Shutdown));
 }
@@ -239,6 +258,14 @@ fn every_helper_line_round_trips() {
         processed_ms: 6000,
         memory_bytes: Some(300 << 20),
     }));
+    let read = FromHelper::Read(ReadWindow {
+        job: 4,
+        read: 9,
+        offset: 1 << 40,
+        bytes: MAX_WINDOW,
+    });
+    assert!(!read.is_final(), "the job goes on");
+    reply_round_trip(read);
     reply_round_trip(FromHelper::Probed(Probed { job: 2, info: info() }));
     reply_round_trip(FromHelper::Thumbnailed(Thumbnailed {
         job: 3,
@@ -564,7 +591,7 @@ fn every_message_is_bounded() {
     .is_err());
     assert!(check(hello(|preset| preset.filter = Some("x".repeat(MAX_FILTER + 1)))).is_err());
     let mut hello = ClientHello::new("mr-moqui", "1");
-    hello.min_protocol = 3;
+    hello.min_protocol = PROTOCOL_VERSION + 1;
     assert!(check(Request::new(1, Command::Hello(hello))).is_err());
     let mut hello = ClientHello::new("mr-moqui", "1");
     hello.memory_limit_mb = Some(0);
@@ -573,6 +600,24 @@ fn every_message_is_bounded() {
         let mut hello = ClientHello::new("mr-moqui", "1");
         hello.threads = Some(threads);
         assert!(check(Request::new(1, Command::Hello(hello))).is_err(), "{threads}");
+    }
+    // a window, given or asked for, is at most the most; a source in windows is of the job's inputs, not its window file
+    let over = Some(MAX_WINDOW + 1);
+    assert!(check(Request::new(1, Command::Window(Window { read: 1, bytes: over }))).is_err());
+    for (input, file, taken) in [
+        ("drive/files/a.mp4", "drive/files/window", true),
+        ("drive/files/a.mp4", "drive/files/a.mp4", false),
+        ("elsewhere/a.mp4", "drive/files/window", false),
+        ("drive/files/a.mp4", "elsewhere/window", false),
+    ] {
+        let mut body = transcode();
+        body.dirs.windowed = Some(Windowed {
+            input: abs(input),
+            bytes: 5,
+            file: abs(file),
+        });
+        let checked = check(Request::new(1, Command::Transcode(body)));
+        assert_eq!(checked.is_ok(), taken, "{input} {file}");
     }
     // what the helper says: its codec lists, a probe's streams, tags and chapters, progress and peaks
     let decode = |line: FromHelper| FromHelper::decode(&line.encode().unwrap()).map(|_| ());
@@ -585,6 +630,13 @@ fn every_message_is_bounded() {
         change(&mut hello);
         FromHelper::Hello(hello)
     };
+    for bytes in [0, MAX_WINDOW + 1] {
+        let read = ReadWindow {
+            bytes,
+            ..ReadWindow::default()
+        };
+        assert!(decode(FromHelper::Read(read)).is_err(), "{bytes}");
+    }
     assert!(decode(hello(|_| {})).is_ok());
     assert!(decode(hello(|hello| hello.decoders = vec!["h264".to_string(); MAX_CODECS + 1])).is_err());
     assert!(decode(hello(|hello| hello.encoders = vec!["x".repeat(MAX_CODEC + 1)])).is_err());

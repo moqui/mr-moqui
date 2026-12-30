@@ -81,6 +81,16 @@ fn user(facade: &EntityFacade, user_id: &str) {
             ("partyId", text(&format!("P_{user_id}"))),
         ],
     );
+    // of the organization: an account in no group is one from outside, which has no drive of its own
+    row(
+        facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", text("STAFF")),
+            ("userId", text(user_id)),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
 }
 
 fn users(facade: &EntityFacade) {

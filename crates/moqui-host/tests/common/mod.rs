@@ -1738,18 +1738,33 @@ pub fn know_sent_code(
 /// End every grant of `permission` on this server as an administrator does, while its users' work goes on.
 #[allow(dead_code)]
 pub fn end_grants(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>, permission: &str) {
+    let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+    set_grants_thru(factory, permission, past);
+}
+
+/// Take back [`end_grants`].
+#[allow(dead_code)]
+pub fn renew_grants(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>, permission: &str) {
+    set_grants_thru(factory, permission, moqui_lib::object::Value::Null);
+}
+
+#[allow(dead_code)]
+fn set_grants_thru(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    permission: &str,
+    thru: moqui_lib::object::Value,
+) {
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("john.doe").unwrap();
     let _authz = context.disable_authz();
-    let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
     let ended = factory
         .entity()
         .unwrap()
         .find("moqui.security.UserGroupPermission")
         .unwrap()
         .eq("userPermissionId", moqui_lib::object::Value::string(permission))
-        .update_all([("thruDate".to_string(), past)])
+        .update_all([("thruDate".to_string(), thru)])
         .unwrap();
     assert!(ended > 0, "nobody was granted {permission}");
 }

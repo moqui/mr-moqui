@@ -17,7 +17,7 @@
 //! the date range of `conditionDate` and `filterByDate`, the condition an argument holds), and
 //! `ec.entity.getDataDocuments`, which takes a condition.
 
-use moqui_db::sql::{CompareOp, Condition};
+use moqui_db::sql::{CompareOp, Condition, Exists};
 use moqui_lib::object::{HostObject, Value};
 
 use super::{method, Call, HostClass, HostError, Method, Ret};
@@ -188,6 +188,14 @@ pub(crate) static CONDITION_FACTORY: HostClass = HostClass {
             None,
             leaf,
             make_condition_where
+        ),
+        method!(
+            "ec.entity.conditionFactory",
+            "makeConditionExists",
+            [Text, Value, OptValue],
+            None,
+            leaf,
+            make_condition_exists
         ),
         method!(
             "ec.entity.conditionFactory",
@@ -597,6 +605,47 @@ fn make_condition_where(call: &mut Call<'_>) -> Result<Ret, HostError> {
     }
     super::not_proposed("makeConditionWhere")?;
     Ok(condition_ret(Some(Condition::where_sql(text))))
+}
+
+/// `makeConditionExists(entityName, on, condition)`: a record of that entity names the row, by the fields `on` gives (a
+/// field of the find to the record's own), and meets the condition (or a map of equalities; any record with none). It is
+/// what a filter map's `_exists` is, for a service's own find.
+fn make_condition_exists(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    super::not_proposed("makeConditionExists")?;
+    let Some(on) = call
+        .value(1)
+        .and_then(crate::script::value_map)
+        .filter(|on| !on.is_empty())
+    else {
+        return Err(HostError::message(
+            "makeConditionExists needs a map of the find's fields to those of the entity",
+        ));
+    };
+    let condition = joined_part(&call.value_or_null(2), "the condition of makeConditionExists", "", "")?;
+    let model = super::entity_facade()?.shared_model();
+    let entity = model.entity(&call.text_or_empty(0)).map_err(HostError::Lib)?;
+    if entity.is_view {
+        return Err(HostError::message(format!(
+            "makeConditionExists needs an entity that is no view: {}",
+            entity.full_name
+        )));
+    }
+    let mut keys = Vec::with_capacity(on.len());
+    for (field, related) in on {
+        let related = string_value(&related)?;
+        if entity.field(&related).is_none() {
+            return Err(HostError::message(format!(
+                "{} has no field {related}",
+                entity.full_name
+            )));
+        }
+        keys.push((field.as_str().into(), related));
+    }
+    let name = entity.full_name.clone();
+    let condition = condition.unwrap_or_else(|| Condition::and(Vec::new()));
+    Ok(condition_ret(Some(
+        Exists::new(std::sync::Arc::clone(&model), name, keys, condition).into(),
+    )))
 }
 
 /// The `ignore` argument of `makeActionConditionDirect` and `makeConditionDate`: the generated code passes the value of
