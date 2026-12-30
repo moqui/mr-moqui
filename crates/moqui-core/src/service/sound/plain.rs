@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chunks of a WAV and of an AIFF that say something.
+//! The chunks of a WAV and of an AIFF that say something, and the values of an APE tag.
 
 use super::details::{millis, Details};
 use super::id3::eight_bits;
@@ -72,4 +72,22 @@ pub(super) fn aiff(details: &mut Details, id: &str, bytes: &[u8]) {
             }
         }
     }
+}
+
+/// A value of an APE tag, in UTF-8 with a zero between several.
+pub(super) fn ape(details: &mut Details, id: &str, bytes: &[u8]) {
+    let name = match id.to_ascii_uppercase().as_str() {
+        "TITLE" => "title",
+        "ARTIST" => "artist",
+        "ALBUM" => "album",
+        "ALBUM ARTIST" | "ALBUMARTIST" => "album_artist",
+        "COMPOSER" => "composer",
+        "GENRE" => "genre",
+        "YEAR" => "date",
+        "TRACK" => "track",
+        "DISC" => "disc",
+        "COMPILATION" => "compilation",
+        _ => return,
+    };
+    details.say(name, bytes.split(|byte| *byte == 0).map(eight_bits));
 }

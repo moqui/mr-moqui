@@ -109,6 +109,10 @@ test("a file that is being made is waited for, and one that is not there says wh
     };
     try {
         assert.equal(await why([busy, busy, () => new Response("a", { status: 206 })]), "ready||2");
+        // the copy of a song is there after a moment: the first wait is short, whatever the server says
+        const from = Date.now(), later = () => new Response("", { status: 503, headers: { "Retry-After": "20" } });
+        assert.equal(await why([later, () => new Response("a", { status: 206 })]), "ready||1");
+        assert.ok(Date.now() - from < 5000);
         assert.equal(await why([() => new Response("a", { status: 206 })]), "unreadable||0");
         assert.equal(await why([() => new Response("a", { status: 206 })], { error: { code: 2 } }), "ready||0");
         // one that never had its metadata may have been asked for just before it was ready

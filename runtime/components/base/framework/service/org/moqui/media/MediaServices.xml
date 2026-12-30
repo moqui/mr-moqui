@@ -416,7 +416,7 @@ along with this software (see the LICENSE.md file). If not, see
         badInput (damaged), failed. -->
     <service verb="read" noun="SoundInfo" type="rust" location="moqui_core::service::sound::read_sound_info" transaction="ignore">
         <description>What a sound file says of itself, for the usual kinds: MP3, MP4 (M4A, M4B), FLAC, Ogg with Vorbis or Opus,
-            WAV and AIFF, with the tags of ID3 (2.2 to 2.4, and those of old), of FLAC and Vorbis, of iTunes and of a WAV's list. Some
+            WAV and AIFF, with the tags of ID3 (2.2 to 2.4, and those of old), of APE in an MP3, of FLAC and Vorbis, of iTunes and of a WAV's list. Some
             kilobytes of the file are read and no sound. The answer is shaped as the info of probe#Media, which reads
             every other kind, and a length that this does not know (AAC as a stream). The texts are a stranger's: plain text of at
             most 1,000 characters with no control character. A picture in the file is what get#DerivedPicture shows of it.</description>

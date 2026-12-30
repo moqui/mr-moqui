@@ -509,3 +509,93 @@ fn what_is_no_sound_is_not_read_and_no_cut_or_change_does_harm() {
         }
     }
 }
+
+#[test]
+fn an_ape_tag_says_what_the_newer_tag_does_not() {
+    let little = |size: usize| u32::try_from(size).unwrap().to_le_bytes();
+    let value = |name: &str, kind: usize, value: &[u8]| {
+        [&little(value.len())[..], &little(kind), name.as_bytes(), &[0], value].concat()
+    };
+    let values = [
+        value("Title", 0, b"Not this"),
+        value("Artist", 0, "Bob Jones\0Čapek".as_bytes()),
+        value("Cover Art (Front)", 2, b"a.png\0..."),
+        value("Album", 0, b"Harbor"),
+    ];
+    let marks = |flags: usize| {
+        let size = values.concat().len() + 32;
+        [
+            b"APETAGEX",
+            &little(2000)[..],
+            &little(size),
+            &little(4),
+            &little(flags),
+            &[0; 8],
+        ]
+        .concat()
+    };
+    let mut old = [&b"TAG"[..], &[0; 125]].concat();
+    old[63..67].copy_from_slice(b"Harb");
+    let file = [
+        id3(3, 0, &[text(3, "TIT2", "Nets")]),
+        mpeg(100),
+        marks(0xa000_0000),
+        values.concat(),
+        marks(0x8000_0000),
+        old,
+    ];
+    let details = read(file.concat()).unwrap();
+    assert_eq!(
+        tags(&details),
+        ["album=Harbor", "artist=Bob Jones; Čapek", "genre=Blues", "title=Nets"]
+    );
+    assert_eq!(details.duration_ms, Some(2606));
+}
+
+#[test]
+fn several_artists_of_an_m4a_are_all_said() {
+    let data = |value: &[u8]| inside("data", &[&[0; 8], value]);
+    let artists = inside("\u{a9}ART", &[&data(b"Bob Jones"), &data(b"Carol Jones")]);
+    let list = inside("ilst", &[&artists]);
+    let file = movie(&[&inside("udta", &[&inside("meta", &[&[0; 4], &list])])]);
+    assert_eq!(tags(&read(file).unwrap()), ["artist=Bob Jones; Carol Jones"]);
+}
+
+fn parts_in(bytes: Vec<u8>) -> parts::Parts {
+    parts::of(&MemorySource::new(bytes), Until::after(MOST_TIME)).unwrap()
+}
+
+#[test]
+fn what_is_looked_at_and_taken_is_counted_for_the_whole_file() {
+    // boxes in boxes: together more than there are looks for
+    let track = inside("trak", &[&inside("mdia", &[&inside("free", &[]).repeat(20)])]);
+    let title = |text: &[u8]| {
+        let name = inside("\u{a9}nam", &[&inside("data", &[&[0; 8], text])]);
+        inside("udta", &[&inside("meta", &[&[0; 4], &inside("ilst", &[&name])])])
+    };
+    let file = |tracks: usize| movie(&[&title(b"First"), &track.repeat(tracks), &title(b"Last")]);
+    assert_eq!(parts_in(file(10)).blocks.len(), 3);
+    assert_eq!(parts_in(file(2000)).blocks.len(), 2);
+    // many small blocks, in more than one tag
+    let frames = vec![text(3, "TIT2", ""); 3000];
+    let file = [id3(3, 0, &frames), id3(3, 0, &frames), mpeg(3)].concat();
+    assert_eq!(parts_in(file).blocks.len(), 4096);
+}
+
+#[test]
+fn a_tag_in_a_chunk_ends_with_the_chunk() {
+    let little = |size: usize| u32::try_from(size).unwrap().to_le_bytes();
+    let tag = id3(3, 0, &[text(3, "TIT2", "Bell"), text(3, "TALB", "Of the next chunk")]);
+    // the chunk has the head of the tag and its first frame
+    let size = 10 + 10 + 5 + 1;
+    let file = [b"RIFF\0\0\0\0WAVE", &b"id3 "[..], &little(size), &tag].concat();
+    let details = read(file).unwrap();
+    assert_eq!(tags(&details), ["title=Bell"]);
+}
+
+#[test]
+fn a_file_is_given_up_when_its_time_is_over() {
+    let file = MemorySource::new([id3(3, 0, &[text(3, "TIT2", "Nets")]), mpeg(3)].concat());
+    let late = parts::of(&file, Until::after(Duration::ZERO));
+    assert!(matches!(late, Err(Fault::Failed(_))));
+}

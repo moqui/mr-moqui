@@ -30,6 +30,7 @@ mod plain;
 mod vorbis;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
@@ -38,6 +39,7 @@ use super::photo::{location, open, values, Out, Parameters};
 use crate::entity::EntityFacade;
 use crate::resource::source::ByteSource;
 use details::Details;
+use parts::Until;
 
 pub(crate) use away::{work_apart, APART};
 
@@ -88,15 +90,19 @@ impl From<LibError> for Fault {
     }
 }
 
+/// The time for all that is asked of one file.
+const MOST_TIME: Duration = Duration::from_secs(30);
+
 /// What `content` says of itself, with what kind of file it is.
 fn details_of(content: &dyn ByteSource) -> Result<(&'static str, Details), Fault> {
-    let parts = parts::of(content)?;
-    let said = away::details(&parts)?;
+    let until = Until::after(MOST_TIME);
+    let parts = parts::of(content, until)?;
+    let said = away::details(&parts, until)?;
     let mut details = said.details;
     details.has_cover |= parts.cover.is_some();
     // the names of an MP4's chapters are samples of a track of text, whose places its tables say
     if !said.titles.is_empty() {
-        details.chapters = away::titles(content, &said.titles)?;
+        details.chapters = away::titles(content, &said.titles, until)?;
     }
     details.settle();
     Ok((parts.content_type, details))
@@ -106,8 +112,9 @@ fn details_of(content: &dyn ByteSource) -> Result<(&'static str, Details), Fault
 /// looked at.
 #[cfg(any(test, feature = "image"))]
 pub(in crate::service) fn cover(content: &dyn ByteSource) -> Result<Option<Vec<u8>>, Fault> {
-    match parts::cover_of(content)? {
-        Some(block) => away::cover(&block),
+    let until = Until::after(MOST_TIME);
+    match parts::cover_of(content, until)? {
+        Some(block) => away::cover(&block, until),
         None => Ok(None),
     }
 }

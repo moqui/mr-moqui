@@ -16,9 +16,12 @@
 //! table of parts. Nothing in a block is read here but where the next one is: that is for another process
 //! ([`super::away`]), which so gets some kilobytes and not the sound.
 //!
-//! The file is anyone's: each length in it is held to the file, to the part it is in and to a limit, no more parts are
-//! looked through than a sound file has, and each step goes on in the file, so none goes round. A cover is left out, and
-//! only where it is is kept; [`cover_of`] takes that one block.
+//! The file is anyone's: each length in it is held to the file, to the part it is in and to a limit, and each step goes on
+//! in the file, so none goes round. What is looked at and taken is counted for the file as a whole, however its parts are
+//! in one another ([`File`], [`Parts`]), and there is a time for all of it ([`Until`]). A cover is left out, and only where
+//! it is is kept; [`cover_of`] takes that one block.
+
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,10 +32,13 @@ use crate::service::window::Window;
 
 /// The most parts that are looked through on one level: the chunks of a file, the boxes in one, the frames of a tag.
 const MOST_PARTS: usize = 4096;
-/// The most of one block, and of all of them.
+/// The most times that a file is looked into, on all levels together.
+const MOST_LOOKS: usize = 20_000;
+/// The most of one block, of all of them, and how many there may be.
 const MOST_BLOCK: usize = 256 * 1024;
 const MOST_ALL: usize = 4 * 1024 * 1024;
-/// The most of a tag that has to be read whole, with the cover in it.
+const MOST_BLOCKS: usize = 4096;
+/// The most of a tag that has to be read whole, with the cover in it: of all of them in a file.
 const MOST_WHOLE: usize = 24 * 1024 * 1024;
 /// The largest cover.
 const MOST_COVER: usize = 16 * 1024 * 1024;
@@ -41,8 +47,56 @@ const MOST_SOUND: usize = 16 * 1024;
 const MOST_END: usize = 128 * 1024;
 /// The most of a chapter's frame: its times and its name come before a picture in it.
 const MOST_CHAPTER: usize = 16 * 1024;
+/// The most values of an APE tag that are looked at.
+const MOST_VALUES: u32 = 1000;
 pub(super) const MOST_CHAPTERS: usize = 2000;
 pub(super) const MOST_TITLE: usize = 1024;
+
+/// Until when a file may be read, from its first byte to what is said of it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Until(Instant);
+
+impl Until {
+    pub(super) fn after(time: Duration) -> Self {
+        Self(Instant::now() + time)
+    }
+
+    /// The time that is left, or that there is none.
+    pub(super) fn left(self) -> Result<Duration, Fault> {
+        match self.0.saturating_duration_since(Instant::now()) {
+            Duration::ZERO => Err(Fault::Failed("it took too long to read".to_string())),
+            left => Ok(left),
+        }
+    }
+}
+
+/// The file as it is looked through. Each loop here looks into it at each step, so that the count of looks and the time end
+/// every one of them.
+struct File<'a> {
+    window: Window<'a>,
+    looks: usize,
+    until: Until,
+}
+
+impl File<'_> {
+    fn len(&self) -> u64 {
+        self.window.len()
+    }
+
+    /// The `size` bytes at `at`; none when the file ends before their end, or was looked into too often.
+    fn get(&mut self, at: u64, size: usize) -> Result<Option<&[u8]>, Fault> {
+        let Some(looks) = self.looks.checked_sub(1) else {
+            return Ok(None);
+        };
+        self.looks = looks;
+        self.until.left()?;
+        Ok(self.window.get(at, size)?)
+    }
+
+    fn array<const N: usize>(&mut self, at: u64) -> Result<Option<[u8; N]>, Fault> {
+        Ok(self.get(at, N)?.and_then(|bytes| bytes.try_into().ok()))
+    }
+}
 
 /// The kinds of block.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +115,10 @@ pub(super) enum Role {
     },
     /// The 128 bytes at the end of a file.
     Id3Old,
+    /// A value of an APE tag, which some MP3s have at their end.
+    Ape {
+        id: String,
+    },
     /// The start of the sound of an MP3.
     Mpeg,
     /// The comments of FLAC, Vorbis and Opus.
@@ -105,6 +163,9 @@ pub(super) struct Parts {
     pub(super) cover: Option<Cover>,
     /// How many bytes the sound itself has, of a kind whose length is told by that.
     pub(super) sound_size: u64,
+    /// How many bytes the blocks have, and those of tags that are read whole.
+    taken: usize,
+    whole: usize,
 }
 
 impl Parts {
@@ -114,24 +175,46 @@ impl Parts {
             blocks: Vec::new(),
             cover: None,
             sound_size: 0,
+            taken: 0,
+            whole: 0,
         }
-    }
-
-    fn room(&self) -> usize {
-        MOST_ALL.saturating_sub(self.blocks.iter().map(|block| block.bytes.len()).sum())
     }
 
     /// Take the `size` bytes at `at`, or leave them out where they are too many.
-    fn take(&mut self, file: &mut Window<'_>, role: Role, at: u64, size: u64) -> Result<(), Fault> {
-        let size = match usize::try_from(size) {
-            Ok(size) if size > 0 && size <= MOST_BLOCK.min(self.room()) => size,
-            _ => return Ok(()),
-        };
-        if let Some(bytes) = file.get(at, size)? {
-            let bytes = bytes.to_vec();
-            self.blocks.push(Block { role, bytes });
+    fn take(&mut self, file: &mut File<'_>, role: Role, at: u64, size: u64) -> Result<(), Fault> {
+        let room = MOST_BLOCK.min(MOST_ALL - self.taken);
+        if let Some(size) = self.add(file, role, at, size, room)? {
+            self.taken += size;
         }
         Ok(())
+    }
+
+    /// Take a tag as a whole, with the cover in it.
+    fn take_whole(&mut self, file: &mut File<'_>, role: Role, at: u64, size: u64) -> Result<(), Fault> {
+        if let Some(size) = self.add(file, role, at, size, MOST_WHOLE - self.whole)? {
+            self.whole += size;
+        }
+        Ok(())
+    }
+
+    fn add(
+        &mut self,
+        file: &mut File<'_>,
+        role: Role,
+        at: u64,
+        size: u64,
+        room: usize,
+    ) -> Result<Option<usize>, Fault> {
+        let size = match usize::try_from(size) {
+            Ok(size) if size > 0 && size <= room && self.blocks.len() < MOST_BLOCKS => size,
+            _ => return Ok(None),
+        };
+        let Some(bytes) = file.get(at, size)? else {
+            return Ok(None);
+        };
+        let bytes = bytes.to_vec();
+        self.blocks.push(Block { role, bytes });
+        Ok(Some(size))
     }
 
     /// A tag says more than the chunks of the file itself, which cut texts short.
@@ -152,8 +235,12 @@ impl Parts {
 }
 
 /// The parts of the sound file in `content`.
-pub(super) fn of(content: &dyn ByteSource) -> Result<Parts, Fault> {
-    let mut file = Window::new(content);
+pub(super) fn of(content: &dyn ByteSource, until: Until) -> Result<Parts, Fault> {
+    let mut file = File {
+        window: Window::new(content),
+        looks: MOST_LOOKS,
+        until,
+    };
     let head = content.read_at(0, 16)?;
     let of = |from: usize, name: &[u8]| head.get(from..).is_some_and(|head| head.starts_with(name));
     if of(0, b"OggS") {
@@ -171,8 +258,8 @@ pub(super) fn of(content: &dyn ByteSource) -> Result<Parts, Fault> {
 
 /// The block with the cover of the file.
 #[cfg(any(test, feature = "image"))]
-pub(super) fn cover_of(content: &dyn ByteSource) -> Result<Option<Block>, Fault> {
-    let parts = of(content)?;
+pub(super) fn cover_of(content: &dyn ByteSource, until: Until) -> Result<Option<Block>, Fault> {
+    let parts = of(content, until)?;
     if let Some(Cover { role, at, size }) = parts.cover {
         let bytes = content.read_at(at, size)?;
         return Ok(Some(Block { role, bytes }));
@@ -192,12 +279,12 @@ fn name_of(bytes: &[u8]) -> String {
 
 // ----- MP3, and what else begins with an ID3 tag -----
 
-fn tagged(file: &mut Window<'_>) -> Result<Parts, Fault> {
+fn tagged(file: &mut File<'_>) -> Result<Parts, Fault> {
     let mut parts = Parts::new("audio/mpeg");
     let mut at = 0;
     // some have more than one, of which the first is the last that was written
     for _ in 0..4 {
-        match id3_tag(file, &mut parts, at)? {
+        match id3_tag(file, &mut parts, at, file.len())? {
             Some(end) => at = end,
             None => break,
         }
@@ -227,19 +314,58 @@ fn tagged(file: &mut Window<'_>) -> Result<Parts, Fault> {
     Ok(parts)
 }
 
-/// The tag of old at the end of the file. Where the sound ends.
-fn old_tag(file: &mut Window<'_>, parts: &mut Parts, from: u64) -> Result<u64, Fault> {
+/// The tags at the end of the file: one of APE, which says more, and that of old. Where the sound ends.
+fn old_tag(file: &mut File<'_>, parts: &mut Parts, from: u64) -> Result<u64, Fault> {
     let end = file.len();
     let at = end.saturating_sub(128);
     if at > from && file.array::<3>(at)?.is_some_and(|name| &name == b"TAG") {
+        let sound = ape_tag(file, parts, from, at)?;
         parts.take(file, Role::Id3Old, at, 128)?;
-        return Ok(at);
+        return Ok(sound);
     }
-    Ok(end)
+    ape_tag(file, parts, from, end)
 }
 
-/// The frames of an ID3v2 tag at `at`. Where it ends, or none when there is no tag.
-fn id3_tag(file: &mut Window<'_>, parts: &mut Parts, at: u64) -> Result<Option<u64>, Fault> {
+/// The values of an APE tag that ends at `end`, as its last 32 bytes say. Where it begins, or `end` when there is none.
+fn ape_tag(file: &mut File<'_>, parts: &mut Parts, from: u64, end: u64) -> Result<u64, Fault> {
+    let foot = end.saturating_sub(32);
+    let Some(tail) = file.array::<32>(foot)?.filter(|tail| tail.starts_with(b"APETAGEX")) else {
+        return Ok(end);
+    };
+    let number = |at: usize| u32::from_le_bytes([tail[at], tail[at + 1], tail[at + 2], tail[at + 3]]);
+    let Some(first) = end.checked_sub(number(12).into()).filter(|first| *first >= from) else {
+        return Ok(end);
+    };
+    let mut at = first;
+    for _ in 0..number(16).min(MOST_VALUES) {
+        // its size, its kind, its name to a zero
+        let room = usize::try_from(foot.saturating_sub(at)).unwrap_or(usize::MAX);
+        let Some(head) = file.get(at, room.min(8 + 256))?.filter(|head| head.len() > 8) else {
+            break;
+        };
+        let size = u64::from(u32::from_le_bytes([head[0], head[1], head[2], head[3]]));
+        let is_text = head[4] & 0b110 == 0;
+        let Some(length) = head[8..].iter().position(|byte| *byte == 0) else {
+            break;
+        };
+        let id = name_of(&head[8..8 + length]);
+        let body = at + 9 + length as u64;
+        at = body + size;
+        if at > foot {
+            break;
+        }
+        if is_text {
+            parts.take(file, Role::Ape { id }, body, size)?;
+        }
+    }
+    // some say it at the start too
+    let head = first.saturating_sub(32).max(from);
+    let has_head = file.array::<8>(head)?.is_some_and(|name| &name == b"APETAGEX");
+    Ok(if has_head { head } else { first })
+}
+
+/// The frames of an ID3v2 tag at `at`, in a part of the file that ends at `to`. Where it ends, or none when there is no tag.
+fn id3_tag(file: &mut File<'_>, parts: &mut Parts, at: u64, to: u64) -> Result<Option<u64>, Fault> {
     let Some(head) = file.array::<10>(at)? else {
         return Ok(None);
     };
@@ -248,7 +374,10 @@ fn id3_tag(file: &mut Window<'_>, parts: &mut Parts, at: u64) -> Result<Option<u
         return Ok(None);
     };
     let first = at + 10;
-    let end = (first + u64::from(size)).min(file.len());
+    let end = (first + u64::from(size)).min(to);
+    if first > end {
+        return Ok(None);
+    }
     let after = end + if flags & 0x10 != 0 { 10 } else { 0 };
     if !(2..=4).contains(&version) {
         return Ok(Some(after));
@@ -256,14 +385,7 @@ fn id3_tag(file: &mut Window<'_>, parts: &mut Parts, at: u64) -> Result<Option<u
     let extended = version > 2 && flags & 0x40 != 0;
     // an older tag that was made safe as a whole says the sizes of before
     if version < 4 && flags & 0x80 != 0 {
-        let size = usize::try_from(end - first).unwrap_or(usize::MAX);
-        if size > 0 && size <= MOST_WHOLE {
-            if let Some(bytes) = file.get(first, size)? {
-                let bytes = bytes.to_vec();
-                let role = Role::Id3Tag { version, extended };
-                parts.blocks.push(Block { role, bytes });
-            }
-        }
+        parts.take_whole(file, Role::Id3Tag { version, extended }, first, end - first)?;
         return Ok(Some(after));
     }
     let mut next = first;
@@ -293,7 +415,7 @@ fn id3_tag(file: &mut Window<'_>, parts: &mut Parts, at: u64) -> Result<Option<u
 }
 
 /// The size of a frame. Some programs wrote the sizes of a tag of version 4 as those of version 3: what follows tells.
-fn frame_size(file: &mut Window<'_>, head: &id3::Head, body: u64, end: u64) -> Result<u64, Fault> {
+fn frame_size(file: &mut File<'_>, head: &id3::Head, body: u64, end: u64) -> Result<u64, Fault> {
     let (size, other) = head.sizes;
     let Some(other) = other else {
         return Ok(size.into());
@@ -310,7 +432,7 @@ fn frame_size(file: &mut Window<'_>, head: &id3::Head, body: u64, end: u64) -> R
 }
 
 fn frame(
-    file: &mut Window<'_>,
+    file: &mut File<'_>,
     parts: &mut Parts,
     head: &id3::Head,
     version: u8,
@@ -339,7 +461,7 @@ fn frame(
 
 // ----- FLAC and Ogg -----
 
-fn flac(file: &mut Window<'_>, parts: &mut Parts, mut at: u64) -> Result<(), Fault> {
+fn flac(file: &mut File<'_>, parts: &mut Parts, mut at: u64) -> Result<(), Fault> {
     for _ in 0..MOST_PARTS {
         let Some(head) = file.array::<4>(at)? else { break };
         let size = long(&head[1..]);
@@ -362,7 +484,7 @@ fn flac(file: &mut Window<'_>, parts: &mut Parts, mut at: u64) -> Result<(), Fau
 }
 
 /// The first two packets of an Ogg's first stream, its head and its comments, and the place of its last page.
-fn ogg(file: &mut Window<'_>, content: &dyn ByteSource) -> Result<Parts, Fault> {
+fn ogg(file: &mut File<'_>, content: &dyn ByteSource) -> Result<Parts, Fault> {
     let mut parts = Parts::new("audio/ogg");
     let mut packets: Vec<Vec<u8>> = vec![Vec::new()];
     let mut stream = None;
@@ -376,24 +498,28 @@ fn ogg(file: &mut Window<'_>, content: &dyn ByteSource) -> Result<Parts, Fault> 
         let Some(sizes) = file.get(at + 27, usize::from(head[26]))?.map(<[u8]>::to_vec) else {
             break;
         };
-        let mut body = at + 27 + sizes.len() as u64;
+        let body = at + 27 + sizes.len() as u64;
         at = body + sizes.iter().map(|size| u64::from(*size)).sum::<u64>();
         // of a film the sound is another stream than the first
         if *stream.get_or_insert(serial) != serial {
             continue;
         }
+        let size = sizes.iter().map(|size| usize::from(*size)).sum();
+        taken += size;
+        if taken > MOST_WHOLE {
+            break;
+        }
+        let Some(mut page) = file.get(body, size)? else {
+            break;
+        };
         for size in sizes {
-            let Some(bytes) = file.get(body, size.into())? else {
+            let Some((bytes, rest)) = page.split_at_checked(size.into()) else {
                 break 'pages;
             };
-            taken += bytes.len();
-            if taken > MOST_WHOLE {
-                break 'pages;
-            }
+            page = rest;
             if let Some(packet) = packets.last_mut() {
                 packet.extend_from_slice(bytes);
             }
-            body += u64::from(size);
             if size < 255 {
                 if packets.len() == 2 {
                     break 'pages;
@@ -439,7 +565,7 @@ fn last_page(content: &dyn ByteSource, stream: [u8; 4]) -> Result<u64, Fault> {
 
 // ----- WAV and AIFF -----
 
-fn wav(file: &mut Window<'_>) -> Result<Parts, Fault> {
+fn wav(file: &mut File<'_>) -> Result<Parts, Fault> {
     let mut parts = Parts::new("audio/wav");
     let mut at = 12;
     for _ in 0..MOST_PARTS {
@@ -451,7 +577,8 @@ fn wav(file: &mut Window<'_>) -> Result<Parts, Fault> {
             "data" => parts.sound_size = size.min(file.len().saturating_sub(body)),
             "fmt " | "LIST" => parts.take(file, Role::Riff { id }, body, size)?,
             "id3 " | "ID3 " => {
-                id3_tag(file, &mut parts, body)?;
+                let end = (body + size).min(file.len());
+                id3_tag(file, &mut parts, body, end)?;
             }
             _ => {}
         }
@@ -461,7 +588,7 @@ fn wav(file: &mut Window<'_>) -> Result<Parts, Fault> {
     Ok(parts)
 }
 
-fn aiff(file: &mut Window<'_>) -> Result<Parts, Fault> {
+fn aiff(file: &mut File<'_>) -> Result<Parts, Fault> {
     let mut parts = Parts::new("audio/aiff");
     let mut at = 12;
     for _ in 0..MOST_PARTS {
@@ -471,7 +598,8 @@ fn aiff(file: &mut Window<'_>) -> Result<Parts, Fault> {
         match id.as_str() {
             "COMM" | "NAME" | "AUTH" => parts.take(file, Role::Aiff { id }, body, size)?,
             "ID3 " | "id3 " => {
-                id3_tag(file, &mut parts, body)?;
+                let end = (body + size).min(file.len());
+                id3_tag(file, &mut parts, body, end)?;
             }
             _ => {}
         }
@@ -490,8 +618,8 @@ struct Inside {
     to: u64,
 }
 
-/// The boxes from `at` to `end`.
-fn boxes(file: &mut Window<'_>, mut at: u64, end: u64) -> Result<Vec<Inside>, Fault> {
+/// The boxes from `at` to `end`. Those of the whole file are no more than the looks there are for it.
+fn boxes(file: &mut File<'_>, mut at: u64, end: u64) -> Result<Vec<Inside>, Fault> {
     let mut found = Vec::new();
     while found.len() < MOST_PARTS && at + 8 <= end {
         let Some(head) = file.array::<8>(at)? else { break };
@@ -517,7 +645,7 @@ fn boxes(file: &mut Window<'_>, mut at: u64, end: u64) -> Result<Vec<Inside>, Fa
     Ok(found)
 }
 
-fn mp4(file: &mut Window<'_>) -> Result<Parts, Fault> {
+fn mp4(file: &mut File<'_>) -> Result<Parts, Fault> {
     let mut parts = Parts::new("audio/mp4");
     let end = file.len();
     let Some(movie) = boxes(file, 0, end)?.into_iter().find(|inside| &inside.name == b"moov") else {
@@ -544,7 +672,7 @@ fn mp4(file: &mut Window<'_>) -> Result<Parts, Fault> {
 }
 
 /// The items of the list that iTunes made: titles, names and the cover.
-fn items(file: &mut Window<'_>, parts: &mut Parts, meta: &Inside) -> Result<(), Fault> {
+fn items(file: &mut File<'_>, parts: &mut Parts, meta: &Inside) -> Result<(), Fault> {
     // some programs leave out the version of this box
     let from = match file.array::<8>(meta.from)? {
         Some(head) if &head[4..] == b"hdlr" => meta.from,
@@ -568,7 +696,7 @@ fn items(file: &mut Window<'_>, parts: &mut Parts, meta: &Inside) -> Result<(), 
 }
 
 /// What tells of a track whether it is one of chapters, and where its texts are.
-fn track(file: &mut Window<'_>, parts: &mut Parts, track: &Inside) -> Result<(), Fault> {
+fn track(file: &mut File<'_>, parts: &mut Parts, track: &Inside) -> Result<(), Fault> {
     let mut found = Vec::new();
     let mut is_text = false;
     for part in boxes(file, track.from, track.to)? {

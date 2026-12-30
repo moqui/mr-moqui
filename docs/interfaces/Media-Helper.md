@@ -367,8 +367,11 @@ same names of tags, so a caller asks this first and the helper for every other k
 - **What is read**: the server finds the blocks of metadata by the file's own table of parts and a window of 16 KB, and a process of
   its own reads them. A song costs some kilobytes of its storage. A cover is passed over and not fetched, but of an Ogg, whose comments have it among them,
   and of an ID3 tag that was made safe as a whole.
+- **The file is anyone's.** However its parts are in one another, a file is looked into 20,000 times at most, and 4,096 blocks of 4 MB together are taken
+  (beside them 24 MB of tags that have to be read whole). A tag in a WAV or AIFF ends with its chunk. All of it, the other process too, has 30 seconds, after which the
+  answer is `failed`.
 - **Texts** are in the encoding that the file names. One that says Latin-1 and is UTF-8 is read as UTF-8, and other bytes with no encoding as Windows has them in the west.
-- **The first that says a thing counts**: the newer ID3 tag before the 128 bytes of old, a tag in a WAV before its own list.
+- **The first that says a thing counts**: the newer ID3 tag before an APE tag at the end of an MP3, and that before the 128 bytes of old, a tag in a WAV before its own list.
 - **The cover** is what `get#DerivedPicture` makes its pictures of: the front cover where a picture says that it is, else the first, at most 16 MB.
 
 ## A copy without metadata

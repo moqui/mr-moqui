@@ -29,12 +29,16 @@ fn wide(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(bytes.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 
-/// The value of an item: what is in its first box of data.
-pub(super) fn item_data(bytes: &[u8]) -> Option<&[u8]> {
-    let size = usize::try_from(long(bytes, 0)?).ok()?;
-    (bytes.get(4..8)? == b"data").then_some(())?;
-    // its kind and its language come first
-    bytes.get(16..size)
+/// The values of an item: what is in each of its boxes of data.
+pub(super) fn item_data(mut bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let size = usize::try_from(long(bytes, 0)?).ok()?;
+        (bytes.get(4..8)? == b"data").then_some(())?;
+        // its kind and its language come first
+        let value = bytes.get(16..size)?;
+        bytes = &bytes[size..];
+        Some(value)
+    })
 }
 
 /// Of the header of a movie or of a track's sound: how many units there are in a second, and how many it lasts.
@@ -216,7 +220,9 @@ impl Track {
 }
 
 fn item(details: &mut Details, id: &str, bytes: &[u8]) {
-    let Some(value) = item_data(bytes) else { return };
+    let Some(value) = item_data(bytes).next() else {
+        return;
+    };
     let name = match id {
         "\u{a9}nam" => "title",
         "\u{a9}ART" => "artist",
@@ -245,5 +251,5 @@ fn item(details: &mut Details, id: &str, bytes: &[u8]) {
         }
         _ => return,
     };
-    details.say(name, [eight_bits(value)]);
+    details.say(name, item_data(bytes).map(eight_bits));
 }

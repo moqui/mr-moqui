@@ -150,6 +150,8 @@
     // there, and this browser does not play it), "missing" (text has the server's words, or none), "busy" (it took too long) or "network", for
     // which Try again helps, or "stopped" (by signal). docs/ui/Qvt-Client.md, A file that does not play
     const MEDIA_WAIT_MOST = 600000;
+    // a copy of a song takes a moment, that of a film minutes: the first time it is asked for again soon, and then as the server says
+    const MEDIA_WAIT_FIRST = 300;
     // the addresses that were told to be played again without a sign that it helps
     const playedAgain = new Set();
     moqui.whyNoMedia = async (el, { signal, onPreparing = () => null } = {}) => {
@@ -159,6 +161,7 @@
         const why = (reason, text = "") => ({ reason, text });
         if (!url || /^(data|blob):/.test(url) || moqui.isOtherSite(url)) return why("unreadable");
         const until = Date.now() + MEDIA_WAIT_MOST;
+        let isFirst = true;
         try {
             for (;;) {
                 const answer = await root.fetch(url, { signal, credentials: "same-origin", headers: { Range: "bytes=0-0" } });
@@ -180,7 +183,9 @@
                 isReady = true;
                 onPreparing();
                 const header = answer.headers.get("Retry-After"), seconds = header ? Number(header) : NaN;
-                await new Promise((resolve) => root.setTimeout(resolve, 1000 * (seconds >= 0 ? Math.min(30, seconds) : 2)));
+                const wait = 1000 * (seconds >= 0 ? Math.min(30, seconds) : 2);
+                await new Promise((resolve) => root.setTimeout(resolve, isFirst ? Math.min(MEDIA_WAIT_FIRST, wait) : wait));
+                isFirst = false;
             }
         } catch (err) { return why(signal && signal.aborted ? "stopped" : "network"); }
     };

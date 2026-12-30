@@ -128,6 +128,7 @@ pub(super) fn read(blocks: &[(Role, &[u8])], size: u64) -> Said {
             Role::Id3Frame { id, version, flags } => id3::frame(details, id, *version, *flags, bytes),
             Role::Id3Tag { version, extended } => id3::tag(details, *version, *extended, bytes),
             Role::Id3Old => id3::old(details, bytes),
+            Role::Ape { id } => plain::ape(details, id, bytes),
             Role::Mpeg => id3::mpeg(details, bytes, size),
             Role::Vorbis => vorbis::comments(details, bytes),
             Role::FlacInfo => vorbis::flac_info(details, bytes),
@@ -152,7 +153,7 @@ pub(super) fn picture(role: &Role, bytes: &[u8]) -> Option<Vec<u8>> {
         Role::Id3Tag { version, extended } => id3::picture_in(*version, *extended, bytes),
         Role::Vorbis => vorbis::picture_in(bytes),
         Role::FlacPicture => vorbis::picture(bytes),
-        Role::Mp4 { .. } => mp4::item_data(bytes).map(<[u8]>::to_vec),
+        Role::Mp4 { .. } => mp4::item_data(bytes).next().map(<[u8]>::to_vec),
         _ => None,
     }
     .filter(|picture| !picture.is_empty())

@@ -16,21 +16,19 @@
 //! they say.
 
 use std::io;
-use std::time::Duration;
 
 use moqui_helper::process::apart::Frames;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::details::{self, Chapter, Said, TitleAt};
-use super::parts::{Role, MOST_CHAPTERS, MOST_TITLE};
+use super::parts::{Role, Until, MOST_CHAPTERS, MOST_TITLE};
 use super::{mp4, Fault};
 use crate::apart;
 use crate::resource::source::ByteSource;
 
 /// The work's name.
 pub(crate) const APART: &str = "sound";
-const TIME: Duration = Duration::from_secs(20);
 
 /// A question about some blocks, whose bytes go with it one after another.
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,13 +74,13 @@ fn work(ask: Ask, mut file: &[u8]) -> Result<Answer, Fault> {
 }
 
 /// `ask` of `bytes`, by another process where there is one.
-fn asked(ask: Ask, bytes: &[u8]) -> Result<Answer, Fault> {
+fn asked(ask: Ask, bytes: &[u8], until: Until) -> Result<Answer, Fault> {
     if !apart::on() {
         return work(ask, bytes);
     }
     let failed = |failed: apart::Failed| Fault::Failed(failed.to_string());
     let has_bytes = matches!(ask, Ask::Cover { .. });
-    let mut reading = apart::read(APART, &json!(ask), bytes, TIME, None).map_err(failed)?;
+    let mut reading = apart::read(APART, &json!(ask), bytes, until.left()?, None).map_err(failed)?;
     match reading.answer_while(&|| false).map_err(failed)? {
         Ok(answer) if has_bytes && answer == json!(true) => Ok((answer, Some(reading.bytes().map_err(failed)?))),
         Ok(answer) => Ok((answer, None)),
@@ -94,26 +92,27 @@ fn read<T: serde::de::DeserializeOwned>(answer: Json) -> Result<T, Fault> {
     serde_json::from_value(answer).map_err(|_| Fault::Failed(apart::Failed::Garbled.to_string()))
 }
 
-pub(super) fn details(parts: &super::parts::Parts) -> Result<Said, Fault> {
+pub(super) fn details(parts: &super::parts::Parts, until: Until) -> Result<Said, Fault> {
     let roles = parts.blocks.iter().map(|block| (block.role.clone(), block.bytes.len()));
     let bytes: Vec<u8> = parts.blocks.iter().flat_map(|block| &block.bytes).copied().collect();
     let ask = Ask::Details {
         roles: roles.collect(),
         size: parts.sound_size,
     };
-    read(asked(ask, &bytes)?.0)
+    read(asked(ask, &bytes, until)?.0)
 }
 
 /// The chapters whose names are at these places in the file.
-pub(super) fn titles(content: &dyn ByteSource, places: &[TitleAt]) -> Result<Vec<Chapter>, Fault> {
+pub(super) fn titles(content: &dyn ByteSource, places: &[TitleAt], until: Until) -> Result<Vec<Chapter>, Fault> {
     let mut bytes = Vec::new();
     let mut sizes = Vec::new();
     for place in places.iter().take(MOST_CHAPTERS) {
+        until.left()?;
         let text = content.read_at(place.at, place.size.min(MOST_TITLE))?;
         sizes.push(text.len());
         bytes.extend(text);
     }
-    let texts: Vec<String> = read(asked(Ask::Titles { sizes }, &bytes)?.0)?;
+    let texts: Vec<String> = read(asked(Ask::Titles { sizes }, &bytes, until)?.0)?;
     let named = places.iter().zip(texts).map(|(place, title)| Chapter {
         start_ms: place.start_ms,
         end_ms: None,
@@ -123,11 +122,11 @@ pub(super) fn titles(content: &dyn ByteSource, places: &[TitleAt]) -> Result<Vec
 }
 
 #[cfg(any(test, feature = "image"))]
-pub(super) fn cover(block: &super::parts::Block) -> Result<Option<Vec<u8>>, Fault> {
+pub(super) fn cover(block: &super::parts::Block, until: Until) -> Result<Option<Vec<u8>>, Fault> {
     let ask = Ask::Cover {
         role: block.role.clone(),
     };
-    Ok(asked(ask, &block.bytes)?.1)
+    Ok(asked(ask, &block.bytes, until)?.1)
 }
 
 /// The other side: read the blocks in this process.

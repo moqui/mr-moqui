@@ -2683,7 +2683,7 @@ const {reason, text} = await moqui.whyNoMedia(el, {signal, onPreparing: () => sa
 ```
 
 The address is asked once more. While the answer is 503, as that of `/apps/mediaFile` is while a copy is made for its first play, `onPreparing` is told and the address asked again
-after its `Retry-After`, for ten minutes at most. Then `reason` is:
+after 0.3 seconds, as the copy of a song takes a moment, and then after its `Retry-After`, for ten minutes at most. Then `reason` is:
 
 | `reason` | What a player does |
 |---|---|
