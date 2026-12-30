@@ -69,6 +69,7 @@
     const isId = (name) => /id$/i.test(name) && !/(?:status|type|enum)id$/i.test(name);
     // two names in what tells a record (tells) that no value has: where a form is sent, and whether it is known by its key fields
     const [ACTION, KNOWN, LINKS] = [" action", " known", "links"];
+    const idsOf = (is) => Object.fromEntries(Object.entries(is || {}).filter(([name, value]) => value && isId(name)));
     const sameRecord = (a, b) => !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((name) => a[name] === b[name]);
     // the hidden values of a form that has them only as inputs (a link that posts), which it is sent with
     const hiddenIn = (form) => (Object.keys(form.fields).length || !form.$el || !form.$el.querySelectorAll ? [] : Array.from(form.$el.querySelectorAll('input[type="hidden"][name]')));
@@ -1461,7 +1462,7 @@
             if (known) is[KNOWN] = "true";
             return is;
         },
-        // The forms by the row they are in (its element: one of a list, or a form that is one of several with a number), a form for all rows in
+        // The forms by the row they are in (its element: one of a list, or a form that is one of several with a number or a link's that posts), a form for all rows in
         // each of them; and by the element that a button names to send one. For one look at many rows.
         formsByRow() {
             const [rows, sent, ends] = [new Map(), new Map(), new Map()];
@@ -1469,7 +1470,7 @@
             watch.forms().filter((form) => form.$options.name === "mForm" && form.$el && form.$el.querySelectorAll).forEach((form) => {
                 const { $el } = form;
                 const row = $el.closest(".tbody .tr");
-                const isRow = inRow(nameOf(form));
+                const isRow = inRow(nameOf(form)) || (!row && hiddenIn(form).length > 0);
                 const sender = $el.matches("form") ? $el : $el.querySelector("form");
                 if (sender) sent.set(sender, form);
                 if (row) add(row, form);
@@ -1514,15 +1515,40 @@
             const [path, search] = one.getAttribute("href").split("?");
             return path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&");
         }).join(" "),
+        // What tells the record of the entry that an element is in, null when it is in none or nothing tells it: a form that is one of several with a
+        // number (an entry of a section-iterate), or a link's that posts. rows: also of the row of a list. The ID and the number are no guide: another
+        // entry has them once the page is drawn again, and in a section-iterate within another each group has the same ones. ids: those of the
+        // record, where they tell it from the others, as another value of it may have changed.
+        entryOf(el, rows, by) {
+            const row = el && el.closest ? el.closest(".tbody .tr") : null;
+            if (!el || !el.closest || (row && !rows)) return null;
+            const form = row ? null : watch.forms().find((one) => one.$el && one.$el.contains && one.$el.contains(el) && (inRow(nameOf(one)) || hiddenIn(one).length > 0));
+            if (!row && !form) return null;
+            const all = by || watch.formsByRow();
+            const tell = (one) => (row ? watch.rowRecord(all, one, []) : watch.tells(watch.sends([one], []), []));
+            const is = tell(row || form);
+            if (!is) return null;
+            const ids = idsOf(is);
+            const beside = () => (row ? Array.from(row.parentElement.children).filter((one) => one.classList.contains("tr")) : watch.forms().filter((one) => rowless(nameOf(one)) === rowless(nameOf(form))));
+            return { is, ids: !by && Object.keys(ids).length && beside().filter((one) => sameRecord(ids, idsOf(tell(one)))).length === 1 ? ids : null };
+        },
+        // whether an element is in the entry (or the row) that was, or which of some are
+        isEntry(el, was, rows) { return watch.inEntry([el], was, rows).length > 0; },
+        inEntry(els, was, rows) {
+            const by = watch.formsByRow();
+            const all = els.map((el) => ({ el, now: watch.entryOf(el, rows, by) })).filter(({ now }) => now);
+            const exact = all.filter(({ now }) => sameRecord(now.is, was.is));
+            return (exact.length || !was.ids ? exact : all.filter(({ now }) => sameRecord(idsOf(now.is), was.ids))).map(({ el }) => el);
+        },
         // The page is about to be drawn in place: which record the row is of that has the focus, on itself or in a field, a button or a link of
         // it, and which rows are of what while a drop-down or a calendar is open. The function it gives is called once that is done. The focus
         // goes with its record, in a field with the cursor, as what is typed on, Enter or e would be for the record that is at its number by
-        // then; a field whose record is gone loses it. What is open in a row that is of another record is closed.
-        focusStays() {
+        // then; a field whose record is gone loses it, and so does a button when the user did not ask for that draw (quiet). What is open in a row that is of another record is closed.
+        focusStays(quiet) {
             const doc = root.document;
             const el = doc && doc.activeElement;
             const isOpen = !!doc && !!doc.querySelector(".q-menu, .q-dialog");
-            const form = el && el.closest ? watch.forms().find((one) => inRow(nameOf(one)) && one.$el && one.$el.contains && one.$el.contains(el)) : null;
+            const form = el && el.closest ? watch.forms().find((one) => (inRow(nameOf(one)) || (hiddenIn(one).length > 0 && !el.closest(".tbody .tr"))) && one.$el && one.$el.contains && one.$el.contains(el)) : null;
             const box = el && el.closest ? el.closest(".tbody .tr") || (form ? form.$el : null) : null;
             if (!box && !isOpen) return null;
             const same = sameRecord;
@@ -1533,7 +1559,7 @@
                 const boxes = one.fields._isMulti === "true" ? Array.from(one.$el.querySelectorAll(".tbody .tr")) : [one.$el];
                 return { form: one, boxes: boxes.map((part) => ({ part, is: watch.rowRecord(by, part, []) })) };
             });
-            const goes = box ? watch.focusGoes(by, el, box, form || inIt(box)[0], same) : null;
+            const goes = box ? watch.focusGoes(by, el, box, form || inIt(box)[0], same, quiet) : null;
             return () => {
                 by = watch.formsByRow();
                 rows.forEach((one) => {
@@ -1543,7 +1569,7 @@
             };
         },
         // the focus is on el in a row (box, with a form in it): the function it gives puts it where the record of the row is by then
-        focusGoes(by, el, box, form, same) {
+        focusGoes(by, el, box, form, same, quiet) {
             const doc = root.document;
             const CONTROLS = 'input:not([type="hidden"]), textarea, select, button, a[href], [role=button], [contenteditable=true]';
             const table = box.closest("[data-key-fields]");
@@ -1588,7 +1614,14 @@
                 const named = isField && bare(el) ? controls.filter((one) => bare(one) === bare(el)) : [];
                 // the element itself, when it was only moved with its row
                 const target = !to ? null : stays ? el : el === box ? to : named.length === 1 ? named[0] : controls[at];
-                if (!target || (isField && target.tagName !== el.tagName)) { if (isField) el.blur(); return; }
+                if (!target || (isField && target.tagName !== el.tagName)) {
+                    // a link that only goes somewhere keeps it
+                    const acts = quiet && el !== box && !isField && !el.matches("a[href]");
+                    if (isField || acts) el.blur();
+                    // the row that is there now, where the keyboard goes to the rows of the list, and not its button
+                    if (acts && body && box.isConnected && box.hasAttribute("tabindex")) box.focus({ preventScroll: true });
+                    return;
+                }
                 if (moqui.listKeys && moqui.listKeys.rowOf(to)) moqui.listKeys.rove(to);
                 target.focus({ preventScroll: true });
                 // what was typed is put in its row's form (carry), which moves the cursor
@@ -1787,7 +1820,7 @@
         // What vm shows is drawn (draw) with another answer of its screen, in which its forms stay (moqui.inPlace): what was typed since
         // the page came goes on in them, in a row's form by the row's record, and what cannot be told apart is shown to be copied. Also
         // with Entity Watch turned off.
-        redraws(vm, draw) {
+        redraws(vm, draw, quiet) {
             const here = moqui.stillHere();
             // those of the levels below are not drawn with it
             const below = (vm.$root.activeSubscreens || []).filter((level) => level.pathIndex > vm.pathIndex);
@@ -1796,7 +1829,7 @@
             const lost = typed.filter((item) => !keepable(item));
             lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
             if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
-            const [stay, focused] = [watch.staysOpen(vm, drawn, typed), watch.focusStays()];
+            const [stay, focused] = [watch.staysOpen(vm, drawn, typed), watch.focusStays(quiet)];
             draw();
             watch.merging(vm);
             vm.$nextTick(() => { stay(); if (focused) focused(); });
@@ -1873,6 +1906,8 @@
             const form = el && el.closest ? watch.formOf(el) : null;
             const editor = form && editorField(el);
             const at = { x: root.scrollX, y: root.scrollY, form: form ? nameOf(form) : "", row: form ? watch.listKey(form) : null, box: form ? boxOf(form) : "", field: form ? (editor || el).getAttribute("name") || "" : "", dialog: !!form && !!el.closest(".q-dialog") };
+            // the row or the entry the field is in, by its record: what has its number by then may be another
+            if (at.field && !at.row) at.entry = watch.entryOf(el, true);
             try { at.from = el.selectionStart; at.to = el.selectionEnd; } catch (_) { /* a control without a caret */ }
             if (editor) at.caret = caretIn(el);
             // a button or a link has no field's name: found again as after a save, but for one of the notice, which goes
@@ -1887,9 +1922,16 @@
             // the form of a row in such a list by its row, which may have another number now
             const isIt = (one) => (at.row ? inRow(nameOf(one)) && rowless(nameOf(one)) === rowless(at.form) && Object.keys(at.row).every((name) => String(one.fieldsOriginal[name]) === at.row[name])
                 : nameOf(one) === at.form);
+            const bare = (name) => String(name || "").replace(/_\d+$/, "");
+            const inEntry = () => {
+                const forms = watch.forms().filter((one) => rowless(nameOf(one)) === rowless(at.form) && boxOf(one) === at.box);
+                const all = forms.reduce((list, one) => list.concat(Object.keys(one.fields).filter((name) => bare(name) === bare(at.field)).map((name) => watch.control(one, name))), []).filter(Boolean);
+                const there = watch.inEntry(all, at.entry, true);
+                return there.length === 1 ? there[0] : null;
+            };
             const focus = (tries) => {
-                const form = watch.forms().find((one) => isIt(one) && boxOf(one) === at.box);
-                const named = form && watch.control(form, at.field);
+                const form = at.entry ? null : watch.forms().find((one) => isIt(one) && boxOf(one) === at.box);
+                const named = at.entry ? inEntry() : form && watch.control(form, at.field);
                 const el = named && at.caret ? named.parentElement.querySelector("[contenteditable=true]") : named;
                 const now = root.document.activeElement;
                 const later = () => { if (tries) setTimeout(() => focus(tries - 1), 50); };
