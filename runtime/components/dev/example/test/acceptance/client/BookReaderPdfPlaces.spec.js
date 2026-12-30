@@ -1,4 +1,4 @@
-// The places in a PDF in m-book-reader (/qapps/gallery/Book): by the number of a page and back, taken again with the settings when it is opened again, and a
+// The places in a PDF in m-book-reader (/qapps/gallery/Book): by the number of a page and back, the same over each way of showing the file, taken again with the settings when it is opened again, and a
 // page at which the browser stopped. What is checked at each change is in test/client/BookReaderPdf.spec.js.
 // Run: moqui test-client example --serve --acceptance --spec BookReaderPdfPlaces
 const user = params.user ?? "john.doe"
@@ -13,6 +13,8 @@ const enter = () => { press("[data-book-contents]"); page.waitFor(() => !!docume
 const isAt = (text) => page.waitFor((text) => ` ${document.querySelector(".m-book-foot-line")?.innerText.replace(/\s+/g, " ")}`.includes(` ${text}`), { arg: text })
 const press = (selector) => page.waitFor((selector) => { const one = document.querySelector(selector); if (one) one.click(); return !!one }, { arg: selector })
 const open = (name) => {
+    // the menu of the time before is gone, as its lines would be found
+    page.waitFor(() => !document.querySelector(".q-menu"))
     press(".m-book-bar .q-select")
     page.waitFor((name) => { const one = Array.from(document.querySelectorAll(".q-menu [role=option]")).find((el) => el.innerText === name); if (one) one.click(); return !!one }, { arg: name })
 }
@@ -47,6 +49,31 @@ feature("a page is gone to by its number, and there is a way back", {
     },
 })
 
+feature("a place that nobody moved stays in each way of showing the file", {
+    expect() {
+        press("[data-book-contents]")
+        press("[data-book-settings]")
+        page.waitFor(() => !!document.querySelector(".m-book-size [aria-live]"))
+        const ways = [["flow:paged", "flow:scrolled"], ["fit:page", "fit:width"], ["columns:2", "columns:1"]]
+        ways.forEach(([there, back]) => {
+            [there, back, there, back].forEach((way) => {
+                press(`[data-book-set='${way}']`)
+                page.waitFor((way) => document.querySelector(`[data-book-set='${way}']`).getAttribute("aria-pressed") === "true", { arg: way })
+                page.settle()
+                isAt("Page 1 (3 of 12)")
+            })
+        })
+        page.evaluate(() => { const box = document.querySelector(".m-book"); box.style.width = "600px"; return true })
+        page.settle()
+        isAt("Page 1 (3 of 12)")
+        page.evaluate(() => { document.querySelector(".m-book").style.width = ""; return true })
+        page.settle()
+        isAt("Page 1 (3 of 12)")
+        page.keyboard.press("Escape")
+        press("[data-book-contents]")
+    },
+})
+
 feature("the size and the place stay when the file is opened again", {
     expect() {
         press("[data-book-tab=contents]")
@@ -62,11 +89,11 @@ feature("the size and the place stay when the file is opened again", {
         press("[data-book-set='fit:page']")
         page.keyboard.press("Escape")
         // the second of two pages beside each other, and still the place
-        isAt("Page 7 (9 of 12) · 66%")
+        isAt("Page 7 (9 of 12) · 67%")
         open("Text")
         page.waitFor(() => document.querySelector(".m-book-title").innerText === "The Lane")
         open("PDF")
-        isAt("Page 7 (9 of 12) · 66%")
+        isAt("Page 7 (9 of 12) · 67%")
         isDrawn()
     },
 })

@@ -185,6 +185,9 @@ A PDF is not cleaned on the server: it is pictures of pages, and no page of it i
   Liberation fonts (their license) the usual sans-serif comes from the system; colors by an ICC profile are approximate.
 - **A page that takes long is broken off.** Neither worker holds up the page, and both can be ended: when a page has been worked at for nine seconds without a step, or for 25 in all, the workers are started anew and the page says that it is too complicated. Time in which the
   reader waits for a part of the file does not count.
+- **A page that takes much is broken off** too. A few kilobytes can unpack to gigabytes, so the start of each worker counts what the worker takes: what streams unpack to, pictures, canvases, the memory of WebAssembly, and roughly what lists hold; for the page that
+  it is at and in all. Over the limit it is given nothing more, the workers are started anew, and the page is said to be too complicated. When only the sum of all is too much no page is at fault, and the page is begun again.
+- **A request that is not answered** (nothing is heard of it for 20 seconds, its start or a further part) is given up and made again, and the reader says that there is no connection. Nothing is open after three such: the file could not be read. The members of an EPUB are asked for in the same way.
 - **The net** is that of the chapters of an EPUB, with the number of a page. The watchdog too.
 
 | What | Limit |
@@ -192,10 +195,11 @@ A PDF is not cleaned on the server: it is pictures of pages, and no page of it i
 | Pictures of pages | 16 million pixels for one, 64 for all that are there (5 and 20 on a phone or with little memory); a page that is shown larger is drawn in the part that is seen |
 | Pages there at once | Those that are seen and one row before and after |
 | A picture in the file; a piece of memory of a worker | 120 million pixels (40); four bytes for each |
+| Memory of the parser for a page | 1 GB where the device has 8 GB or tells nothing, 500 MB with 4, 300 with 3 and on a phone that tells nothing, 200 below; for all that is kept 1.6 times as much; for the worker that draws 0.6 of both |
 | Text of a page | 20,000 pieces, 400,000 characters; more is shown as a picture only |
 | Links of a page, parts of its structure, lines of the contents | 2000, 5000, 5000 |
 | Pages; the file | 100,000; 1.5 GB |
-| Starts of the workers | 8, then the file is closed |
+| Starts of the workers | 8 in five minutes, then the file is closed |
 
 The list of pages of some files has no parts (many scans are so): pdf.js then looks at each page once when it opens the file, with a small request for each in a large one.
 

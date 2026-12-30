@@ -68,6 +68,29 @@
         return { reasonCode: status === 401 ? "signedOut" : status === 429 || status === 503 ? "busy" : "failed" };
     };
     const statusOf = (err) => Number(err && (err.status || (err.response && err.response.status))) || 0;
+    // A request may be held for good, by a server or by what is between. run(signal, heard) is given up, and its signal ended, once nothing was heard of it for
+    // MOST_QUIET ms: that is no answer, as of a connection that is lost.
+    const MOST_QUIET = 20000;
+    async function listened(run, signal) {
+        const mine = new root.AbortController(), end = () => mine.abort();
+        let timer = 0, giveUp = null;
+        const quiet = new Promise((resolve, reject) => { giveUp = () => { reject(Object.assign(new Error("no answer"), { isQuiet: true })); end(); }; });
+        const heard = () => { root.clearTimeout(timer); timer = root.setTimeout(giveUp, MOST_QUIET); };
+        if (signal && signal.aborted) end(); else if (signal) signal.addEventListener("abort", end);
+        heard();
+        try { return await Promise.race([run(mine.signal, heard), quiet]); } finally { root.clearTimeout(timer); if (signal) signal.removeEventListener("abort", end); }
+    }
+    // The bytes of a Response, each part of them a sign of life; more than `most` are not taken
+    async function bytesOf(answer, heard, most = Infinity) {
+        if (!answer.body || !answer.body.getReader) return answer.arrayBuffer();
+        const from = answer.body.getReader(), parts = [];
+        let size = 0;
+        for (let one = await from.read(); !one.done; one = await from.read()) { heard(); parts.push(one.value); size += one.value.byteLength; if (size > most) { from.cancel().catch(() => {}); throw Object.assign(new Error("too much"), { isMuch: true }); } }
+        const all = new Uint8Array(size);
+        let at = 0;
+        parts.forEach((part) => { all.set(part, at); at += part.byteLength; });
+        return all.buffer;
+    }
     const SIGNED_OUT = "You are signed out. Sign in again, and then try again here.";
 
     // ---- the contents, as lines ----
@@ -208,8 +231,9 @@
         let running = 0, keptBytes = 0;
         const signal = new root.AbortController();
         // What the host's function gives, as {text} or {bytes, contentType}; null for what is not in the book. A Response of fetch is as good.
-        async function asked(path, what) {
-            let given = await vm.loadMember(path, { what, structureTag: pkg.structureTag, signal: signal.signal });
+        const asked = (path, what) => listened(async (ends, heard) => {
+            let given = await vm.loadMember(path, { what, structureTag: pkg.structureTag, signal: ends });
+            heard();
             const isResponse = given instanceof root.Response;
             if (isResponse) {
                 if (given.status === 429 || given.status === 503) return { isBusy: true, after: Number(given.headers.get("Retry-After")) || 0 };
@@ -218,7 +242,8 @@
                 if (given.status === 422) return { isOver: true };
                 if (!given.ok) return null;
                 const contentType = (given.headers.get("Content-Type") || "").split(";")[0];
-                given = what === "part" ? { contentType, bytes: await given.arrayBuffer() } : { contentType, text: await given.text() };
+                const bytes = await bytesOf(given, heard);
+                given = what === "part" ? { contentType, bytes } : { contentType, text: new root.TextDecoder().decode(bytes) };
             }
             if (!given) return null;
             if (given.reasonCode === "busy") return { isBusy: true, after: 0 };
@@ -232,12 +257,13 @@
             // a buffer of the host's stays the host's: it is copied, as what a frame is given is gone from here
             const bytes = given.bytes instanceof root.ArrayBuffer && !isResponse ? given.bytes.slice(0) : given.bytes instanceof root.Blob ? await given.bytes.arrayBuffer() : given.bytes && given.bytes.buffer ? given.bytes.buffer.slice(given.bytes.byteOffset, given.bytes.byteOffset + given.bytes.byteLength) : given.bytes;
             return bytes ? { bytes, contentType: given.contentType } : null;
-        }
+        }, signal.signal);
         async function fetched(job) {
             for (let tries = 1; tries <= TRIES && !isOver; tries++) {
                 let found = null;
-                try { found = await asked(job.path, job.what); } catch (err) {
+                try { found = await asked(job.path, job.what); if (vm.isOffline && !isOver) vm.isOffline = false; } catch (err) {
                     if (isOver) return null;
+                    if (err.isQuiet) vm.isOffline = true;
                     const status = statusOf(err);
                     if (status === 401) { tells("onSignedOut"); return null; }
                     if (status === 422) return { isOver: true };
@@ -748,7 +774,7 @@
     }
     reader.engines = { epub };
     // what the engine in the other file takes from here
-    reader.parts = { L, clamp, wait, versioned, statusOf, notes, silent, LOAD, STILL, BEAT, MOST_SILENT, MARKS, NOTED: noted };
+    reader.parts = { L, clamp, wait, versioned, statusOf, listened, bytesOf, notes, silent, LOAD, STILL, BEAT, MOST_SILENT, MARKS, NOTED: noted };
     const FILES = { pdf: "/js/WebrootPdfReader.js" };
     reader.engineOf = async (format) => { if (!reader.engines[format] && FILES[format]) await moqui.loadScript(FILES[format], null, () => !!reader.engines[format]); return reader.engines[format] || null; };
 
@@ -1198,11 +1224,13 @@
                         h(part("q-btn"), { type: "submit", unelevated: true, dense: true, noCaps: true, color: "primary", label: L("Save"), class: "q-px-md" })])]) : null
                 ]);
             },
-            // The password of a PDF is typed here at each opening, and goes nowhere but into its frame
+            // The password of a PDF is typed here at each opening, and goes nowhere but into its frame. A browser offers to save what is typed in a field of the
+            // type password, whatever autocomplete says, and to fill in the account's: this is a field of text that is drawn as dots where the browser can.
             drawLock() {
+                const isMasked = !!(root.CSS && root.CSS.supports && root.CSS.supports("-webkit-text-security", "disc"));
                 return h("form", { ref: "lock", class: "m-book-state", autocomplete: "off", onSubmit: (event) => { event.preventDefault(); this.givePassword(); } }, [
                     h("p", {}, L("This file is locked with a password.")),
-                    h(part("q-input"), { modelValue: this.password, "onUpdate:modelValue": (value) => { this.password = String(value || ""); }, type: "password", outlined: true, dense: true, dark: this.theme === "dark", label: L("Password of the file"), autocomplete: "off", maxlength: 200, error: this.isWrong, errorMessage: L("That password does not open the file."), style: "width:min(300px, 90%)", "data-book-password": "" }),
+                    h(part("q-input"), { modelValue: this.password, "onUpdate:modelValue": (value) => { this.password = String(value || ""); }, type: isMasked ? "text" : "password", inputClass: "m-book-secret", outlined: true, dense: true, dark: this.theme === "dark", label: L("Password of the file"), autocomplete: isMasked ? "off" : "new-password", autocapitalize: "none", autocorrect: "off", spellcheck: "false", maxlength: 200, error: this.isWrong, errorMessage: L("That password does not open the file."), style: "width:min(300px, 90%)", "data-book-password": "" }),
                     h(part("q-btn"), { type: "submit", unelevated: true, noCaps: true, color: "primary", label: L("Open") })
                 ]);
             },
@@ -1251,7 +1279,7 @@
                                 this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Show it anyway"), "data-book-anyway": "", onClick: () => this.engine.showEnded() }) : null,
                                 this.isBad === "complicated" || this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
                             this.isLocked ? this.drawLock() : this.isWaiting ? h("div", { class: "m-book-state" }, h(part("q-spinner"), { size: "40px" })) : null,
-                            this.isOffline ? h("div", { class: "m-book-offline", role: "status" }, L("No connection. What is missing comes when there is one again.")) : null,
+                            this.isOffline && this.phase !== "failed" ? h("div", { class: "m-book-offline", role: "status" }, L("No connection. What is missing comes when there is one again.")) : null,
                             this.drawPop(), this.drawFootnote()
                         ]),
                         this.isNarrow ? null : edge(1, "chevron_right", aside > 0 ? L("Page on") : L("Page back"))

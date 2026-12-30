@@ -31,7 +31,7 @@
     const el = (name, className, parent) => { const made = document.createElement(name); if (className) made.className = className; if (parent) parent.append(made); return made; };
     const bare = (text) => text.replace(/\s+/g, " ").trim();
 
-    // How long a page may be worked at while nothing is waited for, how long of that without a step on, and how often the workers may be ended in all.
+    // How long a page may be worked at while nothing is waited for, how long of that without a step on, and how often the workers may be ended in five minutes.
     // One that goes on and on without a step fills the memory in some ten seconds.
     const MOST_WORK = 25000, MOST_STEP = 9000, MOST_OPENING = 60000, MOST_RESTARTS = 8;
     // Of the text of a page: pieces, and characters. Of its links; of the parts of its structure
@@ -39,9 +39,9 @@
     // The longest side of a page as it is shown, the most it is made larger to fit, and how long the strip of all pages may be: browsers cannot lay out more
     const MOST_SIDE = 30000, MOST_FIT = 4, MOST_STRIP = 6e6;
     const GAP = 12, POINT = 96 / 72;
-    let limits = { pixels: 16e6, all: 64e6, image: 120e6 }, words = {};
+    let limits = { pixels: 16e6, all: 64e6, image: 120e6, page: 1e9 }, words = {};
 
-    let lib = null, doc = null, task = null, workers = [], sources = null, isRendered = false, restarts = 0;
+    let lib = null, doc = null, task = null, workers = [], sources = null, isRendered = false;
     let count = 0, wide = null, high = null, known = null, usual = { w: 612, h: 792 };
     let view = null, isOver = false;
 
@@ -49,7 +49,7 @@
 
     const css = new CSSStyleSheet();
     css.replaceSync(`html, body { margin: 0; height: 100%; overflow: hidden; }
-    main { position: fixed; inset: 0; overflow: auto; outline: none; touch-action: pan-x pan-y; overscroll-behavior: contain; background: var(--ground); font: 16px/1.4 system-ui, sans-serif; }
+    main { position: fixed; inset: 0; overflow: auto; overflow-anchor: none; outline: none; touch-action: pan-x pan-y; overscroll-behavior: contain; background: var(--ground); font: 16px/1.4 system-ui, sans-serif; }
     .strip { position: relative; transform-origin: 0 0; overflow: hidden; }
     .page { position: absolute; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); overflow: hidden; contain: strict; user-select: text; }
     .page canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
@@ -109,15 +109,95 @@
     let file = null, password = "", askPassword = null;
     // A module of pdf.js as a plain script: Chrome starts no worker from a module that is made of bytes where the origin is opaque. The
     // modules import nothing, and what they export the worker has no use for; the address of one is asked for only where a decoder is not given.
-    // A few bytes of a file may unpack to gigabytes: no single piece of memory is larger than the largest picture needs, and what asks for more is an error. The whole file has one piece, which fills as its parts come.
-    const plainScript = (source) => `self.Uint8Array=new Proxy(Uint8Array,{construct(T,a,to){if(a[0]>${limits.image * 4}&&a[0]!==${file.length})throw new RangeError("too large");return a.length===1?new T(a[0]):Reflect.construct(T,a,to)}});` + "(()=>{'use strict';" + source.replace(/\bexport\s*\{[^}]*\};?\s*$/, "").replaceAll("import.meta.url", "''") + "\n})();";
+    // The start of each worker, as text: a few bytes of a file may unpack to gigabytes, so what a worker takes is counted, by the piece, for the page that
+    // it is at, and in all. Over `most` it says so and is given nothing more, and it is ended. Counted are the memory of numbers (what a stream unpacks to, a
+    // picture, that of WebAssembly) and canvases; what was sent away counts until its page is gone. Of lists what is added to them is counted, and the steps of
+    // a drawing that are sent, each as a rough number of bytes.
+    // The file itself has one piece, once, which fills as its parts come.
+    function guard(most, file) {
+        const SMALL = 4096, sent = new Map(), boxes = new WeakMap(), root = self, tell = root.postMessage.bind(root);
+        let live = 0, away = 0, before = 0, few = 0, added = 0, page = -1, isOver = false, hasFile = false;
+        const leave = (box) => { live -= box.n; box.n = 0; };
+        const freed = new FinalizationRegistry(leave);
+        const stop = (why) => { if (!isOver) { isOver = true; tell({ moquiOver: why, page }); } throw new RangeError("too much memory"); };
+        const add = (n) => {
+            if (isOver) stop();
+            if (n < SMALL) { few += n; if (few > most.page) stop("page"); return; }
+            if (n === file && !hasFile) { hasFile = true; live += n; before += n; most.all += n; return; }
+            if (n > most.piece || live - before + (sent.get(page) || 0) + n > most.page) stop("page");
+            if (live + away + n > most.all) stop("all");
+            live += n;
+        };
+        const longer = (n) => { added += n; if (added > most.page) stop("page"); };
+        const { push } = Array.prototype;
+        Object.defineProperty(Array.prototype, "push", { configurable: true, writable: true, value(one) { const n = arguments.length; if ((added += 40 * n) > most.page) stop("page"); if (n !== 1) return push.apply(this, arguments); this[this.length] = one; return this.length; } });
+        const keep = (one, n) => { if (n < SMALL) return one; const box = { n }; freed.register(one, box); boxes.set(one, box); return one; };
+        const drop = (one) => { const box = boxes.get(one); if (!box) return 0; const { n } = box; leave(box); return n; };
+        const wrap = (name, sizeOf, keyOf) => { if (root[name]) root[name] = new Proxy(root[name], { construct(T, given, to) { const n = sizeOf(given, T); add(n); const made = to === root[name] ? new T(...given) : Reflect.construct(T, given, to); if (n >= SMALL) keep(keyOf ? keyOf(made) : made, n); return made; } }); };
+        ["Int8", "Uint8", "Uint8Clamped", "Int16", "Uint16", "Int32", "Uint32", "Float32", "Float64", "BigInt64", "BigUint64"].forEach((name) => {
+            const { prototype } = root[name + "Array"], cut = Object.getPrototypeOf(prototype).slice;
+            wrap(name + "Array", ([a], T) => (typeof a === "number" ? a : a && typeof a === "object" && !("byteLength" in a && !("length" in a)) ? a.length || 0 : 0) * T.BYTES_PER_ELEMENT, (made) => made.buffer);
+            Object.defineProperty(prototype, "slice", { configurable: true, writable: true, value(...given) { const made = cut.apply(this, given); add(made.byteLength); return made.byteLength < SMALL ? made : (keep(made.buffer, made.byteLength), made); } });
+        });
+        wrap("ArrayBuffer", ([n]) => Number(n) || 0);
+        wrap("ImageData", ([a, b]) => (typeof a === "number" ? a * b * 4 : 0));
+        const { grow } = WebAssembly.Memory.prototype;
+        WebAssembly.Memory.prototype.grow = function (pages) { add(pages * 65536); return grow.call(this, pages); };
+        if (root.OffscreenCanvas) {
+            wrap("OffscreenCanvas", ([w, h]) => w * h * 4);
+            const { prototype } = root.OffscreenCanvas;
+            ["width", "height"].forEach((name) => {
+                const own = Object.getOwnPropertyDescriptor(prototype, name);
+                Object.defineProperty(prototype, name, { configurable: true, enumerable: true, get: own.get, set(value) { drop(this); const n = value * (name === "width" ? this.height : this.width) * 4; add(n); own.set.call(this, value); keep(this, n); } });
+            });
+        }
+        if (root.OffscreenCanvasRenderingContext2D) { const { prototype } = root.OffscreenCanvasRenderingContext2D, { getImageData } = prototype; prototype.getImageData = function (x, y, w, h, ...more) { const n = Math.abs(w * h) * 4; add(n); return keep(getImageData.call(this, x, y, w, h, ...more), n); }; }
+        const pictureOf = (one, n) => { try { add(n); } catch (err) { one.close(); throw err; } return keep(one, n); };
+        const { createImageBitmap } = root;
+        if (createImageBitmap) root.createImageBitmap = async (...given) => { const made = await createImageBitmap.apply(root, given); return pictureOf(made, made.width * made.height * 4); };
+        ["ImageBitmap", "VideoFrame"].forEach((name) => { if (!root[name]) return; const { prototype } = root[name], { close } = prototype; prototype.close = function () { drop(this); close.call(this); }; });
+        if (root.ImageDecoder) {
+            // how large a JPEG says it is, which may be more than the file says of it
+            const sizeOf = (data) => { if (!data || !data.length || data[0] !== 0xff) return 0; for (let k = 2; k < data.length - 9;) { if (data[k] !== 0xff) { k += 1; continue; } const mark = data[k + 1]; if (mark >= 0xc0 && mark <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mark)) return ((data[k + 5] << 8) | data[k + 6]) * ((data[k + 7] << 8) | data[k + 8]) * 4; k += mark === 0xff ? 1 : mark === 0 || (mark >= 0xd0 && mark <= 0xd8) ? 2 : 2 + ((data[k + 2] << 8) | data[k + 3]); } return 0; };
+            const { prototype } = root.ImageDecoder, { decode } = prototype, sizes = new WeakMap();
+            root.ImageDecoder = new Proxy(root.ImageDecoder, { construct(T, given) { const n = sizeOf(given[0].data); if (n > most.piece) add(n); const made = new T(...given); sizes.set(made, n); return made; } });
+            prototype.decode = async function (...given) { const n = sizes.get(this) || 0; add(n); live -= n >= SMALL ? n : 0; const made = await decode.apply(this, given); pictureOf(made.image, n || made.image.codedWidth * made.image.codedHeight * 4); return made; };
+        }
+        // The browser unpacks what it is given at once, so it is given little at a time
+        const { DecompressionStream: Unpack, TransformStream: Through } = root;
+        if (Unpack) root.DecompressionStream = function (name) {
+            const cut = new Through({ transform(piece, next) { for (let k = 0; k < piece.length; k += 16384) next.enqueue(piece.subarray(k, k + 16384)); } });
+            const counted = new Through({ transform(piece, next) { add(piece.byteLength); keep(piece.buffer, piece.byteLength); next.enqueue(piece); } });
+            return { writable: cut.writable, readable: cut.readable.pipeThrough(new Unpack(name)).pipeThrough(counted) };
+        };
+        // what goes to the page of the application's frame, or to the worker that draws, is there and no longer here
+        root.postMessage = (message, given, ...more) => {
+            if (message && message.chunk && message.chunk.fnArray) longer(message.chunk.fnArray.length * 250);
+            const list = Array.isArray(given) ? given : (given && given.transfer) || [], n = list.reduce((sum, one) => sum + drop(one), 0);
+            if (n) { sent.set(page, (sent.get(page) || 0) + n); away += n; }
+            tell(message, given, ...more);
+        };
+        root.addEventListener("message", ({ data }) => {
+            if (!data || data.moquiPage === undefined) return;
+            if (data.isGone) { away -= sent.get(data.moquiPage) || 0; sent.delete(data.moquiPage); return; }
+            if (data.moquiPage !== page) { page = data.moquiPage; before = live; few = 0; added = 0; }
+        });
+    }
+    // A module of pdf.js as a plain script (above), behind its guard
+    const plainScript = (source, share) => "(" + guard + ")(" + JSON.stringify({ piece: limits.image * 4, page: Math.round(limits.page * share), all: Math.round(limits.page * share * 1.6) }) + "," + file.length + ");(()=>{'use strict';" + source.replace(/\bexport\s*\{[^}]*\};?\s*$/, "").replaceAll("import.meta.url", "''") + "\n})();";
     // The two workers, and the document in them. Without a second one (an old browser) pdf.js draws in here, in steps.
     async function openDocument() {
-        const start = (source) => { const url = URL.createObjectURL(new Blob([plainScript(source)], { type: "text/javascript" })); const made = new Worker(url); window.setTimeout(() => URL.revokeObjectURL(url), 30000); return made; };
-        workers = [start(sources.worker)];
+        const start = (source, share) => {
+            const url = URL.createObjectURL(new Blob([plainScript(source, share)], { type: "text/javascript" })), made = new Worker(url);
+            window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+            made.addEventListener("message", ({ data }) => { if (data && data.moquiOver && workers.includes(made)) over = over || { isAll: data.moquiOver === "all", i: data.page }; });
+            return made;
+        };
+        over = null;
+        workers = [start(sources.worker, 1)];
         lib.GlobalWorkerOptions.workerPort = workers[0];
         lib.GlobalWorkerOptions.rendererPorts = [];
-        if (canRender && lib.FeatureTest.isOffscreenCanvasSupported) { workers.push(start(sources.renderer)); lib.GlobalWorkerOptions.rendererPorts = [workers[1]]; }
+        if (canRender && lib.FeatureTest.isOffscreenCanvasSupported) { workers.push(start(sources.renderer, 0.6)); lib.GlobalWorkerOptions.rendererPorts = [workers[1]]; }
         isRendered = workers.length > 1;
         ranges.clear();
         missing = files.size;
@@ -150,6 +230,9 @@
     class Gone extends Error {}
     class Lost extends Error {}
     const isGone = (err) => err instanceof Gone || (!!err && err.name === "RenderingCancelledException");
+    // what a worker said when it had taken too much memory, for its page or in all (guard)
+    let over = null;
+    const tellWorkers = (i, isGone) => workers.forEach((one) => one.postMessage({ moquiPage: i, isGone }));
     // The answer of a worker, or Stuck when it was at work for longer than `most` with nothing to wait for; Gone once `isWanted` says no
     // Given the slot of a page, all that is done for it until it is there counts together.
     const within = (promise, { most = MOST_WORK, isWanted, onGone, slot } = {}) => new Promise((resolve, reject) => {
@@ -159,6 +242,7 @@
             const time = Date.now(), passed = Math.min(1000, time - last);
             last = time;
             if (mine !== task || isOver || (isWanted && !isWanted())) { end(reject, new Gone()); if (onGone) onGone(spent); return; }
+            if (over) { end(reject, new Stuck("too much")); return; }
             if (missing || askPassword || document.hidden) return;
             spent += passed;
             still += passed;
@@ -166,7 +250,7 @@
             if (Math.max(spent, slot ? slot.spent : 0) > most || still > (most === MOST_WORK ? MOST_STEP : most)) end(reject, new Stuck("too long"));
         }, 200);
         const end = (run, value) => { window.clearInterval(clock); run(value); };
-        promise.then((value) => end(resolve, value), (err) => end(reject, err));
+        promise.then((value) => (over ? end(reject, new Stuck("too much")) : end(resolve, value)), (err) => end(reject, over && !isGone(err) ? new Stuck("too much") : err));
     });
     // The page that was left while a worker was at it: when the next one gets no answer it is this one that holds the worker up
     let suspect = -1;
@@ -175,14 +259,17 @@
     let canRender = true, hasRendered = false, losses = 0;
     // pages that are not drawn: "complicated", "ended" (the browser stopped there last time) or "bad"
     const bad = new Map();
-    // Both workers anew, without the page that held them up
+    // Both workers anew, without the page that held them up. When all that is kept is too much no page is at fault, unless it is at it again
+    let crowded = -1, starts = [];
     async function restart(i) {
-        const at = suspect >= 0 && suspect !== i ? suspect : i;
+        const isAll = !!over && over.isAll && crowded !== over.i, at = over ? over.i : suspect >= 0 && suspect !== i ? suspect : i;
         suspect = -1;
-        if (at >= 0) spoil(at, "complicated");
+        crowded = isAll ? over.i : -1;
+        if (at >= 0 && !isAll) spoil(at, "complicated");
         slots.forEach((slot) => { slot.proxy = null; if (!slot.hasCanvas && !bad.has(slot.i)) slot.state = ""; });
         endWorkers();
-        if (++restarts > MOST_RESTARTS) { fail("complicated"); throw new Gone(); }
+        starts = starts.filter((time) => Date.now() - time < 300000).concat(isAll ? [] : Date.now());
+        if (starts.length > MOST_RESTARTS) { fail("complicated"); throw new Gone(); }
         try { await openDocument(); } catch (err) { if (!isGone(err)) fail("complicated"); throw new Gone(); }
     }
     const fail = (why) => { if (isOver) return; isOver = true; endWorkers(); say({ t: "failed", why }); };
@@ -207,6 +294,7 @@
     }
     function measure() {
         bar = bar || barOf();
+        size = { w: main.offsetWidth, h: main.offsetHeight };
         const width = main.offsetWidth - (view.fit === "page" && isPaged() ? 0 : bar), height = main.offsetHeight;
         isPair = view.columns === 2 || (view.columns === 0 && isPaged() && view.fit === "page" && width > height * 1.25);
         if (count < 2) isPair = false;
@@ -249,6 +337,24 @@
     // Of two pages beside each other, the one that was gone to or read: it is the place until the person goes on
     let aimed = -1;
     const pageOf = (r) => (isPair && aimed >= 0 && rowOf(aimed) === r ? aimed : firstOf(r));
+    // The place is that of the window's top, {i, x, y} of a page, with where the window was then. A window stands at whole points only, so the place is not
+    // read from it again until the person moves it: each time it would be a little off, and at the top of a page the page before.
+    let held = null, isAway = false, size = { w: 0, h: 0 };
+    const isMeasured = () => !isAway && main.offsetWidth === size.w && main.offsetHeight === size.h;
+    const placeFrom = (top, left) => {
+        const line = top + edge() + (isPaged() ? 0 : 4);
+        let r = rowAt(line);
+        // between two pages it is the next one
+        if (!isPaged() && r < rows - 1 && line >= tops[r] + heightOf(r)) r += 1;
+        const i = pageOf(r), box = boxOf(i);
+        return { i, x: box.width > main.clientWidth + 1 ? clamp((left - box.left) / box.width, 0, 1) : 0, y: clamp((top - (isPaged() ? 0 : origin) + edge() - box.top) / box.height, 0, 1) };
+    };
+    const topNow = () => main.scrollTop + (isPaged() ? 0 : origin);
+    const hold = ({ i, x, y }) => { held = { i, x, y, top: topNow(), left: main.scrollLeft }; return held; };
+    function read() {
+        if (held && (!isMeasured() || ((!isPaged() || rowOf(held.i) === now) && Math.abs(topNow() - held.top) < 1.5 && Math.abs(main.scrollLeft - held.left) < 1.5))) return held;
+        return hold(placeFrom(topNow(), main.scrollLeft));
+    }
     let ownScroll = 0, goal = null;
     function scrollTo(top, left, isSmooth) {
         if (!isPaged()) {
@@ -258,7 +364,7 @@
         }
         ownScroll = Date.now();
         const isGliding = isSmooth && view.isMoving;
-        goal = isGliding ? { top, at: ownScroll } : null;
+        goal = isGliding ? { point: placeFrom(top + (isPaged() ? 0 : origin), left === undefined ? main.scrollLeft : left), at: ownScroll } : null;
         main.scrollTo({ top, left: left === undefined ? main.scrollLeft : left, behavior: isGliding ? "smooth" : "instant" });
     }
     // The point of the window at (cx, cy) as a point of a page
@@ -272,14 +378,13 @@
     function putPoint(point, cx, cy, isSmooth) {
         if (isPaged() && rowOf(point.i) !== now) { now = rowOf(point.i); sizeStrip(); }
         const box = boxOf(point.i);
-        scrollTo(box.top + (isPaged() ? 0 : origin) + point.y * box.height - cy, box.left + point.x * box.width - cx, isSmooth);
+        scrollTo(box.top + (isPaged() ? 0 : origin) + point.y * box.height - cy, point.x <= 0 && !cx ? box.left - edge() : box.left + point.x * box.width - cx, isSmooth);
     }
     // Lay all out anew, and keep the place: that of the window's top, or of the point that is given
     function relayout(change, point) {
         // on its way somewhere: that is the place
-        if (goal && Date.now() - goal.at < 700) main.scrollTo({ top: goal.top, behavior: "instant" });
-        const cx = point ? point.cx : 0, cy = point ? point.cy : edge(), kept = wide && rows ? pointAt(cx, cy) : null;
-        if (kept && !point) kept.i = pageOf(rowOf(kept.i));
+        const kept = !wide || !rows ? null : point ? pointAt(point.cx, point.cy) : goal && Date.now() - goal.at < 700 ? goal.point : read();
+        goal = null;
         if (kept) aimed = kept.i;
         if (change) change();
         measure();
@@ -289,7 +394,7 @@
         if (!isPaged() && kept && tops[rows] > MOST_STRIP) origin = Math.max(0, Math.floor(clamp(tops[rowOf(kept.i)] - MOST_STRIP / 2, 0, tops[rows] - MOST_STRIP)));
         sizeStrip();
         slots.forEach((slot) => putPage(slot));
-        if (kept) putPoint(kept, cx, cy);
+        if (kept) { putPoint(kept, point ? point.cx : 0, point ? point.cy : edge()); if (point) { held = null; read(); } else hold(kept); }
         refresh();
     }
     function setSize(i, w, h) {
@@ -324,7 +429,7 @@
         slot.el.remove();
         slot.el.querySelectorAll("canvas").forEach((canvas) => { canvas.width = canvas.height = 0; });
         if (slot.isNoted) say({ t: "gone", page: slot.i + 1 });
-        if (slot.proxy) { try { slot.proxy.cleanup(); } catch (err) { /* it is at work */ } }
+        if (slot.proxy) { try { slot.proxy.cleanup(); } catch (err) { /* it is at work */ } tellWorkers(slot.i, true); }
         drawMarks();
     }
     const isShown = (i) => shown.includes(i);
@@ -394,6 +499,7 @@
                 const seen = shown.map((i) => slots.get(i)).filter(Boolean), beside = Array.from(slots.values()).filter((slot) => !isShown(slot.i));
                 const slot = seen.find(needsCanvas) || seen.find(needsText) || (resting && seen.find((one) => { const part = partOf(one); return part && one.state !== "bad" && !isSamePart(one.detail && one.detail.part, Object.assign(part, { scale: one.scale })); })) || beside.find(needsCanvas) || beside.find(needsText);
                 if (!slot) return;
+                tellWorkers(slot.i);
                 try {
                     if (needsCanvas(slot)) await draw(slot);
                     else if (needsText(slot)) await putText(slot);
@@ -699,6 +805,44 @@
         });
         return out.sort((a, b) => a.page - b.page);
     }
+    // The place in the words that is nearest to a point of the window: {node, offset}
+    function wordsAt(x, y) {
+        let best = null, least = Infinity;
+        slots.forEach((slot) => {
+            if (!slot.layer) return;
+            const page = slot.el.getBoundingClientRect();
+            if (page.bottom < -200 || page.top > main.clientHeight + 200) return;
+            slot.spans.forEach((span) => {
+                if (!span.firstChild || !span.isConnected) return;
+                const box = span.getBoundingClientRect(), far = Math.hypot(Math.max(box.left - x, 0, x - box.right), 3 * Math.max(box.top - y, 0, y - box.bottom));
+                if (box.width && far < least) { least = far; best = { span, box }; }
+            });
+        });
+        if (!best) return null;
+        const { span, box } = best, node = span.firstChild, inX = clamp(x, box.left + 0.5, Math.max(box.left + 0.5, box.right - 0.5)), inY = clamp(y, box.top + 1, Math.max(box.top + 1, box.bottom - 1));
+        const at = document.caretPositionFromPoint ? document.caretPositionFromPoint(inX, inY) : null, range = at || !document.caretRangeFromPoint ? null : document.caretRangeFromPoint(inX, inY);
+        const found = at ? { node: at.offsetNode, offset: at.offset } : range ? { node: range.startContainer, offset: range.startOffset } : null;
+        return found && found.node === node ? found : { node, offset: x > (box.left + box.right) / 2 ? node.length : 0 };
+    }
+    // A selection that the mouse begins beside the words: a browser begins none there, or one from the page's first word. {x, y, start, at, timer}
+    let dragged = null;
+    function onDrag(event) {
+        if (!dragged) return;
+        dragged.at = { x: event.clientX, y: event.clientY };
+        if (!dragged.start) {
+            if (Math.hypot(event.clientX - dragged.x, event.clientY - dragged.y) < 4) return;
+            dragged.start = wordsAt(dragged.x, dragged.y);
+            if (!dragged.start) { dragged = null; return; }
+            // past the edge of the window it goes on
+            dragged.timer = window.setInterval(() => { const { y } = dragged.at, more = y < 0 ? y : y > main.clientHeight ? y - main.clientHeight : 0; if (more && !isPaged()) { person = Date.now(); main.scrollBy(0, clamp(more, -60, 60)); extend(); } }, 50);
+        }
+        extend();
+    }
+    function extend() {
+        const { start, at } = dragged, end = wordsAt(at.x, at.y);
+        if (end && start.node.isConnected) window.getSelection().setBaseAndExtent(start.node, start.offset, end.node, end.offset);
+    }
+    function endDrag() { if (dragged) window.clearInterval(dragged.timer); dragged = null; }
     let hadSelection = false, isDown = false, selecting = 0;
     function onSelection() {
         window.clearTimeout(selecting);
@@ -729,6 +873,7 @@
             if (!isWanted() || isOver) return;
             if (!doc) { await wait(100); i -= 1; continue; }
             let text = null;
+            tellWorkers(i);
             try { text = await textOf(i, isWanted); } catch (err) {
                 if (!isWanted()) return;
                 if (err instanceof Stuck) { isAtWork = true; try { await restart(-1); } catch (none) { return; } finally { isAtWork = false; } }
@@ -756,9 +901,7 @@
 
     let settling = 0, lastWhy = "layout", lastHow = "";
     function place() {
-        const line = main.scrollTop + origin + edge() + (isPaged() ? 0 : 4), r = rowAt(line), i = pageOf(r), box = boxOf(i);
-        const y = isPaged() && heightOf(r) <= main.clientHeight ? 0 : clamp((main.scrollTop + edge() - box.top) / box.height, 0, 1);
-        const x = box.width > main.clientWidth + 1 ? clamp((main.scrollLeft - box.left) / box.width, 0, 1) : 0;
+        const { i, x, y } = read(), r = rowOf(i), box = boxOf(i);
         const bottom = main.scrollTop + main.clientHeight, end = r >= rows - 1 || (!isPaged() && rowAt(bottom + origin) >= rows - 1) ? boxOf(count - 1) : null;
         // the last part of the window that is seen, for what is marked on it
         const till = pointAt(0, main.clientHeight - 1), last = isPaged() ? Math.max(...pagesOf(r)) : till.i, slot = slots.get(i);
@@ -817,7 +960,9 @@
         aimed = i;
         const isMark = at.start !== undefined && at.end > at.start, x = Number(at.x) || 0;
         putPoint({ i, y, x: isMark ? 0 : x }, 0, isMark || at.dest !== undefined ? Math.min(edge() + (isMark ? height * 0.25 : 0), height) : edge());
+        // a place near the end of the file cannot be at the window's top, and is the place all the same
         if (at.edge === "end" || at.share >= 1) scrollTo(isPaged() ? 1e9 : tops[rows], undefined);
+        else if (!isMark) hold({ i, x, y });
         refresh();
         tellSoon(reason, "go");
         // some words stand where they can be read, also in a page that is wider than the window
@@ -837,6 +982,7 @@
         told = "";
         now = r;
         aimed = -1;
+        held = null;
         sizeStrip();
         scrollTo(isEnd ? 1e9 : 0, Math.max(0, (strip.offsetWidth - main.clientWidth) / 2));
         slots.forEach((slot) => { if (rowOf(slot.i) === r) putPage(slot); });
@@ -918,11 +1064,18 @@
         if (event.button) return;
         isDown = true;
         down = { x: event.clientX, y: event.clientY, at: Date.now(), isTouch: event.pointerType === "touch", hadSelection, isWide: isWide(), left: main.scrollLeft };
+        endDrag();
+        const { target } = event, isOnWords = target.closest && target.closest(".text span:not(.markedContent), .links a, .said");
+        if (event.pointerType === "touch" || event.shiftKey || isOnWords || event.clientX >= main.clientWidth || event.clientY >= main.clientHeight) return;
+        dragged = { x: event.clientX, y: event.clientY, start: null, at: null, timer: 0 };
+        document.querySelectorAll(".is-selecting").forEach((one) => one.classList.remove("is-selecting"));
+        main.setPointerCapture(event.pointerId);
     }
     function onUp(event) {
         const was = down;
         isDown = false;
         down = null;
+        endDrag();
         document.querySelectorAll(".is-selecting").forEach((one) => one.classList.remove("is-selecting"));
         onSelection();
         if (!was || event.type === "pointercancel" || pinch) return;
@@ -984,6 +1137,8 @@
         const on = (target, type, run, more) => target.addEventListener(type, run, Object.assign({ capture: true }, more));
         on(document, "keydown", (event) => { person = Date.now(); onKey(event); });
         on(document, "pointerdown", onDown);
+        on(document, "pointermove", onDrag);
+        on(document, "mousedown", (event) => { if (!dragged) return; event.preventDefault(); window.getSelection().removeAllRanges(); window.focus(); main.focus({ preventScroll: true }); });
         on(document, "pointerup", onUp);
         on(document, "pointercancel", onUp);
         on(document, "selectionchange", onSelection);
@@ -999,9 +1154,10 @@
         });
         let frame = 0;
         on(main, "scroll", () => {
-            if (!rows) return;
+            // what the browser does as the window changes is made good by relayout
+            if (!rows || !isMeasured()) return;
             resting = false;
-            const isOwn = Date.now() - ownScroll < 700 && person <= ownScroll;
+            const was = held, isOwn = read() === was || (Date.now() - ownScroll < 700 && person <= ownScroll);
             if (!frame) frame = window.requestAnimationFrame(() => {
                 frame = 0;
                 const is = main.scrollTop;
@@ -1011,7 +1167,15 @@
             });
             if (isOwn) tellSoon("layout"); else { going += 1; tellSoon("turn", "scroll"); }
         });
-        new window.ResizeObserver(() => { if (rows && !pinch) { relayout(); told = ""; tellSoon("layout"); } }).observe(main);
+        new window.ResizeObserver(() => {
+            // not shown at all: the place stays, and is taken again when it is
+            if (!main.offsetWidth || !main.offsetHeight) { isAway = true; return; }
+            if (!rows || pinch) return;
+            relayout();
+            isAway = false;
+            told = "";
+            tellSoon("layout");
+        }).observe(main);
         document.addEventListener("visibilitychange", () => pump());
         // the pages have the focus when the frame has, so that Tab goes on to their links
         window.addEventListener("focus", () => { if (document.activeElement === document.body && window.getSelection().isCollapsed) main.focus({ preventScroll: true }); });

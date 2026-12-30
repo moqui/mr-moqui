@@ -12,7 +12,7 @@
 (function (root) {
     "use strict";
     const { moqui } = root, reader = moqui.bookReader;
-    const { L, clamp, wait, versioned, statusOf, notes, silent, LOAD, STILL, BEAT, MOST_SILENT, MARKS, NOTED } = reader.parts;
+    const { L, clamp, wait, versioned, statusOf, listened, bytesOf, notes, silent, LOAD, STILL, BEAT, MOST_SILENT, MARKS, NOTED } = reader.parts;
 
     const LIBS = "/libs/pdfjs/", OWN = /^(cmaps\/[\w-]{1,60}\.bcmap|standard_fonts\/Foxit\w{1,40}\.pfb|openjpeg\.wasm|jbig2\.wasm)$/;
     const CHUNK = 65536, PIECE = 2 * 1024 * 1024, AT_ONCE = 5;
@@ -25,13 +25,19 @@
         damaged: "This file is damaged, or is no PDF.", complicated: "This file is too complicated to be shown.", tooLarge: "This file is too large to be shown here.",
         encrypted: "This file is locked in a way that is not known here.", unsupported: "This browser cannot show a PDF here.", failed: "The file could not be read."
     };
+    // The bytes of a file of pdf.js; a request that is not answered is made once more
+    async function ownFile(name, signal) {
+        const get = () => listened(async (ends, heard) => {
+            const answer = await root.fetch(versioned(LIBS + name), { signal: ends });
+            if (!answer.ok) throw new Error("no " + name);
+            heard();
+            return bytesOf(answer, heard);
+        }, signal);
+        try { return await get(); } catch (err) { if (!err.isQuiet) throw err; return get(); }
+    }
     // the scripts of pdf.js as text, once for the page
     let scripts = null;
-    const scriptsOf = () => scripts || (scripts = Promise.all(["pdf.min.mjs", "pdf.worker.min.mjs", "pdf.renderer.min.mjs"].map(async (name) => {
-        const answer = await root.fetch(versioned(LIBS + name));
-        if (!answer.ok) throw new Error("no " + name);
-        return answer.text();
-    })).catch((err) => { scripts = null; throw err; }));
+    const scriptsOf = () => scripts || (scripts = Promise.all(["pdf.min.mjs", "pdf.worker.min.mjs", "pdf.renderer.min.mjs"].map(async (name) => new root.TextDecoder().decode(await ownFile(name)))).catch((err) => { scripts = null; throw err; }));
 
     const num = (value, low, high) => clamp(Number(value) || 0, low, high);
     const text = (value, most) => (typeof value === "string" ? value.slice(0, most) : "");
@@ -49,13 +55,28 @@
         // ---- the file, by ranges ----
 
         class Stop extends Error { constructor(why) { super(why); this.why = why; } }
-        // The bytes [from, to) of the file. A connection that is lost is waited for as long as the book is open.
+        // The bytes [from, to) of the file. A connection that is lost is waited for as long as the book is open,
+        // and a request that is not answered (listened) is made again.
         async function range(from, to) {
             if (whole) return whole.slice(from, to);
             if (first && to <= first.byteLength) return first.slice(from, to);
-            for (let tries = 1; !isOver; tries++) {
-                let answer = null, after = 0;
-                try { answer = await vm.loadMember("", { what: "range", range: "bytes=" + from + "-" + (to - 1), structureTag: tag, signal: signal.signal }); } catch (err) { if (isOver) break; const status = statusOf(err); answer = status ? { status, headers: new root.Headers() } : null; }
+            for (let tries = 1, silences = 0; !isOver; tries++) {
+                let answer = null, after = 0, given = null;
+                try {
+                    await listened(async (ends, heard) => {
+                        answer = await vm.loadMember("", { what: "range", range: "bytes=" + from + "-" + (to - 1), structureTag: tag, signal: ends });
+                        heard();
+                        const isPart = answer.status === 206;
+                        if (isPart || (answer.status === 200 && !(Number(answer.headers.get("Content-Length")) > MOST_WHOLE))) given = await bytesOf(answer, heard, isPart ? to - from : MOST_WHOLE);
+                    }, signal.signal);
+                } catch (err) {
+                    if (isOver) break;
+                    const status = statusOf(err);
+                    if (err.isMuch) throw new Stop(answer.status === 206 ? "failed" : "tooLarge");
+                    if (err.isQuiet) silences += 1;
+                    // of an answer that broke off the rest is asked for again
+                    answer = status ? { status, headers: new root.Headers() } : null;
+                }
                 const status = answer ? answer.status : 0;
                 if (status === 206 || status === 200) {
                     try {
@@ -64,20 +85,20 @@
                         if (isPart && Number(begin) !== from) throw new Stop("failed");
                         if (length && ((isPart && Number(all) !== length) || (etag && now && now !== etag))) throw new Stop("changed");
                         if (!isPart && Number(all) > MOST_WHOLE) { if (answer.body) answer.body.cancel().catch(() => {}); throw new Stop("tooLarge"); }
-                        const bytes = await answer.arrayBuffer();
+                        const bytes = given;
                         if (!isPart) { if (bytes.byteLength > MOST_WHOLE) throw new Stop("tooLarge"); whole = bytes; length = bytes.byteLength; return whole.slice(from, to); }
                         if (!bytes.byteLength || bytes.byteLength > Number(end) - Number(begin) + 1) throw new Stop("failed");
                         if (!length) { length = Number(all); etag = now; }
                         if (vm.isOffline) vm.isOffline = false;
                         return bytes;
-                    } catch (err) { if (err instanceof Stop) throw err; }
+                    } catch (err) { if (err instanceof Stop) throw err; console.warn("m-book-reader: an answer that is none", err); }
                 } else if (status === 409 || status === 412 || (status === 416 && length)) throw new Stop("changed");
                 else if (status === 401) tells("onSignedOut");
                 else if (status && status !== 429 && status < 500) throw new Stop("failed");
                 if (status !== 401) after = answer ? Number(answer.headers.get("Retry-After")) || 0 : 0;
                 // the first is given up, as nothing is open yet
-                if (!length && tries >= 7) throw new Stop(status === 401 ? "signedOut" : "failed");
-                if (tries === 4) vm.isOffline = true;
+                if (!length && (tries >= 7 || silences >= 3)) throw new Stop(status === 401 ? "signedOut" : "failed");
+                if (tries === 4 || silences) vm.isOffline = true;
                 await wait(after ? after * 1000 : Math.min(8000, 250 * 2 ** Math.min(tries, 6) * (0.7 + Math.random() * 0.6)));
             }
             throw new Stop("over");
@@ -114,7 +135,7 @@
         let files = 0;
         async function giveFile(id, name) {
             let bytes = null;
-            if (++files <= MOST_FILES && OWN.test(name)) try { const answer = await root.fetch(versioned(LIBS + name)); if (answer.ok) bytes = await answer.arrayBuffer(); } catch (err) { console.warn("m-book-reader: " + name, err); }
+            if (++files <= MOST_FILES && OWN.test(name)) try { bytes = await ownFile(name, signal.signal); } catch (err) { console.warn("m-book-reader: " + name, err); }
             say({ t: "file", id, bytes }, bytes ? [bytes] : []);
         }
 
@@ -206,8 +227,9 @@
             if (length > MOST_FILE) throw Object.assign(new Error("too large"), { why: "tooLarge", said: L(FAILS.tooLarge) });
             await Promise.race([ready, opened]);
             if (isOver || mine !== port) throw new Stop("over");
-            const isSmall = root.matchMedia("(pointer: coarse)").matches || Number(root.navigator.deviceMemory || 8) <= 4;
-            say({ t: "code", main, worker, renderer, limits: isSmall ? { pixels: 5e6, all: 20e6, image: 40e6 } : { pixels: 16e6, all: 64e6, image: 120e6 },
+            // by the memory of the device, in GB, where the browser says it (at most 8, and in Chrome alone); a phone that does not is taken for a small one
+            const memory = Number(root.navigator.deviceMemory) || (root.matchMedia("(pointer: coarse)").matches ? 3 : 8), isSmall = memory <= 4;
+            say({ t: "code", main, worker, renderer, limits: Object.assign(isSmall ? { pixels: 5e6, all: 20e6, image: 40e6 } : { pixels: 16e6, all: 64e6, image: 120e6 }, { page: memory >= 8 ? 1e9 : memory >= 4 ? 5e8 : memory >= 3 ? 3e8 : 2e8 }),
                 words: { page: L("Page {page}"), noText: L("This page is a picture. Its words cannot be found, marked or read aloud."), tooMuch: L("This page has too much text for it to be found, marked or read aloud."),
                     complicated: L("This page is too complicated to be shown."), bad: L("This page could not be shown."), ended: L("The browser stopped at this page last time."), anyway: L("Show it anyway"), link: L("Link") } });
             // what it is given is gone from here, and may be asked for once more
