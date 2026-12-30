@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- m-book-reader (docs/ui/Qvt-Client.md, Book reader) over books made by service/example/GalleryBook.js: one of text, one of pictures with a fixed layout, and
-    one that is read from right to left. The place, the marks and the settings stay in the page. Not in the menu: /qapps/gallery/Book. -->
+    one that is read from right to left; and over a PDF made by GalleryPdf.js. The place, the marks and the settings stay in the page. Not in the menu: /qapps/gallery/Book. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Book" default-menu-include="false" render-modes="qvue,tui">
     <transition name="book" method="get" read-only="true">
@@ -36,6 +36,12 @@ along with this software (see the LICENSE.md file). If not, see
                 else ec.web.sendError(member.reasonCode === 'busy' ? 503 : member.reasonCode === 'changed' ? 409 : member.reasonCode === 'tooComplicated' ? 422 : 404, member.message || 'Not in the book', null)
             ]]></script>
         </actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- the PDF, by the ranges that the reader asks for; its address names the revision, as an answer may be kept -->
+    <transition name="file" method="get" read-only="true">
+        <actions><script>const {fileOf} = ec.resource.script("component://example/service/example/GalleryPdf.js"), file = fileOf()
+            ec.web.sendPinnedResourceResponse(file.location, file.tag, file.size, true, "The Lane.pdf")</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="search" method="get" read-only="true">

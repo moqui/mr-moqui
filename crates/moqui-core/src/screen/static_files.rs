@@ -42,7 +42,7 @@ const BLOCKED_EXTENSIONS: [&str; 9] = [
 /// The file types sent from beside a screen: what a page loads or shows. A file of another type, or with no extension, is
 /// not found, so a note, an archive or a configuration file left in the directory is not published (OWASP ASVS 13.4.7).
 /// `webapp@static-types-append` adds types; a source ([`BLOCKED_EXTENSIONS`]) stays refused even then.
-const SERVED_EXTENSIONS: [&str; 32] = [
+const SERVED_EXTENSIONS: [&str; 34] = [
     "css",
     "js",
     "mjs",
@@ -78,6 +78,9 @@ const SERVED_EXTENSIONS: [&str; 32] = [
     "pmtiles",
     // a 3D model in one file (binary glTF)
     "glb",
+    // the character maps and fonts that pdf.js asks for by name (libs/pdfjs)
+    "bcmap",
+    "pfb",
 ];
 
 /// A versioned or minified file: its name changes with its content, so it is kept a year (not in Java).

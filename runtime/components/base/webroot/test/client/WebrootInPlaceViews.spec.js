@@ -238,6 +238,7 @@ const LANES = VIEWS.replace("[&quot;list&quot;,&quot;board&quot;,&quot;calendar&
     .replace("taskList()+'", `taskList()+'<m-dynamic-dialog id="Add" url="/apps/Add?version='+version+'" button-text="Add one"></m-dynamic-dialog>'+'`)
     .replace("'/apps/Task.qvt':", "'/apps/Add.qvt':()=>'<i id=\"AddVersion\">'+asked[asked.length-1].split('version=')[1]+'</i>','/apps/Task.qvt':")
     .replace("orderId:\\'O1\\',name:\\''", "orderId:\\'O1\\',version:\\''+version+'\\',name:\\''")
+    .replace('action="/hold"', "action=\"/hold\" :fields-initial=\"{version:\\''+version+'\\'}\"")
     .replace("'/save':()=>{", "'/save':()=>{if(window.body.get('version')!==String(version))return {errors:['Changed meanwhile']};version++;").replace("return '/apps/Order?orderId=O1';},'/note'", "return '/apps/Order?orderId=O1'+added;},'/note'")
     .replace("'/move':()=>{const task=", "'/move':()=>{const body=window.body;moves.push([body.get('id'),body.get('stage'),body.get('previousSiblingId'),body.get('version')].join(':'));if(body.get('version')!==String(version))return {errors:['Changed meanwhile']};version++;order.status='After '+moves.length;const from=tasks.findIndex((one)=>one.id===body.get('id')),[one]=tasks.splice(from,1);tasks.splice(tasks.findIndex((other)=>other.id===body.get('previousSiblingId'))+1,0,one);const task=")
     .replace("const to=answers[at.pathname]();", "const to=answers[at.pathname]();if(to&&to.errors)return new Response(JSON.stringify(to),{headers:{'Content-Type':'application/json'}});")
@@ -308,6 +309,29 @@ feature("a dialog beside the list opened while a step is saved has the version f
     then({ before, after }) {
         before == 0
         after == ["2", "After 1", 1, 1, "T2:todo T1:done"]
+    }
+})
+
+feature("a dialog of the page that is open keeps what it was opened with, though another person saved meanwhile: the page is drawn for a move once it is closed", {
+    when() {
+        const page = lanesPage("window.holding=true;")
+        const hold = () => page.evaluate(() => { const form = moqui.screenForms.find((one) => one.$el.isConnected && one.$attrs.name === "Hold"); return form && form.fields.version })
+        page.evaluate(() => { put("T1", "done", 2); named("Put on hold").click(); return true })
+        page.waitFor(() => held.length === 1 && !!document.querySelector(".q-dialog"))
+        const opened = hold()
+        // the move is saved, and then what somebody else did
+        page.evaluate(() => { held[0](); return true })
+        page.waitFor(() => moves.length === 1 && !list().laneQueue.changes.length)
+        page.evaluate(() => { version = 7; order.status = "Theirs"; return new Promise((done) => setTimeout(() => done(true), 700)) })
+        const open = [hold(), page.evaluate(() => text("Status") !== "Theirs")]
+        page.press("Escape")
+        page.waitFor(() => text("Status") === "Theirs" && idle(), { timeout: 5 })
+        return { opened, open, steps: page.evaluate(() => steps()) }
+    },
+    then({ opened, open, steps }) {
+        opened == "1"
+        open == ["1", true]
+        steps == "T2:todo T1:done"
     }
 })
 
