@@ -92,9 +92,11 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="newIncomingMessage" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
-        <!-- the form's names are its own: under the names of the list's filters the answer would be the list of that type and remote -->
+        <!-- the form's names are its own: under the names of the list's filters the answer would be the list of that type and remote;
+            remoteMessageId is a script's to give -->
         <service-call name="org.moqui.impl.SystemMessageServices.receive#IncomingSystemMessage"
-                in-map="{systemMessageTypeId:newTypeId, systemMessageRemoteId:(newRemoteId || null), messageText:messageText}"/>
+                in-map="{systemMessageTypeId:newTypeId, systemMessageRemoteId:(newRemoteId || null),
+                    remoteMessageId:(context.remoteMessageId || null), messageText:messageText}"/>
         <default-response url="."/>
     </transition>
 
