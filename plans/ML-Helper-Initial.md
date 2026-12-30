@@ -34,6 +34,7 @@ replaces the ten plans listed [at the end](#the-archived-plans), archived 2026-1
 | One round each: Glimmer IQ3's 512-token prompt and Nano Q3_K's decode, on Vulkan | done (2026-12-25). Nano: the router's scores and the experts' input come to the host in one read, 40.5 to 41.4 tokens a second with the same logits (llama.cpp 42.3). Glimmer: no change, at 1,362 tokens a second. llama.cpp's 1,804 comes from products that add up in FP16, which reached 1,483 here and changed the logits; FP16 inputs shared by gate and up could give 0.5% at most, as converting them takes 16 us a layer. The kernels now take only fixes until 0.1.0 |
 | The local helper in a container, from the Built-in page | done: on Docker, an administrator switched the chat models to a container and back twice on the page, and the server's own helper kept the embeddings (2026-12-25). `auto` takes the CPU over this machine's integrated GPU; with the GPU named, the image answered on it. NVIDIA and Podman are in [Testing-Needed](Testing-Needed.md) |
 | Assist's checks corrected, screens described in search, new baselines, a chat model guide | done (2026-12-25), 84 runs each: Glimmer IQ3_XXS and INT4 at `low` 0.99, NemoChonk Q3_K at `low` 0.89, Qwen4 IQ3_S with no reasoning 0.75 ([Which chat model](../docs/ai/Built-In-Models.md#which-chat-model)). The Claude models and Qwen4 UD-Q4_K_XL have not been run on the corrected checks |
+| Small speech models for a weak CPU: TinyASR, Phonon 31M and Pocket TTS | done (2026-12-30), measured on a fast CPU only: [below](#small-speech-models-for-a-weak-cpu) |
 | The helper's images published to GitHub's registry, which the seed data names (a release step, the user's) | open |
 | A last look at upstream Candle | open |
 
@@ -58,6 +59,42 @@ replaces the ten plans listed [at the end](#the-archived-plans), archived 2026-1
 
 Security findings of the engine and its helpers are kept with the others, in [Security-Review2](Security-Review2.md); the
 attack surface is in [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md).
+
+### Small speech models for a weak CPU
+
+The user, 2026-12-30: add TinyASR on its own Rust runtime, and Phonon 31M and Pocket TTS with the `ptts` crate, for systems
+with no GPU and a CPU much weaker than ours. The guide is
+[Built-In-Models](../docs/ai/Built-In-Models.md#small-speech-models), with the speeds and memory.
+
+| Work | State |
+|---|---|
+| `tinyasr-en-es-it-pt`: recordings and live, with words' times and the language told from the speech | done |
+| `phonon-31m-en`, twelve voices | done |
+| `pocket-tts-en`, `-fr`, `-de`, `-es`, `-it`, `-pt`, with numbers put in words | done. French and German were checked by hearing numbers back with Qwen3-ASR; the opt-in tests cover the four languages TinyASR hears |
+| Each measured on a weak machine (two to four old cores, 4 GB) | open: only the Ryzen 9 9900X held to one and four cores |
+
+Decided while building:
+
+- They are native models with a script each, not ports to candle, which would be slower and add nothing on a CPU.
+- They are in a feature of moqui-ml, `small-speech`, which only the helper turns on, so the apps are no larger.
+- The weights are held at f32: `q8_0` takes half the memory and up to four times as long on this CPU.
+- Left out: Phonon 40M (CC BY-NC); Pocket TTS's voices `cosette` and `jean` (CC BY-NC), `rafael` and `juergen` (no clear
+  source); TinyASR's paragraph model, which nothing here needs.
+
+Later:
+
+- TinyASR's other packs (38 and 75 languages), and choosing the pack by the language.
+- The Set up page suggesting these where there is no GPU, and one copy of TinyASR shared by its sessions.
+- The apps, once their size with the feature is judged; phones have their own speech now.
+- A speaking rate, which neither voice model has.
+- Qwen3-ASR ran about 12 times slower with the helper held to four cores (`taskset`), more than the cores explain. Cause not
+  found; it matters for containers with a CPU limit.
+
+**TinyASR's licence and source.** The project moved from GPL-3.0 to Apache-2.0 on 2026-12-29 (`ded454fb8`). The release on
+crates.io is still the GPL one, and the git repository is 1.3 GB with every model, so `crates/moqui-ml/vendor` holds a copy of
+the source at `c2e03f264`, from after the change. Back to crates.io at its next release. To know: four commits from the GPL
+time are by three outside contributors, and the repository records no consent of theirs to the change. Its owner made the
+change and says the code is Apache-2.0; asking upstream would settle it.
 
 ### Larger Qwen4 files
 

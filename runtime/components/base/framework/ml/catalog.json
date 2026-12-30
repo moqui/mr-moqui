@@ -695,6 +695,862 @@
       "working_memory_mb": 1536
     },
     {
+      "id": "tinyasr-en-es-it-pt",
+      "mode": "stt",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "TinyASR, English, Spanish, Italian and Portuguese",
+      "description": "Speech to text in four languages with the words' times, for recordings and live captions on a weak CPU with no GPU: a 40 MB download, about 130 MB of memory and one core. Less accurate than Qwen3 ASR.",
+      "script": "component://framework/ml/tinyasr.js",
+      "settings": {
+        "beam": 4,
+        "live_beam": 1,
+        "low_cpu": true,
+        "detect_ms": 2000
+      },
+      "settings_offered": [
+        {"name": "language", "title": "Language", "type": "choice", "choices": ["en", "es", "it", "pt"], "unset": "told from the speech", "description": "The language it hears when a caller names none."},
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "TelegramMessenger/TinyASR",
+      "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+      "files": [
+        {
+          "path": "models/en-es-it-pt.tzf.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",
+          "sha256": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+          "size": 32201841
+        },
+        {
+          "path": "models/silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size": 1936861
+        },
+        {
+          "path": "models/tinylid.bin.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+          "size": 3877996
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "TinyASR and TinyLID by Telegram Messenger (Apache-2.0), trained mainly on YODAS v3 (CC BY 3.0); Silero VAD by the Silero Team (MIT)",
+      "languages": ["en", "es", "it", "pt"],
+      "working_memory_mb": 192
+    },
+    {
+      "id": "phonon-31m-en",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Phonon 31M, English",
+      "description": "English text to speech with twelve voices (no voice cloning), for a weak CPU with no GPU: a 110 MB download, about 400 MB of memory and one core.",
+      "script": "component://framework/ml/phonon.js",
+      "settings": {
+        "voice": "easton"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "gradium/phonon-31m-en",
+      "revision": "92741c5b07d085ff840e26fea8ce43110b87852f",
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f/config.json",
+          "sha256": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+          "size": 4634
+        },
+        {
+          "path": "model.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f/model.safetensors",
+          "sha256": "8a04cf833cfe69b67c2ec968b2d31244655b9accc84ade9c0ebcc176f2074607",
+          "size": 102823920
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f/tokenizer.json",
+          "sha256": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+          "size": 277967
+        },
+        {
+          "path": "voices/LMDIYE0Oa377Qh6Z.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/LMDIYE0Oa377Qh6Z.safetensors",
+          "sha256": "45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4",
+          "size": 256136
+        },
+        {
+          "path": "voices/40QrMVgAxFiUnP9f.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/40QrMVgAxFiUnP9f.safetensors",
+          "sha256": "0de1098d1051686a138d068e83ff09deb5053328bc74ec9541a1fdb90bfc24da",
+          "size": 256136
+        },
+        {
+          "path": "voices/0zLApsZfVLLNaEGl.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/0zLApsZfVLLNaEGl.safetensors",
+          "sha256": "dc1341c8937af5534e6bbcc5c0fc5e7c10312229b59061228074f93683fe2261",
+          "size": 256136
+        },
+        {
+          "path": "voices/_6Aslh2DxfmnRLmP.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/_6Aslh2DxfmnRLmP.safetensors",
+          "sha256": "beae9e4030efce0a935fcb0f807dc0784d598bcaa87ad4aacb047436b1eaa411",
+          "size": 256136
+        },
+        {
+          "path": "voices/NbpkqMVS3CJeq2j8.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/NbpkqMVS3CJeq2j8.safetensors",
+          "sha256": "97c7f8c253413574406ab80dd23f49c3ebb2517163b00a9bf86b9c4cf43e7e23",
+          "size": 256136
+        },
+        {
+          "path": "voices/NIWIOv5vTi5eRMj8.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/NIWIOv5vTi5eRMj8.safetensors",
+          "sha256": "444378eb06b7c492b86e8fc7d13e4db1a3c0cf3e68891a960bf6f0a41a13ef35",
+          "size": 256136
+        },
+        {
+          "path": "voices/vjFyp2BcCyTlUmYb.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/vjFyp2BcCyTlUmYb.safetensors",
+          "sha256": "958ea94da14f46dd48c7f64adac11ed2ad2aa45f7ccd165dfebab5272664402e",
+          "size": 256136
+        },
+        {
+          "path": "voices/4SZHfMpw-p46Ywgs.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/4SZHfMpw-p46Ywgs.safetensors",
+          "sha256": "6b3da6e2d796a20c51af892c482bd6509fb88267a221aff83c870843dee2a123",
+          "size": 256136
+        },
+        {
+          "path": "voices/X6NceqF285Gr04gb.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/X6NceqF285Gr04gb.safetensors",
+          "sha256": "4de75497fff3030168e8aa6dca23ffeb332b1bc8c25d0bf3507ceadac953ae9c",
+          "size": 256136
+        },
+        {
+          "path": "voices/YyKcxPG7iIgS3jsK.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/YyKcxPG7iIgS3jsK.safetensors",
+          "sha256": "3169d74b47a54d1eb15e4c243f56393abe9fe90c7e1c308ecf96ee67618b152a",
+          "size": 256136
+        },
+        {
+          "path": "voices/6PWnV0Nq4wu7RVBT.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/6PWnV0Nq4wu7RVBT.safetensors",
+          "sha256": "56494ee67d533ad227ff0dfd0b1c13ff5aa91f1ad6e596e66c2986ba3005e844",
+          "size": 256136
+        },
+        {
+          "path": "voices/GgfEkEJtxZR7gnpy.safetensors",
+          "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/GgfEkEJtxZR7gnpy.safetensors",
+          "sha256": "eb3cd47418349e618408c16bea7153988b3ad04b41a6033039dd474a9a4dcd23",
+          "size": 256136
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Phonon 31M and its voices by Gradium (Apache-2.0), built on Pocket TTS and the Mimi codec by Kyutai",
+      "languages": ["en"],
+      "voices": [
+        {
+          "id": "easton",
+          "name": "Easton (US)",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "micah",
+          "name": "Micah (US)",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "trevor",
+          "name": "Trevor (US)",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "russell",
+          "name": "Russell (US)",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "zoey",
+          "name": "Zoey (US)",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "juniper",
+          "name": "Juniper (US)",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "everly",
+          "name": "Everly (US)",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "harper",
+          "name": "Harper (US)",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "alfie",
+          "name": "Alfie (UK)",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "hugh",
+          "name": "Hugh (UK)",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "maeve",
+          "name": "Maeve (UK)",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "freya",
+          "name": "Freya (UK)",
+          "language": "en",
+          "gender": "female"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
+      "id": "pocket-tts-en",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Pocket TTS, English",
+      "description": "English text to speech with eight voices (no voice cloning), for a weak CPU with no GPU: a 270 MB download, about 700 MB of memory and one core.",
+      "script": "component://framework/ml/pocket_tts.js",
+      "settings": {
+        "model_language": "en",
+        "voice": "alba"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "kyutai/pocket-tts-without-voice-cloning",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "files": [
+        {
+          "path": "languages/english/model.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/model.safetensors",
+          "sha256": "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d",
+          "size": 219029196
+        },
+        {
+          "path": "languages/english/tokenizer.json",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/tokenizer.json",
+          "sha256": "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687",
+          "size": 245020
+        },
+        {
+          "path": "languages/english/embeddings/alba.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/alba.safetensors",
+          "sha256": "5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c",
+          "size": 6244152
+        },
+        {
+          "path": "languages/english/embeddings/anna.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/anna.safetensors",
+          "sha256": "626a19a37e3cbf5cac1e6893748c3f0dd2081b26b1ce787ae0deb42cb1ddb7f6",
+          "size": 7620408
+        },
+        {
+          "path": "languages/english/embeddings/caro_davy.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/caro_davy.safetensors",
+          "sha256": "90309a130521328aa79f33b5ccc6008ba26163f621967455c0ed5c7b9e2854fd",
+          "size": 5064504
+        },
+        {
+          "path": "languages/english/embeddings/mary.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/mary.safetensors",
+          "sha256": "fc75f7c7cefa8c0b1957ac564037dfaac053dd067ceeffff27982f87314b5a35",
+          "size": 5949240
+        },
+        {
+          "path": "languages/english/embeddings/bill_boerst.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/bill_boerst.safetensors",
+          "sha256": "a4510681c5ca6ac978b9fee83fc8a0d6569f7627b380caab0c5d23c53e4c0607",
+          "size": 6539064
+        },
+        {
+          "path": "languages/english/embeddings/charles.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/charles.safetensors",
+          "sha256": "007c66f069aa3a564139974e5d4e1e1902ae95d91e76963bee64f4309a75cf8f",
+          "size": 6195000
+        },
+        {
+          "path": "languages/english/embeddings/paul.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/paul.safetensors",
+          "sha256": "940ebd4c051aec0a9f7802f5ba36f3265be68029f5ae01c4b1322d50cfb4e03d",
+          "size": 6833976
+        },
+        {
+          "path": "languages/english/embeddings/peter_yearsley.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english/embeddings/peter_yearsley.safetensors",
+          "sha256": "f0eb3f23bb8e2ce5203a27ee4369ebeba07eda564cecebd84ccbdb4d9507cbca",
+          "size": 3639088
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "CC-BY-4.0"
+      },
+      "attribution": "Pocket TTS by Kyutai (CC BY 4.0); its voices from Alba MacKenna (CC BY 4.0), the VCTK corpus (CC BY 4.0), Voice-Zero (CC0)",
+      "languages": ["en"],
+      "voices": [
+        {
+          "id": "alba",
+          "name": "Alba",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "anna",
+          "name": "Anna",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "caro_davy",
+          "name": "Caro Davy",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "mary",
+          "name": "Mary",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "bill_boerst",
+          "name": "Bill Boerst",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "charles",
+          "name": "Charles",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "paul",
+          "name": "Paul",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "peter_yearsley",
+          "name": "Peter Yearsley",
+          "language": "en",
+          "gender": "male"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
+      "id": "pocket-tts-fr",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Pocket TTS, French",
+      "description": "French text to speech with five voices (no voice cloning), for a weak CPU with no GPU: a 250 MB download, about 700 MB of memory and one core.",
+      "script": "component://framework/ml/pocket_tts.js",
+      "settings": {
+        "model_language": "fr",
+        "voice": "estelle"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "kyutai/pocket-tts-without-voice-cloning",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "files": [
+        {
+          "path": "languages/french/model.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/model.safetensors",
+          "sha256": "56366cfed6c25bfcd3bf4c61e66e06efaf52e78a5d06e1dcade1c588495bc699",
+          "size": 219029196
+        },
+        {
+          "path": "languages/french/tokenizer.json",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/tokenizer.json",
+          "sha256": "6211acffe9cb95172f71f0051f18e26ea305b2b32ea00b331ee976551c70887f",
+          "size": 246403
+        },
+        {
+          "path": "languages/french/embeddings/estelle.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/embeddings/estelle.safetensors",
+          "sha256": "d9efd55657f74ba9483caec23f9fd1d155e121b058feef86af3760d54ea8aa15",
+          "size": 7571256
+        },
+        {
+          "path": "languages/french/embeddings/alba.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/embeddings/alba.safetensors",
+          "sha256": "4c80b1438668290542068bbc9515abd2c267f4cc86764c6633fcde395d1b2681",
+          "size": 6244152
+        },
+        {
+          "path": "languages/french/embeddings/anna.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/embeddings/anna.safetensors",
+          "sha256": "7a7fae31e4b0e16102cb2514f96189cdb57c8403f5f7aba2b37aa942e2d03488",
+          "size": 7620408
+        },
+        {
+          "path": "languages/french/embeddings/charles.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/embeddings/charles.safetensors",
+          "sha256": "956942f32745023f512ca99a45514648c8bbf4a4edc5bb5fdcb7c1a5dd5fbf97",
+          "size": 6195000
+        },
+        {
+          "path": "languages/french/embeddings/paul.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/french/embeddings/paul.safetensors",
+          "sha256": "85d2f623d5de93dbc33b56f7cbdb90bfaf100c1a7a0958848326223bc7cda5ed",
+          "size": 6833976
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "CC-BY-4.0"
+      },
+      "attribution": "Pocket TTS by Kyutai (CC BY 4.0); its voices from Kyutai (CC0), Alba MacKenna (CC BY 4.0), the VCTK corpus (CC BY 4.0)",
+      "languages": ["fr"],
+      "voices": [
+        {
+          "id": "estelle",
+          "name": "Estelle",
+          "language": "fr",
+          "gender": "female"
+        },
+        {
+          "id": "alba",
+          "name": "Alba",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "anna",
+          "name": "Anna",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "charles",
+          "name": "Charles",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "paul",
+          "name": "Paul",
+          "language": "en",
+          "gender": "male"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
+      "id": "pocket-tts-de",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Pocket TTS, German",
+      "description": "German text to speech with four voices (no voice cloning), for a weak CPU with no GPU: a 250 MB download, about 700 MB of memory and one core.",
+      "script": "component://framework/ml/pocket_tts.js",
+      "settings": {
+        "model_language": "de",
+        "voice": "alba"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "kyutai/pocket-tts-without-voice-cloning",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "files": [
+        {
+          "path": "languages/german/model.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/german/model.safetensors",
+          "sha256": "9fe42605604832349e3f495177bde56b77ae8fee73b2ed4b63236092ccde7621",
+          "size": 219029196
+        },
+        {
+          "path": "languages/german/tokenizer.json",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/german/tokenizer.json",
+          "sha256": "2d77849811e3d1b6ae80e5b11b203f57e1847901104d8a0573b34f46f8dddb53",
+          "size": 245966
+        },
+        {
+          "path": "languages/german/embeddings/alba.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/german/embeddings/alba.safetensors",
+          "sha256": "e34da39d613abe74a8a255426c816738372f085a83604c0c441845d7ae6c8192",
+          "size": 6244152
+        },
+        {
+          "path": "languages/german/embeddings/anna.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/german/embeddings/anna.safetensors",
+          "sha256": "54e036b70a09478ed11a5108c1e651c6d59ddd63db8191ad9b8264c0cc0d677e",
+          "size": 7620408
+        },
+        {
+          "path": "languages/german/embeddings/charles.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/german/embeddings/charles.safetensors",
+          "sha256": "81199ad1a12f63dc2d47df1da3c55ca010cfe9e222ddffbeea056c372450af0b",
+          "size": 6195000
+        },
+        {
+          "path": "languages/german/embeddings/paul.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/german/embeddings/paul.safetensors",
+          "sha256": "3b4afcddd3c88a4daa3a19a8e3d84a1c08cb06483442d3623d10bd00bdbe9bf5",
+          "size": 6833976
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "CC-BY-4.0"
+      },
+      "attribution": "Pocket TTS by Kyutai (CC BY 4.0); its voices from Alba MacKenna (CC BY 4.0), the VCTK corpus (CC BY 4.0)",
+      "languages": ["de"],
+      "voices": [
+        {
+          "id": "alba",
+          "name": "Alba",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "anna",
+          "name": "Anna",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "charles",
+          "name": "Charles",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "paul",
+          "name": "Paul",
+          "language": "en",
+          "gender": "male"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
+      "id": "pocket-tts-es",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Pocket TTS, Spanish",
+      "description": "Spanish text to speech with five voices (no voice cloning), for a weak CPU with no GPU: a 250 MB download, about 700 MB of memory and one core.",
+      "script": "component://framework/ml/pocket_tts.js",
+      "settings": {
+        "model_language": "es",
+        "voice": "lola"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "kyutai/pocket-tts-without-voice-cloning",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "files": [
+        {
+          "path": "languages/spanish/model.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/model.safetensors",
+          "sha256": "c4988ff376692f2ab1e85b17350755b08f16e49c0b5f0de8b271efa9abd71de7",
+          "size": 219029196
+        },
+        {
+          "path": "languages/spanish/tokenizer.json",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/tokenizer.json",
+          "sha256": "9ade09bbdc64ab2b59952b90773fa0890b780ece4fd5aef0d36a00c6ad5f0531",
+          "size": 246610
+        },
+        {
+          "path": "languages/spanish/embeddings/lola.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/embeddings/lola.safetensors",
+          "sha256": "967b8f08639345ff5ad1a912a5542fe421518c3f80b87d52078c6726348ab1e7",
+          "size": 5457720
+        },
+        {
+          "path": "languages/spanish/embeddings/alba.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/embeddings/alba.safetensors",
+          "sha256": "3054baa9d54a47667ff333a95f4d3ed9dc7d31ada1fe99cee334d2bb6f1a5029",
+          "size": 6244152
+        },
+        {
+          "path": "languages/spanish/embeddings/anna.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/embeddings/anna.safetensors",
+          "sha256": "1a8b159d01e983321c8be53b9acfcf66fe069ac9b03e5432043972ebc8bd36f3",
+          "size": 7620408
+        },
+        {
+          "path": "languages/spanish/embeddings/charles.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/embeddings/charles.safetensors",
+          "sha256": "e3571dae96c2a1fdac148a1c474ae48f4b1fcd696dabbaa753d64514c294ef3c",
+          "size": 6195000
+        },
+        {
+          "path": "languages/spanish/embeddings/paul.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/spanish/embeddings/paul.safetensors",
+          "sha256": "f12174f23762f26ca8808bc438273c709d851cffebf3338ee1c7361233f881f1",
+          "size": 6833976
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "CC-BY-4.0"
+      },
+      "attribution": "Pocket TTS by Kyutai (CC BY 4.0); its voices from Common Voice (CC0), Alba MacKenna (CC BY 4.0), the VCTK corpus (CC BY 4.0)",
+      "languages": ["es"],
+      "voices": [
+        {
+          "id": "lola",
+          "name": "Lola",
+          "language": "es",
+          "gender": "female"
+        },
+        {
+          "id": "alba",
+          "name": "Alba",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "anna",
+          "name": "Anna",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "charles",
+          "name": "Charles",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "paul",
+          "name": "Paul",
+          "language": "en",
+          "gender": "male"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
+      "id": "pocket-tts-it",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Pocket TTS, Italian",
+      "description": "Italian text to speech with five voices (no voice cloning), for a weak CPU with no GPU: a 250 MB download, about 700 MB of memory and one core.",
+      "script": "component://framework/ml/pocket_tts.js",
+      "settings": {
+        "model_language": "it",
+        "voice": "giovanni"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "kyutai/pocket-tts-without-voice-cloning",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "files": [
+        {
+          "path": "languages/italian/model.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/model.safetensors",
+          "sha256": "16365c43eaabee9b222cd414d6a48f0976b4800a21fe5d55253f645eff7eeb1f",
+          "size": 219029196
+        },
+        {
+          "path": "languages/italian/tokenizer.json",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/tokenizer.json",
+          "sha256": "4bc1c0d4d54f9480183e94c94cfabf74fd89b0912537d4ef607d1982c4a381ec",
+          "size": 246586
+        },
+        {
+          "path": "languages/italian/embeddings/giovanni.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/embeddings/giovanni.safetensors",
+          "sha256": "5cede7852c7076f611750e4a8d3c95d19c6386852abc55940b3279f775fc5f9b",
+          "size": 4130608
+        },
+        {
+          "path": "languages/italian/embeddings/alba.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/embeddings/alba.safetensors",
+          "sha256": "259cc88884106f291c7bbff3139da1cc55bd1cdf57e7c988dcbd35818b35e105",
+          "size": 6244152
+        },
+        {
+          "path": "languages/italian/embeddings/anna.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/embeddings/anna.safetensors",
+          "sha256": "d980145802244a61136c4221b3b9a97935ce914e23c18c866df9446b77b8dbde",
+          "size": 7620408
+        },
+        {
+          "path": "languages/italian/embeddings/charles.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/embeddings/charles.safetensors",
+          "sha256": "44d15fcbd75a80db6b73da991f57f5b0e581fabaa24d5d09b552866dacb2204a",
+          "size": 6195000
+        },
+        {
+          "path": "languages/italian/embeddings/paul.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/italian/embeddings/paul.safetensors",
+          "sha256": "a98133aa0a75c221026e97cf7f6368f248301905f75fdcf6e4ccd79f6ae57139",
+          "size": 6833976
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "CC-BY-4.0"
+      },
+      "attribution": "Pocket TTS by Kyutai (CC BY 4.0); its voices from Common Voice (CC0), Alba MacKenna (CC BY 4.0), the VCTK corpus (CC BY 4.0)",
+      "languages": ["it"],
+      "voices": [
+        {
+          "id": "giovanni",
+          "name": "Giovanni",
+          "language": "it",
+          "gender": "male"
+        },
+        {
+          "id": "alba",
+          "name": "Alba",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "anna",
+          "name": "Anna",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "charles",
+          "name": "Charles",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "paul",
+          "name": "Paul",
+          "language": "en",
+          "gender": "male"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
+      "id": "pocket-tts-pt",
+      "mode": "tts",
+      "devices": ["cpu"],
+      "requires": ["small-speech"],
+      "name": "Pocket TTS, Portuguese",
+      "description": "Portuguese text to speech with four voices (no voice cloning), for a weak CPU with no GPU: a 250 MB download, about 700 MB of memory and one core.",
+      "script": "component://framework/ml/pocket_tts.js",
+      "settings": {
+        "model_language": "pt",
+        "voice": "alba"
+      },
+      "settings_offered": [
+        {"name": "make_room", "title": "When another model needs its memory", "type": "choice", "choices": ["unload", "stay"], "unset": "unload", "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."}
+      ],
+      "repository": "kyutai/pocket-tts-without-voice-cloning",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "files": [
+        {
+          "path": "languages/portuguese/model.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/portuguese/model.safetensors",
+          "sha256": "28e20f32515ba8bd0eaec69671f11f8921414fcdc375aa072fa09f46cc1057c5",
+          "size": 219029196
+        },
+        {
+          "path": "languages/portuguese/tokenizer.json",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/portuguese/tokenizer.json",
+          "sha256": "b33e269f7f042a763080d71ba087d74d2f6759674b238a723c028e436b1a25ab",
+          "size": 247014
+        },
+        {
+          "path": "languages/portuguese/embeddings/alba.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/portuguese/embeddings/alba.safetensors",
+          "sha256": "494d52b7f3b91ed4ff3dec90b44a7f985194485cf5c46cf903867ae8fdc6d2aa",
+          "size": 6244152
+        },
+        {
+          "path": "languages/portuguese/embeddings/anna.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/portuguese/embeddings/anna.safetensors",
+          "sha256": "6933387edee7aee630834fe2e8bd40a4bf73b5e364da997388fd5de1cb8f5b5d",
+          "size": 7620408
+        },
+        {
+          "path": "languages/portuguese/embeddings/charles.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/portuguese/embeddings/charles.safetensors",
+          "sha256": "26654297467c0a3541a37c8e64be9cbad7a78d86bc8f8b51e58874e7eecfd800",
+          "size": 6195000
+        },
+        {
+          "path": "languages/portuguese/embeddings/paul.safetensors",
+          "url": "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/portuguese/embeddings/paul.safetensors",
+          "sha256": "08c2e7e31b232866c124c312af8e34daf35e867782b2cd5271fde4b4b3c79002",
+          "size": 6833976
+        }
+      ],
+      "licence": {
+        "code": "MIT OR Apache-2.0",
+        "weights": "CC-BY-4.0"
+      },
+      "attribution": "Pocket TTS by Kyutai (CC BY 4.0); its voices from Alba MacKenna (CC BY 4.0), the VCTK corpus (CC BY 4.0)",
+      "languages": ["pt"],
+      "voices": [
+        {
+          "id": "alba",
+          "name": "Alba",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "anna",
+          "name": "Anna",
+          "language": "en",
+          "gender": "female"
+        },
+        {
+          "id": "charles",
+          "name": "Charles",
+          "language": "en",
+          "gender": "male"
+        },
+        {
+          "id": "paul",
+          "name": "Paul",
+          "language": "en",
+          "gender": "male"
+        }
+      ],
+      "working_memory_mb": 256
+    },
+    {
       "id": "qwen3-1.7b-q8_0",
       "mode": "chat",
       "name": "Qwen3 1.7B (Q8_0)",

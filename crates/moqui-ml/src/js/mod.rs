@@ -26,7 +26,8 @@
 //! - What candle lacks is native, in [`crate::ops`] (rule 2); nothing loops over elements in the script.
 //!
 //! The modules: `tensor` (the Tensor class and its methods), `create` (making tensors), `functional` (`ec.ml.F`), `nn`
-//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `qwen4` (`Qwen4`, a whole model in Rust), `audio`,
+//! (`ec.ml.nn`), `decoder` (`nn.DecoderLayer`), `weights` (`load`, state dicts), `generate` (`KVCache`, `sample`, `chat_template`), `qwen4` (`Qwen4`, a whole model in Rust), `speech` (`TinyAsr`, `Phonon` and `PocketTts`, small models for a weak CPU),
+//! `audio`,
 //! `tokens` (`tokenizer`), `files` (`read_text`, `read_json`), `memory` (`scope`, `dispose`, `memory`), `library`
 //! (`require`), `convert` (arguments and typed arrays).
 //! docs/dev/JS-ML.md is the reference.
@@ -52,6 +53,8 @@ mod memory;
 mod nemochonk;
 mod nn;
 mod qwen4;
+#[cfg(feature = "small-speech")]
+mod speech;
 mod template;
 mod template_kept;
 mod tensor;
@@ -504,6 +507,8 @@ fn install_on(context: &mut Context, env: MlEnv) -> JsResult<()> {
     glimmer::install(context, &ml, &ml_obj)?;
     nemochonk::install(context, &ml, &ml_obj)?;
     qwen4::install(context, &ml, &ml_obj)?;
+    #[cfg(feature = "small-speech")]
+    speech::install(context, &ml, &ml_obj)?;
     tokens::install(context, &ml, &ml_obj)?;
     files::install(context, &ml, &ml_obj)?;
     let audio_obj = context.new_object()?;

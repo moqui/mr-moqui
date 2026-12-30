@@ -34,6 +34,7 @@
 //!   (plans/archive/ML-Helper.md §2.1), re-exported here at their old paths; what needs a device opened (where weights
 //!   are held on it, the Metal GPU) is added here.
 //! - [`wire`]: the engine's types to and from the helper protocol's (`moqui-ml-proto`).
+//! - [`speech`]: small speech models for a weak CPU, whole in Rust on their authors' runtimes (feature `small-speech`).
 //! - [`js`]: the `ec.ml` bindings on quickjs-oxide (§2.1.2): PyTorch's names for model scripts, `js::install`.
 //!
 //! Every function takes and gives [`tensor::Tensor`]s with PyTorch's layouts and meaning (§2.1.2), and fails with an
@@ -51,6 +52,7 @@ pub mod hardware;
 pub mod js;
 pub mod ops;
 pub mod session;
+pub mod speech;
 pub mod store;
 pub mod tensor;
 pub mod tokenizer;

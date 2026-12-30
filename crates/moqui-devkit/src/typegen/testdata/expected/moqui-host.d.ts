@@ -2794,6 +2794,69 @@ interface MoquiMlNemoChonkContext {
     dispose(): void;
 }
 
+/** A word TinyASR heard: its times in seconds, and `join` when it goes on from the one before with no space. */
+interface MoquiMlHeardWord {
+    text: string;
+    start: number;
+    end: number;
+    join: boolean;
+}
+
+interface MoquiMlHearOptions {
+    language: string;
+    beam?: number;
+    /** Words and names it should prefer. */
+    phrases?: string[];
+}
+
+/** What a live transcription heard since the last push: the pieces that no longer change, and the open one (null: unchanged). */
+interface MoquiMlHeard {
+    committed: MoquiMlHeardWord[][];
+    open: MoquiMlHeardWord[] | null;
+}
+
+interface MoquiMlTinyAsrStream {
+    push(pcm: Float32Array | Int16Array): MoquiMlHeard;
+    finish(): MoquiMlHeard;
+    dispose(): void;
+}
+
+/** TinyASR, speech to text on the CPU (a build with small-speech). Audio is mono at 16 kHz. */
+interface MoquiMlTinyAsr {
+    readonly languages: string[];
+    detect(pcm: Float32Array | Int16Array): { language: string; probability: number } | null;
+    transcribe(
+        pcm: Float32Array | Int16Array,
+        options: MoquiMlHearOptions,
+        onPiece: (words: MoquiMlHeardWord[]) => boolean | void,
+    ): void;
+    open(options: MoquiMlHearOptions & { low_cpu?: boolean }): MoquiMlTinyAsrStream;
+}
+
+/** Phonon, English text to speech on the CPU (a build with small-speech). */
+interface MoquiMlPhonon {
+    readonly sample_rate: number;
+    add_voice(name: string, file: string): void;
+    /** Whether the speech came to its end; false when `onAudio` answered false. */
+    speak(
+        text: string,
+        options: { voice: string; temperature?: number; seed?: number; max_tokens?: number },
+        onAudio: (pcm: Float32Array) => boolean | void,
+    ): boolean;
+}
+
+/** Pocket TTS, one language's text to speech on the CPU (a build with small-speech). */
+interface MoquiMlPocketTts {
+    readonly sample_rate: number;
+    add_voice(name: string, file: string): void;
+    count_tokens(text: string): number;
+    speak(
+        text: string,
+        options: { voice: string; temperature?: number; seed?: number; frames_after_end?: number },
+        onAudio: (pcm: Float32Array) => boolean | void,
+    ): "end" | "max_frames" | "stopped";
+}
+
 /** Muse Glimmer 1.5. Contexts share immutable weights and keep separate attention caches. */
 interface MoquiMlGlimmer {
     readonly pipeline: boolean;
@@ -3188,6 +3251,18 @@ interface MoquiMl {
         ): MoquiMlGrammar;
     };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
+    TinyAsr: { new (files: { recognizer: string; vad: string; detector?: string }): MoquiMlTinyAsr };
+    Phonon: {
+        new (files: { config: string; weights: string; tokenizer: string; language?: string; quantize?: string }): MoquiMlPhonon;
+    };
+    PocketTts: {
+        new (files: {
+            weights: string;
+            tokenizer: string;
+            config: Record<string, unknown>;
+            quantize?: string;
+        }): MoquiMlPocketTts;
+    };
     NemoChonk: {
         new (
             first: string,

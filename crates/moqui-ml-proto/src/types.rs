@@ -512,6 +512,9 @@ impl ModelSpec {
         // its vision tower with them where it was downloaded too
         let vision = entry.vision.iter().filter(|_| store.has_vision(entry));
         let files: Vec<_> = entry.files.iter().chain(vision).collect();
+        // one that computes on the CPU alone is placed and counted there, whatever the engine's device
+        let device = entry.cpu_only().then_some(DeviceKind::Cpu);
+        let on = if device.is_some() { HeldOn::Cpu } else { on };
         Ok(ModelSpec {
             id: entry.id.clone(),
             mode: entry.mode,
@@ -528,7 +531,7 @@ impl ModelSpec {
                 .collect(),
             need: store.need(entry, on),
             dtype: entry.dtype.clone(),
-            device: None,
+            device,
             lib_roots: Vec::new(),
         })
     }
@@ -557,7 +560,10 @@ impl ModelSpec {
             return Ok(spec);
         };
         spec.settings = own.merged(&spec.settings);
-        spec.device = own.device()?;
+        let device = own.device()?;
+        if !entry.cpu_only() {
+            spec.device = device;
+        }
         if own.dtype.is_some() {
             spec.dtype.clone_from(&own.dtype);
         }
@@ -932,3 +938,7 @@ impl Transcript {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

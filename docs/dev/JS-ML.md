@@ -317,6 +317,24 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   until a write. `park()` reports the bytes retained on the original devices. Use `resume(seed?)`
   before advancing a parked context and `dispose()` to release it. See `framework/ml/nemochonk.js`.
 
+- The small speech models compute on the CPU alone, in an engine built with `small-speech`: the ML helper is, the apps' own
+  engine is not, and there the constructors are absent. A model that uses one says `"requires": ["small-speech"]` in the
+  catalog. Audio goes in as a `Float32Array` or `Int16Array` and comes back as a `Float32Array`, mono. A callback that
+  returns `false` stops the call.
+  - `new ec.ml.TinyAsr({recognizer, vad, detector})` opens TinyASR's `.tzf.gz`, Silero's `.onnx.gz` and, to tell the
+    language, TinyLID's `tinylid.bin.gz`. `languages` lists the recognizer's. `detect(pcm)` gives `{language, probability}`,
+    or `null` where nobody speaks. `transcribe(pcm, {language, beam, phrases}, on_piece)` gives each piece of a recording as
+    its words, `{text, start, end, join}` in seconds (`join`: no space before it). `open({language, beam, phrases, low_cpu})`
+    is a live one: `push(pcm)` and `finish()` return `{committed, open}`, the pieces that no longer change and the open
+    piece's words (`null`: as they were), and `dispose()` lets it go. Audio is at 16 kHz.
+  - `new ec.ml.Phonon({config, weights, tokenizer, language, quantize})`: `sample_rate`, `add_voice(name, file)`, and
+    `speak(text, {voice, temperature, seed, max_tokens}, on_audio)`, which returns whether it came to its end. It puts
+    numbers in words by itself.
+  - `new ec.ml.PocketTts({weights, tokenizer, config, quantize})`: the same with `count_tokens(text)`, and
+    `speak(text, {voice, temperature, seed, frames_after_end}, on_audio)`, which returns `"end"`, `"max_frames"` or
+    `"stopped"`. It says one piece of text of about 50 tokens, in words: `ml/pocket_tts.js` cuts a longer one, and
+    `ml/lib/spoken_numbers.js` puts its numbers in words.
+
 - `new ec.ml.Glimmer(body, options)` opens the Muse Glimmer target GGUF. Options include `draft`,
   `vision`, `max_tokens`, `contexts`, `kv_cache`, `second_device`, `layer_split` and `prefill_chunk`.
   The catalog selects `primary` to keep as many layers as fit on the first device. Omitting

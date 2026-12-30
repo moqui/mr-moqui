@@ -987,9 +987,11 @@ fn read_catalog(scripts: &Path) -> Catalog {
             Catalog::default()
         }
     };
-    catalog
-        .models
-        .retain(|entry| matches!(entry.mode, Mode::Stt | Mode::Tts) && script_of(scripts, &entry.script).is_ok());
+    catalog.models.retain(|entry| {
+        matches!(entry.mode, Mode::Stt | Mode::Tts)
+            && moqui_ml::speech::provides(&entry.requires)
+            && script_of(scripts, &entry.script).is_ok()
+    });
     catalog
 }
 

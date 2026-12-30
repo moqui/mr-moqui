@@ -65,7 +65,7 @@ downloaded (D6, D15). An operator may name a mirror ([below](#a-mirror)).
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
 | `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>` (at `ml@download-endpoint` when that is another: [A mirror](#a-mirror)). |
-| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). `device_setting` names the setting that says where its script loads the file: with `cpu` there it takes nothing of the GPU (an image model's text encoder, `encoder_device`). |
+| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. TinyASR's own gzipped files are the one other kind (`*.tzf.gz`, `*.onnx.gz`, `tinylid.bin.gz`). A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). `device_setting` names the setting that says where its script loads the file: with `cpu` there it takes nothing of the GPU (an image model's text encoder, `encoder_device`). |
 | `vision` | For `chat`, optional: the model's vision tower, one GGUF given as a file of `files` is. The model answers text without it and sees images with it. No download of the model takes it along; it is asked for by itself ([Images](#images)). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
@@ -78,6 +78,7 @@ downloaded (D6, D15). An operator may name a mirror ([below](#a-mirror)).
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
 | `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on a Mac's Metal; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
+| `requires` | Parts of the engine that not every build has. Only `small-speech` now, the [small speech models](#small-speech-models), which the ML helper has; the apps' own engine leaves such an entry out. |
 | `settings_offered` | The settings of its `settings` an administrator may set on its Set up page, in the order shown: each `name` (the key its script reads), `type` (`integer`, `number`, `choice` or `boolean`), `min` and `max` for a number (and `max_of` `cpus`, this machine's logical CPUs, for a thread count), `choices` for a choice, and optional `title`, `unset` (what the model does with no value, where `settings` gives none: `as many as the GPUs hold beside the weights`) and `description`. A value is checked against it before it is kept (`moqui_ml_meta::catalog::offered`); an entry whose own `settings` break it, or that offers a name twice, is skipped. A setting not offered is still the script's, set in the JSON of Settings. |
 | `agent` | For a chat model: how its Set up page makes an `LlmModel` for agents, as a conf `model` element says it: `tier` (`fast`, `balanced`, `thorough`), `max_output`, and `reasoning`, a JSON object per reasoning level (`none`, `low`, `medium`, `high`, `max`) merged into the request, the levels its chat template takes (Qwen4's `{"reasoning_effort": "off"}` to `"xhigh"`). |
 
@@ -86,7 +87,7 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen, Z-Image, FLUX.2 klein, FastWan, Glimmer and Mistral 5 Nano models. Each entry pins
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen, TinyASR, Phonon, Pocket TTS, Z-Image, FLUX.2 klein, FastWan, Glimmer and Mistral 5 Nano models. Each entry pins
 a revision and names the files its script reads.
 
 | Id | Mode | Script | Settings |
@@ -97,6 +98,9 @@ a revision and names the files its script reads.
 | `qwen3-asr-1.7b` | `stt` | `qwen3_asr.js` | the 0.6B's: Qwen3-ASR-1.7B, more accurate, sharded (`model.safetensors.index.json` and two files, 4.7 GB at bf16); the family `qwen3-asr`'s GPU variant (`devices` `["gpu"]`), on every device class but `vulkan-integrated` (`keeps_up_on`: an integrated GPU's RTF 1.6 on the Ryzen 9900X) |
 | `qwen3-tts-0.6b-customvoice` | `tts` | `qwen3_tts.js` | `voice` (ryan), `language` (auto), `first_push_frames` (1), `push_frames` (4), `max_frames` (2400), `max_text_tokens` (512), the sampling settings, `codec_dtype` (float32), `quantize` (q8_0: the talker's and code predictor's linear weights and heads held only at 8 bits on candle's CPU and their embeddings at bf16; real time, RTF 0.79 against 1.72, but less faithful and its end of speech sometimes late; nothing on a GPU); `keeps_up_on` `["cpu", "cuda", "vulkan"]` (it does not keep up on a Mac's Metal beside Qwen3-ASR: on an M1 Pro at bf16 RTF 0.90 alone, 1.26 to 1.66 with the 1.7B ASR on the GPU, against 0.54 on the CPU at q8_0; on candle's Vulkan RTF 0.28 on an RTX 5070 Ti) |
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA and Vulkan (`keeps_up_on` `["cpu", "cuda", "vulkan"]`: on candle's Vulkan RTF 0.32 on an RTX 5070 Ti, on an M1 Pro's Metal 1.08 alone) |
+| `tinyasr-en-es-it-pt` | `stt` | `tinyasr.js` | [TinyASR](#small-speech-models) for English, Spanish, Italian and Portuguese: `language` (none: told from the speech), `beam` (4) and `live_beam` (1), `phrases` (names it should prefer), `low_cpu` (true), `detect_ms` (2000) |
+| `phonon-31m-en` | `tts` | `phonon.js` | [Phonon 31M](#small-speech-models), English, twelve voices: `voice` (easton), `quantize` (none; q8_0 halves its memory and doubles its time) |
+| `pocket-tts-en`, `-fr`, `-de`, `-es`, `-it`, `-pt` | `tts` | `pocket_tts.js` | [Pocket TTS](#small-speech-models), a model for each language: `voice`, `model_language`, `quantize` (as Phonon's) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 | `z-image-turbo-q4_k_m` | `image` | `z_image.js` | [Z-Image-Turbo](#making-images) for a GPU of 8 GB: `transformer_file`, `encoder_file` (Qwen3-4B's Q4_K_M, the file of `qwen3-4b-q4_k_m`), `encoder_device` (cpu; gpu), `vae_tile` (512: a larger image is decoded in parts of this size), `max_side` (1536), `steps` (8), `width` and `height` (1024), `max_text_tokens` (512), `vae_dtype` (float16 on a GPU) |
@@ -115,7 +119,7 @@ a revision and names the files its script reads.
 | `qwen4-35b-a3b-gsq-rco-iq3_s` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's, with `engram` naming its n-gram table's file: ISTA-DASLab's GGUF at about 3.5 bits (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`'s IQ3_S, a body of 16.6 GB, and its Q8_0 engram of 21.8 GB, on disk), in 5 GB less memory than UD-IQ4_NL and a little slower, for the same Macs beside other programs; and for a CUDA or Vulkan GPU of 16 GB (`keeps_up_on` `["metal", "cuda", "vulkan"]`, tested on NVIDIA cards), where its plan keeps only a few layers' experts in RAM (7 at 65536 tokens with the drafting block on CUDA, 5 on Vulkan) against UD-Q4_K_XL's 20 or so (plans/archive/Qwen4-Local.md §7) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
-  `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
+  `ec.ml.read_json`. Every script but the small speech models' also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
   and the checkpoint's bf16 on Metal) and `transformer` (overrides of `config.json`; with them `fused`, true by
   default: each decoder layer is one `ec.ml.nn.DecoderLayer` call, and `{"transformer": {"fused": false}}` runs it as
   separate calls, for comparison). The speech model's two decoders differ in size, so its script takes only `fused`
@@ -387,6 +391,31 @@ that a full prompt can finish within the request time or input limits.
 The chat script renders the GGUF template and keeps reasoning, ATEM tool calls and final text
 separate. An output schema applies to the final channel. The model always reasons, so `none`
 selects low effort. See [Assist](Assist.md#choosing-a-model) for the independent judge decision.
+
+### Small speech models
+
+For a computer with no GPU and a weak processor, where Qwen3-ASR and Qwen3-TTS are too slow or too large. They run on their
+authors' own CPU code, linked into the ML helper ([JS-ML](../dev/JS-ML.md#whole-models-in-rust)), and stay on the CPU on a
+machine that has a GPU. Bind `stt` or `tts` to one as to any other model.
+
+| Model | Download | Memory, at most | One core | Four cores |
+| --- | --- | --- | --- | --- |
+| TinyASR, a recording | 38 MB | 130 MB | 0.02 | 0.004 |
+| TinyASR, live | the same | the same | 0.17 | 0.04 |
+| Phonon 31M | 106 MB | 410 MB | 0.13 | 0.07 |
+| Pocket TTS, one language | 250 to 270 MB | 700 MB | 0.2 | 0.13 |
+
+The last two columns are seconds of computing for a second of speech, on a Ryzen 9 9900X (2026-12-30). A weak processor's
+core is several times slower, and these have not been measured on one yet.
+
+- **TinyASR** writes numbers as digits in a recording and in words while live. It is less accurate than Qwen3-ASR, on names
+  most of all. With no language given it tells one of its four from the first two seconds of speech.
+- **Phonon** speaks English only, and starts within about 30 ms. **Pocket TTS** has more languages and starts within 60 to
+  80 ms. Neither clones a voice, and `rate` changes nothing.
+- **Pocket TTS** cannot say digits outside English, so its script puts dates, times, money, percentages and numbers in words
+  first (`ml/lib/spoken_numbers.js`). Portuguese has its Brazilian spelling.
+- **Voices**: only those whose recordings allow commercial use are in the catalog. Pocket TTS is CC BY 4.0, so a product that
+  uses it names Kyutai; Kyutai also forbids passing its speech off as a real person's.
 
 ## Images
 

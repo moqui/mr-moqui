@@ -84,6 +84,8 @@ exclude = [
     "runtime/components/test",
     "runtime/components/dev",
     "crates/moqui-desktop",
+    # Others' source, kept as published (crates/moqui-ml/vendor/README.md)
+    "crates/moqui-ml/vendor",
 ]
 
 [workspace.package]
@@ -627,6 +629,16 @@ rayon = "1.12"
 # A GGUF's CPU tensors borrowed from a read-only map of the file instead of copied (moqui-ml src/weights/gguf.rs,
 # plans/archive/Candle-Upstream.md B). MIT OR Apache-2.0; already in the tree under candle.
 memmap2 = "0.9"
+# Speech models small enough for a weak CPU (moqui-ml's small-speech feature, src/speech), which the ML helper links.
+# TinyASR, speech to text: a copy of its source at a commit from after its change to Apache-2.0
+# (crates/moqui-ml/vendor/README.md). No dependencies.
+tinyasr = { path = "crates/moqui-ml/vendor/tinyasr" }
+# Phonon and Pocket TTS, text to speech, on xn, their authors' tensor library. MIT OR Apache-2.0, pure Rust. The version is
+# exact: Pocket TTS's voices are loaded through the model's own state (src/speech/pocket.rs), which may change in any release.
+ptts = { version = "=0.10.2", default-features = false, features = ["hf"] }
+xn = { version = "0.2.16", default-features = false }
+# A live transcription kept with the model it borrows, without unsafe code of ours. MIT OR Apache-2.0; already in the graph.
+ouroboros = "0.18"
 # The Metal device's name and working set for moqui-ml's hardware report, in a metal build only. MIT; the release candle's
 # metal feature already links.
 objc2-metal = "0.3.2"
