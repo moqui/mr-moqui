@@ -1351,6 +1351,37 @@
             form.watchUnseen_ = kept.length ? Object.fromEntries(kept.map((name) => [name, copy(now[name])])) : null;
             return kept;
         },
+        isVersion,
+        // The page is about to be drawn in place: the row of a list that has the focus, or whose button or link has it, by its record. The
+        // function it gives puts the focus there again once that is done, as Enter, Space or e would act on the record that is at its number by
+        // then. A record that is gone leaves it where it is; a field keeps the cursor with what is typed in it (carry).
+        focusStays() {
+            const el = root.document && root.document.activeElement;
+            const row = el && el.closest ? el.closest(".tbody .tr") : null;
+            if (!row || !row.parentElement || (el !== row && !el.matches("button, a[href], [role=button]"))) return null;
+            const formIn = (one) => watch.forms().find((form) => form.$el && form.$el.contains && inRow(nameOf(form)) && (one.contains(form.$el) || form.$el.contains(one)));
+            const link = (one) => {
+                const first = one.querySelector("a[href]");
+                const [path, search] = first ? first.getAttribute("href").split("?") : [""];
+                return path && path + "?" + Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name)).map((pair) => pair.join("=")).join("&");
+            };
+            const CONTROLS = "button, a[href], [role=button]";
+            const [form, href, at] = [formIn(row), link(row), Array.from(row.querySelectorAll(CONTROLS)).indexOf(el)];
+            const key = form && watch.rowKey(form, "");
+            if (!key && !href) return null;
+            return () => {
+                if (root.document.activeElement !== el && root.document.activeElement !== root.document.body && root.document.activeElement) return;
+                const rows = row.isConnected ? Array.from(row.parentElement.children).filter((one) => one.classList.contains("tr")) : [];
+                const isIt = (one) => { const its = key && formIn(one); return !!its && nameOf(its) !== "" && watch.holds(its, "", key); };
+                const found = rows.filter(isIt);
+                const there = found.length ? found : href ? rows.filter((one) => link(one) === href) : [];
+                if (there.length !== 1 || there[0] === row) return;
+                const to = el === row ? there[0] : there[0].querySelectorAll(CONTROLS)[at];
+                if (!to || !to.focus) return;
+                if (moqui.listKeys && moqui.listKeys.rowOf(there[0])) moqui.listKeys.rove(there[0]);
+                to.focus({ preventScroll: true });
+            };
+        },
         // the open menu that a form is in (a link that posts, of a row or the page), or null
         menuOf(form) {
             for (let at = form.$parent; at; at = at.$parent) {
@@ -1503,10 +1534,10 @@
             const lost = typed.filter((item) => !keepable(item));
             lost.forEach((item) => { item.form.fields[item.field] = copy(item.form.fieldsOriginal[item.field]); });
             if (typed.length) watch.keep(typed.map((item) => (keepable(item) ? Object.assign(item, { here }) : { form: null, label: item.label, mineText: item.mineText })));
-            const stay = watch.staysOpen(vm, drawn, typed);
+            const [stay, focused] = [watch.staysOpen(vm, drawn, typed), watch.focusStays()];
             draw();
             watch.merging(vm);
-            vm.$nextTick(stay);
+            vm.$nextTick(() => { stay(); if (focused) focused(); });
             // a row that has another number now has another form
             if (typed.length) vm.$nextTick(() => watch.forms().forEach((form) => { if (watch.kept.length && drawn(form)) watch.carry(form); }));
         },

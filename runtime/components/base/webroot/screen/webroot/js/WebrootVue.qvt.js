@@ -144,7 +144,8 @@
     const confirmedClicks = new WeakSet(), pendingConfirmations = new WeakSet();
     // What the form of a button sends, as text, but for its operation key: hidden inputs of a link that posts, or the fields of a form
     const postedBy = (control) => {
-        const el = control.closest && control.closest("form");
+        // in a list the button may be outside the form it sends
+        const el = control.form || (control.closest && control.closest("form"));
         if (!el) return "";
         const form = (moqui.screenForms || []).find((one) => one.$refs && one.$refs.qForm && one.$refs.qForm.$el === el);
         const inputs = Array.from(el.querySelectorAll('input[type="hidden"][name]'), (input) => [input.name, input.value]);
@@ -3565,7 +3566,9 @@
             isDate() { return this.widgetType === "date" || this.widgetType === "date-time"; },
             dateMask() { return this.widgetType === "date-time" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD"; },
             clearLabel() { return moqui.l10n ? moqui.l10n.localize("Clear") : "Clear"; },
-            selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); }
+            selectOptions() { return (this.loadedOptions || this.options || []).map((option) => ({ value: String(option.value), label: String(option.label) })); },
+            // what it changes: its address and parameters, but for versions
+            changes() { return JSON.stringify([this.url, Object.entries(this.urlParameters || {}).filter(([name]) => !(moqui.watch && moqui.watch.isVersion(name)))]); }
         },
         template:
             '<component :is="labelType"><span ref="button" :id="id" class="editable-label cursor-pointer" :class="{\'m-editable-empty\': isEmpty}"' +
@@ -3589,7 +3592,21 @@
                 '</q-menu>' +
             '</span></component>',
         // the page was drawn in place: what it says now, which a save here may have been shown before
-        watch: { "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); } },
+        watch: {
+            "mInPlace.count"() { this.shown = this.labelValue || ""; this.current = editableValue(this); },
+            // It is in a row that is another record's now (it is known by the row's number): what was typed is not for that one. The editor
+            // closes and offers it to be copied.
+            changes(now) {
+                if (!this.open || !this.openedFor || this.openedFor.changes === now) return;
+                const text = this.saving || String(this.editValue ?? "") === this.startValue ? "" : String(this.editValue ?? "");
+                const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
+                this.refused = false;
+                this.loadedOptions = null;
+                this.$refs.editor.hide();
+                if (text && moqui.watch) moqui.watch.offer([option ? option.label : text]);
+            }
+        },
+        created() { this.openedFor = null; },
         mounted() {
             const field = this.$refs.button.closest(".m-field-text");
             const label = field && field.querySelector(".m-field-text-label");
@@ -3608,6 +3625,7 @@
             },
             beforeShow() {
                 this.open = true;
+                this.openedFor = { changes: this.changes, url: this.url, parameters: this.urlParameters };
                 // what was typed the last time and not saved is given up
                 if (!this.refused) this.editValue = this.startValue;
                 this.start(this.current);
@@ -3633,18 +3651,21 @@
                 const editor = this.$refs.editor;
                 const text = value === null || value === undefined ? "" : String(value);
                 if (text === this.startValue) { editor.hide(); return; }
-                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, this.urlParameters, { [this.parameterName]: text });
+                // as it was opened, also when the page was drawn since
+                const { url, parameters, changes } = this.openedFor || this;
+                const params = Object.assign({ parameterName: this.parameterName, currentValue: this.startValue }, parameters || this.urlParameters, { [this.parameterName]: text });
                 this.saving = true;
-                const saved = moqui.request(this.url, { method: "POST", params }).then((result) => {
+                const saved = moqui.request(url, { method: "POST", params }).then((result) => {
                     this.saving = false;
                     inPlace.saves++;
-                    this.current = text;
+                    const mine = this.changes === changes;
+                    if (mine) this.current = text;
                     if (editor) editor.hide();
                     const answer = result.json || {};
                     // a select shows the label of the option chosen
                     const option = this.widgetType === "select" ? this.selectOptions.find((item) => item.value === text) : null;
                     const valueText = answer.valueText !== undefined && answer.valueText !== null ? String(answer.valueText) : option ? option.label : text;
-                    this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
+                    if (mine) this.shown = moqui.htmlEncode(valueText).replace(/\n/g, "<br>");
                     if (result.json) moqui.notifyMessages(answer.messageInfos, answer.errors);
                     if (root.document && root.CustomEvent) root.document.dispatchEvent(new root.CustomEvent("m-editable-saved", { detail: { id: this.id, parameters: params, value: text } }));
                     // without a screen in the answer the peek pane it is in still reads its list's rows again
@@ -3653,6 +3674,11 @@
                     return true;
                 }, (err) => {
                     this.saving = false;
+                    if (this.changes !== changes) {
+                        moqui.handleAjaxError(err);
+                        if (text && moqui.watch) moqui.watch.offer([text]);
+                        return false;
+                    }
                     this.refused = true;
                     this.editValue = text;
                     moqui.handleAjaxError(err);

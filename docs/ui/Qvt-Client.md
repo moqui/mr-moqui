@@ -1978,7 +1978,11 @@ map's version, a routing's revision, in `hidden-parameters`) and since a place d
   record is not what it was, it is closed, and what was typed in it is offered to be copied (`moqui.watch.staysOpen`): for a dialog the key
   fields of the list where they are known, else all hidden values but versions; for a menu with links that post also the versions; for a dialog
   that loads a screen its address without versions. A question (`confirmation`) that is agreed to is sent only when its button still sends
-  what it did as the question was asked; else the user is told to look at the page. Give a row's dialog the record's key in its `id`.
+  what it did as the question was asked; else the user is told to look at the page. An in-place edit (`m-editable`)
+  saves with the address and parameters it was opened with, and closes when they are another record's. Give a row's dialog the record's key in
+  its `id`.
+- The row of a list that the row keys act on, and a button or link of a row that has the focus, stay with their record as the rows move
+  (`moqui.watch.focusStays`).
 - While a form of the page is sent, the page and the next change wait for its answer. A form that was saved has the list read before the
   next change. A form whose answer names no screen keeps the version it posted, as anywhere: sent once more it is refused once, and then
   has the present one.
