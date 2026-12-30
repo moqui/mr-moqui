@@ -1958,7 +1958,12 @@ fn a_message_dropped_from_a_full_queue_marks_every_peer() {
         )
         .unwrap();
     }
-    assert!(state.dropped.load(Ordering::Relaxed) >= 1);
+    // the peer has its own queue, which the sender thread fills
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while state.dropped.load(Ordering::Relaxed) == 0 {
+        assert!(std::time::Instant::now() < until, "one too many was not dropped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(
         super::lock(&state.peers).dirty.contains_key(PEER),
         "a dropped message marks the peer"
@@ -1967,6 +1972,176 @@ fn a_message_dropped_from_a_full_queue_marks_every_peer() {
     assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(30)));
     assert!(sent_clear_all(&deliver));
     assert!(super::lock(&state.peers).dirty.is_empty());
+}
+
+/// Holds each post to `slow` as long as `hold` says, and keeps what each peer took.
+struct Hanging {
+    hold: AtomicBool,
+    held: AtomicUsize,
+    heard: Mutex<Vec<(String, serde_json::Value)>>,
+}
+
+const SLOW: &str = "https://slow.example:8444";
+const QUICK: &str = "https://quick.example:8444";
+
+impl Sender for Hanging {
+    fn post(&self, base_url: &str, _topic: &str, payload: &[u8]) -> Result<super::PostOutcome, Error> {
+        if base_url == SLOW && self.hold.load(Ordering::SeqCst) {
+            self.held.fetch_add(1, Ordering::SeqCst);
+            while self.hold.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let body = serde_json::from_slice::<serde_json::Value>(payload).unwrap()["body"].clone();
+        sync::lock(&self.heard).push((base_url.to_string(), body));
+        Ok(super::PostOutcome::Accepted)
+    }
+}
+
+/// A started member with two peers, one of which hangs in its first post.
+fn beside_one_that_hangs(id: &str, body: impl FnOnce(&crate::context::ExecutionContext, &EntityFacade, &Hanging)) {
+    let _lock = lock();
+    let _clean = Clean;
+    preset(id);
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let sender = Arc::new(Hanging {
+        hold: AtomicBool::new(true),
+        held: AtomicUsize::new(0),
+        heard: Mutex::default(),
+    });
+    super::install_sender(ctx.factory(), Arc::clone(&sender) as Arc<dyn Sender>);
+    for (id, url) in [("inst-slow", SLOW), ("inst-quick", QUICK)] {
+        put_member(&facade, id, url, now_value(), &fingerprints.session, &fingerprints.cert);
+    }
+    super::start(ctx.factory()).unwrap();
+    body(&ctx, &facade, &sender);
+    sender.hold.store(false, Ordering::SeqCst);
+    assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(20)));
+}
+
+impl Hanging {
+    fn numbers(&self, base: &str) -> Vec<u64> {
+        let heard = sync::lock(&self.heard);
+        let of_it = heard.iter().filter(|(of, _)| of == base);
+        of_it.filter_map(|(_, body)| body["n"].as_u64()).collect()
+    }
+
+    fn wait(&self, what: &str, is_so: impl Fn(&Self) -> bool) {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !is_so(self) {
+            assert!(std::time::Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// A member that hangs holds up no other: what is told to all, and what is sent to one alone, reach the others at once. It gets what
+/// waited for it in order when it goes on.
+#[test]
+fn a_member_that_hangs_holds_up_no_other() {
+    beside_one_that_hangs("inst-hang", |ctx, facade, sender| {
+        let tell = |n: u64| {
+            let message = topic_message(serde_json::json!({ "n": n }));
+            super::publish(facade, notify::NOTIFICATION_MESSAGE, &message).unwrap();
+        };
+        tell(1);
+        sender.wait("the slow one is not posted to", |sender| {
+            sender.held.load(Ordering::SeqCst) == 1
+        });
+        (2..=20).for_each(tell);
+        let all: Vec<u64> = (1..=20).collect();
+        sender.wait("the quick one waits for the slow one", |sender| {
+            sender.numbers(QUICK) == all
+        });
+        assert!(sender.numbers(SLOW).is_empty());
+
+        for (n, member) in [(21, "inst-slow"), (22, "inst-quick")] {
+            let message = topic_message(serde_json::json!({ "target": member, "n": n }));
+            super::send_to(facade, member, notify::RTC_SIGNAL, &message).unwrap();
+        }
+        sender.wait("so for one member alone", |sender| sender.numbers(QUICK).contains(&22));
+
+        sender.hold.store(false, Ordering::SeqCst);
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let heard: Vec<u64> = sender.numbers(SLOW).into_iter().filter(|n| *n <= 20).collect();
+        assert_eq!(heard, all);
+    });
+}
+
+/// What waits for a member that hangs has a limit in bytes. Past it messages are dropped and counted, and the member is told first
+/// that it missed some; the others miss nothing.
+#[test]
+fn a_member_that_takes_nothing_in_is_told_that_it_missed_some() {
+    beside_one_that_hangs("inst-behind", |ctx, facade, sender| {
+        let text = "x".repeat(200 * 1024);
+        let tell = |n: u64| {
+            let message = topic_message(serde_json::json!({ "n": n, "text": text }));
+            super::publish(facade, notify::NOTIFICATION_MESSAGE, &message).unwrap();
+        };
+        tell(1);
+        sender.wait("the slow one is not posted to", |sender| {
+            sender.held.load(Ordering::SeqCst) == 1
+        });
+        // one after the other, as the quick one has the same limit
+        for n in 2..=8 {
+            tell(n);
+            sender.wait("the quick one waits for the slow one", |sender| {
+                sender.numbers(QUICK).last() == Some(&n)
+            });
+        }
+        let state = super::ClusterState::of(ctx.factory());
+        sender.wait("nothing is dropped", |_| state.dropped.load(Ordering::Relaxed) == 2);
+        sender.hold.store(false, Ordering::SeqCst);
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(10)));
+        assert_eq!(sender.numbers(SLOW), [1, 2, 3, 4, 5, 6]);
+        let heard = sync::lock(&sender.heard);
+        let mut of_slow = heard.iter().filter(|(of, _)| of == SLOW).map(|(_, body)| body);
+        assert_eq!(of_slow.next().unwrap()["n"], 1, "it was on its way");
+        assert_eq!(of_slow.next().unwrap()["clearAll"], true);
+        assert!(heard.iter().all(|(of, body)| of == SLOW || body["clearAll"].is_null()));
+        drop(heard);
+        assert!(super::lock(&state.peers).dirty.is_empty());
+    });
+}
+
+/// The sealed keys of rows go to no member that is reached over the database, also when that came after the message was made: it is
+/// told that it missed something.
+#[test]
+fn sealed_keys_go_to_no_member_that_is_reached_over_the_database() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-salt");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    for (id, url) in [("inst-salt-tls", QUICK), ("inst-salt-notify", super::NOTIFY_BASE_URL)] {
+        put_member(&facade, id, url, now_value(), &fingerprints.session, &fingerprints.cert);
+    }
+    super::start(ctx.factory()).unwrap();
+    let sent = |salt: Option<&str>| {
+        let message = topic_message(serde_json::json!({ "from": "inst-salt", "changes": [], "salt": salt }));
+        super::publish(&facade, notify::ENTITY_WATCH, &message).unwrap();
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let calls = std::mem::take(&mut *sync::lock(&recording.calls));
+        let of = |base: &str| {
+            let of_it = calls.iter().filter(|call| call.base == base);
+            of_it.map(|call| call.topic.clone()).collect::<Vec<_>>()
+        };
+        (of(QUICK), of(super::NOTIFY_BASE_URL))
+    };
+    let watch = || vec![notify::ENTITY_WATCH.to_string()];
+    let clear = vec![notify::ENTITY_CACHE_INVALIDATE.to_string()];
+    assert_eq!(sent(None), (watch(), watch()));
+    assert_eq!(sent(Some("c2FsdA")), (watch(), clear));
+    assert_eq!(
+        super::ClusterState::of(ctx.factory()).dropped.load(Ordering::Relaxed),
+        1
+    );
 }
 
 /// HL-018: a write while the peer is in its backoff is not posted to it; the peer gets its clear when the backoff ends.
