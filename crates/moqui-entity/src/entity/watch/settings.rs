@@ -62,7 +62,7 @@ impl Default for Settings {
             max_tab_records: 2_000,
             max_user_tabs: 50,
             max_find_rows: 250,
-            max_tab_lists: 60,
+            max_tab_lists: 100,
             max_entity_lists: 1_000,
             max_turn_asks: 100,
             max_tab_asks: 10,

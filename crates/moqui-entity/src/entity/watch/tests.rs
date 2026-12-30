@@ -49,6 +49,12 @@ fn open() -> EntityFacade {
 
 /// So with the entities `more` too.
 fn open_with(more: &str) -> EntityFacade {
+    let [facade] = open_members(more);
+    facade
+}
+
+/// So the members of a cluster, on one database.
+fn open_members<const COUNT: usize>(more: &str) -> [EntityFacade; COUNT] {
     let dir = std::env::temp_dir().join(format!(
         "moqui-watch-{}-{:?}",
         std::process::id(),
@@ -86,6 +92,12 @@ fn open_with(more: &str) -> EntityFacade {
             <field name="label" type="text-medium"/><field name="amount" type="number-decimal"/>
             <field name="fromDate" type="date-time"/>
         </entity>
+        <entity entity-name="WatchToken" package="moqui.test">
+            <field name="accessToken" type="id" is-pk="true"/><field name="ownerId" type="id"/>
+        </entity>
+        <entity entity-name="WatchClosed" package="moqui.test" generic-access="none">
+            <field name="closedId" type="id" is-pk="true"/><field name="ownerId" type="id"/>
+        </entity>
         <view-entity entity-name="WatchTaskThing" package="moqui.test">
             <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
             <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing" join-from-alias="TSK" join-optional="true">
@@ -93,6 +105,10 @@ fn open_with(more: &str) -> EntityFacade {
             <alias name="taskId" entity-alias="TSK"/><alias name="statusId" entity-alias="TSK"/>
             <alias name="thingId" entity-alias="TSK"/><alias name="ownerId" entity-alias="THG"/>
             <alias name="thingLabel" entity-alias="THG" field="label"/>
+        </view-entity>
+        <view-entity entity-name="WatchTaskCount" package="moqui.test">
+            <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
+            <alias name="statusId" entity-alias="TSK"/><alias name="tasks" entity-alias="TSK" field="taskId" function="count"/>
         </view-entity>
         <view-entity entity-name="WatchThingLine" package="moqui.test">
             <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing"/>
@@ -106,9 +122,9 @@ fn open_with(more: &str) -> EntityFacade {
             + "</entities>",
     )
     .unwrap();
-    let facade = testing::open_groups_with_components("logging", std::slice::from_ref(&dir));
+    let facades = testing::open_members("logging", std::slice::from_ref(&dir));
     std::fs::remove_dir_all(&dir).unwrap();
-    facade
+    facades
 }
 
 fn create(facade: &EntityFacade, entity: &str, pairs: &[(&str, Value)]) {
@@ -1094,55 +1110,103 @@ fn the_last_change_has_its_user() {
 /// changes at once become one word that anything may have changed.
 #[test]
 fn a_change_on_another_member_is_told_to_the_tabs_here() {
-    let (here, there) = (Watches::default(), Watches::default());
+    let facades: [EntityFacade; 2] = open_members("");
+    let [here, there] = [&facades[0], &facades[1]].map(EntityFacade::watches);
     let key = tab("ada", "t1");
-    assert!(here.register(part(&key, "s1", 1), made_up(&here, 0, 3)));
+    assert!(here.register(part(&key, "s1", 1), made_up(here, 0, 3)));
     here.show(key.clone(), session("s"), 1, live(&[("s1", 1)], 1));
-    change(&there, [1]);
-    assert_eq!(there.take_shared(), None, "nobody asked for them");
+    change(there, [1]);
+    assert_eq!(there.take_shared(true), None, "nobody asked for them");
     there.share(true);
-    change(&there, [1, 7]);
-    let shared = there.take_shared().unwrap();
+    change(there, [1, 7]);
+    let shared = there.take_shared(true).unwrap();
     assert_eq!(
         (shared.changes.len(), shared.changes[0].keys.len(), shared.all),
         (1, 2, false)
     );
-    assert_eq!(there.take_shared(), None);
-    here.receive(&shared);
+    assert_eq!(there.take_shared(true), None);
+    here.receive(&facades[0], &shared);
     assert_eq!(here.take_news().len(), 1);
-    change(&there, [9]);
-    here.receive(&there.take_shared().unwrap());
+    change(there, [9]);
+    here.receive(&facades[0], &there.take_shared(true).unwrap());
     assert!(here.take_news().is_empty(), "a record no tab shows");
 
     // read on the other member before the change came here, and registered here after it
     let read = there.seen_now(vec![(made_up_key(20), 0)], Vec::new());
-    change(&there, [20]);
-    here.receive(&there.take_shared().unwrap());
+    change(there, [20]);
+    here.receive(&facades[0], &there.take_shared(true).unwrap());
     let seen = here.seen_elsewhere(read.records().to_vec(), Vec::new(), there.age_of(&read));
     assert!(here.register(part(&key, "s1", 2), seen));
     assert_eq!(here.take_news().len(), 1);
 
     for from in 0..9 {
-        change(&there, from * 1_000 + 100..from * 1_000 + 1_100);
+        change(there, from * 1_000 + 100..from * 1_000 + 1_100);
     }
-    let shared = there.take_shared().unwrap();
+    let shared = there.take_shared(true).unwrap();
     assert!(shared.all && shared.changes.is_empty());
-    here.receive(&shared);
+    here.receive(&facades[0], &shared);
     let news = here.take_news();
-    assert!(news[0].scopes[0].changed, "{news:?}");
+    assert!(news[0].scopes[0].lapsed, "{news:?}");
 
     // that anything may have changed is told to a page too that was being made when it was heard
-    let making = made_up(&here, 0, 3);
-    here.receive(&shared);
+    let making = made_up(here, 0, 3);
+    here.receive(&facades[0], &shared);
     let _to_the_page_before = here.take_news();
-    let made_after = made_up(&here, 0, 3);
+    let made_after = made_up(here, 0, 3);
     assert!(here.register(part(&key, "s1", 3), making));
     assert!(only(here.take_news()).changed);
     assert!(here.register(part(&key, "s1", 4), made_after));
     assert!(here.take_news().is_empty(), "read after it");
     there.share(false);
-    change(&there, [1]);
-    assert_eq!(there.take_shared(), None);
+    change(there, [1]);
+    assert_eq!(there.take_shared(true), None);
+}
+
+/// What another member rendered was on its way here for a moment: a change of that time is told, and one of a while before it is not
+/// told at each read again.
+#[test]
+fn a_page_of_another_member_is_not_told_of_what_it_shows_already() {
+    let facades: [EntityFacade; 2] = open_members("");
+    let [here, there] = [&facades[0], &facades[1]].map(EntityFacade::watches);
+    let key = tab("ada", "t1");
+    let mut load = 0;
+    let mut told = |ago: u64, age: u64| {
+        load += 1;
+        let of = Arc::new(super::Change::default());
+        moqui_lib::sync::lock(&here.ring).push(super::now() - ago, super::Record::Key(made_up_key(load)), &of);
+        let read = there.seen_now(vec![(made_up_key(load), 0)], Vec::new());
+        let seen = here.seen_elsewhere(read.records().to_vec(), Vec::new(), there.age_of(&read) + age);
+        assert!(here.register(part(&key, "s1", load), seen));
+        here.show(key.clone(), session("s"), 1, live(&[("s1", load)], load));
+        !here.take_news().is_empty()
+    };
+    assert!(told(1_000, 0));
+    assert!(!told(5_000, 0));
+    // read from a replica, or long under way
+    assert!(told(5_000, 4_000));
+}
+
+/// After a gap a few pages are read again at once, and of many not all at the same moment.
+#[test]
+fn many_pages_are_read_again_one_after_the_other_after_a_gap() {
+    for (tabs, at_once) in [(50_u64, 50), (2_000, 200)] {
+        let facade = open();
+        let watches = facade.watches();
+        for at in 0..tabs {
+            let key = tab(&format!("u{at}"), "one");
+            assert!(watches.register(part(&key, "main", 1), made_up(watches, at, 1)));
+            watches.show(key, session("s1"), 1_000 + at, live(&[("main", 1)], 1));
+        }
+        watches.all_changed();
+        let began = super::now();
+        let counts: Vec<usize> = (0..=60)
+            .map(|second| watches.take_news_at(began + second * 1_000).len())
+            .collect();
+        assert_eq!(counts.iter().sum::<usize>() as u64, tabs, "{counts:?}");
+        assert!(counts.iter().all(|count| *count <= at_once), "{counts:?}");
+        let last = counts.iter().rposition(|count| *count > 0).unwrap();
+        assert!(last as u64 <= tabs * 12 / 1_000 + 1, "{counts:?}");
+    }
 }
 
 /// The process's memory in use, in bytes.
@@ -1369,9 +1433,9 @@ fn a_standing_watch_is_told_of_changes_with_no_tab_open() {
             keys: vec![one.0],
             ..Default::default()
         }],
-        all: false,
+        ..Default::default()
     };
-    watches.receive(&elsewhere);
+    watches.receive(&facade, &elsewhere);
     assert!(watches.wait_standing(AT_ONCE).is_empty());
 
     // an edit of an open document is told as a commit is

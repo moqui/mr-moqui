@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! What an agent watches as a user without the permission to watch all data (docs/ai/Assist.md "Watching for changes"), on a
-//! seeded server: a record by a screen that shows it to that user, and a page while others type in it. The rest of the watch
+//! seeded server: a record by a screen that shows it to that user, the rows that come into a screen's list, and a page while
+//! others type in it. The rest of the watch
 //! tool is tested in `moqui_llm::agent_watch`.
 
 #![cfg(all(feature = "embedded-postgres", feature = "axum", feature = "llm"))]
@@ -212,6 +213,8 @@ fn an_agent_watches_what_its_user_may_see() {
     };
     a_record_on_a_screen(&mut bed);
     bed.conversation_id = None;
+    a_list_on_a_screen(&mut bed);
+    bed.conversation_id = None;
     a_page_others_type_in(&mut bed);
 }
 
@@ -258,6 +261,35 @@ fn a_record_on_a_screen(bed: &mut Bed) {
     bed.set("AGW_MINE", "toUserId", OTHER);
     until("the watch ended", || !bed.kept().1.is_empty());
     assert!(bed.told().contains("it ended"));
+}
+
+/// A row that nobody read yet comes into the list that a screen shows: also into one that was empty.
+fn a_list_on_a_screen(bed: &mut Bed) {
+    let path = format!("{PATH}?emailMessageId=AGW_NEW");
+    let answers = bed.turn(vec![
+        watch("c1", &json!({"action": "start", "path": path})),
+        Reply::text("Watched."),
+    ]);
+    assert!(answers[0].contains("is watched as"), "{answers:?}");
+    let send = |id: &str, to: &str| {
+        bed.as_other(|| {
+            let facade = bed.factory.entity().unwrap();
+            let mut row = facade.make_value(EMAIL).unwrap();
+            for (field, text) in [("emailMessageId", id), ("toUserId", to), ("subject", "New here")] {
+                row.set(field, Value::string(text));
+            }
+            row.create(&facade).unwrap();
+        });
+    };
+    // one that the screen reads and does not show, and one that its list does not have
+    send("AGW_NEW_THEIRS", OTHER);
+    send("AGW_NEW_2", VIEWER);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(bed.kept(), (String::new(), String::new()));
+    send("AGW_NEW", VIEWER);
+    until("the new row is kept", || !bed.kept().0.is_empty());
+    let told = bed.told();
+    assert!(told.contains("changed by") && !told.contains("New here"), "{told}");
 }
 
 fn a_page_others_type_in(bed: &mut Bed) {

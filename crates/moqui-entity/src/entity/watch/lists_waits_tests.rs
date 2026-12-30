@@ -36,7 +36,7 @@ fn strike(facade: &EntityFacade) {
 }
 
 /// The thing `id` is gone, and with it a right: read and deleted in one transaction, so it concerns only the finds that had it.
-fn take_away(facade: &EntityFacade, id: &str) {
+pub(super) fn take_away(facade: &EntityFacade, id: &str) {
     let tx = facade.transactions_for(THING).unwrap();
     let of_it = find(facade, THING).eq("thingId", text(id)).use_cache(false);
     let gone = tx.run(TransactionAttribute::ForceNew, None, || {

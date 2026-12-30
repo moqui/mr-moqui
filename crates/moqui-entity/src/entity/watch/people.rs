@@ -436,6 +436,8 @@ impl Watches {
 
     /// The member `member` has no tabs any more, or is gone.
     pub fn nobody_at(&self, member: &str) {
+        self.wanted_by_no_more(member);
+        self.renderer_gone(member, None);
         self.with_tabs(|tabs| {
             if let Some(held) = tabs.presence.elsewhere.remove(member) {
                 tabs.presence.moved.extend(held.into_keys());

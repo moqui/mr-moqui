@@ -1053,10 +1053,11 @@ impl<'a> World<'a> {
             }),
             ..SharedChange::default()
         };
-        self.server.facade.watches().receive(&Shared {
+        let shared = Shared {
             changes: vec![change],
-            all: false,
-        });
+            ..Shared::default()
+        };
+        self.server.facade.watches().receive(&self.server.facade, &shared);
         for (other, person) in self.people.iter_mut().enumerate() {
             person.behind = person.behind || Some(other) != at;
         }

@@ -24,10 +24,14 @@ use super::super::{Record, ScopeNews, TabNews};
 use super::{create, limited, live, open, part, session, tab, text, Seen, THING};
 use crate::entity::watch::Watches;
 use crate::entity::{EntityFacade, EntityFind};
-use crate::hooks::viewer::as_user;
+use crate::hooks::viewer::{as_user, without_authz};
 use crate::testing;
 use crate::transaction::TransactionAttribute;
 
+#[path = "lists_away_tests.rs"]
+mod away;
+#[path = "lists_elsewhere_tests.rs"]
+mod elsewhere;
 #[path = "lists_grounds_tests.rs"]
 mod grounds;
 #[path = "lists_limits_tests.rs"]
@@ -36,6 +40,8 @@ mod limits;
 mod random;
 #[path = "lists_rows_tests.rs"]
 mod rows;
+#[path = "lists_standing_tests.rs"]
+mod standing;
 #[path = "lists_times_tests.rs"]
 mod times;
 #[path = "lists_waits_tests.rs"]
@@ -43,6 +49,8 @@ mod waits;
 
 const TASK: &str = "moqui.test.WatchTask";
 const TASK_THING: &str = "moqui.test.WatchTaskThing";
+/// How many tasks there are of each status: groups, and no records.
+const TASK_COUNT: &str = "moqui.test.WatchTaskCount";
 
 /// What `user` reads as the page of a tab.
 fn read_page(facade: &EntityFacade, user: &'static str, body: impl FnOnce()) -> Seen {
@@ -638,6 +646,32 @@ fn a_distinct_find_keeps_to_the_filter() {
 }
 
 #[test]
+fn a_list_read_without_the_authorization_of_the_user_is_not_watched_but_counted() {
+    let facade = open();
+    task(&facade, "K1", "Open");
+    let groups = || find(&facade, TASK_COUNT).use_cache(false).list().unwrap();
+    without_authz(|| open_tasks(&facade));
+    page(&facade, "ann", || {
+        without_authz(|| {
+            open_tasks(&facade);
+            open_tasks(&facade);
+            groups();
+            find(&facade, TASK).eq("taskId", text("K1")).one().unwrap();
+            find(&facade, THING).list().unwrap();
+        });
+        groups();
+    });
+    let watches = facade.watches();
+    assert_eq!((watches.stats().lists, watches.stats().of_lists.left_out), (0, 0));
+    let counted = watches.lists_without_authz();
+    assert_eq!(counted, [(Arc::from(TASK), 2), (Arc::from(THING), 1)]);
+    task(&facade, "K2", "Open");
+    assert_eq!(told(&facade), nobody(), "a new row is not told");
+    change_task(&facade, "K1", "label", text("two"));
+    assert_eq!(told(&facade), ["ann"], "one that it has is");
+}
+
+#[test]
 fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
     let facade = open();
     let watches = facade.watches();
@@ -653,8 +687,15 @@ fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
         filtered(&facade, TASK, Some(Condition::And(own)), None);
     };
     page(&facade, "ann", || ["a", "b", "c"].into_iter().for_each(by_label));
-    let stats = watches.stats();
-    assert_eq!((stats.lists, stats.of_lists.left_out), (2, 1));
+    let left_out = || watches.stats().of_lists.left_out;
+    assert_eq!((watches.stats().lists, left_out()), (2, 1));
+    // what is no list, or is one of the page already, is not left out
+    page(&facade, "ann", || {
+        ["a", "b", "a"].into_iter().for_each(by_label);
+        let groups = find(&facade, TASK_COUNT).use_cache(false);
+        groups.list().unwrap();
+    });
+    assert_eq!((watches.stats().lists, left_out()), (2, 1));
     // the entity is full: the status is all that counts for these
     page(&facade, "bob", || ["d", "e"].into_iter().for_each(by_label));
     let stats = watches.stats();
@@ -850,8 +891,8 @@ fn what_a_document_save_or_the_tab_itself_changed_ends_nothing() {
         },
         fields: Vec::new(),
     };
-    let list = watches.lists.unfiltered(watches.number(TASK));
-    watches.tell_lists(&[(list[0], Arc::new(own))]);
+    let list = watches.lists.unfiltered(watches.number(TASK)).0;
+    watches.tell_lists(&[(list[0], Arc::new(own))], false);
     let scope = super::only(watches.take_news());
     assert!(scope.own && !scope.changed);
     task(&facade, "K1", "Open");

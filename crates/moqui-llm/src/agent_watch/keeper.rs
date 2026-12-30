@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::EntityFacade;
-use moqui_core::watch::StandingNews;
+use moqui_core::watch::{NewsOf, StandingNews};
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
@@ -62,6 +62,8 @@ const LEFT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
 const LOOKS: usize = 20;
 /// The most watches a server holds, the oldest of those in force.
 const MOST: i64 = if cfg!(test) { 60 } else { 20_000 };
+/// How many times the quiet seconds a list is left alone, by the looks that found nothing.
+const IDLE: [u32; 3] = [1, 3, 12];
 const DAY: i64 = 86_400_000;
 /// How long an ended watch is kept.
 const ENDED: i64 = DAY;
@@ -128,6 +130,8 @@ struct Held {
     only: Option<u64>,
     /// When its records were last found, epoch milliseconds.
     looked: i64,
+    /// How many looks one after the other found nothing where only its lists were told of.
+    idle: usize,
 }
 
 impl Held {
@@ -138,6 +142,7 @@ impl Held {
             target: row.target.clone(),
             only: quietly(|| target::only(facade, &row.target))?,
             looked,
+            idle: 0,
         })
     }
 }
@@ -155,6 +160,8 @@ struct Pending {
     others: Option<i64>,
     /// The conversation's own agent did, or it was a record that is not told of.
     own: bool,
+    /// One of its records was changed, and not a list alone, whose rows may be none that the screen shows.
+    of_record: bool,
     /// Looks that failed, and when the next is made.
     failed: u32,
     again: Option<Instant>,
@@ -172,15 +179,18 @@ impl Pending {
             fields: Vec::new(),
             others: None,
             own: false,
+            of_record: false,
             failed: 0,
             again: None,
         }
     }
 
-    fn due(&self, settings: &Settings) -> bool {
+    /// Whether it is time to look. A list that others write all the time is looked at less often each time that nothing was found.
+    fn due(&self, settings: &Settings, idle: usize) -> bool {
+        let longer = if self.of_record { 1 } else { IDLE[idle.min(IDLE.len() - 1)] };
         match self.again {
             Some(again) => again <= Instant::now(),
-            None => self.last.elapsed() >= settings.quiet || self.first.elapsed() >= settings.longest_quiet,
+            None => self.last.elapsed() >= settings.quiet * longer || self.first.elapsed() >= settings.longest_quiet,
         }
     }
 }
@@ -198,6 +208,8 @@ struct Keeper {
     cleaned: Option<Instant>,
     /// Watches to be looked at for the first time here.
     fresh: Vec<WatchRow>,
+    /// Watches whose lists are held no more, to be looked at again.
+    lapsed: HashSet<String>,
     /// The conversation and the agent of a run.
     runs: HashMap<Arc<str>, Option<(String, String)>>,
     /// The OAuth grant of a login key that made a change.
@@ -218,6 +230,9 @@ impl Keeper {
                 tracing::error!("the watches of agents could not be read: {error}");
             }
         }
+        if let Err(error) = self.look_again(facade) {
+            tracing::warn!("the watches of agents to be looked at again could not be read, so it is tried again: {error}");
+        }
         for row in self.fresh.split_off(self.fresh.len().saturating_sub(LOOKS)) {
             if let Err(error) = self.hold(factory, facade, &row) {
                 tracing::warn!(
@@ -226,7 +241,9 @@ impl Keeper {
                 );
             }
         }
-        let due = self.pending.iter().filter(|(_, pending)| pending.due(&settings));
+        let idle = |watch: &str| self.held.get(watch).map_or(0, |held| held.idle);
+        let due = self.pending.iter();
+        let due = due.filter(|(watch, pending)| pending.due(&settings, idle(watch)));
         let due: Vec<String> = due.map(|(watch, _)| watch.clone()).take(LOOKS).collect();
         for watch in due {
             let Some(mut pending) = self.pending.remove(&watch) else {
@@ -254,6 +271,19 @@ impl Keeper {
             facade.watches().stand_down(&watch);
         }
         (self.held, self.pending, self.loaded) = (HashMap::new(), HashMap::new(), None);
+        self.lapsed.clear();
+    }
+
+    /// Those whose lists are held no more, as what they were read by is another or they were held for long, are looked at as those
+    /// that are compared with their mark: nothing is told for that alone.
+    fn look_again(&mut self, facade: &EntityFacade) -> Result<(), Error> {
+        for watch in self.lapsed.clone().into_iter().take(LOOKS) {
+            if let Some(row) = row_of(facade, &watch)?.filter(|row| row.ended.is_none()) {
+                self.fresh.push(row);
+            }
+            self.lapsed.remove(&watch);
+        }
+        Ok(())
     }
 
     /// Whose run it is: its conversation and its agent.
@@ -318,15 +348,12 @@ impl Keeper {
 
     fn take(&mut self, facade: &EntityFacade, news: &StandingNews) -> Result<(), Error> {
         let watch = news.watch.to_string();
+        if news.of == NewsOf::Lapse {
+            self.lapsed.insert(watch);
+            return Ok(());
+        }
         if !self.held.contains_key(&watch) {
-            let row = quietly(|| {
-                facade
-                    .find(WATCH)?
-                    .eq("agentWatchId", Value::string(&watch))
-                    .disable_authz()
-                    .one()
-            })?;
-            let Some(row) = row.as_ref().map(WatchRow::of) else {
+            let Some(row) = row_of(facade, &watch)? else {
                 return Ok(());
             };
             self.held.insert(watch.clone(), Held::of(facade, &row, now_millis())?);
@@ -361,6 +388,7 @@ impl Keeper {
             // it waited for this server or another to hear of what a comparison found
             pending.first = Instant::now();
         }
+        pending.of_record |= news.of == NewsOf::Record;
         if own {
             pending.own = true;
             return Ok(());
@@ -393,23 +421,23 @@ impl Keeper {
         watch: &str,
         pending: &Pending,
     ) -> Result<(), Error> {
-        let row = quietly(|| {
-            facade
-                .find(WATCH)?
-                .eq("agentWatchId", Value::string(watch))
-                .disable_authz()
-                .one()
-        })?;
-        let Some(row) = row.as_ref().map(WatchRow::of).filter(|row| row.ended.is_none()) else {
+        let Some(row) = row_of(facade, watch)?.filter(|row| row.ended.is_none()) else {
             self.drop_watch(facade, watch);
             return Ok(());
         };
         let began = now_millis();
-        let Some(seen) = self.see(factory, facade, &row)? else {
+        let Some(mut seen) = self.see(factory, facade, &row)? else {
             return Ok(());
         };
         let told = record(facade, &row, &seen, pending, began)?;
-        self.hold_seen(facade, &row, &seen)?;
+        self.hold_seen(facade, &row, &mut seen)?;
+        if let Some(held) = self.held.get_mut(watch) {
+            held.idle = match (told, pending.of_record) {
+                (true, _) => 0,
+                (false, true) => held.idle,
+                (false, false) => held.idle + 1,
+            };
+        }
         if told {
             self.told(factory, facade, &row);
         }
@@ -449,9 +477,12 @@ impl Keeper {
     }
 
     /// Hold what a look found the watch to be of, in the place of what it was before.
-    fn hold_seen(&mut self, facade: &EntityFacade, row: &WatchRow, seen: &Seen) -> Result<(), Error> {
-        facade.watches().stand_on(&row.watch_id, &seen.records, seen.since);
-        let held = Held::of(facade, row, now_millis())?;
+    fn hold_seen(&mut self, facade: &EntityFacade, row: &WatchRow, seen: &mut Seen) -> Result<(), Error> {
+        let watches = facade.watches();
+        watches.stand_on(&row.watch_id, &seen.records, seen.since);
+        watches.stand_lists(&row.watch_id, std::mem::take(&mut seen.lists), seen.since);
+        let mut held = Held::of(facade, row, now_millis())?;
+        held.idle = self.held.get(&row.watch_id).map_or(0, |held| held.idle);
         self.held.insert(row.watch_id.clone(), held);
         Ok(())
     }
@@ -465,10 +496,10 @@ impl Keeper {
     ) -> Result<(), Error> {
         let first = !self.held.contains_key(&row.watch_id);
         let began = now_millis();
-        let Some(seen) = self.see(factory, facade, row)? else {
+        let Some(mut seen) = self.see(factory, facade, row)? else {
             return Ok(());
         };
-        self.hold_seen(facade, row, &seen)?;
+        self.hold_seen(facade, row, &mut seen)?;
         if row.mark.restless || same(&seen, row) {
             return Ok(());
         }
@@ -598,6 +629,14 @@ impl Keeper {
             Err(error) => tracing::warn!("conversation {conversation_id} was not woken for a change: {error}"),
         }
     }
+}
+
+fn row_of(facade: &EntityFacade, watch: &str) -> Result<Option<WatchRow>, Error> {
+    let row = quietly(|| {
+        let find = facade.find(WATCH)?.eq("agentWatchId", Value::string(watch));
+        find.disable_authz().one()
+    })?;
+    Ok(row.as_ref().map(WatchRow::of))
 }
 
 /// Remove the watches that ended more than [`ENDED`] before `now`. One written since stays, as an agent that was woken for it

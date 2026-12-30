@@ -56,7 +56,11 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-drivers/src/pg_tls.rs` | certificate | TLS to PostgreSQL, with the certificate of this side when set |
 | `crates/moqui-entity/src/entity/crypto.rs` | encrypt, mac, derive, hash, random | Encrypted fields (AES-256-GCM) and their blind index (HMAC-SHA256); the formats of Moqui Java, read in a migration alone |
 | `crates/moqui-entity/src/entity/watch/forms.rs` | mac | The key of a form edited together and the mark that stands for a user at a record (SipHash-1-3, 64 bits), which the page is sent |
+| `crates/moqui-entity/src/entity/watch/column.rs` | mac | The hash of a field's value that a list of an open page goes by, for the other members of a cluster and for a page read from a replica (SipHash-1-3 under the key of `key.rs`) |
+| `crates/moqui-entity/src/entity/watch/grounds.rs` | mac | The names of the finds that entity filters are made of, by which equal ones are held once, in memory (the same) |
 | `crates/moqui-entity/src/entity/watch/key.rs` | mac, hash, random | The key that Entity Watch hashes the records on open pages with (SipHash-1-3): made from the session cookie key as the server starts (HMAC-SHA256 with a label, then SHA-256 with another), so that the members of a cluster name a record alike; random in a process that starts no server |
+| `crates/moqui-entity/src/entity/watch/lists.rs` | mac | The names of the lists of open pages and of their filters, so (the same) |
+| `crates/moqui-entity/src/entity/watch/sealed.rs` | encrypt, derive, random | The key of a row that another member of the cluster may have to ask the database for: sealed with AES-256-GCM, bound to the entity's name, under a key of its message (HKDF-SHA256 with random bytes) from one derived from the session cookie key |
 | `crates/moqui-git/src/ci/attest.rs` | mac, hash | The attestation of a deployment (HMAC-SHA256) |
 | `crates/moqui-git/src/server/lfs.rs` | mac, hash, random | The tokens of Git LFS actions (HMAC-SHA256) |
 | `crates/moqui-git/src/service/hosting.rs` | mac, hash | The signature of the webhooks a repository sends (HMAC-SHA256) |

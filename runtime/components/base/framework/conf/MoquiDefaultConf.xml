@@ -2571,7 +2571,7 @@
             that came into their list, in all and for one tab; what is left waits for the next, as much again for each user.
             co-edit false turns off editing one form together; pages, boards and sheets go on being edited together -->
         <entity-watch enabled="true" expire-minutes="15" max-records="" max-user-percent="10" max-tab-records="2000"
-                max-user-tabs="50" max-find-rows="250" max-tab-lists="60" max-entity-lists="1000" max-turn-asks="100"
+                max-user-tabs="50" max-find-rows="250" max-tab-lists="100" max-entity-lists="1000" max-turn-asks="100"
                 max-tab-asks="10" co-edit="true"/>
 
         <!-- How the vectors of the entities' type="vector" fields are made and stored (docs/data/Vector-Search.md). A

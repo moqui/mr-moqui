@@ -2697,8 +2697,9 @@ pub(crate) fn watch_plan(facade: &EntityFacade, entity_name: &str) -> Result<Opt
         return Ok(plan.clone());
     }
     let plan = facade.with_entity(entity_name, |entity, dialect, model| {
-        Ok(Plan::of(facade, entity, dialect, model).map(Arc::new))
+        Ok(Plan::of(facade, entity, dialect, model))
     })?;
+    let plan = plan.map(|plan| Arc::new(plan.with_keys(facade, entity_name)));
     Ok(meta.watch.get_or_init(|| plan).clone())
 }
 

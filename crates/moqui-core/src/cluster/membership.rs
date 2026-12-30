@@ -23,7 +23,8 @@
 //!
 //! When it changes, the host's hook is told ([`on_membership`]; core cannot call the host), which asks the listener
 //! registry for a pass under `cluster-member@listen="auto"`; and when this member joins a cluster its own entity caches
-//! are cleared, since while it was alone nobody could tell it of a write ([`recover_after_join`]).
+//! are cleared, since while it was alone nobody could tell it of a write ([`recover_apart`]). So they are when it stood still for some
+//! seconds ([`after_sleep`]).
 //!
 //! Between heartbeats the heartbeat thread wakes every `cluster-member@lone-check-seconds` ([`wake_every`]) for a short
 //! check ([`short_check`]): a read of the member table while this member is alone under `auto` (a clock query and one
@@ -46,6 +47,9 @@ use crate::entity::EntityFacade;
 
 /// `cluster-member@lone-check-seconds` when the conf leaves it empty or gives no whole number of seconds (§3.5, §6).
 pub(super) const LONE_CHECK_DEFAULT: Duration = Duration::from_secs(15);
+
+/// A process that did not run for this long may have missed messages ([`after_sleep`]).
+pub(super) const STOOD_STILL: Duration = Duration::from_secs(3);
 
 /// What the host does when this member's cluster is detected or is gone, told whether it is now: the cluster port's
 /// entry asks the listener registry for a pass (plans/archive/Runtime-Config.md §3.5). Core cannot call the host, so the host
@@ -210,11 +214,13 @@ pub(super) fn cluster_after(was: bool, live_peers: bool, rows_left: bool) -> boo
 }
 
 /// Tell the membership hook, outside every lock, that this member is now in a cluster or alone, and log it; joining,
-/// clear this member's own caches ([`recover_after_join`]).
+/// clear this member's own caches ([`recover_apart`]).
 pub(super) fn tell_membership(state: &ClusterState, cluster: bool) {
     if cluster {
         tracing::info!("cluster member {}: another member is live", state.instance_id());
-        recover_after_join(state);
+        // while it was alone a member that joined could not tell it of its writes (its posts failed, or it had not yet seen
+        // this member), so what this member cached since may be stale
+        recover_apart(state, "joined a cluster");
     } else {
         tracing::info!("cluster member {}: no other member is left", state.instance_id());
     }
@@ -225,29 +231,45 @@ pub(super) fn tell_membership(state: &ClusterState, cluster: bool) {
 }
 
 /// Clear this member's entity caches and retire the sessions ended elsewhere, as a peer's clear of every cache does
-/// (`recover_missed`), on a thread of its own: while it was alone a member that joined could not tell it of its writes
-/// (its posts failed, or it had not yet seen this member), so what this member cached since may be stale.
-fn recover_after_join(state: &ClusterState) {
+/// (`recover_missed`), on a thread of its own. `after` is what happened to it, for the log.
+fn recover_apart(state: &ClusterState, after: &'static str) {
     let factory = lock(&state.factory).clone();
+    state.in_flight.fetch_add(1, Ordering::SeqCst);
     let spawned = std::thread::Builder::new()
-        .name("moqui-cluster-joined".to_string())
+        .name("moqui-cluster-recover".to_string())
         .spawn(crate::context::framework_thread(move || {
             let Some(factory) = factory.upgrade() else {
                 return;
             };
-            let Some(facade) = factory.entity() else {
-                return;
-            };
-            let context = factory.new_context();
-            let _entered = context.enter();
-            let _authz = context.disable_authz();
-            if let Err(err) = recover_missed(Some(&factory), &facade) {
-                tracing::error!("cluster member joined a cluster but its entity caches were not cleared: {err}");
+            if let Some(facade) = factory.entity() {
+                let context = factory.new_context();
+                let _entered = context.enter();
+                let _authz = context.disable_authz();
+                if let Err(err) = recover_missed(Some(&factory), &facade) {
+                    tracing::error!("cluster member {after} but its entity caches were not cleared: {err}");
+                }
             }
+            ClusterState::of(&factory).in_flight.fetch_sub(1, Ordering::SeqCst);
         }));
     if let Err(err) = spawned {
-        tracing::error!("cluster member joined a cluster but no thread could clear its entity caches: {err}");
+        state.in_flight.fetch_sub(1, Ordering::SeqCst);
+        tracing::error!("cluster member {after} but no thread could clear its entity caches: {err}");
     }
+}
+
+/// After a sleep of the heartbeat thread during which this process stood still for `stood`, `in_cluster` as it was before.
+/// What a peer had to tell meanwhile waited at that peer, and is lost with no word of it when the peer was stopped, so this member
+/// takes it that it missed some.
+pub(super) fn after_sleep(state: &ClusterState, in_cluster: bool, stood: Duration) {
+    if !in_cluster || stood < STOOD_STILL {
+        return;
+    }
+    tracing::warn!(
+        "cluster member {} stood still for {} s: it takes it that it missed what the others said",
+        state.instance_id(),
+        stood.as_secs()
+    );
+    recover_apart(state, "stood still");
 }
 
 /// How long the heartbeat thread sleeps: until the heartbeat is due, `until_beat` from now, or until its next short

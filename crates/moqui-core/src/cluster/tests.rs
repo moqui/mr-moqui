@@ -1958,7 +1958,12 @@ fn a_message_dropped_from_a_full_queue_marks_every_peer() {
         )
         .unwrap();
     }
-    assert!(state.dropped.load(Ordering::Relaxed) >= 1);
+    // the peer has its own queue, which the sender thread fills
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while state.dropped.load(Ordering::Relaxed) == 0 {
+        assert!(std::time::Instant::now() < until, "one too many was not dropped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(
         super::lock(&state.peers).dirty.contains_key(PEER),
         "a dropped message marks the peer"
@@ -1967,6 +1972,289 @@ fn a_message_dropped_from_a_full_queue_marks_every_peer() {
     assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(30)));
     assert!(sent_clear_all(&deliver));
     assert!(super::lock(&state.peers).dirty.is_empty());
+}
+
+/// Holds each post to `slow` as long as `hold` says, and keeps what each peer took.
+struct Hanging {
+    hold: AtomicBool,
+    held: AtomicUsize,
+    heard: Mutex<Vec<(String, serde_json::Value)>>,
+}
+
+const SLOW: &str = "https://slow.example:8444";
+const QUICK: &str = "https://quick.example:8444";
+
+impl Sender for Hanging {
+    fn post(&self, base_url: &str, _topic: &str, payload: &[u8]) -> Result<super::PostOutcome, Error> {
+        if base_url == SLOW && self.hold.load(Ordering::SeqCst) {
+            self.held.fetch_add(1, Ordering::SeqCst);
+            while self.hold.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let body = serde_json::from_slice::<serde_json::Value>(payload).unwrap()["body"].clone();
+        sync::lock(&self.heard).push((base_url.to_string(), body));
+        Ok(super::PostOutcome::Accepted)
+    }
+}
+
+/// A started member with two peers, one of which hangs in its first post.
+fn beside_one_that_hangs(id: &str, body: impl FnOnce(&crate::context::ExecutionContext, &EntityFacade, &Hanging)) {
+    let _lock = lock();
+    let _clean = Clean;
+    preset(id);
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    let sender = Arc::new(Hanging {
+        hold: AtomicBool::new(true),
+        held: AtomicUsize::new(0),
+        heard: Mutex::default(),
+    });
+    super::install_sender(ctx.factory(), Arc::clone(&sender) as Arc<dyn Sender>);
+    for (id, url) in [("inst-slow", SLOW), ("inst-quick", QUICK)] {
+        put_member(&facade, id, url, now_value(), &fingerprints.session, &fingerprints.cert);
+    }
+    super::start(ctx.factory()).unwrap();
+    body(&ctx, &facade, &sender);
+    sender.hold.store(false, Ordering::SeqCst);
+    assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(20)));
+}
+
+impl Hanging {
+    fn numbers(&self, base: &str) -> Vec<u64> {
+        let heard = sync::lock(&self.heard);
+        let of_it = heard.iter().filter(|(of, _)| of == base);
+        of_it.filter_map(|(_, body)| body["n"].as_u64()).collect()
+    }
+
+    fn wait(&self, what: &str, is_so: impl Fn(&Self) -> bool) {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !is_so(self) {
+            assert!(std::time::Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// A member that hangs holds up no other: what is told to all, and what is sent to one alone, reach the others at once. It gets what
+/// waited for it in order when it goes on.
+#[test]
+fn a_member_that_hangs_holds_up_no_other() {
+    beside_one_that_hangs("inst-hang", |ctx, facade, sender| {
+        let tell = |n: u64| {
+            let message = topic_message(serde_json::json!({ "n": n }));
+            super::publish(facade, notify::NOTIFICATION_MESSAGE, &message).unwrap();
+        };
+        tell(1);
+        sender.wait("the slow one is not posted to", |sender| {
+            sender.held.load(Ordering::SeqCst) == 1
+        });
+        (2..=20).for_each(tell);
+        let all: Vec<u64> = (1..=20).collect();
+        sender.wait("the quick one waits for the slow one", |sender| {
+            sender.numbers(QUICK) == all
+        });
+        assert!(sender.numbers(SLOW).is_empty());
+
+        for (n, member) in [(21, "inst-slow"), (22, "inst-quick")] {
+            let message = topic_message(serde_json::json!({ "target": member, "n": n }));
+            super::send_to(facade, member, notify::RTC_SIGNAL, &message).unwrap();
+        }
+        sender.wait("so for one member alone", |sender| sender.numbers(QUICK).contains(&22));
+
+        sender.hold.store(false, Ordering::SeqCst);
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let heard: Vec<u64> = sender.numbers(SLOW).into_iter().filter(|n| *n <= 20).collect();
+        assert_eq!(heard, all);
+    });
+}
+
+/// What waits for a member that hangs has a limit in bytes. Past it messages are dropped and counted, and the member is told first
+/// that it missed some; the others miss nothing.
+#[test]
+fn a_member_that_takes_nothing_in_is_told_that_it_missed_some() {
+    beside_one_that_hangs("inst-behind", |ctx, facade, sender| {
+        let text = "x".repeat(200 * 1024);
+        let tell = |n: u64| {
+            let message = topic_message(serde_json::json!({ "n": n, "text": text }));
+            super::publish(facade, notify::NOTIFICATION_MESSAGE, &message).unwrap();
+        };
+        tell(1);
+        sender.wait("the slow one is not posted to", |sender| {
+            sender.held.load(Ordering::SeqCst) == 1
+        });
+        // one after the other, as the quick one has the same limit
+        for n in 2..=8 {
+            tell(n);
+            sender.wait("the quick one waits for the slow one", |sender| {
+                sender.numbers(QUICK).last() == Some(&n)
+            });
+        }
+        let state = super::ClusterState::of(ctx.factory());
+        sender.wait("nothing is dropped", |_| state.dropped.load(Ordering::Relaxed) == 2);
+        sender.hold.store(false, Ordering::SeqCst);
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(10)));
+        assert_eq!(sender.numbers(SLOW), [1, 2, 3, 4, 5, 6]);
+        let heard = sync::lock(&sender.heard);
+        let mut of_slow = heard.iter().filter(|(of, _)| of == SLOW).map(|(_, body)| body);
+        assert_eq!(of_slow.next().unwrap()["n"], 1, "it was on its way");
+        assert_eq!(of_slow.next().unwrap()["clearAll"], true);
+        assert!(heard.iter().all(|(of, body)| of == SLOW || body["clearAll"].is_null()));
+        drop(heard);
+        assert!(super::lock(&state.peers).dirty.is_empty());
+    });
+}
+
+/// What is sent to one member alone has a limit in bytes too, and one message may always wait.
+#[test]
+fn what_waits_for_one_member_alone_has_a_limit_in_bytes() {
+    beside_one_that_hangs("inst-alone", |_, facade, sender| {
+        let tell = |member: &str, size: usize| {
+            let message = topic_message(serde_json::json!({ "target": member, "n": 1, "text": "x".repeat(size) }));
+            super::send_to(facade, member, notify::RTC_SIGNAL, &message)
+        };
+        tell("inst-slow", 10).unwrap();
+        sender.wait("the slow one is not posted to", |sender| {
+            sender.held.load(Ordering::SeqCst) == 1
+        });
+        tell("inst-slow", 2 * super::PEER_BYTES).unwrap();
+        assert_eq!(tell("inst-slow", 10).unwrap_err().message(), "overloaded");
+        tell("inst-quick", 10).unwrap();
+        sender.wait("the quick one waits for the slow one", |sender| {
+            sender.numbers(QUICK).len() == 1
+        });
+    });
+}
+
+/// Panics in its first post, and then sends as [`Recording`] does.
+struct Panics {
+    then: Arc<Recording>,
+    has: AtomicBool,
+}
+
+impl Sender for Panics {
+    fn post(&self, base_url: &str, topic: &str, payload: &[u8]) -> Result<super::PostOutcome, Error> {
+        assert!(self.has.swap(true, Ordering::SeqCst), "the first post panics");
+        self.then.post(base_url, topic, payload)
+    }
+}
+
+/// A member that lost a batch by a post that panicked, or a message that could not be made, clears its caches.
+#[test]
+fn a_member_is_told_of_what_no_post_brought_it() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-panic");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    put_member(
+        &facade,
+        "inst-panic-peer",
+        QUICK,
+        now_value(),
+        &fingerprints.session,
+        &fingerprints.cert,
+    );
+    super::start(ctx.factory()).unwrap();
+    let state = super::ClusterState::of(ctx.factory());
+    let topics = || {
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let calls = std::mem::take(&mut *sync::lock(&recording.calls));
+        calls.into_iter().map(|call| call.topic).collect::<Vec<_>>()
+    };
+    let panics = Panics {
+        then: Arc::clone(&recording),
+        has: AtomicBool::new(false),
+    };
+    super::install_sender(ctx.factory(), Arc::new(panics));
+    let message = topic_message(serde_json::json!({}));
+    super::publish(&facade, notify::NOTIFICATION_MESSAGE, &message).unwrap();
+    assert!(topics().is_empty());
+    super::heartbeat(ctx.factory());
+    assert_eq!(topics(), [notify::ENTITY_CACHE_INVALIDATE]);
+
+    // too long, which nothing that waits is
+    let mut waiting = super::Outgoing::default();
+    let long = topic_message(serde_json::json!({ "text": "x".repeat(super::MAX_CLUSTER_BODY) }));
+    for message in [long, topic_message(serde_json::json!({}))] {
+        assert!(waiting.push(notify::NOTIFICATION_MESSAGE, &Arc::new(message), 1));
+    }
+    super::post_to_peer(&state, QUICK, waiting);
+    assert_eq!(
+        topics(),
+        [notify::ENTITY_CACHE_INVALIDATE, notify::NOTIFICATION_MESSAGE]
+    );
+    assert!(super::lock(&state.peers).dirty.is_empty());
+}
+
+/// A member whose process stood still for some seconds takes it that it missed what the others said: one that was stopped meanwhile
+/// took that with it.
+#[test]
+fn a_member_that_stood_still_clears_its_caches() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-still");
+    let remote = Remote::new();
+    let ctx = ExecutionContextFactory::test_context_with("", crate::service::ServicePools::inline());
+    ctx.factory().set_entity(remote.facade.clone());
+    install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    super::start(ctx.factory()).unwrap();
+    let state = super::ClusterState::of(ctx.factory());
+    remote.put("S1", "old");
+    assert_eq!(remote.cached("S1").as_deref(), Some("old"));
+    remote.put("S1", "new");
+    let after = |in_cluster: bool, seconds: u64| {
+        super::membership::after_sleep(&state, in_cluster, Duration::from_secs(seconds));
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        remote.cached("S1").unwrap()
+    };
+    assert_eq!(after(true, 1), "old", "a moment");
+    assert_eq!(after(false, 60), "old", "nobody has anything to say to it");
+    assert_eq!(after(true, 5), "new");
+}
+
+/// The sealed keys of rows go to no member that is reached over the database, also when that came after the message was made: it is
+/// told that it missed something.
+#[test]
+fn sealed_keys_go_to_no_member_that_is_reached_over_the_database() {
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-salt");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    for (id, url) in [("inst-salt-tls", QUICK), ("inst-salt-notify", super::NOTIFY_BASE_URL)] {
+        put_member(&facade, id, url, now_value(), &fingerprints.session, &fingerprints.cert);
+    }
+    super::start(ctx.factory()).unwrap();
+    let sent = |salt: Option<&str>| {
+        let message = topic_message(serde_json::json!({ "from": "inst-salt", "changes": [], "salt": salt }));
+        super::publish(&facade, notify::ENTITY_WATCH, &message).unwrap();
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let calls = std::mem::take(&mut *sync::lock(&recording.calls));
+        let of = |base: &str| {
+            let of_it = calls.iter().filter(|call| call.base == base);
+            of_it.map(|call| call.topic.clone()).collect::<Vec<_>>()
+        };
+        (of(QUICK), of(super::NOTIFY_BASE_URL))
+    };
+    let watch = || vec![notify::ENTITY_WATCH.to_string()];
+    let clear = vec![notify::ENTITY_CACHE_INVALIDATE.to_string()];
+    assert_eq!(sent(None), (watch(), watch()));
+    assert_eq!(sent(Some("c2FsdA")), (watch(), clear));
+    assert_eq!(
+        super::ClusterState::of(ctx.factory()).dropped.load(Ordering::Relaxed),
+        1
+    );
 }
 
 /// HL-018: a write while the peer is in its backoff is not posted to it; the peer gets its clear when the backoff ends.
@@ -2390,6 +2678,258 @@ fn members_hash_a_record_to_one_key() {
     assert_ne!(key_of("inst-watch-three", other), first);
 }
 
+/// Entity Watch: a member says what the lists of its pages go by, and one that hears it sends with each row that it writes the
+/// hashes of that, and the row's key, sealed, where a filter goes by more: over TLS and SSH, and not where a message may be stored.
+#[test]
+fn members_tell_each_other_what_their_lists_go_by() {
+    use crate::watch;
+    const JOB: &str = "moqui.basic.print.PrintJob";
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-lists");
+    env::set_property(
+        "moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key",
+        "b25lIGNsdXN0ZXIncyBzZXNzaW9uIGNvb2tpZSBrZXk=",
+    );
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    super::start(ctx.factory()).unwrap();
+    let peer = |address: &str| {
+        put_member(
+            &facade,
+            "inst-lists-peer",
+            address,
+            now_value(),
+            &fingerprints.session,
+            &fingerprints.cert,
+        );
+        super::heartbeat(ctx.factory());
+    };
+    peer("https://lists-peer.example:8444/");
+    let turn = || {
+        watch::cluster::turn(ctx.factory());
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let sent = std::mem::take(&mut *sync::lock(&recording.calls));
+        let of_watch = sent.iter().filter(|call| call.topic == notify::ENTITY_WATCH);
+        of_watch
+            .map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"].clone())
+            .collect::<Vec<_>>()
+    };
+    let hear = |body: serde_json::Value| {
+        let message = TopicMessage {
+            origin_id: "inst-lists-peer-origin".to_string(),
+            message_id: crate::entity::uuid_v4().unwrap(),
+            body,
+        };
+        super::apply_remote(&facade, notify::ENTITY_WATCH, &message).unwrap();
+    };
+    let write = |id: &str, name: &str| {
+        let mut job = facade.make_value(JOB).unwrap();
+        job.set("printJobId", Value::string(id));
+        job.set("jobName", Value::string(name));
+        job.create(&facade).unwrap();
+        turn()
+    };
+    turn();
+    hear(serde_json::json!({ "from": "inst-lists-peer", "tabs": true, "lists": [[JOB, ["jobName"], [], false]] }));
+    turn();
+    let told = write("J1", "one");
+    let of = &told[0]["changes"][0];
+    let rows = &of["rows"][0];
+    assert_eq!(rows["entity"], JOB);
+    assert_eq!(
+        (&rows["fields"], &rows["written"]),
+        (&serde_json::json!(["jobName"]), &serde_json::Value::Null)
+    );
+    let row = rows["rows"][0].as_array().unwrap();
+    let hash = row[2][0].as_u64().unwrap();
+    assert_eq!(
+        (row.len(), &row[0], &row[1], &row[3]),
+        (4, &of["keys"][0], &serde_json::json!(1), &serde_json::json!([]))
+    );
+    assert_eq!(
+        write("J2", "one")[0]["changes"][0]["rows"][0]["rows"][0][2][0].as_u64(),
+        Some(hash)
+    );
+    assert_ne!(
+        write("J3", "two")[0]["changes"][0]["rows"][0]["rows"][0][2][0].as_u64(),
+        Some(hash)
+    );
+
+    // a filter that hashes do not decide: the key goes along, unless a member is reached over the database
+    hear(serde_json::json!({ "from": "inst-lists-peer", "tabs": true, "lists": [[JOB, ["jobName"], [], true]] }));
+    let key_of = |told: Vec<serde_json::Value>| told[0]["changes"][0]["rows"][0]["rows"][0].get(4).cloned();
+    let sent = key_of(write("J4-secret", "one")).expect("over TLS");
+    assert!(!sent.as_str().unwrap().contains("J4"));
+    peer("ssh://lists-peer.example:2222");
+    assert!(key_of(write("J5", "one")).is_some());
+    peer("pg-notify:");
+    assert_eq!(key_of(write("J6", "one")), None);
+
+    // what is sent is read as it was meant
+    let before = facade.watches().stats().of_lists;
+    hear(told[0].clone());
+    assert_eq!(facade.watches().stats().of_lists, before, "no page here has a list");
+}
+
+/// Entity Watch: the lists of a page stay with the member that rendered it. That says to the one with the tab's socket only that the
+/// part is to look, and hears when the page has moved on; what a member says of a part that it did not render is refused; and
+/// when it was started again its parts are to be read again.
+#[test]
+fn a_member_says_of_a_part_that_it_rendered_that_it_is_to_look() {
+    use crate::watch::{self, read, Credential, Live, Part, TabKey};
+    const JOB: &str = "moqui.basic.print.PrintJob";
+    let _lock = lock();
+    let _clean = Clean;
+    preset("inst-away");
+    let fingerprints = super::configured_fingerprints().unwrap();
+    let (ctx, facade) = open_facade();
+    let recording = install_recording(ctx.factory());
+    let _entered = ctx.enter();
+    let create = |name: &str, fields: &[(&str, &str)]| {
+        let _authz = ctx.disable_authz();
+        let mut row = facade.make_value(name).unwrap();
+        for (field, value) in fields {
+            row.set(*field, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    // anybody may see the jobs
+    create("moqui.security.ArtifactGroup", &[("artifactGroupId", "JOBS")]);
+    let of_jobs = [
+        ("artifactGroupId", "JOBS"),
+        ("artifactName", JOB),
+        ("artifactTypeEnumId", "AT_ENTITY"),
+    ];
+    create("moqui.security.ArtifactGroupMember", &of_jobs);
+    let of_all = [
+        ("artifactAuthzId", "JOBS_ALL"),
+        ("userGroupId", "ALL_USERS"),
+        ("artifactGroupId", "JOBS"),
+        ("authzTypeEnumId", "AUTHZT_ALWAYS"),
+        ("authzActionEnumId", "AUTHZA_VIEW"),
+    ];
+    create("moqui.security.ArtifactAuthz", &of_all);
+    super::start(ctx.factory()).unwrap();
+    put_member(
+        &facade,
+        "inst-away-peer",
+        "https://away-peer.example:8444/",
+        now_value(),
+        &fingerprints.session,
+        &fingerprints.cert,
+    );
+    super::heartbeat(ctx.factory());
+    // it joins, and forgets what it knew of rights: what is read before that is only to be read again
+    assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+    let watches = facade.watches();
+    // the host's turn, with the news of the tabs here
+    let turn = || {
+        watch::cluster::turn(ctx.factory());
+        let news = watches.take_news();
+        watch::cluster::tell_away(ctx.factory());
+        assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
+        let sent = std::mem::take(&mut *sync::lock(&recording.calls));
+        let of_watch = sent.iter().filter(|call| call.topic == notify::ENTITY_WATCH);
+        let bodies =
+            of_watch.map(|call| serde_json::from_slice::<serde_json::Value>(&call.payload).unwrap()["body"].clone());
+        let told = bodies.filter(|body| body.get("looks").or(body.get("left")).is_some());
+        (news, told.collect::<Vec<_>>())
+    };
+    let hear = |run: &str, body: serde_json::Value| {
+        let message = TopicMessage {
+            origin_id: run.to_string(),
+            message_id: crate::entity::uuid_v4().unwrap(),
+            body,
+        };
+        super::apply_remote(&facade, notify::ENTITY_WATCH, &message).unwrap();
+    };
+    let part = |load: u64| Part {
+        key: TabKey {
+            user: Arc::from("ada"),
+            tab: Arc::from("t1"),
+        },
+        credential: Credential::Session(Arc::from("S1")),
+        scope: Arc::from("s1"),
+        load,
+    };
+
+    // rendered here for a tab of the peer's
+    crate::user::session::set_user("ada", "ada");
+    let reader = read::start_page(&facade).unwrap();
+    facade.find(JOB).unwrap().use_cache(false).list().unwrap();
+    let lists = reader.finish().split_lists();
+    assert!(watches.register_for("inst-away-peer", part(3), lists));
+    create(JOB, &[("printJobId", "A1")]);
+    let look = |load: u64| serde_json::json!([["ada", "t1", "s1", load], 1, []]);
+    let looks = |target: &str, from: &str, load: u64| serde_json::json!({ "target": target, "from": from, "looks": [look(load)] });
+    let (news, told) = turn();
+    assert_eq!((news.len(), told), (0, vec![looks("inst-away-peer", "inst-away", 3)]));
+    let left = |target: &str, from: &str, load: u64| serde_json::json!({ "target": target, "from": from, "left": [["ada", "t1", "s1", load]] });
+    hear("run-1", left("inst-away", "inst-away-peer", 2));
+    assert_eq!(watches.stats().lists, 1, "another load of it");
+    hear("run-1", left("inst-away", "inst-away-peer", 3));
+    assert_eq!(watches.stats().lists, 0);
+
+    // and the other way
+    let live = |load: u64| Live {
+        visible: true,
+        scopes: vec![(Arc::from("s1"), load)],
+        up_to: load,
+        ..Live::default()
+    };
+    let shows = |load: u64| watches.show(part(load).key, part(load).credential, 1, live(load));
+    let rendered = |load: u64, holds: bool| {
+        let body = serde_json::json!({ "target": "inst-away", "from": "inst-away-peer", "user": "ada", "tab": "t1", "session": "S1",
+            "scope": "s1", "load": load, "age": 50, "records": [], "focus": [], "forms": [], "holds": holds });
+        hear("run-1", body);
+        assert!(shows(load).is_empty());
+    };
+    // joining, this member forgot what it knew of rights: a page read before that is only to be read again
+    std::thread::sleep(Duration::from_millis(100));
+    shows(4);
+    rendered(4, true);
+    // what was missed before the join may be of the last half minute
+    turn();
+    hear("run-1", looks("inst-away", "inst-away-other", 4));
+    assert!(turn().0.is_empty(), "another member did not render it");
+    hear("run-1", looks("inst-away", "inst-away-peer", 4));
+    let (news, _) = turn();
+    assert!(
+        news.len() == 1 && news[0].scopes[0].changed && news[0].scopes[0].load == 4,
+        "{news:?}"
+    );
+    shows(5);
+    // that goes to the one member alone, by a thread of its own
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let mut told = turn().1;
+    while told.is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        told = turn().1;
+    }
+    assert_eq!(told, [left("inst-away-peer", "inst-away", 4)], "the page has moved on");
+    rendered(5, false);
+    shows(6);
+    assert!(turn().1.is_empty(), "no lists of it were there");
+    rendered(6, true);
+    let word = serde_json::json!({ "from": "inst-away-peer", "tabs": true, "lists": [] });
+    hear("run-1", word.clone());
+    turn();
+    assert!(watches
+        .take_news_after(60_001)
+        .iter()
+        .all(|news| !news.scopes[0].lapsed));
+    hear("run-2", word);
+    assert!(
+        watches.take_news_after(60_001)[0].scopes[0].lapsed,
+        "it has none of them any more"
+    );
+    crate::user::session::reset_session();
+}
+
 /// Entity Watch: a member that joins asks who has tabs, and one says when it has them; one that hears of another's has it
 /// look again, as what was committed before was kept for nobody, and sends it the keys of what is committed; it tells its own
 /// tabs of what another committed; a render for a tab of another member is registered there; and a gap in
@@ -2416,6 +2956,8 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         &fingerprints.cert,
     );
     super::heartbeat(ctx.factory());
+    // it joins, and forgets what it knew of rights: what is read before that is only to be read again
+    assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
     let sent = || {
         assert!(super::wait_for_sends(ctx.factory(), Duration::from_secs(5)));
         std::mem::take(&mut *sync::lock(&recording.calls))
@@ -2443,12 +2985,12 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     };
     // what is said to the peer alone
     let look = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "all": true });
-    let tabs = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "tabs": true });
+    let tabs = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "tabs": true, "lists": [] });
     let watches = facade.watches();
     let joins = serde_json::json!({ "from": "inst-watch", "tabs": false, "asks": true });
     assert_eq!(turn(), [joins], "whom it hears of may have tabs since before");
     write("W0");
-    assert!(turn().is_empty(), "no member has tabs");
+    assert_eq!(turn(), Vec::<serde_json::Value>::new(), "no member has tabs");
 
     let key = TabKey {
         user: Arc::from("ada"),
@@ -2474,7 +3016,10 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         ..Live::default()
     };
     assert!(watches.show(key.clone(), session(), 1, live(1)).is_empty());
-    assert_eq!(turn(), [serde_json::json!({ "from": "inst-watch", "tabs": true })]);
+    assert_eq!(
+        turn(),
+        [serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [] })]
+    );
     write("W2");
     assert!(turn().is_empty(), "said a moment ago, and the peer has no tabs");
 
@@ -2486,7 +3031,7 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true }));
     // a peer that was started again is not known for a new one, and asks
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true, "asks": true }));
-    assert_eq!(sent(), [look, tabs]);
+    assert_eq!(sent(), [look.clone(), tabs]);
     write("W3");
     let told = turn();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -2494,14 +3039,16 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     assert!(watches.take_news().is_empty());
     let changed = serde_json::json!({ "from": "inst-watch-peer", "all": false, "changes":
         [{ "user": "bob", "tab": "t9", "fields": ["jobName"], "keys": [record("W1")], "entities": [] }] });
+    // joining, this member forgot what it knew of rights: a page read before that is only to be read again
+    std::thread::sleep(Duration::from_millis(100));
     hear(changed.clone());
     let news = watches.take_news();
     assert!(news.len() == 1 && news[0].scopes[0].changed, "{news:?}");
 
-    // what a render on the peer read for the tab here, a second before the change above
+    // what a render on the peer read for the tab here, before the change above
     let rendered = |target: &str, load: u64| {
         serde_json::json!({ "target": target, "user": "ada", "tab": "t1", "session": "S1", "scope": "s1", "load": load,
-            "age": 1_000, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true, true]],
+            "age": 50, "records": [[JOB, [record("W1")]]], "focus": [[JOB, "W1", record("W1"), true, true]],
             "forms": [[77, record("W1"), JOB, "W1", [["jobName", "text"]]]] })
     };
     hear(rendered("inst-other", 2));
@@ -2513,7 +3060,7 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     assert!(watches.show(key.clone(), session(), 1, live(3)).is_empty());
     // with the form it drew, as this member would say it of its own render
     let shown = watches.form_of(&key, 1, 77).unwrap();
-    assert!(shown.form.kind("jobName") == Some("text") && shown.age >= 1_000);
+    assert!(shown.form.kind("jobName") == Some("text") && shown.age >= 50);
     assert_eq!(
         watch::cluster::form_json(&shown.form),
         serde_json::json!([77, record("W1"), JOB, "W1", [["jobName", "text"]]])
@@ -2533,12 +3080,41 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
     assert_eq!(people(), (vec![1], Vec::new()));
     assert_eq!(watches.watchers_of(record("W1")).len(), 2);
 
+    // after a gap the rights may be others too, so every page is to be read again, within a minute
     super::recover_missed(Some(ctx.factory()), &facade).unwrap();
-    assert!(watches.take_news()[0].scopes[0].changed);
+    assert!(watches.take_news_after(60_001)[0].scopes[0].lapsed);
+    std::thread::sleep(Duration::from_millis(100));
+    hear(rendered("inst-watch", 4));
+    assert!(watches.show(key.clone(), session(), 1, live(4)).is_empty());
+    drop((watches.take_news(), people()));
+    // what the peer said meanwhile may be lost: it is asked, and hears of the lists that were not known here
+    let asks = serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [], "asks": true, "again": true });
+    assert_eq!(turn(), [asks]);
+    let word = |fields: &[&str]| serde_json::json!({ "from": "inst-watch-peer", "tabs": true, "lists": [[JOB, fields, [], false]] });
+    hear(word(&["jobName"]));
+    let unheard = serde_json::json!({ "target": "inst-watch-peer", "from": "inst-watch", "unheard": [JOB] });
+    assert_eq!(turn(), [unheard]);
+    hear(word(&["jobName", "statusId"]));
+    assert!(turn().is_empty(), "nothing was missed since");
+    super::recover_missed(Some(ctx.factory()), &facade).unwrap();
+    turn();
+    hear(word(&["statusId"]));
+    assert!(turn().is_empty(), "nothing that was not known");
+    // nor is one that missed some told to look: it did that
+    hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": true, "asks": true, "again": true }));
+    assert!(turn().iter().all(|body| body.get("all").is_none()));
+    std::thread::sleep(Duration::from_millis(100));
+    drop(watches.take_news_after(200_000));
+    hear(rendered("inst-watch", 5));
+    assert!(watches.show(key.clone(), session(), 1, live(5)).is_empty());
+    drop((watches.take_news(), people()));
     for (target, told) in [("inst-other", 0), ("inst-watch", 1)] {
         hear(serde_json::json!({ "target": target, "from": "inst-watch-peer", "all": true }));
-        assert_eq!(watches.take_news().len(), told, "{target}");
+        assert_eq!(watches.take_news_after(300_000).len(), told, "{target}");
     }
+    hear(rendered("inst-watch", 6));
+    assert!(watches.show(key.clone(), session(), 1, live(6)).is_empty());
+    drop((watches.take_news(), people()));
     hear(serde_json::json!({ "from": "inst-watch-peer", "tabs": false }));
     assert_eq!(people(), (vec![0], Vec::new()), "he is not seen any more");
     write("W4");
@@ -2553,7 +3129,7 @@ fn members_tell_each_other_what_their_tabs_are_to_look_at() {
         &fingerprints.cert,
     );
     super::heartbeat(ctx.factory());
-    let word = serde_json::json!({ "from": "inst-watch", "tabs": true });
+    let word = serde_json::json!({ "from": "inst-watch", "tabs": true, "lists": [] });
     assert_eq!(turn(), [word.clone(), word]);
     assert!(turn().is_empty());
 }

@@ -32,6 +32,7 @@
 
 mod answer;
 mod ask;
+mod away;
 mod column;
 mod facet;
 mod forms;
@@ -47,11 +48,14 @@ pub mod read;
 pub(crate) mod rights;
 mod ring;
 pub(crate) mod rows;
+mod sealed;
 mod settings;
 mod share;
 mod standing;
+mod standing_lists;
 mod tabs;
 mod times;
+mod wanted;
 pub(crate) mod written;
 
 use std::collections::HashMap;
@@ -61,19 +65,23 @@ use std::time::Instant;
 
 use moqui_lib::node::MNode;
 use moqui_lib::sync::{lock, read as read_lock, write as write_lock};
+use moqui_vault::keys::Key32;
 
+pub use away::{AwayNews, AwayPart, AwayWord, Renderer};
 pub use forms::{Form, Shown};
 pub use key::HashKey;
-pub use lists::{LeftOut, ListCounters};
+pub use lists::{LeftOut, ListCounters, Silent};
 pub use news::{Change, Focus, FocusChange, Origin, ScopeNews, TabNews};
 pub use note::note_changed;
 pub use people::{People, PeopleNews, Person, Present};
 pub use plan::{record_key, shown_record, ShownRecord};
 pub use ring::Mark;
 pub use settings::{Settings, BYTES_PER_WATCH};
-pub use share::{Shared, SharedChange};
-pub use standing::StandingNews;
+pub use share::{Shared, SharedChange, SharedRow, SharedRows};
+pub use standing::{NewsOf, StandingNews};
+pub use standing_lists::HeldLists;
 pub use tabs::{Counters, Credential, Live, TabKey};
+pub use wanted::Wanted;
 
 use answer::Judging;
 use ask::Asks;
@@ -81,10 +89,13 @@ use facet::List;
 use index::Index;
 use lists::{Basis, Lists, Validity, Waited};
 use ring::{Record, Ring};
-use share::Outgoing;
+use share::{ForOthers, Outgoing};
 use standing::Standing;
 use tabs::{Batch, Limits, NewSet, Tabs, Why};
 use written::ListNews;
+
+/// For each user the grounds that their news wait for, with the questions asked before those news were closed.
+type WaitedBy = HashMap<Arc<str>, Vec<(u64, u64)>>;
 
 /// How long a change is kept for a render that began before it: longer than any transaction or request runs.
 const RING_AGE: u64 = 15 * 60_000;
@@ -96,6 +107,8 @@ const REPLICA_LAG: u64 = 30_000;
 const LATE: u64 = 5_000;
 /// What ends within this time, in milliseconds, is not left to the host's next turn without news.
 const ENDS_SOON: u64 = 5_000;
+/// How long what another member rendered may be on its way here.
+const MEMBER_LAG: u64 = 3_000;
 /// The steps ([`Judging`]) that a page whose lists a replica gave may take to look for what that did not have.
 const BEHIND_STEPS: usize = 500_000;
 
@@ -195,6 +208,8 @@ pub struct Watches {
     interest: AtomicUsize,
     /// None: nothing is watched.
     hash_key: OnceLock<Option<HashKey>>,
+    /// What the keys of rows are sealed with for the other members of a cluster ([`sealed`]).
+    seal_key: OnceLock<Key32>,
     entities: RwLock<Entities>,
     index: Index,
     // the order of the locks: tabs, then a shard of the index, the ring or those of the lists; never the other way
@@ -221,6 +236,7 @@ impl Default for Watches {
             in_force: RwLock::new(Arc::new(InForce::new(Settings::default(), None))),
             interest: AtomicUsize::new(0),
             hash_key: OnceLock::new(),
+            seal_key: OnceLock::new(),
             entities: RwLock::default(),
             index: Index::default(),
             tabs: Mutex::default(),
@@ -273,6 +289,16 @@ impl Watches {
 
     fn hash_key(&self) -> Option<HashKey> {
         *self.hash_key.get_or_init(HashKey::random)
+    }
+
+    /// Set the key that the keys of rows are sealed with: one for the cluster, and for nothing else. With none they are not sent.
+    pub fn set_seal_key(&self, key: Key32) {
+        // the first counts
+        let _ = self.seal_key.set(key);
+    }
+
+    fn seal_key(&self) -> Option<&Key32> {
+        self.seal_key.get()
     }
 
     /// What is called when there are news after there were none.
@@ -365,7 +391,7 @@ impl Watches {
             focus,
             forms: Vec::new(),
             mark: self.mark(),
-            replica: false,
+            lag: None,
             lists: Vec::new(),
             basis: None,
             _interest: None,
@@ -426,11 +452,18 @@ impl Watches {
     /// Register what a render read as the watches of `part`, in the place of what it had. False when the tab left that
     /// part meanwhile, or watching is off. What was committed since the render began is news at once.
     pub fn register(&self, part: Part, seen: read::Seen) -> bool {
+        self.register_as(part, seen, None, None)
+    }
+
+    /// So for the tab of `part` here, or with `home` at the member with that id, which has its socket; `renderer` is the member that
+    /// rendered it and has its lists, when that is another ([`away`]).
+    fn register_as(&self, part: Part, seen: read::Seen, home: Option<Arc<str>>, renderer: Option<Renderer>) -> bool {
         let in_force = Arc::clone(&read_lock(&self.in_force));
         if !in_force.settings.enabled {
             return false;
         }
         let behind = self.lists_behind(&seen);
+        let is_unsaid = self.is_unsaid(&seen);
         let basis = seen.basis.unwrap_or_else(|| Basis {
             user: Arc::clone(&part.key.user),
             // as of when it was read, if the rights are the same since
@@ -460,6 +493,8 @@ impl Watches {
                     made: seen.mark.at,
                     lists: seen.lists,
                     basis,
+                    home,
+                    renderer,
                 },
                 now,
                 &in_force.limits,
@@ -478,13 +513,11 @@ impl Watches {
         // in the index first, then the changes: a commit puts its changes there first and looks in the index after
         let missed = {
             let ring = lock(&self.ring);
-            let changes = ring
-                .since(seen.mark, seen.replica.then_some(REPLICA_LAG))
-                .map(|entries| {
-                    entries
-                        .map(|entry| (entry.record, Arc::clone(&entry.change)))
-                        .collect::<Vec<(Record, Arc<Change>)>>()
-                });
+            let changes = ring.since(seen.mark, seen.lag).map(|entries| {
+                entries
+                    .map(|entry| (entry.record, Arc::clone(&entry.change)))
+                    .collect::<Vec<(Record, Arc<Change>)>>()
+            });
             changes.ok()
         };
         let told = self.with_tabs(|tabs| match missed {
@@ -509,8 +542,10 @@ impl Watches {
             .is_some_and(|held| self.is_gone(&held.basis).is_some());
         if gone {
             self.lists.note_moved();
+        } else if is_unsaid {
+            self.with_tabs(|tabs| tabs.end_later(&[(set, Why::Unsaid)], now()));
         }
-        if told || gone {
+        if told || gone || is_unsaid {
             self.wake();
         }
         true
@@ -563,32 +598,35 @@ impl Watches {
     }
 
     /// Say what a commit did to the lists of pages: which of them are to be told, and which rows the database is asked for.
-    fn publish_lists(&self, news: ListNews) {
+    /// `is_elsewhere` is whether another member of the cluster made it.
+    fn publish_lists(&self, news: ListNews, is_elsewhere: bool) {
         if !news.prints.is_empty() {
-            // the other members of a cluster are not sent these yet: from here they would be
             lock(&self.ring).push_prints(now(), news.prints);
         }
-        self.lists.count_silent(news.silent);
-        self.tell_lists(&news.told);
+        for (why, count) in Silent::ALL.into_iter().zip(news.silent) {
+            self.lists.count_silent(why, count);
+        }
+        self.tell_lists(&news.told, is_elsewhere);
         self.keep_asks(news.asks);
     }
 
-    /// Tell the tabs that show the lists with these keys, each of its change.
-    fn tell_lists(&self, told: &[(u64, Arc<Change>)]) {
-        if told.is_empty() {
+    /// Tell the tabs that show the lists with these keys, each of its change, and the watches that stand of what was committed
+    /// here: every member of a cluster has those, and each tells of its own.
+    fn tell_lists(&self, told_of: &[(u64, Arc<Change>)], is_elsewhere: bool) {
+        if told_of.is_empty() {
             return;
         }
         {
             // for a page that is still being made
             let now = now();
             let mut ring = lock(&self.ring);
-            for (key, change) in told {
+            for (key, change) in told_of {
                 ring.push(now, Record::List(*key), change);
             }
         }
         let mut hits: Vec<(u32, u64, &Arc<Change>)> = Vec::new();
         let mut sets = Vec::new();
-        for (key, change) in told {
+        for (key, change) in told_of {
             sets.clear();
             self.lists.sets(*key, &mut sets);
             hits.extend(sets.iter().map(|set| (*set, *key, change)));
@@ -599,7 +637,7 @@ impl Watches {
                     tell_list(tabs, *set, |list| list.key == *key, change) || told
                 })
             });
-        if told {
+        if (!is_elsewhere && self.tell_standing_lists(told_of)) || told {
             self.wake();
         }
     }
@@ -607,9 +645,9 @@ impl Watches {
     /// Who is to be told when a row of the list `key` is found, with none a page that is still being made: the tabs whose page was
     /// told nothing yet, and that was not read by what is known to hold no more. None when nobody is. Where that is in doubt the
     /// row is asked for all the same, and the news of it wait ([`Self::sayable`]).
-    fn askers(&self, key: u64) -> Option<Vec<u32>> {
+    fn askers(&self, key: u64, is_elsewhere: bool) -> Option<Vec<u32>> {
         let mut sets = Vec::new();
-        let being_made = self.lists.sets(key, &mut sets);
+        let (being_made, stands) = self.lists.sets(key, &mut sets);
         let mut out = Vec::new();
         let tabs = lock(&self.tabs);
         for held in sets.iter().filter_map(|set| tabs.sets.get(*set)) {
@@ -618,14 +656,17 @@ impl Watches {
                 out.push(held.tab);
             }
         }
-        (being_made > 0 || !out.is_empty()).then_some(out)
+        (being_made || (stands && !is_elsewhere) || !out.is_empty()).then_some(out)
     }
 
     /// Say that these records changed, each with its change, after the commit; `entity` is the number of the one written.
     fn publish(&self, changes: &[(Record, Arc<Change>)], entity: u32) {
-        if self.sharing.load(Ordering::Relaxed) {
-            self.put_out(changes, entity);
-        }
+        self.put_out(changes, entity, ForOthers::Unknown);
+        self.tell(changes);
+    }
+
+    /// So to those that are here.
+    fn tell(&self, changes: &[(Record, Arc<Change>)]) {
         self.apply(changes);
         self.tell_standing(changes);
     }
@@ -696,11 +737,14 @@ impl Watches {
             hits.extend(sets.iter().map(|set| (*set, Arc::clone(&change))));
             // those with no filter: of any other it is not known whether its user may see a row of them
             sets.clear();
-            for key in self.lists.unfiltered(entity) {
+            for key in self.lists.unfiltered(entity).0 {
                 self.lists.sets(key, &mut sets);
             }
             lists.extend(sets.iter().map(|set| (*set, entity, Arc::clone(&change))));
         }
+        let is_moved = self.lists.take_moved();
+        let mut waited = WaitedBy::new();
+        let standing_ends = self.turn_standing(now, is_moved, &mut waited);
         let (news, ends_soon) = self.with_tabs(|tabs| {
             for (set, change) in &hits {
                 tell(tabs, *set, None, change);
@@ -708,15 +752,13 @@ impl Watches {
             for (set, entity, change) in &lists {
                 tell_list(tabs, *set, |list| list.wide.contains(entity), change);
             }
-            self.end_gone(tabs, now);
+            self.end_gone(tabs, now, is_moved);
             let ready: Vec<u32> = tabs
                 .tabs
                 .iter()
-                .filter(|(_, tab)| tab.socket.is_some() && !(tab.news.is_empty() && tab.waits.is_empty()))
+                .filter(|(_, tab)| tab.is_heard_by_any() && !(tab.news.is_empty() && tab.waits.is_empty()))
                 .map(|(place, _)| place)
                 .collect();
-            // for each user the grounds that their news wait for, with the questions asked before those news were closed
-            let mut waited: HashMap<Arc<str>, Vec<(u64, u64)>> = HashMap::new();
             let news = ready
                 .into_iter()
                 .filter_map(|place| {
@@ -725,6 +767,10 @@ impl Watches {
                         return None;
                     }
                     let tab = tabs.tabs.get_mut(place)?;
+                    if let Some(home) = &tab.home {
+                        tabs.away.say(home, &tab.key, scopes);
+                        return None;
+                    }
                     tab.may_check(scopes.iter().map(|scope| &scope.scope));
                     tab.sent += 1;
                     Some(TabNews {
@@ -739,7 +785,7 @@ impl Watches {
             self.wait_for(waited);
             (news, tabs.next_end().is_some_and(|next| next < now + ENDS_SOON))
         });
-        if ends_soon || self.lists.has_doubts(now) {
+        if ends_soon || standing_ends || self.lists.has_doubts(now) {
             // some wait for the database, or for their time
             self.wake();
         }
@@ -747,8 +793,8 @@ impl Watches {
     }
 
     /// End the parts of pages that were read by what holds no more, each at its time.
-    fn end_gone(&self, tabs: &mut Tabs, now: u64) {
-        if self.lists.take_moved() {
+    fn end_gone(&self, tabs: &mut Tabs, now: u64, is_moved: bool) {
+        if is_moved {
             let gone = tabs.sets.iter().filter(|(_, held)| held.ends.is_none());
             let gone: Vec<(u32, Why)> = gone
                 .filter_map(|(set, held)| Some((set, self.is_gone(&held.basis)?)))
@@ -759,7 +805,7 @@ impl Watches {
     }
 
     /// The next questions are for the news that wait, for those of each user in the order they were closed.
-    fn wait_for(&self, waited: HashMap<Arc<str>, Vec<(u64, u64)>>) {
+    fn wait_for(&self, waited: WaitedBy) {
         let in_order = |mut keys: Vec<(u64, u64)>| {
             keys.sort_by_key(|(asked, _)| *asked);
             keys.into_iter().map(|(_, key)| key).collect()
@@ -768,14 +814,47 @@ impl Watches {
         self.lists.wait_for(waited);
     }
 
-    /// Take what the tab at `place` is to be told: of the parts of its page that were read by what held when that was written.
-    fn sayable(
+    /// Of the news that wait and of those that came after them (`waits` and `fresh`) those that may be said, as what their page was
+    /// read by, `basis`, was so at their commits. What is left there waits on; nothing is when it is known to be so no more.
+    /// `asked` is the number of questions asked after all of them came.
+    fn may_say<N>(
         &self,
-        tabs: &mut Tabs,
-        place: u32,
-        now: u64,
-        waited: &mut HashMap<Arc<str>, Vec<(u64, u64)>>,
-    ) -> Vec<ScopeNews> {
+        basis: &Basis,
+        (now, asked): (u64, u64),
+        (waits, fresh): (&mut Option<Batch<N>>, &mut Option<N>),
+        waited: &mut WaitedBy,
+    ) -> Vec<N> {
+        let mut said = Vec::new();
+        let close = |news| Batch {
+            news,
+            asked,
+            since: now,
+            is_late: false,
+        };
+        while let Some(mut next) = waits.take().or_else(|| fresh.take().map(close)) {
+            match self.lists.validity(basis, now, next.asked) {
+                Validity::Holds => said.push(next.news),
+                Validity::Waits(keys) => {
+                    let of_user = waited.entry(Arc::clone(&basis.user)).or_default();
+                    of_user.extend(keys.into_iter().map(|key| (next.asked, key)));
+                    if !next.is_late && next.since + LATE < now {
+                        next.is_late = true;
+                        self.lists.count_late(1);
+                    }
+                    *waits = Some(next);
+                    break;
+                }
+                Validity::Gone => {
+                    *fresh = None;
+                    return Vec::new();
+                }
+            }
+        }
+        said
+    }
+
+    /// Take what the tab at `place` is to be told: of the parts of its page that were read by what held when that was written.
+    fn sayable(&self, tabs: &mut Tabs, place: u32, now: u64, waited: &mut WaitedBy) -> Vec<ScopeNews> {
         let Some(tab) = tabs.tabs.get_mut(place) else {
             return Vec::new();
         };
@@ -795,40 +874,17 @@ impl Watches {
                 continue;
             };
             let mut batch = waits.remove(&scope);
-            let mut said: Option<ScopeNews> = None;
-            let close = |news| Batch {
-                news,
-                asked,
-                since: now,
-                is_late: false,
-            };
-            while let Some(mut next) = batch.take().or_else(|| fresh.take().map(close)) {
-                match self.lists.validity(&held.basis, now, next.asked) {
-                    Validity::Holds => match &mut said {
-                        Some(said) => said.join(next.news),
-                        None => said = Some(next.news),
-                    },
-                    Validity::Waits(keys) => {
-                        let of_user = waited.entry(Arc::clone(&held.basis.user)).or_default();
-                        of_user.extend(keys.into_iter().map(|key| (next.asked, key)));
-                        if !next.is_late && next.since + LATE < now {
-                            next.is_late = true;
-                            self.lists.count_late(1);
-                        }
-                        waits.insert(Arc::clone(&scope), next);
-                        break;
-                    }
-                    Validity::Gone => {
-                        (said, fresh) = (None, None);
-                        waits.remove(&scope);
-                        break;
-                    }
-                }
+            let said = self.may_say(&held.basis, (now, asked), (&mut batch, &mut fresh), waited);
+            out.extend(said.into_iter().reduce(|mut said, more| {
+                said.join(more);
+                said
+            }));
+            if let Some(batch) = batch {
+                waits.insert(Arc::clone(&scope), batch);
             }
             if let Some(fresh) = fresh {
                 news.insert(scope, fresh);
             }
-            out.extend(said);
         }
         if let Some(tab) = tabs.tabs.get_mut(place) {
             (tab.news, tab.waits) = (news, waits);
@@ -897,7 +953,7 @@ impl Watches {
         }
         self.with_tabs(|tabs| {
             let now = now();
-            let place = tabs.tab(key, credential, now, &in_force.limits, &self.index);
+            let place = tabs.tab(key, credential, None, now, &in_force.limits, &self.index);
             tabs.show(place, socket, live, now, &self.index)
         })
     }
@@ -1033,6 +1089,13 @@ impl Watches {
         }
         lock(&self.checks).retain(|_, (began, _)| *began + 60_000 > now);
         self.index.shrink();
+    }
+
+    /// How many lists of pages were read without the authorization of their user since the start, by the full names of their
+    /// entities, the most first: a row that comes into one is told to nobody.
+    #[must_use]
+    pub fn lists_without_authz(&self) -> Vec<(Arc<str>, u64)> {
+        self.lists.not_own()
     }
 
     #[must_use]

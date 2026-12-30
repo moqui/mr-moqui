@@ -359,7 +359,7 @@ pub(crate) fn begin(place: &Place, args: &Json, wakes: Option<bool>, lasts: i64)
             refused @ Look::Refused(_) => refused,
         })
     });
-    let seen = match looked {
+    let mut seen = match looked {
         Ok(Some(Ok(Look::Seen(seen)))) => seen,
         Ok(Some(Ok(Look::Refused(why)))) => return Err(refused(&why)),
         Ok(None) => {
@@ -386,10 +386,9 @@ pub(crate) fn begin(place: &Place, args: &Json, wakes: Option<bool>, lasts: i64)
         expires = expires.max(known.expires);
     }
     keep(place, &target, &watch_id, known.as_ref(), &seen, (expires, wakes)).map_err(failed)?;
-    place
-        .facade
-        .watches()
-        .stand(&watch_id, seen.records.clone(), Some(seen.since));
+    let watches = place.facade.watches();
+    watches.stand(&watch_id, seen.records.clone(), Some(seen.since));
+    watches.stand_lists(&watch_id, std::mem::take(&mut seen.lists), seen.since);
     Ok(Begun {
         watch_id,
         what: target.plain(),

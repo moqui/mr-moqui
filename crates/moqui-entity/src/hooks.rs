@@ -493,6 +493,7 @@ pub(crate) mod viewer {
 
     thread_local! {
         static USER: Cell<Option<&'static str>> = const { Cell::new(None) };
+        static AUTHZ_OFF: Cell<bool> = const { Cell::new(false) };
         static ORIGIN: RefCell<Origin> = RefCell::default();
     }
 
@@ -501,6 +502,14 @@ pub(crate) mod viewer {
         ORIGIN.replace(origin);
         let result = body();
         ORIGIN.take();
+        result
+    }
+
+    /// Run `body` with authorization disabled, as a service does for what its caller may see by its own check.
+    pub(crate) fn without_authz<T>(body: impl FnOnce() -> T) -> T {
+        AUTHZ_OFF.set(true);
+        let result = body();
+        AUTHZ_OFF.set(false);
         result
     }
 
@@ -515,6 +524,7 @@ pub(crate) mod viewer {
     inventory::submit! {
         EntityHooks {
             user_id: || USER.get().map(str::to_string),
+            authz_disabled: || AUTHZ_OFF.get(),
             origin: || ORIGIN.with_borrow(Clone::clone),
             in_group: |_| Ok(USER.get() == Some("member")),
             has_permission: |permission| {

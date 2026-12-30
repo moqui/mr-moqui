@@ -742,14 +742,30 @@ impl ExecutionContextFactory {
     /// None when it is gone or its shutdown began: the thread's loop then ends, and the shutdown does not wait out the
     /// whole interval.
     pub fn sleep_while_running(factory: &std::sync::Weak<Self>, duration: std::time::Duration) -> Option<Arc<Self>> {
+        Self::sleep_and_watch(factory, duration, std::time::Duration::MAX).map(|(factory, _)| factory)
+    }
+
+    /// [`Self::sleep_while_running`], with the longest time that this process stood still meanwhile: stopped by a signal, or
+    /// with its whole machine, which only the clock on the wall shows. It ends at once when that was `long` or more.
+    pub(crate) fn sleep_and_watch(
+        factory: &std::sync::Weak<Self>,
+        duration: std::time::Duration,
+        long: std::time::Duration,
+    ) -> Option<(Arc<Self>, std::time::Duration)> {
         const STEP: std::time::Duration = std::time::Duration::from_millis(250);
         let until = std::time::Instant::now() + duration;
+        let mut stood = std::time::Duration::ZERO;
         loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            std::thread::sleep(left.min(STEP));
+            let (began, on_the_wall) = (std::time::Instant::now(), std::time::SystemTime::now());
+            let left = until.saturating_duration_since(began);
+            let step = left.min(STEP);
+            std::thread::sleep(step);
+            // a clock that was set back says nothing
+            let passed = began.elapsed().max(on_the_wall.elapsed().unwrap_or_default());
+            stood = stood.max(passed.saturating_sub(step));
             let factory = factory.upgrade().filter(|factory| !factory.is_shutting_down())?;
-            if left <= STEP {
-                return Some(factory);
+            if left <= STEP || stood >= long {
+                return Some((factory, stood));
             }
         }
     }

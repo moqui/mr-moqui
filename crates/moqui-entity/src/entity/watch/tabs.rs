@@ -18,11 +18,13 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
+use super::away::{Away, Renderer};
 use super::forms::{Form, Forms};
 use super::index::{ByKey, Index};
 use super::lists::{Basis, Hold};
 use super::news::{Focus, ScopeNews};
 use super::people::Presence;
+use super::wanted::SETTLE;
 
 /// How long a tab without a socket is kept: one that reloads or loses its connection for a moment is still there.
 pub(super) const SOCKETLESS: u64 = 60_000;
@@ -66,12 +68,15 @@ pub(super) struct Tab {
     pub(super) credential: Credential,
     pub(super) sets: Vec<u32>,
     pub(super) socket: Option<u64>,
+    /// The member of the cluster that has its socket, when that is another: only the lists of what was rendered here are held for it,
+    /// and what there is to say of them goes there ([`super::away`]).
+    pub(super) home: Option<Arc<str>>,
     pub(super) live: Option<Live>,
     /// When it was last heard of, in milliseconds of [`super::now`].
     pub(super) seen: u64,
     pub(super) news: HashMap<Arc<str>, ScopeNews>,
     /// What waits for the database to say whether the user may hear of it, by the part it is of.
-    pub(super) waits: HashMap<Arc<str>, Batch>,
+    pub(super) waits: HashMap<Arc<str>, Batch<ScopeNews>>,
     /// The number of the last news taken for it.
     pub(super) sent: u64,
     /// The parts it was told to look at again and has not yet ([`super::Watches::may_check`]).
@@ -84,8 +89,8 @@ pub(super) struct Tab {
 
 /// News of one part of a page that wait. What comes after them is no part of them and waits for its own turn: else a page of
 /// which something changes all the time would never hear of any of it.
-pub(super) struct Batch {
-    pub(super) news: ScopeNews,
+pub(super) struct Batch<N> {
+    pub(super) news: N,
     /// The questions asked before it was closed ([`super::lists::Lists::asked`]).
     pub(super) asked: u64,
     /// When that was, in milliseconds of [`super::now`].
@@ -95,6 +100,11 @@ pub(super) struct Batch {
 }
 
 impl Tab {
+    /// Whether there is somebody to tell its news to.
+    pub(super) fn is_heard_by_any(&self) -> bool {
+        self.socket.is_some() || self.home.is_some()
+    }
+
     /// The tab is told to read `scopes` again.
     pub(super) fn may_check<'a>(&mut self, scopes: impl IntoIterator<Item = &'a Arc<str>>) {
         for scope in scopes {
@@ -129,6 +139,8 @@ pub(super) struct WatchSet {
     /// What it was read by. When that holds no more the tab is told nothing of it but to read it again, at `ends`.
     pub(super) basis: Basis,
     pub(super) ends: Option<u64>,
+    /// The member of the cluster that rendered it and has its lists, when that is another.
+    pub(super) renderer: Option<Renderer>,
 }
 
 impl WatchSet {
@@ -236,6 +248,9 @@ pub(super) struct NewSet {
     pub(super) made: u64,
     pub(super) lists: Vec<Hold>,
     pub(super) basis: Basis,
+    /// See [`Tab::home`] and [`WatchSet::renderer`].
+    pub(super) home: Option<Arc<str>>,
+    pub(super) renderer: Option<Renderer>,
 }
 
 /// Why a page is to be read again.
@@ -245,15 +260,26 @@ pub(super) enum Why {
     Rights,
     /// What its filters were made of is.
     Grounds,
+    /// The other members of the cluster did not know yet what its lists go by ([`super::wanted`]).
+    Unsaid,
+    /// The member that had its lists is gone ([`super::away`]).
+    Renderer,
+    /// What other members said, or did not say, was missed.
+    Gap,
 }
 
 /// The time within which a part of a page is told to be read again, in milliseconds, at a random moment for each, however many
 /// they are: when somebody is told says nothing of when that was written which their filter was made of, and pages of many do
 /// not all come at once.
 pub(super) const LAST_END: u64 = 60_000;
+/// So of one that the other members of a cluster did not know yet, after they do.
+const UNSAID_END: u64 = 5_000;
+/// After a gap this many parts of pages are read again at once, and of more so many milliseconds are given to each, within [`LAST_END`].
+const GAP_AT_ONCE: u64 = 100;
+const GAP_EACH: u64 = 12;
 /// How long a tab is left alone after it was told so, for rights that move again and for filters.
-const RIGHTS_AGAIN: u64 = 10_000;
-const GROUNDS_AGAIN: u64 = 60_000;
+pub(super) const RIGHTS_AGAIN: u64 = 10_000;
+pub(super) const GROUNDS_AGAIN: u64 = 60_000;
 
 #[derive(Default)]
 pub(super) struct Tabs {
@@ -273,6 +299,7 @@ pub(super) struct Tabs {
     pub(super) counters: Counters,
     pub(super) presence: Presence,
     pub(super) forms: Forms,
+    pub(super) away: Away,
 }
 
 impl Tabs {
@@ -289,9 +316,18 @@ impl Tabs {
     }
 
     /// The place of the tab `key`, made when it is new. The credential is the last request's: a session's id moves when
-    /// its user signs in again.
-    pub(super) fn tab(&mut self, key: TabKey, credential: Credential, now: u64, limits: &Limits, index: &Index) -> u32 {
+    /// its user signs in again. `home` is the member with its socket, when that is another.
+    pub(super) fn tab(
+        &mut self,
+        key: TabKey,
+        credential: Credential,
+        home: Option<&Arc<str>>,
+        now: u64,
+        limits: &Limits,
+        index: &Index,
+    ) -> u32 {
         if let Some(place) = self.find(&key) {
+            self.move_home(place, home, index);
             if let Some(tab) = self.tabs.get_mut(place) {
                 tab.seen = now;
                 if tab.credential != credential {
@@ -307,6 +343,7 @@ impl Tabs {
             credential,
             sets: Vec::new(),
             socket: None,
+            home: home.cloned(),
             live: None,
             seen: now,
             news: HashMap::new(),
@@ -321,6 +358,30 @@ impl Tabs {
         place
     }
 
+    /// The socket of the tab at `place` is at `home` now. What is held for it goes when it was elsewhere: of a part rendered for
+    /// another member only the lists are here, and that member has what else the part shows.
+    fn move_home(&mut self, place: u32, home: Option<&Arc<str>>, index: &Index) {
+        if self.tabs.get(place).is_none_or(|tab| tab.home.as_ref() == home) {
+            return;
+        }
+        self.moved(place);
+        for set in self.tabs.get(place).map(|tab| tab.sets.clone()).unwrap_or_default() {
+            self.remove_set(set, index);
+        }
+        if let Some(tab) = self.tabs.get_mut(place) {
+            // a request that was on its way for long may name the one before: neither is to wait for what nobody will say
+            if let Some(before) = &tab.home {
+                let lapsed = tab.news.drain().map(|(_, news)| news).filter(|news| news.lapsed);
+                self.away.say(before, &tab.key, lapsed.collect());
+            }
+            tab.home = home.cloned();
+            (tab.socket, tab.live, tab.sent, tab.people) = (None, None, 0, 0);
+            tab.news.clear();
+            tab.waits.clear();
+            tab.told.clear();
+        }
+    }
+
     /// Hold a user's tabs to the limits: the one heard of longest ago goes, first of those with no socket.
     fn make_room_for_tab(&mut self, user: &str, limits: &Limits, index: &Index) {
         loop {
@@ -330,30 +391,34 @@ impl Tabs {
             let held = |place: &u32| {
                 self.tabs
                     .get(*place)
-                    .map(|tab| (tab.socket.is_some(), tab.seen, *place))
+                    .map(|tab| (tab.socket.is_some(), tab.seen, *place, tab.home.is_some()))
             };
-            let socketless = places.iter().filter_map(held).filter(|(socket, _, _)| !socket).count();
+            let is_socketless = |(socket, .., away): &(bool, u64, u32, bool)| !socket && !away;
+            let socketless = places.iter().filter_map(held).filter(is_socketless).count();
             if places.len() < limits.user_tabs && socketless < SOCKETLESS_TABS {
                 return;
             }
-            let Some((_, _, oldest)) = places.iter().filter_map(held).min() else {
+            let Some((_, _, oldest, _)) = places.iter().filter_map(held).min() else {
                 return;
             };
             self.remove_tab(oldest, index);
         }
     }
 
+    /// Whether the tab at `place` says that it does not show the load `load` of `scope`, and will not.
+    pub(super) fn has_left(&self, place: u32, scope: &str, load: u64) -> bool {
+        let live = self.tabs.get(place).and_then(|tab| tab.live.as_ref());
+        live.is_some_and(|live| {
+            let is_shown = |(shown, since): &(Arc<str>, u64)| **shown == *scope && *since <= load;
+            load <= live.up_to && !live.scopes.iter().any(is_shown)
+        })
+    }
+
     /// Put `new` in the place of its scope's set, or answer None when the tab has left that screen or has a later load.
     pub(super) fn register(&mut self, new: NewSet, now: u64, limits: &Limits, index: &Index) -> Option<u32> {
-        let place = self.tab(new.key, new.credential, now, limits, index);
+        let place = self.tab(new.key, new.credential, new.home.as_ref(), now, limits, index);
+        let left = self.has_left(place, &new.scope, new.load);
         let tab = self.tabs.get(place)?;
-        let left = tab.live.as_ref().is_some_and(|live| {
-            new.load <= live.up_to
-                && !live
-                    .scopes
-                    .iter()
-                    .any(|(scope, load)| *scope == new.scope && *load <= new.load)
-        });
         let before = tab
             .sets
             .iter()
@@ -368,8 +433,16 @@ impl Tabs {
         }
         // a page that looks again after a change is to be told next who made it
         let changers = self.presence.changers_of(&new.focus);
-        if let Some(before) = before {
-            self.remove_set(before, index);
+        if let Some(before) = before.and_then(|before| self.take_set(before, index)) {
+            // the member that renders it again knows that
+            let is_same = |now: &Renderer| before.renderer.as_ref().is_some_and(|then| then.member == now.member);
+            if let Some(tab) = self
+                .tabs
+                .get(place)
+                .filter(|_| !new.renderer.as_ref().is_some_and(is_same))
+            {
+                self.away.say_left(&before, &tab.key);
+            }
         }
 
         let mut records = new.records;
@@ -418,6 +491,7 @@ impl Tabs {
             told: false,
             basis: new.basis,
             ends: None,
+            renderer: new.renderer,
         });
         if let Some(made) = self.sets.get_mut(set) {
             for list in &mut made.lists {
@@ -505,15 +579,25 @@ impl Tabs {
     /// all the time.
     pub(super) fn end_later(&mut self, gone: &[(u32, Why)], now: u64) {
         let random = RandomState::new();
+        // a few pages at once, as somebody may look at one of them
+        let of_gap = match gone.len() as u64 {
+            0..=GAP_AT_ONCE => 0,
+            many => LAST_END.min(many * GAP_EACH),
+        };
         for (set, why) in gone {
             let Some(held) = self.sets.get_mut(*set).filter(|held| held.ends.is_none()) else {
                 continue;
             };
-            let mut at = now + random.hash_one(held.serial) % (LAST_END + 1);
+            let random = random.hash_one(held.serial);
+            let mut at = match why {
+                Why::Rights | Why::Grounds | Why::Renderer => now + random % (LAST_END + 1),
+                Why::Gap => now + random % (of_gap + 1),
+                Why::Unsaid => now + SETTLE + random % (UNSAID_END + 1),
+            };
             let last = self.tabs.get(held.tab).map_or(0, |tab| tab.ended);
             let again = match why {
                 Why::Rights => RIGHTS_AGAIN,
-                Why::Grounds => GROUNDS_AGAIN,
+                Why::Grounds | Why::Unsaid | Why::Renderer | Why::Gap => GROUNDS_AGAIN,
             };
             if last > 0 {
                 at = at.max(last + again);
@@ -521,6 +605,18 @@ impl Tabs {
             held.ends = Some(at);
             self.next_end = Some(self.next_end.map_or(at, |next| next.min(at)));
         }
+    }
+
+    /// The member that had the lists of `set` says that its tab is to read it again: it chose the moment, but knows not when others
+    /// said so, and a tab is told that once a minute at most.
+    pub(super) fn end_soon(&mut self, set: u32, now: u64) {
+        let Some(held) = self.sets.get_mut(set) else {
+            return;
+        };
+        let last = self.tabs.get(held.tab).map_or(0, |tab| tab.ended);
+        let at = if last > 0 { now.max(last + GROUNDS_AGAIN) } else { now };
+        held.ends = Some(held.ends.map_or(at, |ends| ends.min(at)));
+        self.next_end = Some(self.next_end.map_or(at, |next| next.min(at)));
     }
 
     pub(super) fn next_end(&self) -> Option<u64> {
@@ -549,10 +645,25 @@ impl Tabs {
         due.len()
     }
 
+    /// Drop the set at `place`. Another member that has its lists is to let them go, and one that has its tab's socket is told
+    /// that nothing more is known of them here.
     pub(super) fn remove_set(&mut self, place: u32, index: &Index) {
-        let Some(set) = self.sets.take(place) else {
+        let Some(set) = self.take_set(place, index) else {
             return;
         };
+        let Some(tab) = self.tabs.get_mut(set.tab) else {
+            return;
+        };
+        self.away.say_left(&set, &tab.key);
+        if tab.home.is_some() {
+            let lapse = ScopeNews::lapse(&set.scope, set.load);
+            tab.news.insert(Arc::clone(&set.scope), lapse);
+        }
+    }
+
+    /// Drop the set at `place`, and tell no other member.
+    pub(super) fn take_set(&mut self, place: u32, index: &Index) -> Option<WatchSet> {
+        let set = self.sets.take(place)?;
         for key in &set.keys {
             index.remove(*key, place);
         }
@@ -577,6 +688,7 @@ impl Tabs {
                 *watches -= set.size();
             }
         }
+        Some(set)
     }
 
     pub(super) fn remove_tab(&mut self, place: u32, index: &Index) {
@@ -590,6 +702,10 @@ impl Tabs {
             return;
         };
         self.by_key.remove(&tab.key);
+        if let Some(home) = &tab.home {
+            let lapsed = tab.news.into_values().filter(|news| news.lapsed);
+            self.away.say(home, &tab.key, lapsed.collect());
+        }
         if let Some((_, places)) = self.users.get_mut(&tab.key.user) {
             places.retain(|held| *held != place);
             if places.is_empty() {
@@ -682,7 +798,10 @@ impl Tabs {
                 .retain(|(_, set, serial)| sets.get(*set).is_some_and(|held| held.serial == *serial));
             self.ends.shrink_to_fit();
         }
-        self.remove_tabs(index, |tab| tab.socket.is_none() && tab.seen + SOCKETLESS <= now);
+        self.remove_tabs(index, |tab| match tab.home {
+            None => tab.socket.is_none() && tab.seen + SOCKETLESS <= now,
+            Some(_) => tab.sets.is_empty() && tab.news.is_empty(),
+        });
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -703,5 +822,6 @@ impl Tabs {
             + self.ends.capacity() * 24
             + self.presence.bytes()
             + self.forms.bytes()
+            + self.away.bytes()
     }
 }

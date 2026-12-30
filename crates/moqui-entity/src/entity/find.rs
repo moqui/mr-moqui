@@ -1106,7 +1106,8 @@ impl EntityFind {
     /// entity filter is made. Not one of groups, whose rows are not records.
     fn wants_list(&self, operation: &str) -> Option<()> {
         let of_records = operation == "list" && self.having.is_empty() && self.nearest.is_none();
-        let wanted = of_records && watch::read::wants_lists() && !watch::note::in_sim(&self.entity_name);
+        let is_real = of_records && watch::read::on() && !watch::note::in_sim(&self.entity_name);
+        let wanted = is_real && watch::read::wants_lists(&self.facade, &self.entity_name);
         wanted.then(watch::grounds::begin_filter)
     }
 

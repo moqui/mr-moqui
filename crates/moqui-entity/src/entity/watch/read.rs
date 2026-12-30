@@ -22,16 +22,16 @@ use moqui_db::sql::Condition;
 
 use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
-use super::facet::ListFind;
+use super::facet::{listed_name, ListFind};
 use super::forms::Form;
 use super::grounds::{self, Again, Asked, Resting};
 use super::index::ByKey;
 use super::key::HashKey;
-use super::lists::{Basis, Hold, Holder, LeftOut};
+use super::lists::{Basis, Hold, Holder, LeftOut, Lists};
 use super::news::Focus;
 use super::ring::Mark;
 use super::times::{typed, Times, Unsure};
-use super::{Interest, Watches};
+use super::{HeldLists, Interest, Watches, REPLICA_LAG};
 
 struct Reading {
     watches: Arc<Watches>,
@@ -71,7 +71,8 @@ pub struct Seen {
     pub(super) focus: Vec<Focus>,
     pub(super) forms: Vec<Arc<Form>>,
     pub(super) mark: Mark,
-    pub(super) replica: bool,
+    /// How long before the mark what was changed may still not be in it, in milliseconds: in a read of a replica, or of another member.
+    pub(super) lag: Option<u64>,
     /// The lists, each by its condition. They go with this when no tab takes it.
     pub(super) lists: Vec<Hold>,
     /// What it was read by; none for what no render here read.
@@ -106,6 +107,28 @@ impl Seen {
     #[must_use]
     pub fn forms(&self) -> &[Arc<Form>] {
         &self.forms
+    }
+
+    /// Take the lists that it shows, for a watch that stands with no tab ([`super::Watches::stand_lists`]).
+    #[must_use]
+    pub fn take_lists(&mut self) -> HeldLists {
+        HeldLists::of(self)
+    }
+
+    /// Take the lists that it shows and what they were read by, for the member that has the tab's socket is told of its records
+    /// alone ([`super::Watches::register_for`]).
+    #[must_use]
+    pub fn split_lists(&mut self) -> Self {
+        Self {
+            records: Vec::new(),
+            focus: Vec::new(),
+            forms: Vec::new(),
+            mark: self.mark,
+            lag: self.lag,
+            lists: std::mem::take(&mut self.lists),
+            basis: self.basis.take(),
+            _interest: self._interest.take(),
+        }
     }
 
     #[must_use]
@@ -223,7 +246,7 @@ impl Reader {
                     .map(Arc::new)
                     .collect(),
                 mark: reading.mark,
-                replica: reading.replica,
+                lag: reading.replica.then_some(REPLICA_LAG),
                 basis: Some(reading.basis),
                 _interest: Some(reading.interest),
             },
@@ -233,7 +256,7 @@ impl Reader {
                 focus: Vec::new(),
                 forms: Vec::new(),
                 mark: Mark { number: 0, at: 0 },
-                replica: false,
+                lag: None,
                 lists: Vec::new(),
                 basis: None,
                 _interest: None,
@@ -296,9 +319,20 @@ pub(crate) fn own() -> bool {
     READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.user == user))
 }
 
-/// Whether a list found now is watched: for a page of a tab, by a find held to its user's own authorization.
-pub(crate) fn wants_lists() -> bool {
-    on() && READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.most_lists > 0)) && own()
+/// Whether a list of `name` found now is watched: for a page of a tab, by a find held to its user's own authorization. Any other of
+/// a page is counted by its entity: its user is not told of a row that comes into it.
+pub(crate) fn wants_lists(facade: &EntityFacade, name: &str) -> bool {
+    let of_page = |reading: &Reading| reading.most_lists > 0 && reading.user.is_some();
+    if !on() || !READING.with(|slot| slot.borrow().as_ref().is_some_and(of_page)) {
+        return false;
+    }
+    let is_own = own();
+    if !is_own {
+        if let Some(full_name) = listed_name(facade, name) {
+            facade.watches().lists.count_not_own(full_name);
+        }
+    }
+    is_own
 }
 
 /// The lists of the page made on this thread are not held while it lives; its records are.
@@ -359,14 +393,8 @@ pub(super) fn is_page() -> bool {
     page().is_some()
 }
 
-/// Hold the find of `listed`, for a list or for what a filter is made of (`again`).
-fn hold(
-    facade: &EntityFacade,
-    (watches, user): (&Arc<Watches>, Arc<str>),
-    listed: Listed<'_>,
-    again: Option<Again>,
-) -> Result<(Hold, HashKey), Option<LeftOut>> {
-    let key = watches.hash_key().ok_or(None)?;
+/// The find of `listed` made ready, for a list or for what a filter is made of (`again`).
+fn find_of<'a>(facade: &EntityFacade, listed: Listed<'a>, again: Option<Again>) -> ListFind<'a> {
     let now = jiff::Timestamp::now();
     let own = typed(facade, listed.name, listed.own);
     let filter = typed(facade, listed.name, listed.filter);
@@ -390,7 +418,7 @@ fn hold(
             read(Unsure::Wide)
         }
     };
-    let find = ListFind {
+    ListFind {
         name: listed.name,
         own,
         filter,
@@ -399,12 +427,24 @@ fn hold(
         now,
         ground: again,
         readings,
-    };
+    }
+}
+
+/// Hold the find of `listed`, for a list or for what a filter is made of (`again`).
+fn hold(
+    facade: &EntityFacade,
+    (watches, user): (&Arc<Watches>, Arc<str>),
+    listed: Listed<'_>,
+    again: Option<Again>,
+) -> Result<(Hold, HashKey), Option<LeftOut>> {
+    let key = watches.hash_key().ok_or(None)?;
+    let behind = listed.behind;
+    let find = find_of(facade, listed, again);
     let (bytes, user_bytes) = watches.list_limits();
     let settings = watches.settings();
     let holder = Holder {
         user,
-        behind: listed.behind,
+        behind,
         most: settings.max_entity_lists,
         user_most: (settings.max_entity_lists * settings.max_user_percent / 100).max(1),
         bytes,
@@ -418,23 +458,34 @@ fn hold(
 pub(crate) fn list(facade: &EntityFacade, listed: Listed<'_>) -> Option<HeldList> {
     // the collector is not held while the condition is made ready, which may evaluate an expression
     let (watches, user, room) = page()?;
+    let name = listed.name;
+    // not a find that makes no list at all, which no limit leaves out
+    let leave_out = |why| {
+        if let Some(full_name) = listed_name(facade, name) {
+            watches.lists.leave_out(&full_name, why);
+        }
+    };
     if room == 0 {
-        watches.lists.leave_out(listed.name, LeftOut::TabLists);
+        let list = watches
+            .hash_key()
+            .map(|key| Lists::key_of(key, &find_of(facade, listed, None)));
+        if !list.is_some_and(shows) {
+            leave_out(LeftOut::TabLists);
+        }
         return None;
     }
     if let Some(why) = grounds::filter_lost() {
-        watches.lists.leave_out(listed.name, why);
+        leave_out(why);
         return None;
     }
     if listed.behind && watches.lists.keep_prints(super::now()) {
         watches.begin_prints();
     }
-    let name = listed.name;
     match hold(facade, (&watches, user), listed, None) {
         Ok((hold, _)) => Some(HeldList(hold)),
         Err(why) => {
             if let Some(why) = why {
-                watches.lists.leave_out(name, why);
+                leave_out(why);
             }
             None
         }
@@ -465,6 +516,15 @@ pub(super) fn rest_on(more: &[Resting]) -> bool {
     READING.with(|slot| {
         let mut slot = slot.borrow_mut();
         slot.as_mut().is_none_or(|reading| reading.basis.add(more))
+    })
+}
+
+/// Whether the page made on this thread shows the list with the key `list` already.
+fn shows(list: u64) -> bool {
+    READING.with(|slot| {
+        let slot = slot.borrow();
+        slot.as_ref()
+            .is_some_and(|reading| reading.lists.iter().any(|held| held.is_of(list)))
     })
 }
 

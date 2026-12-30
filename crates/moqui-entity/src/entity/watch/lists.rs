@@ -37,6 +37,7 @@ use super::grounds::{Ground, Resting, GROUNDS};
 use super::index::ByKey;
 use super::key::HashKey;
 use super::times::{has_mark, longest_text};
+use super::wanted::{Needs, OfOthers, Others, Said, Wanted};
 
 /// The most memory the conditions of one list may take, about: a longer one is not watched, as making it ready for each
 /// entity, holding it and asking the database with it cost by its length.
@@ -124,6 +125,8 @@ pub(super) struct OfEntity {
     any_field: usize,
     /// How many of them are judged by the value of each field.
     judged: HashMap<Arc<str>, usize>,
+    /// What hashes say of them.
+    needs: Needs,
 }
 
 /// One page's share in a list.
@@ -131,6 +134,8 @@ struct Holding {
     user: Arc<str>,
     /// The watch set that shows it, once its page is there.
     set: Option<u32>,
+    /// It is a watch's that stands with no tab.
+    stands: bool,
 }
 
 struct Held {
@@ -154,8 +159,11 @@ struct Table {
     entities: HashMap<u32, Arc<OfEntity>>,
     /// The facets of the grounds ([`List::ground`]).
     grounds: HashMap<u32, Arc<OfEntity>>,
-    /// The fields of each entity by whose values its facets of both kinds are judged, sorted.
+    /// The fields of each entity by whose values its facets of both kinds are judged, and the lists on other members of the
+    /// cluster, sorted.
     values: HashMap<u32, Arc<[Arc<str>]>>,
+    /// What the lists on other members go by.
+    others: HashMap<u32, Arc<OfOthers>>,
     /// The filters of the lists.
     filters: ByKey<HeldFilter>,
     /// The memory all lists take, about, and what each user holds of it: a list of several users is counted for each, and once
@@ -181,6 +189,34 @@ struct Rights {
     users: HashMap<Arc<str>, (u64, u64)>,
 }
 
+/// Why nobody is told of a row that may be in a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silent {
+    /// The questions to the database are at their limit.
+    Limit,
+    /// Only what the row was before says that it may have been in the list, and nobody can say who might see it there.
+    Before,
+    /// It is one of too many to be judged each.
+    Rows,
+    /// Another member of the cluster wrote it, and its key is not sent.
+    Elsewhere,
+}
+
+impl Silent {
+    pub const ALL: [Self; 4] = [Self::Limit, Self::Before, Self::Rows, Self::Elsewhere];
+
+    /// The name it is counted under.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Limit => "max-turn-asks",
+            Self::Before => "before",
+            Self::Rows => "rows",
+            Self::Elsewhere => "cluster-member",
+        }
+    }
+}
+
 /// What became of lists and of what was to be told of them, since the start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ListCounters {
@@ -192,8 +228,9 @@ pub struct ListCounters {
     /// Questions to the database whether a user may see a row or a filter is another one now, and those answered with yes.
     pub asked: u64,
     pub found: u64,
-    /// Rows that no question was asked for, being over the limit or gone, so nobody was told.
+    /// Rows that no question was asked for, so nobody was told, and how many for each reason ([`Silent::ALL`]).
     pub silent: u64,
+    pub silent_by: [u64; Silent::ALL.len()],
     /// News of a part of a page that waited some seconds for what its user's filters were made of.
     pub late: u64,
     /// Parts of pages told to be read again, as the rights of their user or what their filters were made of changed.
@@ -307,9 +344,11 @@ struct Counts {
     narrowed: AtomicU64,
     asked: AtomicU64,
     found: AtomicU64,
-    silent: AtomicU64,
+    silent: [AtomicU64; Silent::ALL.len()],
     late: AtomicU64,
     ended: AtomicU64,
+    /// Of pages, by the full names of their entities ([`Lists::not_own`]).
+    not_own: Mutex<HashMap<Arc<str>, u64>>,
 }
 
 #[derive(Default)]
@@ -325,6 +364,13 @@ pub(super) struct Lists {
     doubts: Mutex<Doubts>,
     /// Pages may rest on what is no more: rights moved, or a ground has another answer.
     moved: AtomicBool,
+    /// There are other members to tell what the lists go by, some of it was not told yet, and what was.
+    among: AtomicBool,
+    unsaid: AtomicBool,
+    pub(super) said: Mutex<Said>,
+    /// What the other members said, and whether that is anything.
+    pub(super) others: Mutex<Others>,
+    has_others: AtomicBool,
     counts: Counts,
 }
 
@@ -345,6 +391,8 @@ pub(super) struct Hold {
     user: Arc<str>,
     /// The watch set that shows it, once its page is there.
     set: Option<u32>,
+    /// It is a watch's that stands with no tab.
+    stands: bool,
     /// Its rows may be those of a while ago: from a replica, or the snapshot of a transaction.
     pub(super) behind: bool,
 }
@@ -357,7 +405,7 @@ impl std::fmt::Debug for Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        self.lists.release(self.list.key, &self.user, self.set);
+        self.lists.release(self.list.key, (&self.user, self.set, self.stands));
     }
 }
 
@@ -369,9 +417,20 @@ impl Hold {
             let waits = held
                 .holdings
                 .iter_mut()
-                .find(|holding| holding.set.is_none() && holding.user == self.user);
+                .find(|holding| holding.set.is_none() && !holding.stands && holding.user == self.user);
             if let Some(waits) = waits {
                 waits.set = Some(set);
+            }
+        }
+    }
+
+    /// No page shows it, but a watch that stands with no tab.
+    pub(super) fn stands(&mut self) {
+        self.stands = true;
+        if let Some(held) = write_lock(&self.lists.table).lists.get_mut(&self.list.key) {
+            let its = |holding: &&mut Holding| holding.set.is_none() && !holding.stands && holding.user == self.user;
+            if let Some(holding) = held.holdings.iter_mut().find(its) {
+                holding.stands = true;
             }
         }
     }
@@ -379,6 +438,10 @@ impl Hold {
     /// Whether it says no more than `other`.
     pub(super) fn same_as(&self, other: &Self) -> bool {
         self.list.key == other.list.key && self.behind == other.behind
+    }
+
+    pub(super) fn is_of(&self, list: u64) -> bool {
+        self.list.key == list
     }
 }
 
@@ -456,13 +519,15 @@ impl Lists {
     pub(super) fn counters(&self) -> ListCounters {
         let of = |count: &AtomicU64| count.load(Ordering::Relaxed);
         let left_out_by = std::array::from_fn(|at| of(&self.counts.left_out[at]));
+        let silent_by = std::array::from_fn(|at| of(&self.counts.silent[at]));
         ListCounters {
             left_out: left_out_by.iter().sum(),
             left_out_by,
             narrowed: of(&self.counts.narrowed),
             asked: of(&self.counts.asked),
             found: of(&self.counts.found),
-            silent: of(&self.counts.silent),
+            silent: silent_by.iter().sum(),
+            silent_by,
             late: of(&self.counts.late),
             ended: of(&self.counts.ended),
         }
@@ -474,12 +539,99 @@ impl Lists {
         self.counts.left_out[why as usize].fetch_add(1, Ordering::Relaxed);
     }
 
+    /// A page has a list of `entity` that was read without the authorization of its user. Nobody can say of a new row whether they
+    /// would be shown it, so it is not watched.
+    pub(super) fn count_not_own(&self, entity: Arc<str>) {
+        *lock(&self.counts.not_own).entry(entity).or_insert(0) += 1;
+    }
+
+    /// How many of those there were since the start, those of the entity with the most first.
+    pub(super) fn not_own(&self) -> Vec<(Arc<str>, u64)> {
+        let counts = lock(&self.counts.not_own);
+        let mut counts: Vec<(Arc<str>, u64)> = counts.iter().map(|(name, count)| (Arc::clone(name), *count)).collect();
+        counts.sort_unstable_by(|(name, count), (other, more)| more.cmp(count).then_with(|| name.cmp(other)));
+        counts
+    }
+
     pub(super) fn count_late(&self, more: usize) {
         self.counts.late.fetch_add(more as u64, Ordering::Relaxed);
     }
 
-    pub(super) fn count_silent(&self, more: usize) {
-        self.counts.silent.fetch_add(more as u64, Ordering::Relaxed);
+    pub(super) fn count_silent(&self, why: Silent, more: usize) {
+        self.counts.silent[why as usize].fetch_add(more as u64, Ordering::Relaxed);
+    }
+
+    /// Whether there are other members to tell what the lists go by.
+    pub(super) fn among_others(&self, on: bool) {
+        if self.among.swap(on, Ordering::AcqRel) != on {
+            *lock(&self.said) = Said::default();
+            self.unsaid.store(on, Ordering::Release);
+        }
+    }
+
+    pub(super) fn has_unsaid(&self) -> bool {
+        self.unsaid.load(Ordering::Acquire)
+    }
+
+    /// What the lists go by, which counts as said from now on: when some of it was not said before, or with `again`.
+    pub(super) fn wants(&self, now: u64, again: bool) -> Option<Vec<(u32, Wanted)>> {
+        // before the lists are looked at: one that is held after sets it again
+        if !(self.among.load(Ordering::Acquire) && (self.unsaid.swap(false, Ordering::AcqRel) || again)) {
+            return None;
+        }
+        let of_all: Vec<(u32, Arc<OfEntity>)> = {
+            let table = read_lock(&self.table);
+            let both = table.entities.iter().chain(&table.grounds);
+            both.map(|(entity, of)| (*entity, Arc::clone(of))).collect()
+        };
+        let mut said = lock(&self.said);
+        let mut is_new = false;
+        for (entity, of) in of_all {
+            is_new |= said.add(entity, &of.needs, now);
+        }
+        if again {
+            said.forget(now);
+        }
+        (is_new || again).then(|| said.all())
+    }
+
+    /// Whether a filter of `lists` goes by what the other members did not know yet at `began`.
+    pub(super) fn is_unsaid(&self, lists: &[Hold], began: u64) -> bool {
+        if !self.among.load(Ordering::Acquire) {
+            return false;
+        }
+        let said = lock(&self.said);
+        if !self.has_unsaid() && said.is_settled(began) {
+            return false;
+        }
+        let filtered = lists.iter().filter(|hold| hold.list.filter.is_some());
+        let keys: Vec<u64> = filtered.map(|hold| hold.list.key).collect();
+        keys.into_iter().any(|key| {
+            let facets = self.facets(key);
+            facets
+                .iter()
+                .any(|(entity, facet)| !said.is_known(*entity, facet, began))
+        })
+    }
+
+    /// The lists on other members go by `others`, by the numbers of the entities.
+    pub(super) fn set_others(&self, others: HashMap<u32, OfOthers>) {
+        let mut table = write_lock(&self.table);
+        self.has_others.store(!others.is_empty(), Ordering::Release);
+        let others = others.into_iter().map(|(entity, of)| (entity, Arc::new(of))).collect();
+        let before: HashMap<u32, Arc<OfOthers>> = std::mem::replace(&mut table.others, others);
+        let mut entities: Vec<u32> = before.keys().chain(table.others.keys()).copied().collect();
+        entities.sort_unstable();
+        entities.dedup();
+        entities.into_iter().for_each(|entity| table.name_values(entity));
+    }
+
+    /// What the lists of `entity` on other members go by; none when there are none.
+    pub(super) fn others_of(&self, entity: u32) -> Option<Arc<OfOthers>> {
+        if !self.has_others.load(Ordering::Acquire) {
+            return None;
+        }
+        read_lock(&self.table).others.get(&entity).cloned()
     }
 
     pub(super) fn count_ended(&self, more: usize) {
@@ -678,6 +830,13 @@ impl Lists {
         self.behind_at.load(Ordering::Acquire) < before && self.prints.swap(false, Ordering::AcqRel)
     }
 
+    /// The key of the list of `find` when it is held whole.
+    pub(super) fn key_of(key: HashKey, find: &ListFind<'_>) -> u64 {
+        let filter = find.filter.as_ref();
+        let filter = filter.map(|filter| filter_key(key, find.name, filter));
+        list_key(key, find, find.own.as_ref(), filter, false)
+    }
+
     /// Hold the list of `find` for a page, or say why it is not watched by its condition: none for one of entities that are not
     /// watched, or of groups.
     pub(super) fn hold(
@@ -802,12 +961,18 @@ impl Lists {
         table.charge(&holder.user, &list, &entities_of(&facets));
         let entities = table.entities_with(&list);
         let mut named = Vec::new();
+        let mut is_unsaid = false;
         for (entity, facet) in &facets {
-            if Arc::make_mut(entities.entry(*entity).or_default()).add(facet) {
+            let of = Arc::make_mut(entities.entry(*entity).or_default());
+            is_unsaid |= of.needs.add(facet.by_hash()) || of.count == 0;
+            if of.add(facet) {
                 named.push(*entity);
             }
         }
         named.into_iter().for_each(|entity| table.name_values(entity));
+        if is_unsaid && self.among.load(Ordering::Acquire) {
+            self.unsaid.store(true, Ordering::Release);
+        }
         table.bytes += list.bytes;
         let held = Held {
             list: Arc::clone(&list),
@@ -825,6 +990,7 @@ impl Lists {
             list,
             user: Arc::clone(&holder.user),
             set: None,
+            stands: false,
             behind: holder.behind,
         }
     }
@@ -900,12 +1066,12 @@ impl Lists {
         facets.iter().any(|facet| others(facet) >= most)
     }
 
-    fn release(&self, key: u64, user: &Arc<str>, set: Option<u32>) {
+    fn release(&self, key: u64, (user, set, stands): (&Arc<str>, Option<u32>, bool)) {
         let mut table = write_lock(&self.table);
         let Some(held) = table.lists.get_mut(&key) else {
             return;
         };
-        let its = |holding: &Holding| holding.set == set && holding.user == *user;
+        let its = |holding: &Holding| holding.set == set && holding.stands == stands && holding.user == *user;
         if let Some(at) = held.holdings.iter().position(its) {
             held.holdings.swap_remove(at);
         }
@@ -927,6 +1093,7 @@ impl Lists {
         for (entity, facet) in &held.facets {
             if let Some(of) = entities.get_mut(entity) {
                 let of = Arc::make_mut(of);
+                of.needs.remove(&facet.by_hash());
                 if of.remove(facet) {
                     named.push(*entity);
                 }
@@ -937,17 +1104,29 @@ impl Lists {
         }
         named.into_iter().for_each(|entity| table.name_values(entity));
         if table.lists.is_empty() {
-            *table = Table::default();
+            let others = std::mem::take(&mut table.others);
+            let of_others: Vec<u32> = others.keys().copied().collect();
+            *table = Table {
+                others,
+                ..Table::default()
+            };
+            of_others.into_iter().for_each(|entity| table.name_values(entity));
         }
         self.len.store(table.lists.len(), Ordering::Release);
     }
 
-    /// Add the sets that show the list `key` to `out`. Answers how many pages that are still being made hold it.
-    pub(super) fn sets(&self, key: u64, out: &mut Vec<u32>) -> usize {
+    /// Add the sets that show the list `key` to `out`. Answers whether a page that is still being made holds it, and whether a
+    /// watch that stands does.
+    pub(super) fn sets(&self, key: u64, out: &mut Vec<u32>) -> (bool, bool) {
         let table = read_lock(&self.table);
         let holdings = table.lists.get(&key).map_or(&[][..], |held| &held.holdings);
         out.extend(holdings.iter().filter_map(|holding| holding.set));
-        holdings.iter().filter(|holding| holding.set.is_none()).count()
+        let any = |stands| {
+            holdings
+                .iter()
+                .any(|holding| holding.set.is_none() && holding.stands == stands)
+        };
+        (any(false), any(true))
     }
 
     /// Whether a page has the list `key`.
@@ -994,26 +1173,24 @@ impl Lists {
         read_lock(&self.table).grounds.get(&entity).cloned()
     }
 
-    /// The names of the fields of `entity` that lists and grounds are judged by, sorted: what is kept of a row that is written
-    /// until its commit. None when there are no lists of it.
+    /// The names of the fields of `entity` that lists and grounds are judged by, here and on other members, sorted: what is kept of
+    /// a row that is written until its commit. None when there are no lists of it.
     pub(super) fn values(&self, entity: u32) -> Option<Arc<[Arc<str>]>> {
-        if self.is_empty() {
+        if self.is_empty() && !self.has_others.load(Ordering::Acquire) {
             return None;
         }
         read_lock(&self.table).values.get(&entity).cloned()
     }
 
-    /// The keys of the lists of `entity` that no filter is of.
-    pub(super) fn unfiltered(&self, entity: u32) -> Vec<u64> {
+    /// The keys of the lists of `entity` that no filter is of, and whether there are others.
+    pub(super) fn unfiltered(&self, entity: u32) -> (Vec<u64>, bool) {
         let of = self.of(entity);
         let lists = of.iter().flat_map(|of| of.facets()).map(|facet| &facet.list);
-        let mut keys: Vec<u64> = lists
-            .filter(|list| list.wide.contains(&entity))
-            .map(|list| list.key)
-            .collect();
+        let (wide, others): (Vec<_>, Vec<_>) = lists.partition(|list| list.wide.contains(&entity));
+        let mut keys: Vec<u64> = wide.into_iter().map(|list| list.key).collect();
         keys.sort_unstable();
         keys.dedup();
-        keys
+        (keys, !others.is_empty())
     }
 
     /// The facets of the list `key`, each with the number of its entity.
@@ -1044,6 +1221,7 @@ impl Holding {
         Self {
             user: Arc::clone(&holder.user),
             set: None,
+            stands: false,
         }
     }
 }
@@ -1066,10 +1244,17 @@ impl Table {
             .flatten()
             .flat_map(|of| of.judged.keys().cloned())
             .collect();
-        if of_both.iter().all(Option::is_none) {
+        let others = self.others.get(&entity);
+        if of_both.iter().all(Option::is_none) && others.is_none() {
             self.values.remove(&entity);
             return;
         }
+        names.extend(
+            others
+                .iter()
+                .flat_map(|of| &of.fields)
+                .map(|(name, _)| Arc::clone(name)),
+        );
         names.sort_unstable();
         names.dedup();
         self.values.insert(entity, names.into());
@@ -1223,15 +1408,10 @@ impl OfEntity {
         self.by_field.values().flat_map(OfField::facets).chain(&self.others)
     }
 
-    /// The fields a list of the entity can be found by, whose hashes a print has.
+    /// The fields whose hashes say something of the lists, which a print has.
     pub(super) fn hashed(&self) -> Vec<(Arc<str>, Column)> {
-        let mut out: Vec<(Arc<str>, Column)> = Vec::new();
-        for term in self.facets().flat_map(|facet| &facet.terms) {
-            if let Some(column) = term.column.filter(|_| !out.iter().any(|(name, _)| *name == term.field)) {
-                out.push((Arc::clone(&term.field), column));
-            }
-        }
-        out
+        let columns = self.needs.columns();
+        columns.map(|(name, column)| (Arc::clone(name), *column)).collect()
     }
 
     /// The facets that the row `row` may have to do with, each once; with `sure` by those values alone that are. What each that

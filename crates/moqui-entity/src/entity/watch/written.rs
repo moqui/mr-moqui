@@ -21,7 +21,8 @@
 //!
 //! How much judging a commit does is limited, however many lists there are and whatever they look for. Past the limits
 //! ([`KEPT_BYTES`], [`STEPS`]) it is not known which lists its rows are of, as for one of very many rows ([`super::note`]).
-//! What outlives the transaction (the ring) has hashes alone ([`Print`]).
+//! What outlives the transaction (the ring) has hashes alone ([`Print`]). The other members of a cluster are sent those too, and judge
+//! them by the lists of their own pages with the same function ([`judge`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -30,13 +31,14 @@ use moqui_lib::object::Value;
 
 use super::super::value::FieldMap;
 use super::answer::{Cell, Judging};
-use super::ask::WAITING_ROWS;
+use super::ask::{Named, WAITING_ROWS};
 use super::column::{Column, NULL_HASH};
 use super::facet::{By, Facet, List, Version, Wrote};
 use super::index::ByKey;
-use super::lists::{Lists, OfEntity};
+use super::lists::{Lists, OfEntity, Silent};
 use super::news::Change;
 use super::plan::Plan;
+use super::share::ForOthers;
 
 /// The field every update writes.
 pub(super) const STAMP: &str = "lastUpdatedStamp";
@@ -49,6 +51,9 @@ const STEPS: usize = 1_000_000;
 const ROW_STEPS: usize = 50_000;
 /// What it costs to name a row that is to be asked for.
 const NAME_STEPS: usize = 16;
+/// The rows of one entity in one commit that the other members of a cluster are sent hashes of. Of more it is said that the
+/// entity changed.
+pub(super) const HASHED_ROWS: usize = 500;
 
 /// The row as it was before a write, as far as the write has it.
 #[derive(Clone, Copy, Default)]
@@ -210,6 +215,8 @@ impl Fields {
 
 /// A row, with what is kept of it.
 struct Row {
+    /// The key the record is watched by.
+    record: u64,
     /// The transaction made it, or it is there no more.
     made: bool,
     gone: bool,
@@ -237,9 +244,10 @@ pub(super) struct Written {
 pub(super) struct Ask {
     pub(super) facet: Arc<Facet>,
     pub(super) by: By,
-    /// The values each is named by, in the order of the fields that are asked for.
-    pub(super) rows: Vec<Vec<Value>>,
+    pub(super) rows: Vec<Named>,
     pub(super) change: Arc<Change>,
+    /// Another member of the cluster wrote them, which tells the watches that stand itself.
+    pub(super) is_elsewhere: bool,
 }
 
 /// What a commit says of lists.
@@ -250,10 +258,31 @@ pub(super) struct ListNews {
     pub(super) asks: Vec<Ask>,
     /// The rows written, by hashes, when the ring keeps them.
     pub(super) prints: Vec<Print>,
-    /// Rows of lists that nobody is told of: only the database could say that a user may see one, and it cannot be asked.
-    pub(super) silent: usize,
+    /// For the other members of the cluster.
+    pub(super) for_others: ForOthers,
+    /// Rows of lists that nobody is told of: only the database could say that a user may see one, and it cannot be asked. By why
+    /// ([`Silent`]).
+    pub(super) silent: [usize; Silent::ALL.len()],
     /// It was too much to be judged, from here on: which of the other lists have a row of it is not known.
     pub(super) is_wide: bool,
+}
+
+impl ListNews {
+    pub(super) fn count_silent(&mut self, why: Silent) {
+        self.silent[why as usize] += 1;
+    }
+}
+
+/// A row that was written, as the lists of its entity are judged by it: one of a transaction here, or one that another member of
+/// the cluster tells of.
+pub(super) trait Judged {
+    /// `each` with the row as it was and is, unless nobody else ever saw it. True then, and else what that answers.
+    fn each_state(&self, plan: &Plan, each: impl FnOnce(&Wrote<'_>) -> bool) -> bool;
+
+    fn change(&self) -> &Arc<Change>;
+
+    /// What the database is asked for the row by, for `facet`, or why it cannot be.
+    fn named(&self, plan: &Plan, facet: &Facet, by: By) -> Result<Named, Silent>;
 }
 
 impl Written {
@@ -285,6 +314,7 @@ impl Written {
             let mut fields = Fields::default();
             fields.add(write, change);
             let row = Row {
+                record: key,
                 made: write.operation == "create",
                 gone: write.operation == "delete",
                 fields,
@@ -322,22 +352,7 @@ impl Written {
         if self.is_over {
             return Grounds::All;
         }
-        let judging = Judging::new(STEPS);
-        let mut out: ByKey<Arc<List>> = ByKey::default();
-        for row in &self.rows {
-            if !row.each_state(plan, |wrote| {
-                of.found(wrote, true, &judging, |facet| {
-                    let list = &facet.list;
-                    if !out.contains_key(&list.key) && facet.judge(wrote, &judging).is_any() {
-                        out.insert(list.key, Arc::clone(list));
-                    }
-                });
-                judging.steps() > 0
-            }) {
-                return Grounds::All;
-            }
-        }
-        Grounds::Of(out.into_values().collect())
+        grounds(&self.rows, &of, plan)
     }
 
     /// What is to be said at the commit.
@@ -347,70 +362,123 @@ impl Written {
             ..ListNews::default()
         };
         let of = lists.of(plan.entity);
-        if lists.keeps_prints() {
-            let hashed = of.as_ref().map(|of| of.hashed()).unwrap_or_default();
-            let prints = self.rows.iter().map(|row| Print::of(plan, row, &hashed));
-            news.prints = prints.collect();
+        let (keeps, others) = (lists.keeps_prints(), lists.others_of(plan.entity));
+        let is_sent = others.is_some() && !self.is_over && self.rows.len() <= HASHED_ROWS;
+        if keeps || is_sent {
+            let mut hashed = of.as_ref().map(|of| of.hashed()).unwrap_or_default();
+            for (name, column) in others.iter().flat_map(|others| &others.fields) {
+                if !hashed.iter().any(|(held, _)| held == name) {
+                    hashed.push((Arc::clone(name), *column));
+                }
+            }
+            let rows = self.rows.iter().filter(|row| !(row.made && row.gone));
+            let prints = rows
+                .clone()
+                .map(|row| Print::of(plan, row, &hashed))
+                .collect::<Vec<_>>();
+            if let Some(others) = others.filter(|_| is_sent) {
+                let names: Arc<[Arc<str>]> = plan.maker.names().cloned().collect();
+                let sent = prints.iter().zip(rows).map(|(print, row)| {
+                    let is_named = plan.may_send_keys && others.may_ask(print);
+                    (print.clone(), is_named.then(|| (Arc::clone(&names), row.keys.clone())))
+                });
+                news.for_others = ForOthers::Rows(sent.collect());
+            }
+            if keeps {
+                news.prints = prints;
+            }
         }
         if let Some(of) = of {
-            self.judge(&of, plan, &mut news);
+            judge(&self.rows, (&of, plan, false), &mut news);
         }
         news
     }
+}
 
-    fn judge(&self, of: &OfEntity, plan: &Plan, news: &mut ListNews) {
-        let judging = Judging::new(ROW_STEPS);
-        let mut left = STEPS;
-        let mut told: ByKey<Arc<Change>> = ByKey::default();
-        let mut asks: HashMap<(usize, By), Ask> = HashMap::new();
-        for row in &self.rows {
-            if left == 0 {
-                news.is_wide = true;
-                break;
-            }
-            let steps = left.min(ROW_STEPS);
-            judging.set_steps(steps);
-            row.each_state(plan, |wrote| {
-                of.found(wrote, false, &judging, |facet| {
-                    let list = facet.list.key;
-                    if told.contains_key(&list) {
-                        return;
-                    }
-                    let verdict = facet.judge(wrote, &judging);
-                    if verdict.told {
-                        told.insert(list, Arc::clone(&row.change));
-                        return;
-                    }
-                    news.silent += usize::from(verdict.silent);
-                    let asked = verdict.ask.into_iter().chain(verdict.ask_joined.then_some(By::Joined));
-                    for by in asked {
-                        // more of them would not be kept
-                        let place = (Arc::as_ptr(facet) as usize, by);
-                        let is_full = asks.get(&place).is_some_and(|ask| ask.rows.len() >= WAITING_ROWS);
-                        judging.takes(NAME_STEPS);
-                        let Some(named) = (!is_full).then(|| row.named(plan, facet, by)).flatten() else {
-                            news.silent += 1;
-                            continue;
-                        };
-                        let ask = asks.entry(place).or_insert_with(|| Ask {
-                            facet: Arc::clone(facet),
-                            by,
-                            rows: Vec::new(),
-                            change: Arc::clone(&row.change),
-                        });
-                        ask.rows.push(named);
-                    }
-                });
-                true
+/// The grounds of `of` that one of `rows` may be of.
+pub(super) fn grounds<R: Judged>(rows: &[R], of: &OfEntity, plan: &Plan) -> Grounds {
+    let judging = Judging::new(STEPS);
+    let mut out: ByKey<Arc<List>> = ByKey::default();
+    for row in rows {
+        if !row.each_state(plan, |wrote| {
+            of.found(wrote, true, &judging, |facet| {
+                let list = &facet.list;
+                if !out.contains_key(&list.key) && facet.judge(wrote, &judging).is_any() {
+                    out.insert(list.key, Arc::clone(list));
+                }
             });
-            left = left.saturating_sub(steps - judging.steps());
+            judging.steps() > 0
+        }) {
+            return Grounds::All;
         }
-        news.asks = asks
-            .into_values()
-            .filter(|ask| !told.contains_key(&ask.facet.list.key))
-            .collect();
-        news.told = told.into_iter().collect();
     }
+    Grounds::Of(out.into_values().collect())
+}
+
+/// Add to `news` what `rows` say to the lists of `of`; `is_elsewhere` is whether another member of the cluster wrote them.
+pub(super) fn judge<R: Judged>(rows: &[R], (of, plan, is_elsewhere): (&OfEntity, &Plan, bool), news: &mut ListNews) {
+    let judging = Judging::new(ROW_STEPS);
+    let mut left = STEPS;
+    let mut told: ByKey<Arc<Change>> = ByKey::default();
+    let mut asks: HashMap<(usize, By), Ask> = HashMap::new();
+    for row in rows {
+        if left == 0 {
+            news.is_wide = true;
+            break;
+        }
+        let steps = left.min(ROW_STEPS);
+        judging.set_steps(steps);
+        row.each_state(plan, |wrote| {
+            of.found(wrote, false, &judging, |facet| {
+                let list = facet.list.key;
+                if told.contains_key(&list) {
+                    return;
+                }
+                let verdict = facet.judge(wrote, &judging);
+                if verdict.told {
+                    told.insert(list, Arc::clone(row.change()));
+                    return;
+                }
+                if verdict.silent {
+                    news.count_silent(Silent::Before);
+                }
+                let asked = verdict.ask.into_iter().chain(verdict.ask_joined.then_some(By::Joined));
+                for by in asked {
+                    // more of them would not be kept
+                    let place = (Arc::as_ptr(facet) as usize, by);
+                    let is_full = asks.get(&place).is_some_and(|ask| ask.rows.len() >= WAITING_ROWS);
+                    judging.takes(NAME_STEPS);
+                    let named = if is_full {
+                        Err(Silent::Limit)
+                    } else {
+                        row.named(plan, facet, by)
+                    };
+                    let named = match named {
+                        Ok(named) => named,
+                        Err(why) => {
+                            news.count_silent(why);
+                            continue;
+                        }
+                    };
+                    let ask = asks.entry(place).or_insert_with(|| Ask {
+                        facet: Arc::clone(facet),
+                        by,
+                        rows: Vec::new(),
+                        change: Arc::clone(row.change()),
+                        is_elsewhere,
+                    });
+                    ask.rows.push(named);
+                }
+            });
+            true
+        });
+        left = left.saturating_sub(steps - judging.steps());
+    }
+    news.asks = asks
+        .into_values()
+        .filter(|ask| !told.contains_key(&ask.facet.list.key))
+        .collect();
+    news.told = told.into_iter().collect();
 }
 
 /// See [`Written::grounds`].
@@ -439,8 +507,9 @@ impl Row {
             }
         }
     }
+}
 
-    /// `each` with the row as it was and is, unless nobody else ever saw it. True then, and else what that answers.
+impl Judged for Row {
     fn each_state(&self, plan: &Plan, each: impl FnOnce(&Wrote<'_>) -> bool) -> bool {
         if self.made && self.gone {
             return true;
@@ -454,8 +523,11 @@ impl Row {
         })
     }
 
-    /// The values that the database is asked for the row by.
-    fn named(&self, plan: &Plan, facet: &Facet, by: By) -> Option<Vec<Value>> {
+    fn change(&self) -> &Arc<Change> {
+        &self.change
+    }
+
+    fn named(&self, plan: &Plan, facet: &Facet, by: By) -> Result<Named, Silent> {
         let was = State {
             row: self,
             plan,
@@ -465,10 +537,14 @@ impl Row {
             Cell::Value(value) if !value.is_null() => Some(value.clone()),
             _ => None,
         };
-        match by {
-            By::Key | By::KeySeen => facet.keys.as_ref()?.iter().map(|(name, _)| value(name)).collect(),
-            By::Joined => facet.joined_from()?.iter().map(|(_, name)| value(name)).collect(),
-        }
+        let of_key = || facet.keys.as_ref()?.iter().map(|(name, _)| value(name)).collect();
+        let named: Option<Vec<Value>> = match by {
+            By::Key | By::KeySeen => of_key(),
+            By::Joined => facet
+                .joined_from()
+                .and_then(|from| from.iter().map(|(_, name)| value(name)).collect()),
+        };
+        named.map(Named::By).ok_or(Silent::Before)
     }
 }
 
@@ -491,45 +567,94 @@ impl Version for State<'_> {
     }
 }
 
-/// A row that was written, without a value of it: for each field that a list of its entity can be found by, the keyed hash of
-/// the field and its value. For a page whose rows came from a replica, which may be behind the commit; and what another
-/// member of the cluster can be sent, whose lists are judged by the same function over the hashes.
-#[derive(Debug)]
+/// A row that was written, without a value of it: for each field whose hash says something of a list of its entity, the keyed hashes
+/// of the field and its values. For a page whose rows came from a replica, which may be behind the commit, and for the other
+/// members of a cluster ([`super::share`]).
+#[derive(Debug, Clone)]
 pub(super) struct Print {
     pub(super) entity: u32,
-    made: bool,
-    gone: bool,
-    fields: Fields,
-    change: Arc<Change>,
-    /// The hash of each field that has one, with whether it is sure; one that is not here is not known.
-    hashes: Vec<(Arc<str>, u64, bool)>,
+    pub(super) made: bool,
+    pub(super) gone: bool,
+    /// The fields that its writes wrote; none when any may be among them.
+    pub(super) written: Option<Vec<Arc<str>>>,
+    pub(super) change: Arc<Change>,
+    /// The key the record is watched by.
+    pub(super) record: u64,
+    pub(super) hashes: Vec<Hashed>,
+}
+
+/// The hash of a value ([`Column::hash`]), and whether that is sure; none for one that is not known.
+pub(super) type Hash = Option<(u64, bool)>;
+
+/// What is known of a field of a row by hashes.
+#[derive(Debug, Clone)]
+pub(super) struct Hashed {
+    pub(super) name: Arc<str>,
+    /// As the row was before the first write and is after the last: where no write wrote the field the same, but for one that was read
+    /// twice and is not sure.
+    pub(super) was: Hash,
+    pub(super) is: Hash,
 }
 
 impl Print {
     fn of(plan: &Plan, row: &Row, fields: &[(Arc<str>, Column)]) -> Self {
-        let state = State {
-            row,
-            plan,
-            held: if row.gone { &row.was } else { &row.is },
-        };
-        let hash = |(name, column): &(Arc<str>, Column)| {
+        let state = |held| State { row, plan, held };
+        let (was, is) = (state(&row.was), state(&row.is));
+        let hash = |state: &State<'_>, name: &str, column: &Column| {
             let hash = match state.cell(name, false) {
                 Cell::Unknown => return None,
                 Cell::Hash(hash) => hash,
                 Cell::Value(value) if value.is_null() => NULL_HASH,
                 Cell::Value(value) => column.hash(value)?,
             };
-            let sure = !matches!(state.cell(name, true), Cell::Unknown);
-            Some((Arc::clone(name), hash, sure))
+            Some((hash, !matches!(state.cell(name, true), Cell::Unknown)))
+        };
+        let hashed = |(name, column): &(Arc<str>, Column)| {
+            let is = if row.gone { None } else { hash(&is, name, column) };
+            let was = if row.made {
+                None
+            } else if row.gone || row.fields.has(name) {
+                hash(&was, name, column)
+            } else {
+                // two writes that each read it before the transaction may have it otherwise, and either may be right
+                hash(&was, name, column).or(is)
+            };
+            Hashed {
+                name: Arc::clone(name),
+                was,
+                is,
+            }
         };
         Self {
             entity: plan.entity,
             made: row.made,
             gone: row.gone,
-            fields: row.fields.clone(),
+            written: row.fields.names().map(<[Arc<str>]>::to_vec),
             change: Arc::clone(&row.change),
-            hashes: fields.iter().filter_map(hash).collect(),
+            record: row.record,
+            hashes: fields.iter().map(hashed).collect(),
         }
+    }
+
+    pub(super) fn is_gone(&self) -> bool {
+        self.gone
+    }
+
+    /// Whether it is sure what the field `name` is after the write.
+    pub(super) fn is_sure(&self, name: &str) -> bool {
+        let held = self.hashes.iter().find(|held| &*held.name == name);
+        held.and_then(|held| held.is).is_some_and(|(_, is_sure)| is_sure)
+    }
+
+    /// `body` with the row as it was and is.
+    pub(super) fn with_states<T>(&self, body: impl FnOnce(&Wrote<'_>) -> T) -> T {
+        let state = |before| PrintState { print: self, before };
+        let (was, is) = (state(true), state(false));
+        body(&Wrote {
+            was: (!self.made).then_some(&was),
+            is: (!self.gone).then_some(&is),
+            fields: self.written.as_deref(),
+        })
     }
 
     pub(super) fn change(&self) -> &Arc<Change> {
@@ -538,15 +663,8 @@ impl Print {
 
     /// Whether those who have the list of `facet` are told of the row.
     pub(super) fn tells(&self, facet: &Facet, judging: &Judging) -> bool {
-        let state = |before| PrintState { print: self, before };
-        let (was, is) = (state(true), state(false));
-        let row = Wrote {
-            was: (!self.made).then_some(&was),
-            is: (!self.gone).then_some(&is),
-            fields: self.fields.names(),
-        };
         let is_update = !self.made && !self.gone;
-        (!is_update || facet.goes_by(row.fields)) && facet.judge(&row, judging).told
+        self.with_states(|row| (!is_update || facet.goes_by(row.fields)) && facet.judge(row, judging).told)
     }
 }
 
@@ -558,11 +676,9 @@ struct PrintState<'a> {
 
 impl Version for PrintState<'_> {
     fn cell(&self, name: &str, sure: bool) -> Cell<'_> {
-        if self.before && !self.print.gone && self.print.fields.has(name) {
-            return Cell::Unknown;
-        }
-        let held = self.print.hashes.iter().find(|(held, _, _)| &**held == name);
-        held.filter(|(_, _, is_sure)| *is_sure || !sure)
-            .map_or(Cell::Unknown, |(_, hash, _)| Cell::Hash(*hash))
+        let held = self.print.hashes.iter().find(|held| &*held.name == name);
+        held.and_then(|held| if self.before { held.was } else { held.is })
+            .filter(|(_, is_sure)| *is_sure || !sure)
+            .map_or(Cell::Unknown, |(hash, _)| Cell::Hash(hash))
     }
 }

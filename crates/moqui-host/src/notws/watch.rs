@@ -209,6 +209,7 @@ fn turn(factory: &ExecutionContextFactory, sweep: bool) {
             watches.put_back(news);
         }
     }
+    watch::cluster::tell_away(factory);
     for news in watch::cluster::people(factory) {
         if !push_to_socket(news.socket, people_text(&news)) {
             watches.people_not_told(&news);

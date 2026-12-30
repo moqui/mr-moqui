@@ -487,7 +487,8 @@ fn a_write_that_may_be_of_all_finds_is_not_slow_by_their_number() {
     let few = took();
     let more = pages(25, 100);
     assert_eq!(watches.stats().lists, 100 * 40 + 1);
-    let many = took();
+    // on a busy machine one of them may be slow for another cause
+    let many = (0..4).map(|_| took()).min().unwrap();
     assert!(many < few * 8, "{few:?} with 1,000 finds, and {many:?} with 4,000");
     drop((some, more));
 }
@@ -520,7 +521,7 @@ fn many_pages_end_one_after_the_other() {
     assert!(watches.take_news().is_empty());
 }
 
-/// Another member of the cluster says of which entity it wrote rows, not which: then the database is asked, at once when
+/// Another member of the cluster, of an earlier version, says of which entity it wrote rows, not which: then the database is asked, at once when
 /// something waits for it, and else in a while for all that came till then.
 #[test]
 fn a_write_elsewhere_asks_for_what_filters_were_made_of() {
@@ -536,10 +537,11 @@ fn a_write_elsewhere_asks_for_what_filters_were_made_of() {
             written: vec![entity.into()],
             ..SharedChange::default()
         };
-        watches.receive(&Shared {
+        let shared = Shared {
             changes: vec![change],
-            all: false,
-        });
+            ..Shared::default()
+        };
+        watches.receive(&facade, &shared);
     };
     elsewhere(TASK);
     elsewhere(THING);
@@ -554,7 +556,7 @@ fn a_write_elsewhere_asks_for_what_filters_were_made_of() {
     // what is committed here is said so
     watches.share(true);
     thing(&facade, "T5", "bob");
-    let shared = watches.take_shared().unwrap();
+    let shared = watches.take_shared(true).unwrap();
     assert_eq!(shared.changes[0].written, [Arc::from(THING)]);
 }
 

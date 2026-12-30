@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use moqui_db::model::EntityDefinition;
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_vault::keys::Key32;
 
 pub use moqui_entity::entity::watch::*;
 
@@ -49,6 +50,8 @@ const RECORD_VISIBLE: &str = "org.moqui.chat.ChatServices.check#RecordVisible";
 
 /// The label of the key the records are hashed with, derived from the session cookie's, which a cluster shares.
 const HASH_LABEL: &str = "moqui entity watch v1";
+/// So of the key that the keys of rows are sealed with for the other members.
+const SEAL_LABEL: &str = "moqui entity watch row keys v1";
 
 /// A request's tab, as its header says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +113,10 @@ pub(crate) fn share_hash_key(facade: &EntityFacade) {
         Ok(key) if facade.watches().set_hash_key(HashKey::of_secret(&key)) => {}
         Ok(_) => tracing::error!("Entity Watch works on this server alone: records were hashed before it started"),
         Err(err) => tracing::warn!("Entity Watch works on this server alone: {err}"),
+    }
+    let seal_key = user::session::derived_cookie_key(SEAL_LABEL);
+    if let Some(key) = seal_key.ok().and_then(|key| Key32::from_slice(&key).ok()) {
+        facade.watches().set_seal_key(key);
     }
 }
 
@@ -202,11 +209,11 @@ pub(crate) fn origin() -> Origin {
     }
 }
 
-/// Run `work` and answer the records it read too: those of a render with [`crate::screen::RenderOptions::noted`], for a
-/// watch that stands with no tab. None when watching is off.
+/// Run `work` and answer the records and the lists it read too: those of a render with
+/// [`crate::screen::RenderOptions::noted`], for a watch that stands with no tab. None when watching is off.
 pub fn noted<T>(facade: &EntityFacade, work: impl FnOnce() -> T) -> (T, Option<read::Seen>) {
     let _primary = read::primary_only();
-    let reader = read::start(facade);
+    let reader = read::start_page(facade);
     let out = work();
     (out, reader.map(read::Reader::finish))
 }
@@ -415,12 +422,20 @@ impl Reading {
 
     /// Register what was read, once the answer is whole. A refused or failed one, and a redirect, watches nothing.
     pub(crate) fn done(self) {
-        let seen = self.reader.finish();
+        let mut seen = self.reader.finish();
         if web::output_status() != 200 || check::refused() {
             return;
         }
-        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen) {
-            self.facade.watches().register(self.part, seen);
+        let watches = self.facade.watches();
+        if !cluster::is_elsewhere(&self.facade, &self.member, &self.part) {
+            watches.register(self.part, seen);
+            return;
+        }
+        // its lists stay here, as a condition and the filter of a user leave no server
+        let lists = seen.split_lists();
+        let holds = watches.register_for(&self.member, self.part.clone(), lists);
+        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen, holds) && holds {
+            watches.let_go(&self.member, &[AwayPart::of(&self.part)]);
         }
     }
 }
