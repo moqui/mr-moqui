@@ -86,7 +86,7 @@ pub struct ScopeNews {
     pub changed: bool,
     /// Something it read was changed by a request of the tab itself.
     pub own: bool,
-    /// Its watches are gone by a limit: it is told of nothing more until it is read again.
+    /// Its watches are gone, by a limit or as its user's rights are others: it is told of nothing more until it is read again.
     pub lapsed: bool,
     /// The documents whose own saves changed something it read.
     pub documents: Vec<Arc<str>>,
@@ -100,6 +100,13 @@ impl ScopeNews {
             load,
             ..Self::default()
         }
+    }
+
+    /// That its watches are gone, and nothing else: what its user may hear of it nobody can say any more.
+    pub(super) fn lapse(scope: &Arc<str>, load: u64) -> Self {
+        let mut news = Self::of(scope, load);
+        news.lapsed = true;
+        news
     }
 
     /// Add what `other` says of the same part.

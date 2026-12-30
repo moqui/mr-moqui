@@ -76,14 +76,14 @@ pub use standing::StandingNews;
 pub use tabs::{Counters, Credential, Live, TabKey};
 
 use answer::Judging;
-use ask::{Askers, Asks};
+use ask::Asks;
 use facet::List;
 use index::Index;
-use lists::{Basis, Lists, Validity};
+use lists::{Basis, Lists, Validity, Waited};
 use ring::{Record, Ring};
 use share::Outgoing;
 use standing::Standing;
-use tabs::{Limits, NewSet, Tabs, Why};
+use tabs::{Batch, Limits, NewSet, Tabs, Why};
 use written::ListNews;
 
 /// How long a change is kept for a render that began before it: longer than any transaction or request runs.
@@ -92,6 +92,8 @@ const RING_AGE: u64 = 15 * 60_000;
 const CHECKS_PER_MINUTE: u32 = 120;
 /// How far a replica may be behind the database a change was committed to.
 const REPLICA_LAG: u64 = 30_000;
+/// News that wait longer than this, in milliseconds, for what a user's filters were made of are counted.
+const LATE: u64 = 5_000;
 /// What ends within this time, in milliseconds, is not left to the host's next turn without news.
 const ENDS_SOON: u64 = 5_000;
 /// The steps ([`Judging`]) that a page whose lists a replica gave may take to look for what that did not have.
@@ -443,7 +445,8 @@ impl Watches {
             // what waited to be said of the page as it was, by what may hold no more: this one was read since
             let before = tabs.find(&part.key).and_then(|place| {
                 let set = tabs.sets.get(tabs.set_of(place, &part.scope)?)?;
-                (self.lists.validity(&set.basis, now) != Validity::Holds).then(|| (place, Arc::clone(&set.scope)))
+                let validity = self.lists.validity(&set.basis, now, self.lists.asked());
+                (validity != Validity::Holds).then(|| (place, Arc::clone(&set.scope)))
             });
             let set = tabs.register(
                 NewSet {
@@ -601,31 +604,21 @@ impl Watches {
         }
     }
 
-    /// Who is to be told when a row of the list `key` is found: the tabs whose page was told nothing yet and that was read by
-    /// what still holds.
-    fn askers(&self, key: u64) -> Askers {
+    /// Who is to be told when a row of the list `key` is found, with none a page that is still being made: the tabs whose page was
+    /// told nothing yet, and that was not read by what is known to hold no more. None when nobody is. Where that is in doubt the
+    /// row is asked for all the same, and the news of it wait ([`Self::sayable`]).
+    fn askers(&self, key: u64) -> Option<Vec<u32>> {
         let mut sets = Vec::new();
         let being_made = self.lists.sets(key, &mut sets);
-        let (mut out, mut later) = (Vec::new(), false);
-        let now = now();
+        let mut out = Vec::new();
         let tabs = lock(&self.tabs);
         for held in sets.iter().filter_map(|set| tabs.sets.get(*set)) {
-            if held.told || !held.lists.iter().any(|hold| hold.list.key == key) {
-                continue;
-            }
-            match self.lists.validity(&held.basis, now) {
-                Validity::Holds if !out.contains(&held.tab) => out.push(held.tab),
-                Validity::Doubted => later = true,
-                Validity::Holds | Validity::Gone => {}
+            let is_of_it = !held.told && held.lists.iter().any(|hold| hold.list.key == key);
+            if is_of_it && !out.contains(&held.tab) && self.is_gone(&held.basis).is_none() {
+                out.push(held.tab);
             }
         }
-        if !out.is_empty() || being_made > 0 {
-            Askers::Tabs(out)
-        } else if later {
-            Askers::Later
-        } else {
-            Askers::Nobody
-        }
+        (being_made > 0 || !out.is_empty()).then_some(out)
     }
 
     /// Say that these records changed, each with its change, after the commit; `entity` is the number of the one written.
@@ -679,7 +672,7 @@ impl Watches {
     }
 
     /// What the tabs with a socket are to be told, once. Of a part that was read by rights or filters that hold no more that
-    /// it is to be read again, and nothing else; where that is in doubt, what there is to say waits.
+    /// it is to be read again, and nothing else; where that is in doubt, what there is to say waits for the database.
     #[must_use]
     pub fn take_news(&self) -> Vec<TabNews> {
         self.take_news_at(now())
@@ -719,18 +712,19 @@ impl Watches {
             let ready: Vec<u32> = tabs
                 .tabs
                 .iter()
-                .filter(|(_, tab)| tab.socket.is_some() && !tab.news.is_empty())
+                .filter(|(_, tab)| tab.socket.is_some() && !(tab.news.is_empty() && tab.waits.is_empty()))
                 .map(|(place, _)| place)
                 .collect();
+            // for each user the grounds that their news wait for, with the questions asked before those news were closed
+            let mut waited: HashMap<Arc<str>, Vec<(u64, u64)>> = HashMap::new();
             let news = ready
                 .into_iter()
                 .filter_map(|place| {
-                    let mut scopes = self.sayable(tabs, place, now);
+                    let scopes = self.sayable(tabs, place, now, &mut waited);
                     if scopes.is_empty() {
                         return None;
                     }
                     let tab = tabs.tabs.get_mut(place)?;
-                    scopes.sort_by(|one, other| one.scope.cmp(&other.scope));
                     tab.may_check(scopes.iter().map(|scope| &scope.scope));
                     tab.sent += 1;
                     Some(TabNews {
@@ -742,6 +736,7 @@ impl Watches {
                     })
                 })
                 .collect();
+            self.wait_for(waited);
             (news, tabs.next_end().is_some_and(|next| next < now + ENDS_SOON))
         });
         if ends_soon || self.lists.has_doubts(now) {
@@ -763,31 +758,82 @@ impl Watches {
         self.lists.count_ended(tabs.end(now, &self.index));
     }
 
-    /// Take what the tab at `place` is to be told of the parts of its page that were read by what holds still.
-    fn sayable(&self, tabs: &mut Tabs, place: u32, now: u64) -> Vec<ScopeNews> {
-        let Some(tab) = tabs.tabs.get(place) else {
-            return Vec::new();
+    /// The next questions are for the news that wait, for those of each user in the order they were closed.
+    fn wait_for(&self, waited: HashMap<Arc<str>, Vec<(u64, u64)>>) {
+        let in_order = |mut keys: Vec<(u64, u64)>| {
+            keys.sort_by_key(|(asked, _)| *asked);
+            keys.into_iter().map(|(_, key)| key).collect()
         };
-        let mut waits = Vec::new();
-        for scope in tab.news.keys() {
-            let held = tabs.set_of(place, scope).and_then(|set| tabs.sets.get(set));
-            match held.map(|held| self.lists.validity(&held.basis, now)) {
-                None | Some(Validity::Holds) => {}
-                Some(Validity::Doubted) => waits.push((Arc::clone(scope), false)),
-                Some(Validity::Gone) => waits.push((Arc::clone(scope), true)),
-            }
-        }
+        let waited: Waited = waited.into_iter().map(|(user, keys)| (user, in_order(keys))).collect();
+        self.lists.wait_for(waited);
+    }
+
+    /// Take what the tab at `place` is to be told: of the parts of its page that were read by what held when that was written.
+    fn sayable(
+        &self,
+        tabs: &mut Tabs,
+        place: u32,
+        now: u64,
+        waited: &mut HashMap<Arc<str>, Vec<(u64, u64)>>,
+    ) -> Vec<ScopeNews> {
         let Some(tab) = tabs.tabs.get_mut(place) else {
             return Vec::new();
         };
-        let mut news = std::mem::take(&mut tab.news);
-        for (scope, is_gone) in waits {
-            let held = news.remove(&scope).filter(|_| !is_gone);
-            if let Some(held) = held {
-                tab.news.insert(scope, held);
+        let (mut news, mut waits) = (std::mem::take(&mut tab.news), std::mem::take(&mut tab.waits));
+        // all that is in the news was committed before this
+        let asked = self.lists.asked();
+        let mut scopes: Vec<Arc<str>> = news.keys().chain(waits.keys()).cloned().collect();
+        scopes.sort_unstable();
+        scopes.dedup();
+        let mut out = Vec::new();
+        for scope in scopes {
+            let mut fresh = news.remove(&scope);
+            let Some(held) = tabs.set_of(place, &scope).and_then(|set| tabs.sets.get(set)) else {
+                // with its watches what its user may hear of it is gone too
+                let lapsed = fresh.filter(|news| news.lapsed);
+                out.extend(lapsed.map(|news| ScopeNews::lapse(&scope, news.load)));
+                continue;
+            };
+            let mut batch = waits.remove(&scope);
+            let mut said: Option<ScopeNews> = None;
+            let close = |news| Batch {
+                news,
+                asked,
+                since: now,
+                is_late: false,
+            };
+            while let Some(mut next) = batch.take().or_else(|| fresh.take().map(close)) {
+                match self.lists.validity(&held.basis, now, next.asked) {
+                    Validity::Holds => match &mut said {
+                        Some(said) => said.join(next.news),
+                        None => said = Some(next.news),
+                    },
+                    Validity::Waits(keys) => {
+                        let of_user = waited.entry(Arc::clone(&held.basis.user)).or_default();
+                        of_user.extend(keys.into_iter().map(|key| (next.asked, key)));
+                        if !next.is_late && next.since + LATE < now {
+                            next.is_late = true;
+                            self.lists.count_late(1);
+                        }
+                        waits.insert(Arc::clone(&scope), next);
+                        break;
+                    }
+                    Validity::Gone => {
+                        (said, fresh) = (None, None);
+                        waits.remove(&scope);
+                        break;
+                    }
+                }
             }
+            if let Some(fresh) = fresh {
+                news.insert(scope, fresh);
+            }
+            out.extend(said);
         }
-        news.into_values().collect()
+        if let Some(tab) = tabs.tabs.get_mut(place) {
+            (tab.news, tab.waits) = (news, waits);
+        }
+        out
     }
 
     /// Keep news that could not be sent for the next time they are taken.

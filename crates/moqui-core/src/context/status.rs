@@ -126,6 +126,7 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
                 ("Asked", count(watch.of_lists.asked)),
                 ("AskedFound", count(watch.of_lists.found)),
                 ("Silent", count(watch.of_lists.silent)),
+                ("Late", count(watch.of_lists.late)),
                 ("Ended", count(watch.of_lists.ended)),
             ]),
         );

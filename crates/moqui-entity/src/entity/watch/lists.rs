@@ -17,7 +17,8 @@
 //!
 //! What is held of a condition stays in this process's memory: a list is told to a tab by its key, a hash of it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -48,6 +49,9 @@ const TEXT_BYTES: usize = 4 * 1_024;
 /// compared in the time of one.
 const FACET_STEPS: usize = 8;
 const NAMES_STEP: usize = 8;
+
+/// How many grounds are asked for in one go for the news of one user.
+const TOGETHER: usize = 10;
 
 /// Why a list is not watched by its condition: mostly the limit it is over, under whose name it is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +194,8 @@ pub struct ListCounters {
     pub found: u64,
     /// Rows that no question was asked for, being over the limit or gone, so nobody was told.
     pub silent: u64,
+    /// News of a part of a page that waited some seconds for what its user's filters were made of.
+    pub late: u64,
     /// Parts of pages told to be read again, as the rights of their user or what their filters were made of changed.
     pub ended: u64,
 }
@@ -203,7 +209,16 @@ struct Doubts {
     /// The time each is due, a number in the order they came, and its key: who waited longest is asked for first.
     order: BTreeSet<(u64, u64, u64)>,
     last: u64,
+    /// How many questions were asked.
+    asked: u64,
+    waited: Waited,
+    /// How many questions were asked for the news of each user in this turn, and in the one before.
+    of_turn: HashMap<Arc<str>, usize>,
+    before: HashMap<Arc<str>, usize>,
 }
+
+/// The keys of the grounds that the news of each user wait for, those of the news that waited longest first.
+pub(super) type Waited = HashMap<Arc<str>, VecDeque<u64>>;
 
 struct Doubt {
     list: Arc<List>,
@@ -219,7 +234,11 @@ impl Doubts {
             if !Arc::ptr_eq(&doubt.list, list) {
                 doubt.list = Arc::clone(list);
             }
-            self.hasten(list.key, due);
+            if due < doubt.due {
+                self.order.remove(&(doubt.due, doubt.number, list.key));
+                doubt.due = due;
+                self.order.insert((due, doubt.number, list.key));
+            }
             return;
         }
         self.last += 1;
@@ -229,25 +248,49 @@ impl Doubts {
         self.held.insert(list.key, Doubt { list, due, number });
     }
 
-    /// Ask about the one of `key`, if it is here, at `due` and no later.
-    fn hasten(&mut self, key: u64, due: u64) {
-        if let Some(doubt) = self.held.get_mut(&key).filter(|doubt| due < doubt.due) {
-            self.order.remove(&(doubt.due, doubt.number, key));
-            doubt.due = due;
-            self.order.insert((due, doubt.number, key));
-        }
-    }
-
     fn is_due(&self, now: u64) -> bool {
         self.order.first().is_some_and(|(due, ..)| *due <= now)
     }
 
-    fn take(&mut self, now: u64) -> Option<Arc<List>> {
-        if !self.is_due(now) {
-            return None;
+    fn is_waited(&self) -> bool {
+        let mut waited = self.waited.values().flatten();
+        waited.any(|key| self.held.contains_key(key))
+    }
+
+    fn take(&mut self, key: u64) -> Option<(Arc<List>, u64)> {
+        let doubt = self.held.remove(&key)?;
+        self.order.remove(&(doubt.due, doubt.number, key));
+        self.asked += 1;
+        Some((doubt.list, self.asked))
+    }
+
+    fn take_due(&mut self, now: u64) -> Option<(Arc<List>, u64)> {
+        let (due, _, key) = *self.order.first()?;
+        (due <= now).then(|| self.take(key)).flatten()
+    }
+
+    /// The next that the news of somebody wait for: of the user who had the fewest questions in this turn, and of those who
+    /// had as many the one who had the fewest in the turn before. So nobody waits for all that the news of another need. Some
+    /// are asked for in one go, as many as most pages rest on: those news go out then, and not all at the end.
+    fn take_waited(&mut self) -> Option<(Arc<List>, u64)> {
+        let count = |of: &HashMap<Arc<str>, usize>, user: &Arc<str>| of.get(user).copied().unwrap_or(0);
+        loop {
+            let had = |user: &Arc<str>| {
+                let had = count(&self.of_turn, user);
+                (had / TOGETHER, Reverse(had % TOGETHER), count(&self.before, user))
+            };
+            let user = Arc::clone(self.waited.keys().min_by_key(|user| had(user))?);
+            let keys = self.waited.get_mut(&user)?;
+            // some were asked for already, for another who waits for them too
+            let next = std::iter::from_fn(|| keys.pop_front()).find(|key| self.held.contains_key(key));
+            if keys.is_empty() {
+                self.waited.remove(&user);
+            }
+            if let Some(key) = next {
+                *self.of_turn.entry(user).or_insert(0) += 1;
+                return self.take(key);
+            }
         }
-        let (_, _, key) = self.order.pop_first()?;
-        self.held.remove(&key).map(|doubt| doubt.list)
     }
 }
 
@@ -265,6 +308,7 @@ struct Counts {
     asked: AtomicU64,
     found: AtomicU64,
     silent: AtomicU64,
+    late: AtomicU64,
     ended: AtomicU64,
 }
 
@@ -284,12 +328,12 @@ pub(super) struct Lists {
     counts: Counts,
 }
 
-/// Whether what a page was read by still holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether what a page was read by was so still at some commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Validity {
     Holds,
-    /// The database is still to say.
-    Doubted,
+    /// The database is still to say: about the grounds with these keys.
+    Waits(Vec<u64>),
     /// Its user's rights are others, or a filter is another one.
     Gone,
 }
@@ -339,6 +383,11 @@ impl Hold {
 }
 
 impl Hold {
+    /// [`Lists::asked`].
+    pub(super) fn asked(&self) -> u64 {
+        self.lists.asked()
+    }
+
     /// A page rests on this ground with the answer `answer`.
     pub(super) fn compare(&self, answer: u64) {
         if self.list.ground.as_ref().is_some_and(|ground| !ground.first(answer)) {
@@ -360,8 +409,7 @@ impl Basis {
     /// False when it is more than is followed.
     pub(super) fn add(&mut self, grounds: &[Resting]) -> bool {
         for more in grounds {
-            let same = |held: &Resting| held.hold.list.key == more.hold.list.key && held.answer == more.answer;
-            if self.grounds.iter().any(same) {
+            if more.is_in(&mut self.grounds) {
                 continue;
             }
             if self.grounds.len() >= GROUNDS {
@@ -415,6 +463,7 @@ impl Lists {
             asked: of(&self.counts.asked),
             found: of(&self.counts.found),
             silent: of(&self.counts.silent),
+            late: of(&self.counts.late),
             ended: of(&self.counts.ended),
         }
     }
@@ -423,6 +472,10 @@ impl Lists {
     pub(super) fn leave_out(&self, name: &str, why: LeftOut) {
         tracing::debug!("A list of {name} is not watched by its condition: {}", why.name());
         self.counts.left_out[why as usize].fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn count_late(&self, more: usize) {
+        self.counts.late.fetch_add(more as u64, Ordering::Relaxed);
     }
 
     pub(super) fn count_silent(&self, more: usize) {
@@ -498,18 +551,38 @@ impl Lists {
 
     /// Whether the database is to be asked about a ground.
     pub(super) fn has_doubts(&self, now: u64) -> bool {
-        lock(&self.doubts).is_due(now)
+        let doubts = lock(&self.doubts);
+        doubts.is_due(now) || doubts.is_waited()
     }
 
-    /// The ground that waited longest of those whose time has come.
-    pub(super) fn take_doubt(&self, now: u64) -> Option<Arc<List>> {
-        lock(&self.doubts).take(now)
+    /// How many questions about grounds were asked: one with a higher number is begun after this. Under one lock with the
+    /// numbers given ([`Self::take_doubt`]), so what was committed before this is seen by that one.
+    pub(super) fn asked(&self) -> u64 {
+        lock(&self.doubts).asked
     }
 
-    /// Something waits for the ground `list`, which is in doubt.
-    fn hasten(&self, list: &Arc<List>) {
-        // one that is not here is asked for just now
-        lock(&self.doubts).hasten(list.key, super::now());
+    /// What news wait for now.
+    pub(super) fn wait_for(&self, waited: Waited) {
+        lock(&self.doubts).waited = waited;
+    }
+
+    pub(super) fn begin_turn(&self) {
+        let mut doubts = lock(&self.doubts);
+        // a turn that asked for nobody took nothing from the others
+        if !doubts.of_turn.is_empty() {
+            doubts.before = std::mem::take(&mut doubts.of_turn);
+        }
+    }
+
+    /// The next ground to ask about, with the number of the question: with `waited` one that news wait for, and else the one
+    /// that is due for the longest time; the other when there is none.
+    pub(super) fn take_doubt(&self, now: u64, waited: bool) -> Option<(Arc<List>, u64)> {
+        let mut doubts = lock(&self.doubts);
+        if waited {
+            doubts.take_waited().or_else(|| doubts.take_due(now))
+        } else {
+            doubts.take_due(now).or_else(|| doubts.take_waited())
+        }
     }
 
     /// A ground was asked for, and pages may rest on another answer.
@@ -531,35 +604,41 @@ impl Lists {
 
     /// Whether one of the grounds of `basis` is known to have another answer now.
     pub(super) fn has_other_grounds(&self, basis: &Basis) -> bool {
-        let is_other = |resting: &Resting| {
-            let ground = resting.hold.list.ground.as_ref();
-            ground.is_some_and(|ground| !ground.is_doubted() && !ground.is(resting.answer))
-        };
-        basis.grounds.iter().any(is_other)
+        basis.grounds.iter().any(Resting::is_gone)
     }
 
-    /// Whether what was read by `basis` would be read so now. What is in doubt is asked for soon then.
-    pub(super) fn validity(&self, basis: &Basis, now: u64) -> Validity {
+    /// Whether what a page was read by, `basis`, was so at the commits that news are of. `asked` is [`Self::asked`] after those:
+    /// a ground that was in doubt since counts by an answer to a later question, whatever put it in doubt after that. Why that is
+    /// enough is said at [`super::grounds`].
+    pub(super) fn validity(&self, basis: &Basis, now: u64, asked: u64) -> Validity {
         if self.has_other_rights(basis) {
             return Validity::Gone;
         }
-        let mut found = Validity::Holds;
+        let mut waits = Vec::new();
         for resting in &basis.grounds {
+            if resting.is_gone() {
+                return Validity::Gone;
+            }
             let list = &resting.hold.list;
             let Some(ground) = &list.ground else {
                 continue;
             };
-            if ground.is_doubted() || ground.is_old(now) {
+            // looked at first: the answer read after it is of that question or a later one
+            let is_confirmed = ground.confirmed() > asked;
+            if !is_confirmed && (ground.is_doubted() || ground.is_old(now)) {
                 if !ground.is_doubted() {
                     self.doubt([list], 0);
                 }
-                self.hasten(list);
-                found = Validity::Doubted;
+                waits.push(list.key);
             } else if !ground.is(resting.answer) {
                 return Validity::Gone;
             }
         }
-        found
+        if waits.is_empty() {
+            Validity::Holds
+        } else {
+            Validity::Waits(waits)
+        }
     }
 
     /// [`Self::rights`] for what was read of `user` at the time `at` of [`super::now`]: 0, as of rights no longer in force,
