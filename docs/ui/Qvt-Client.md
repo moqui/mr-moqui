@@ -957,10 +957,13 @@ service: the page gives it functions, and keeps what it says. How a book is held
 
 ```html
 <m-book-reader :source-key="bookId" :load-package="loadPackage" :load-member="loadMember" :search-book="searchBook"
-    :position="position" :highlights="marks" :bookmarks="bookmarks" v-model:settings="settings" height="calc(100vh - 110px)"
+    :position="position" :highlights="marks" :bookmarks="bookmarks" v-model:settings="settings" height="calc(100vh - var(--m-foot, 0px) - 110px)"
     @position="keepPosition" @highlight="addMark" @highlight-change="changeMark" @highlight-remove="removeMark"
     @bookmark="addBookmark" @bookmark-remove="removeBookmark" @close="leave" is-closable></m-book-reader>
 ```
+
+**Height.** `height` is what the page leaves of the window; it takes `var(--m-foot, 0px)` off too, the room of what the shell has at the foot of the window (a strip, a player), or the
+reader's own foot is behind that.
 
 **Functions.** Each is to ask on the server whether the person may read the book, at every call, and to name the book by its record: no location comes from the page.
 
@@ -982,11 +985,12 @@ In a book that is open the method `goTo(position)` of the component goes to such
 a guess is not to be saved over the place that was looked for, until the person moves. The promise is of an empty text, and nothing is said, when the person went elsewhere before the place was there.
 
 **A page that is too much.** One that would keep the browser at work for long ([Books, Limits](../interfaces/Books.md#limits)) is not shown: "This page of the book is too complicated to be shown", with a button to the next one.
-What follows the page that is read is laid out ahead only when it is small.
+What follows the page that is read is laid out ahead only when it is small. A chapter at which the browser stopped is not laid out by itself at the next opening: "The browser stopped at
+this chapter last time", with "Show it anyway" and a button to the next one ([A net](../interfaces/Books.md#limits)).
 
 **Marks.** `highlights` are `[{id, cfi, text, color, note}]` (`yellow`, `green`, `blue`, `pink`) and `bookmarks` `[{id, cfi, text, chapter, label}]`. Nothing is kept in the reader: `highlight`
 (`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is
-drawn when the lists change. With `is-read-only` there are none. A selection can be copied and searched for too.
+drawn when the lists change. With `is-read-only` there are none. A selection can be copied and searched for too. A note that is being written stays open while the window or the page changes, until it is saved or left.
 
 **Settings** (`v-model:settings`, for a preference of the person): `flow` (`paged`, `scrolled`), `columns` (0 by the width, 1, 2), `size` (percent, 50 to 300), `family` (`book`, `serif`, `sans`), `line` (0 the book's, 1.3, 1.6,
 2), `margin` (`narrow`, `normal`, `wide`), `theme` (`auto` follows the application, `light`, `sepia`, `dark`), `isHyphenated`.

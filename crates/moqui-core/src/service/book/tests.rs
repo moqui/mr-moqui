@@ -20,7 +20,8 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
-use super::bounds::{self, Size};
+use super::bounds::{self, Scope, Size};
+use super::looks::Looks;
 use super::refs::{Found, Refs};
 use super::sheets::{Sheet, Sheets};
 use super::tree::{Rules, Tree, What};
@@ -346,7 +347,7 @@ fn css_keeps_its_looks_and_names_members_only() {
             "h1, h2.title::before { font: italic bold .8em/1.2 \"Sans\", serif; margin: 0 -1px !important }",
             "h1,h2.title::before{font:italic bold 0.8em/1.2 \"Sans\", serif;margin:0 -1px !important;}",
         ),
-        ("@media (min-width: 30em) { a[href^='x'] { color: #FFF } }", "@media (min-width: 30em){a[href^=\"x\"]{color:#FFF;}\n}"),
+        ("@media (min-width: 30em) { a[href='x'] { color: #FFF } }", "@media (min-width: 30em){a[href=\"x\"]{color:#FFF;}\n}"),
         ("@charset \"utf-8\"; p { position: fixed; width: calc(100% - 2em) }", "p{position:fixed;width:calc(100% - 2em);}"),
         ("@namespace epub \"http://www.idpf.org/2007/ops\"; [epub|type~='note'] { color: red }", "@namespace epub \"http://www.idpf.org/2007/ops\";\n[epub|type~=\"note\"]{color:red;}"),
         ("@page :first { margin: 1cm }", "@page :first{margin:1cm;}"),
@@ -416,6 +417,7 @@ fn sheets(bytes: u64, imports: &[(&str, &[&str])]) -> Sheets {
         bytes,
         rules: 1,
         tables: false,
+        looks: Looks::default(),
         imports: imports.iter().map(ToString::to_string).collect(),
     };
     Sheets::of(
@@ -467,7 +469,7 @@ fn style_sheets_take_in_so_much_of_each_other() {
 /// A page with `body` as it is to be shown, and whether it is too much with its styles.
 fn shown(body: &str) -> Result<String, Fault> {
     let source = format!("{XHTML}<head/><body>{body}</body></html>");
-    let (tree, size) = pages::settled(source.as_bytes(), Kind::Markup, &refs())?;
+    let (tree, size) = pages::settled(source.as_bytes(), Kind::Markup, &refs(), Looks::default())?;
     if size.is_over() {
         return Err(Fault::TooComplicated);
     }
@@ -480,7 +482,7 @@ fn drawn(inner: &str) -> String {
 
 #[test]
 fn a_value_is_held_to_its_range() {
-    let value = |name: &str, value: &str| bounds::value(name, value, false);
+    let value = |name: &str, value: &str| bounds::value(name, value, Scope::default());
     for (name, given, kept) in [
         ("height", "30000000px", Some("4000px")),
         ("margin", "-9999px auto 1.5em", Some("-4000px auto 1.5em")),
@@ -493,26 +495,128 @@ fn a_value_is_held_to_its_range() {
         ("color", "#25408f", Some("#25408f")),
         ("z-index", "99999", Some("10000")),
         ("content", "\"word\" counter(a)", Some("\"word\" counter(a)")),
-        ("--a", "var(--b)", None),
-        ("--a", "9000px", Some("4000px")),
-        ("color", "var(--a, red)", Some("var(--a, red)")),
+        ("--a", "9000px", None),
+        ("color", "var(--a, red)", None),
         ("-webkit-hyphens", "auto", Some("auto")),
         ("column-count", "2", None),
         ("will-change", "transform", None),
         ("fill", "url(\"#a\")", Some("url(\"#a\")")),
-        ("--a", "url(\"#a\")", None),
+        ("display", "table-cell", Some("table-cell")),
+        ("display", "flex", None),
+        ("position", "sticky", None),
+        ("height", "50%", None),
+        ("max-height", "calc(100% - 2em)", None),
+        ("width", "50%", Some("50%")),
+        ("width", "min-content", None),
+        ("background-size", "1px 0 cover", Some("4px 0 cover")),
+        ("background-size", ".5em", None),
+        (
+            "background",
+            "url(\"#a\") 1px 2px / 1px, red",
+            Some("url(\"#a\") 1px 2px / 4px, red"),
+        ),
+        (
+            "background-image",
+            "linear-gradient(red, blue)",
+            Some("linear-gradient(red, blue)"),
+        ),
+        ("background-image", "repeating-linear-gradient(red, blue 9px)", None),
         ("filter", "url(\"#a\") url(\"#b\")", None),
     ] {
         assert_eq!(value(name, given).as_deref(), kept, "{name}: {given}");
     }
+    // a page of a fixed layout has a size of its own, and pictures have what is around them
+    let fixed = |name: &str, value: &str| {
+        let scope = Scope {
+            is_fixed: true,
+            ..Scope::default()
+        };
+        bounds::value(name, value, scope)
+    };
+    assert_eq!(fixed("width", "10800px").as_deref(), Some("10800px"));
+    assert_eq!(fixed("left", "9e9px").as_deref(), Some("100000px"));
+    assert_eq!(fixed("height", "100%").as_deref(), Some("100%"));
+    let picture = Scope {
+        is_picture: true,
+        ..Scope::default()
+    };
+    assert_eq!(bounds::value("max-height", "100%", picture).as_deref(), Some("100%"));
     assert_eq!(value("content", &format!("\"{}\"", "a".repeat(300))), None);
     assert_eq!(value("box-shadow", &["0 0 1px red"; 9].join(",")), None);
-    let kept = |head: &str| bounds::selectors(head).map(|(head, _)| head);
-    assert_eq!(
-        kept("h1 + p, a:not(.b), li:nth-child(2n + 1)").as_deref(),
-        Some("h1 + p,a:not(.b),li:nth-child(2n + 1)")
-    );
-    assert_eq!(kept("p:has(a), a ~ b, c").as_deref(), Some("c"));
+}
+
+#[test]
+fn a_selector_is_one_that_books_use() {
+    let kept = |head: &str| selectors::selectors(head).map(|(head, _)| head);
+    for head in [
+        "h1 + p",
+        "a:not(.b)",
+        "li:nth-child(2n + 1)",
+        "div.a > p#b",
+        "h2 ~ p",
+        "td:first-child::before",
+        "[title]",
+        "nav[data-type=\"toc\"] li",
+        "[epub|type~=\"landmarks\"]",
+        "*|p",
+        ".caf\u{e9}",
+    ] {
+        assert_eq!(kept(head).as_deref(), Some(head));
+    }
+    for head in [
+        "p:has(a)",
+        "p:is(.a, .b)",
+        "a[href^=\"x\"]",
+        "[title*=\"x\" i]",
+        "[title=\"x\" i]",
+        "[title~=\"x\"]",
+        "[a][b][c]",
+        "p::before b",
+        "a b c d e f g h i",
+        "p::part(x)",
+    ] {
+        assert_eq!(kept(head), None, "{head}");
+    }
+    assert_eq!(kept("p:has(a), b, c").as_deref(), Some("b,c"));
+    // a first line is only of an element that is in none with one
+    let first = "p:not([data-moqui-within])::first-line";
+    assert_eq!(kept("p::first-line").as_deref(), Some(first));
+    assert_eq!(kept(first).as_deref(), Some(first));
+}
+
+#[test]
+fn what_is_deep_in_each_other_has_its_plain_form() {
+    let count = |text: &str, part: &str| text.matches(part).count();
+    let nested = |css: &str, start: &str, end: &str, deep: usize| {
+        shown(&format!(
+            "<style>{css}</style>{}a{}",
+            start.repeat(deep),
+            end.repeat(deep)
+        ))
+        .unwrap()
+    };
+    let plain = "display:block!important";
+    // eight boxes, whether a rule, the element or its own style makes them; a table with its parts is one
+    for (css, start, end, parts) in [
+        ("div{display:inline-table}", "<div>", "</div>", 1),
+        ("p + div, body .a{float:left}", "<div class=\"a\">", "</div>", 1),
+        ("", "<div style=\"overflow:auto\">", "</div>", 1),
+        ("", "<table><tr><td>", "</td></tr></table>", 3),
+    ] {
+        assert_eq!(count(&nested(css, start, end, 8), plain), 0, "{start}");
+        assert_eq!(count(&nested(css, start, end, 11), plain), 3 * parts, "{start}");
+    }
+    assert_eq!(count(&nested("div{color:red}", "<div>", "</div>", 40), plain), 0);
+    let turned = nested("", "<span dir=\"rtl\">", "</span>", 22);
+    assert_eq!(count(&turned, "direction:inherit!important"), 2);
+    let first = nested("div::first-line{color:red}", "<div>", "</div>", 5);
+    assert_eq!(count(&first, "data-moqui-within=\"\""), 4, "{first}");
+    // the looks of the sheets that a page takes in count too
+    let mut looks = Looks::default();
+    looks.rule("div", "display:table;");
+    let source = page(&format!("{}{}", "<div>".repeat(10), "</div>".repeat(10)));
+    let (tree, _) = pages::settled(source.as_bytes(), Kind::Markup, &refs(), looks).unwrap();
+    assert_eq!(count(&tree.write(), plain), 2);
 }
 
 #[test]
@@ -570,7 +674,8 @@ fn a_page_that_is_too_much_is_refused() {
     assert!(wide.contains("<td colspan=\"100\" rowspan=\"100\">"), "{wide}");
     for body in [
         "<b/>".repeat(25_001),
-        format!("{}{}", "<b>".repeat(200), "</b>".repeat(200)),
+        format!("{}{}", "<b>".repeat(60), "</b>".repeat(60)),
+        "\u{202e}".repeat(21),
         format!("<style>{}</style>{}", "b{color:red}".repeat(9000), "<b/>".repeat(9000)),
         format!("<table><tr>{}</tr></table>", "<td/>".repeat(1001)),
         "\u{202e}".repeat(2001),
@@ -590,9 +695,24 @@ fn the_reader_has_the_same_lists() {
             .map(str::to_string)
             .collect::<Vec<_>>()
     };
-    for (name, list) in [("PROPERTIES", bounds::PROPERTIES), ("FUNCTIONS", bounds::FUNCTIONS)] {
-        let (_, after) = script.split_once(&format!("const {name} = new Set(\"")).unwrap();
+    for (name, list) in [
+        ("PROPERTIES", bounds::PROPERTIES),
+        ("FUNCTIONS", bounds::FUNCTIONS),
+        ("WORDS", bounds::WORDS),
+        ("PSEUDO", selectors::PSEUDO),
+    ] {
+        let (_, after) = script.split_once(&format!("const {name} = ")).unwrap();
+        let (_, after) = after.split_once('"').unwrap();
         assert_eq!(words(after.split('"').next().unwrap()), words(list), "{name}");
+    }
+    for (name, most) in [
+        ("MOST_DEPTH", bounds::MOST_DEPTH),
+        ("MOST_BOXES", looks::MOST_BOXES as usize),
+        ("MOST_TURNED", looks::MOST_TURNED as usize),
+        ("MOST_COMPOUNDS", selectors::MOST_COMPOUNDS),
+        ("MOST_ATTRIBUTES", selectors::MOST_ATTRIBUTES),
+    ] {
+        assert!(script.contains(&format!("{name} = {most}")), "{name}");
     }
 }
 
@@ -1116,9 +1236,9 @@ fn a_style_sheet_names_those_it_takes_in() {
 #[test]
 fn a_book_of_many_style_sheets_keeps_its_imports() {
     let (mut items, mut book) = (String::new(), Made::new());
-    for at in 0..230 {
+    for at in 0..260 {
         items += &format!("<item id=\"c{at}\" href=\"styles/c{at}.css\" media-type=\"text/css\"/>");
-        let import = if at == 229 { "@import 'c0.css';" } else { "" };
+        let import = if at == 0 { "" } else { "@import 'c0.css';" };
         book = book.with(
             &format!("OEBPS/styles/c{at}.css"),
             format!("{import} p {{ color: red }}"),
@@ -1126,8 +1246,10 @@ fn a_book_of_many_style_sheets_keeps_its_imports() {
     }
     let book = book.package("<item id=\"js\"", &format!("{items}<item id=\"js\""));
     let book = apart(|| book.book()).unwrap();
-    let named = book.named(book.member("", "OEBPS/styles/c229.css").unwrap());
-    assert!(named.iter().any(|(path, _)| path == "OEBPS/styles/c0.css"), "{named:?}");
+    for at in 1..260 {
+        let named = book.named(book.member("", &format!("OEBPS/styles/c{at}.css")).unwrap());
+        assert!(named.contains_key("OEBPS/styles/c0.css"), "{at}: {named:?}");
+    }
 }
 
 #[test]

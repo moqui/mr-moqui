@@ -31,8 +31,9 @@ use cssparser::{
     serialize_identifier, serialize_string, Delimiter, ParseError, Parser, ToCss, Token, TokenSerializationType,
 };
 
-use super::bounds::{self, Styles};
+use super::bounds::{self, Scope, Styles};
 use super::refs::{Found, Kind, Refs};
+use super::selectors;
 
 /// How deep the blocks of a rule or a value go.
 const DEEPEST: usize = 24;
@@ -82,6 +83,8 @@ pub(super) enum Place {
 struct Sheet<'a> {
     refs: &'a Refs,
     place: Place,
+    /// Whether the rule or the element at hand is of pictures alone.
+    is_picture: bool,
     styles: Styles,
 }
 
@@ -91,6 +94,7 @@ pub(super) fn sheet(css: &str, refs: &Refs, place: Place) -> (String, Styles) {
     let mut sheet = Sheet {
         refs,
         place,
+        is_picture: false,
         styles: Styles::default(),
     };
     sheet.rules(&mut Parser::new(css), 0, &mut out);
@@ -98,16 +102,27 @@ pub(super) fn sheet(css: &str, refs: &Refs, place: Place) -> (String, Styles) {
 }
 
 /// The declarations of a `style` attribute.
-pub(super) fn declarations(css: &str, refs: &Refs, place: Place) -> String {
+pub(super) fn declarations(css: &str, refs: &Refs, place: Place, is_picture: bool) -> String {
     let styles = Styles::default();
-    Sheet { refs, place, styles }.declarations(&mut Parser::new(css), Block::Style)
+    Sheet {
+        refs,
+        place,
+        is_picture,
+        styles,
+    }
+    .declarations(&mut Parser::new(css), Block::Style)
 }
 
 /// The value of the property `name`, as a presentation attribute of SVG has it; none when it is refused.
 pub(super) fn value(name: &str, css: &str, refs: &Refs) -> Option<String> {
     let mut parser = Parser::new(css);
     let (place, styles) = (Place::Drawing, Styles::default());
-    let sheet = Sheet { refs, place, styles };
+    let sheet = Sheet {
+        refs,
+        place,
+        is_picture: false,
+        styles,
+    };
     sheet.value_of(name, Block::Style, &mut parser).ok()
 }
 
@@ -136,10 +151,14 @@ impl Sheet<'_> {
                     if parser.next().is_err() {
                         return;
                     }
+                    let head = head.ok().and_then(|head| selectors::selectors(&head));
+                    self.is_picture = head
+                        .as_ref()
+                        .is_some_and(|(head, _)| selectors::are_of(head, bounds::is_picture));
                     let block = parser
                         .parse_nested_block(|block| Ok::<_, Refused>(self.declarations(block, Block::Style)))
                         .unwrap_or_default();
-                    if let Some((head, rules)) = head.ok().and_then(|head| bounds::selectors(&head)) {
+                    if let Some((head, rules)) = head {
                         self.styles.rule(&head, rules, &block);
                         out.push_str(&format!("{head}{{{block}}}\n"));
                     }
@@ -243,7 +262,12 @@ impl Sheet<'_> {
             return characters(value);
         }
         let value = self.tokens(value, Part::Value, 0)?;
-        bounds::value(&name, &value, self.place == Place::Drawing).ok_or_else(refused)
+        let scope = Scope {
+            in_drawing: self.place == Place::Drawing,
+            is_fixed: self.refs.is_fixed,
+            is_picture: self.is_picture,
+        };
+        bounds::value(&name, &value, scope).ok_or_else(refused)
     }
 
     /// All the tokens of `parser`, written, with no blank at either end.

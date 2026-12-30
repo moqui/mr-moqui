@@ -9,51 +9,74 @@
  * about all else.
  *
  * window.MoquiBookBounds has
- *   sheet(css, place)   {parts, rules, tables, links} of a style sheet; place is "sheet", "page" or "drawing", and a part is a text or
+ *   sheet(css, place)   {parts, rules, tables, links, looks} of a style sheet; place is "sheet", "page" or "drawing", and a part is a text or
  *                       {sheet, media}, one that it imports
- *   block(css, place)   the declarations of a style attribute
+ *   block(css, place, isFont, isPicture)   the declarations of a style attribute
  *   attribute(el, name, text)   the value that an attribute keeps, or null
- *   settle(root, styles)   holds a whole page to the limits: 0 for one that is too much, else what it weighs, in elements
+ *   settle(root, styles)   holds a whole page to the limits: 0 for one that is too much, else what it costs to lay out
  */
 (function () {
     "use strict";
-    const MOST_ELEMENTS = 25000, MOST_DEPTH = 200, MOST_MATCHES = 40000000, MOST_DRAWN = 30000, MOST_LINKS_DEEP = 16;
+    const MOST_ELEMENTS = 25000, MOST_DEPTH = 60, MOST_MATCHES = 40000000, MOST_DRAWN = 30000, MOST_LINKS_DEEP = 16;
     const MOST_CELLS = 400000, MOST_PLACES = 5000000, MOST_COLUMNS = 1000;
     const MOST_TEXT = 3000000, MOST_DRAWN_TEXT = 20000, MOST_LINES = 100000, MOST_TURNS = 2000, MOST_WORD = 20000, MOST_ACCENTS = 200;
     const MOST_NESTED = 24;
     const SVG = "http://www.w3.org/2000/svg", MATH = "http://www.w3.org/1998/Math/MathML", HTML = "http://www.w3.org/1999/xhtml";
-    const PROPERTIES = new Set("align-content align-items align-self alignment-baseline background background-attachment background-clip background-color background-image \
-        background-origin background-position background-repeat background-size baseline-shift block-size border border-block border-block-end \
-        border-block-start border-bottom border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width \
-        border-collapse border-color border-inline border-inline-end border-inline-end-color border-inline-end-style border-inline-end-width \
-        border-inline-start border-inline-start-color border-inline-start-style border-inline-start-width border-left border-left-color border-left-style \
-        border-left-width border-radius border-right border-right-color border-right-style border-right-width border-spacing border-style border-top \
-        border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width border-width bottom box-decoration-break box-shadow \
-        box-sizing break-after break-before break-inside caption-side clear clip clip-path clip-rule color color-interpolation color-interpolation-filters \
-        color-scheme content counter-increment counter-reset counter-set cursor cx cy direction display dominant-baseline empty-cells fill fill-opacity \
-        fill-rule filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink flex-wrap float flood-color flood-opacity font font-family \
-        font-feature-settings font-kerning font-language-override font-optical-sizing font-size font-size-adjust font-stretch font-style font-synthesis \
-        font-variant font-variant-alternates font-variant-caps font-variant-east-asian font-variant-ligatures font-variant-numeric font-variant-position \
-        font-variation-settings font-weight gap hanging-punctuation height hyphenate-character hyphenate-limit-chars hyphens image-rendering inline-size inset \
-        inset-block inset-block-end inset-block-start inset-inline inset-inline-end inset-inline-start justify-content justify-items justify-self left \
-        letter-spacing lighting-color line-break line-height list-style list-style-image list-style-position list-style-type margin margin-block \
-        margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end margin-inline-start margin-left margin-right margin-top marker \
-        marker-end marker-mid marker-start mask max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width \
-        object-fit object-position opacity order orphans outline outline-color outline-offset outline-style outline-width overflow overflow-wrap overflow-x \
-        overflow-y padding padding-block padding-block-end padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start \
-        padding-left padding-right padding-top page-break-after page-break-before page-break-inside paint-order pointer-events position quotes r right row-gap \
-        ruby-align ruby-position rx ry shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin \
-        stroke-miterlimit stroke-opacity stroke-width tab-size table-layout text-align text-align-last text-anchor text-combine text-combine-upright \
-        text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style text-decoration-thickness text-emphasis \
-        text-emphasis-color text-emphasis-position text-emphasis-style text-fill-color text-indent text-justify text-orientation text-overflow text-rendering \
-        text-shadow text-stroke text-stroke-color text-stroke-width text-transform text-underline-offset text-underline-position text-wrap top transform \
-        transform-box transform-origin unicode-bidi user-select vector-effect vertical-align visibility white-space widows width word-break word-spacing \
-        word-wrap writing-mode x y z-index ascent-override descent-override font-display line-gap-override size-adjust src unicode-range additive-symbols \
-        fallback negative pad prefix range suffix symbols system".split(" "));
-    const FUNCTIONS = new Set("abs annotation atan2 attr calc character-variant circle clamp color color-mix conic-gradient counter counters cos ellipse env fit-content format hsl \
-        hsla hwb inset lab lch light-dark linear-gradient local matrix max min mod oklab oklch ornaments path polygon radial-gradient rect rem \
-        repeating-conic-gradient repeating-linear-gradient repeating-radial-gradient rgb rgba rotate round scale scalex scaley sign sin skew skewx skewy \
-        styleset stylistic swash symbols tan tech translate translatex translatey url var xywh".split(" "));
+    // What a style may have, by the names of the server's lists. In WORDS a property is before the words that it may have, and in PSEUDO
+    // brackets are after what has something in them.
+    const PROPERTIES = new Set("alignment-baseline background background-clip background-color background-image background-origin background-position background-repeat \
+        background-size baseline-shift block-size border border-block border-block-end border-block-start border-bottom border-bottom-color \
+        border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-color border-inline \
+        border-inline-end border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start border-inline-start-color \
+        border-inline-start-style border-inline-start-width border-left border-left-color border-left-style border-left-width border-radius \
+        border-right border-right-color border-right-style border-right-width border-spacing border-style border-top border-top-color \
+        border-top-left-radius border-top-right-radius border-top-style border-top-width border-width bottom box-decoration-break box-shadow \
+        box-sizing break-after break-before break-inside caption-side clear clip clip-path clip-rule color color-interpolation \
+        color-interpolation-filters color-scheme content counter-increment counter-reset counter-set cursor cx cy direction display \
+        dominant-baseline empty-cells fill fill-opacity fill-rule filter float flood-color flood-opacity font font-family font-feature-settings \
+        font-kerning font-language-override font-optical-sizing font-size font-size-adjust font-stretch font-style font-synthesis font-variant \
+        font-variant-alternates font-variant-caps font-variant-east-asian font-variant-ligatures font-variant-numeric font-variant-position \
+        font-variation-settings font-weight hanging-punctuation height hyphenate-character hyphens image-rendering inline-size inset inset-block \
+        inset-block-end inset-block-start inset-inline inset-inline-end inset-inline-start left letter-spacing lighting-color line-break line-height \
+        list-style list-style-image list-style-position list-style-type margin margin-block margin-block-end margin-block-start margin-bottom \
+        margin-inline margin-inline-end margin-inline-start margin-left margin-right margin-top marker marker-end marker-mid marker-start mask \
+        max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width object-fit object-position opacity \
+        orphans outline outline-color outline-offset outline-style outline-width overflow overflow-wrap overflow-x overflow-y padding padding-block \
+        padding-block-end padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start padding-left padding-right \
+        padding-top page-break-after page-break-before page-break-inside paint-order pointer-events position quotes r right ruby-align ruby-position \
+        rx ry shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit \
+        stroke-opacity stroke-width tab-size table-layout text-align text-align-last text-anchor text-combine text-combine-upright text-decoration \
+        text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style text-decoration-thickness text-emphasis \
+        text-emphasis-color text-emphasis-position text-emphasis-style text-fill-color text-indent text-justify text-orientation text-overflow \
+        text-rendering text-shadow text-stroke text-stroke-color text-stroke-width text-transform text-underline-offset text-underline-position top \
+        transform transform-box transform-origin unicode-bidi user-select vector-effect vertical-align visibility white-space widows width \
+        word-break word-spacing word-wrap writing-mode x y z-index ascent-override descent-override font-display line-gap-override size-adjust src \
+        unicode-range additive-symbols fallback negative pad prefix range suffix symbols system".split(" "));
+    const FUNCTIONS = new Set("abs annotation atan2 attr calc character-variant circle clamp color color-mix counter counters cos ellipse format hsl hsla hwb inset lab lch \
+        light-dark linear-gradient local matrix max min mod oklab oklch ornaments path polygon radial-gradient rect rem rgb rgba rotate round scale \
+        scalex scaley sign sin skew skewx skewy styleset stylistic swash symbols tan tech translate translatex translatey url xywh".split(" "));
+    const WORDS = "display: block inline inline-block list-item none table inline-table table-row-group table-header-group table-footer-group table-row \
+        table-cell table-column-group table-column table-caption float: left right none inline-start inline-end position: static relative absolute \
+        fixed width: auto none height: auto none min-width: auto none min-height: auto none max-width: auto none max-height: auto none inline-size: \
+        auto none block-size: auto none min-inline-size: auto none min-block-size: auto none max-inline-size: auto none max-block-size: auto none \
+        background-size: auto contain cover".split(" ");
+    const PSEUDO = new Set("active any-link empty first-child first-of-type focus hover lang() last-child last-of-type link not() nth-child() nth-last-child() \
+        nth-last-of-type() nth-of-type() only-child only-of-type root visited after before first-letter first-line marker".split(" "));
+    const WORDS_OF = new Map();
+    let wordsAt = "";
+    WORDS.forEach((word) => { if (word.endsWith(":")) { wordsAt = word.slice(0, -1); WORDS_OF.set(wordsAt, new Set(["important"])); } else WORDS_OF.get(wordsAt).add(word); });
+    const HEIGHTS = new Set(["height", "min-height", "max-height", "block-size", "min-block-size", "max-block-size"]);
+    // The parts of an element, which end a selector
+    const PARTS = new Set(["after", "before", "first-letter", "first-line", "marker"]);
+    // An element whose first line or first letter is within another's has this, and so no look of its own there
+    const WITHIN = "data-moqui-within";
+    const MOST_COMPOUNDS = 8, MOST_ATTRIBUTES = 2, DEAR = 5;
+    // The boxes that are neither block nor inline, and the changes of direction, that are in each other, and the looks at a selector for an element
+    const MOST_BOXES = 8, MOST_TURNED = 20, MOST_LOOKS = 5000000;
+    const PLAIN_BOX = "display:block!important;float:none!important;position:static!important;overflow:visible!important;";
+    const PLAIN_TEXT = "direction:inherit!important;unicode-bidi:normal!important;";
+    // Whether the page is of a fixed layout: some are drawn twenty times as large and made small again
+    let isFixed = false;
     const RECKONED = new Set(["calc", "min", "max", "clamp", "abs", "mod", "rem", "round"]);
     const PAINT = new Set(["clip-path", "fill", "filter", "marker", "marker-end", "marker-mid", "marker-start", "mask", "stroke"]);
 
@@ -69,7 +92,7 @@
     // The largest number of `unit` that a property has. A drawing has units of its own, of which a page may be many
     function mostOf(property, unit, inDrawing, isUnder) {
         const isLetters = property === "font" || property === "font-size" || property === "line-height", isShadow = property === "box-shadow" || property === "text-shadow", isEdge = /^(border|outline)(?!.*(radius|spacing))/.test(property);
-        const pixels = inDrawing ? 100000 : isLetters ? 400 : isShadow || isEdge ? 100 : 4000;
+        const pixels = inDrawing ? 100000 : isLetters ? (isFixed ? 10000 : 400) : isEdge && isFixed ? 2000 : isShadow || isEdge ? 100 : isFixed ? 100000 : 4000;
         switch (unit) {
             case "": return property === "line-height" || isUnder ? 10 : inDrawing ? 1000000 : 10000;
             case "fr": return 10000;
@@ -85,14 +108,17 @@
             default: return isLetters || isEdge ? 10 : isShadow ? 5 : 200;
         }
     }
+    // The least that a size of a ground has in `unit`: it is drawn as often as it has room. None for a unit that goes by the letters
+    const LEAST = { px: 4, q: 4, pt: 3, pc: 0.25, in: 0.05, cm: 0.1, mm: 1, "%": 1, vw: 1, vh: 1, vmin: 1, vmax: 1, vi: 1, vb: 1 };
     // The value of a property with its numbers held to their ranges, or null for one that does not stay. With isGrowing a size of a font in
-    // px or pt grows with the reader's, as one in em does by itself.
-    function value(name, text, inDrawing, isGrowing) {
-        const lower = name.toLowerCase(), isOwn = lower.startsWith("--"), property = plain(lower);
-        if (!isOwn && !PROPERTIES.has(property)) return null;
+    // px or pt grows with the reader's, as one in em does by itself. isPicture says that it is of pictures alone.
+    function value(name, text, inDrawing, isGrowing, isPicture) {
+        const property = plain(name.toLowerCase());
+        if (!PROPERTIES.has(property)) return null;
+        const known = WORDS_OF.get(property), isSized = !isPicture && !isFixed && !inDrawing && HEIGHTS.has(property), isGround = property.startsWith("background");
         const grows = isGrowing && (property === "font" || property === "font-size");
         const { length } = text, open = [];
-        let out = "", at = 0, isReckoned = false, variables = 0, products = 0, lists = 0, items = 1, words = 0, parts = 0, named = 0, isUnder = false;
+        let out = "", at = 0, isReckoned = false, isSize = property === "background-size", products = 0, lists = 0, items = 1, words = 0, parts = 0, named = 0, isUnder = false;
         while (at < length) {
             const from = at, char = text[at], code = text.charCodeAt(at), isSigned = char === "+" || char === "-";
             const digit = text.charCodeAt(isSigned ? at + 1 : at), follows = text.charCodeAt(isSigned ? at + 2 : at + 1);
@@ -116,7 +142,11 @@
                 if (text[at] === "%") at++; else while (at < length && isWord(text.charCodeAt(at))) at++;
                 if (Number.isNaN(number) || (isUnder && open[open.length - 1] && Math.abs(number) < 1)) return null;
                 const unit = text.slice(start, at).toLowerCase(), most = mostOf(property, unit, inDrawing, isUnder && !open.length);
-                const written = Math.abs(number) > most ? Math.sign(number) * most + unit : text.slice(from, at);
+                if (isSized && unit === "%") return null;
+                let least = 0;
+                if (isSize && !open.length && number) { least = LEAST[unit]; if (!least) return null; }
+                else if (number && (property === "text-decoration-thickness" || (property === "text-decoration" && !open.length))) least = 1;
+                const written = Math.abs(number) < least ? least + unit : Math.abs(number) > most ? Math.sign(number) * most + unit : text.slice(from, at);
                 isUnder = false;
                 parts++;
                 out += grows && (unit === "px" || unit === "pt") ? "calc(" + written + "*var(--m-book-size,1))" : written;
@@ -125,11 +155,13 @@
                 while (at < length && isWord(text.charCodeAt(at))) at++;
                 parts++;
                 isUnder = false;
+                const called = plain(text.slice(from, at).toLowerCase());
+                if (known && !known.has(called) && called !== "-" && !RECKONED.has(called)) return null;
                 if (text[at] === "(") {
-                    const called = plain(text.slice(from, at).toLowerCase());
                     if (!FUNCTIONS.has(called) || (called === "url" && text[at + 1] !== '"' && text[at + 1] !== "'")) return null;
                     isReckoned = RECKONED.has(called);
-                    if (called === "var") variables++;
+                    // no size that is reckoned is known to be so large
+                    if (isGround && isReckoned) return null;
                     if (called.endsWith("-gradient") || called === "attr" || called === "counters") lists++;
                 }
             } else {
@@ -137,16 +169,15 @@
                 if (char === "(") { open.push(isReckoned || !!open[open.length - 1]); isReckoned = false; }
                 else if (char === ")") open.pop();
                 else if (char === "*") products++;
-                else if (char === ",") items++;
+                else if (char === ",") { items++; isSize = isSize && (!!open.length || property === "background-size"); }
+                else if (char === "/" && property === "background" && !open.length) isSize = true;
                 isUnder = char === "/" || (isUnder && char === " ");
                 at++;
             }
             out += text.slice(from, at);
         }
-        // a grid has as many places as its lines cross
-        if (property === "display" && out.includes("grid")) return null;
         if (property === "src" || property === "unicode-range") return open.length ? null : out;
-        const isOver = variables > 4 || named > 1 || (isOwn && (variables > 0 || out.includes("url(") || out.length > 1000)) || (property === "line-height" && variables > 0) || products > 1 || lists > 4
+        const isOver = named > 1 || products > 1 || lists > 4
             || words > (property === "font-family" ? 2000 : 200) || items > 64 || (items > 8 && property.endsWith("-shadow")) || parts > 400 || open.length > 0;
         return isOver ? null : out;
     }
@@ -166,30 +197,146 @@
         parts.push(text.slice(from));
         return parts;
     }
-    const compounds = (selector) => split(selector, " ").flatMap((part) => split(part, ">")).flatMap((part) => split(part, "+")).filter(Boolean);
-    // The selectors of a rule that stay, and how many rules they are to a browser: one that looks at what is around an element is as many as the
-    // elements it looks at. Not those that look at all the elements before or after one.
+    // The end of a name, an escape in it with the character after it, and of what is in the brackets that begin at `from`; -1 for none
+    const pastName = (text, from) => { let at = from; while (at < text.length && (isWord(text.charCodeAt(at)) || text[at] === "\\")) at += text[at] === "\\" ? 2 : 1; return Math.min(at, text.length); };
+    function pastBrackets(text, from) {
+        for (let at = from, depth = 0; at < text.length; at++) {
+            const char = text[at];
+            if (char === '"' || char === "'") { at = pastString(text, at) - 1; continue; }
+            if (char === "\\") at++;
+            else if (char === "(" || char === "[") depth++;
+            else if ((char === ")" || char === "]") && !--depth) return at + 1;
+        }
+        return -1;
+    }
+    // Whether it is an attribute as books ask for one: that it is there, or what it is. Of the kinds of epub:type one of its words
+    function isAttribute(text) {
+        const found = /^(?:(?:[\w-]|[^\x00-\x7f])*\|(?!=))?((?:[\w-]|[^\x00-\x7f])+)\s*(?:(~?=)\s*("[^"\\]*"|'[^'\\]*'|(?:[\w-]|[^\x00-\x7f])+)\s*)?$/.exec(text);
+        return !!found && (found[2] !== "~=" || found[1].toLowerCase() === "type");
+    }
+    // What a compound counts as, in rules; 0 for one that does not stay
+    function weightOf(text, isInNot) {
+        let at = 0, weight = 1, attributes = 0, isDone = false;
+        for (let n = 0; n < 2; n++) { at = text[at] === "*" ? at + 1 : pastName(text, at); if (text[at] !== "|") break; at++; }
+        while (at < text.length) {
+            // nothing is of a part of an element
+            if (isDone) return 0;
+            const char = text[at], from = at + 1;
+            if (char === "." || char === "#") { at = pastName(text, from); if (at === from) return 0; }
+            else if (char === "[") {
+                at = pastBrackets(text, at);
+                if (at < 0 || ++attributes > MOST_ATTRIBUTES || !isAttribute(text.slice(from, at - 1).trim())) return 0;
+                weight += DEAR;
+            } else if (char === ":") {
+                const start = text[from] === ":" ? from + 1 : from;
+                at = pastName(text, start);
+                const name = text.slice(start, at).toLowerCase().replace(/^-(webkit|moz)-/, "");
+                isDone = PARTS.has(name);
+                if (isDone && isInNot) return 0;
+                if (text[at] === "(") {
+                    const first = at + 1;
+                    at = pastBrackets(text, at);
+                    if (at < 0 || !PSEUDO.has(name + "()")) return 0;
+                    const inner = text.slice(first, at - 1).trim();
+                    if (!(name === "not" ? !isInNot && inner && weightOf(inner, true) : name === "lang" ? /^[\w\-"', *]*$/.test(inner) : /^[\d+\-n evod]*$/i.test(inner.replace(/\/\*\*\//g, "")))) return 0;
+                } else if (!PSEUDO.has(name)) return 0;
+                weight += DEAR;
+            } else return 0;
+        }
+        return at ? weight : 0;
+    }
+    // The compounds of one selector, each as [how it stands to the one before, compound]: within it (a blank), under it (>) or after it (+, ~)
+    function stepsOf(selector) {
+        const steps = [];
+        let from = 0, at = 0, how = " ";
+        const close = () => { if (at > from) { steps.push([how, selector.slice(from, at)]); how = " "; } };
+        while (at < selector.length) {
+            const char = selector[at];
+            if (char === "(" || char === "[") { at = pastBrackets(selector, at); if (at < 0) at = selector.length; continue; }
+            if (char === "\\") at++;
+            else if (" >+~".includes(char)) { close(); from = at + 1; if (char !== " ") how = char; }
+            at++;
+        }
+        at = selector.length;
+        close();
+        return steps;
+    }
+    // without the blanks around it, but for one that an escape is of
+    const trimmed = (selector) => { const short = selector.trim(); return /(^|[^\\])(\\\\)*\\$/.test(short) ? short + " " : short; };
+    // The selector of a first line or a first letter, for those elements alone that are not within another's
+    const withinNone = (selector) => { const mark = ":not([" + WITHIN + "])", part = /::?first-l(ine|etter)$/i.exec(selector); return part && !selector.slice(0, part.index).endsWith(mark) ? selector.slice(0, part.index) + mark + part[0] : selector; };
+    // The selectors of a rule that stay, and how many rules they are to a browser. What stays is what books use: elements, classes, ids, a few
+    // attributes and pseudo-classes, within, under or after another.
     function selectors(head) {
         const kept = [];
         let count = 0;
         split(head.replace(/\s+/g, " "), ",").forEach((one) => {
-            const short = one.trim(), selector = /(^|[^\\])(\\\\)*\\$/.test(short) ? short + " " : short, lower = selector.toLowerCase(), looks = compounds(selector).length;
-            if (!looks || looks > 8 || selector.length > 1000 || [":has(", ":is(", ":where(", "-any(", ":matches(", ":host", " of "].some((word) => lower.includes(word))) return;
-            if (lower.split(":not(").slice(1).some((inner) => /[ >+~]/.test(inner.split(")")[0])) || split(selector, "~").length > 1) return;
-            count += looks > 3 ? 10 * looks : looks;
-            kept.push(selector);
+            const selector = trimmed(one), steps = stepsOf(selector), weights = steps.map(([, compound]) => weightOf(compound));
+            if (!steps.length || steps.length > MOST_COMPOUNDS || selector.length > 1000 || weights.includes(0)) return;
+            // a part is only of the last
+            if (steps.slice(0, -1).some(([, compound]) => PARTS.has((/:([\w-]+)$/.exec(compound) || ["", ""])[1].toLowerCase()))) return;
+            const all = sum(weights);
+            count += steps.length > 3 ? 2 * DEAR * all : all;
+            kept.push(withinNone(selector));
         });
         return kept.length ? { head: kept.join(","), count } : null;
+    }
+    const isPicture = (name) => name === "img" || name === "svg" || name === "image";
+    // Whether each selector of a list says a picture's name
+    const areOfPictures = (head) => split(head, ",").every((one) => { const last = (stepsOf(trimmed(one)).pop() || ["", ""])[1]; return !last.includes(":") && isPicture(last.split(/[[.#]/)[0].split("|").pop().toLowerCase()); });
+    // Whether a compound may be of the element: by its name, its id and its classes, whatever else it asks
+    const mayBe = (compound, el) => compound.includes("\\") || (compound.split(/[[:]/)[0].match(/[.#]?[^.#]+/g) || []).every((part) => (part[0] === "." ? el.classList.contains(part.slice(1))
+        : part[0] === "#" ? el.getAttribute("id") === part.slice(1) : ["*", String(el.localName).toLowerCase()].includes(part.split("|").pop().toLowerCase())));
+    // Selectors by the elements that they may be of, as a browser is asked it: no is said only of one that a selector cannot be of. What the person does,
+    // the counts of nth-child and what stands before + are taken as they would match.
+    function indexOf(list) {
+        const by = new Map();
+        list.forEach(([head, of]) => split(head, ",").forEach((one) => {
+            const steps = stepsOf(trimmed(one)), last = steps.length ? steps[steps.length - 1][1] : "", names = last.split(/[[:]/)[0], own = /[.#][^.#]+/.exec(names);
+            if (!last) return;
+            const key = last.includes("\\") ? "*" : own ? own[0] : names.split("|").pop().toLowerCase() || "*";
+            // what it is within, from the inside
+            const left = [];
+            for (let n = steps.length - 1; n > 0; n--) if (steps[n][0] === " " || steps[n][0] === ">") left.push(steps[n - 1][1]);
+            if (!by.has(key)) by.set(key, []);
+            by.get(key).push({ last, left, of });
+        }));
+        let room = MOST_LOOKS;
+        const isOf = ({ last, left }, el) => {
+            if (!mayBe(last, el)) return false;
+            let n = 0;
+            for (let above = el.parentElement; above && n < left.length; above = above.parentElement) { room--; if (mayBe(left[n], above)) n++; }
+            return n >= left.length;
+        };
+        return {
+            of(el) {
+                if (!by.size) return [];
+                const id = el.getAttribute("id"), keys = ["*", String(el.localName).toLowerCase()].concat(id ? "#" + id : [], Array.from(el.classList, (name) => "." + name)), found = [];
+                keys.forEach((key) => { for (const one of by.get(key) || []) { if (--room < 0) return; if (isOf(one, el)) found.push(one.of); } });
+                return found;
+            },
+            isOver: () => room < 0
+        };
+    }
+    // The looks that declarations give: "box" for one that is neither block nor inline, "turned" for text that is turned about
+    function looksOf(css) {
+        const looks = new Set();
+        split(css, ";").forEach((one) => {
+            const at = one.indexOf(":"), property = one.slice(0, Math.max(0, at)).trim().toLowerCase(), words = one.slice(at + 1).toLowerCase().split(/[^a-z0-9-]+/), has = (...some) => words.some((word) => some.includes(word));
+            if ((property === "display" && !has("block", "inline", "list-item", "none")) || (property === "float" && !has("none")) || (property === "position" && has("absolute", "fixed")) || (/^overflow(-[xy])?$/.test(property) && has("auto", "scroll"))) looks.add("box");
+            else if (property === "direction" || property === "unicode-bidi") looks.add("turned");
+        });
+        return Array.from(looks);
     }
     // The parts of drawings that declarations name
     const linksOf = (selector, css) => (!css.includes('url("#') ? [] : split(css, ";").map((one) => /^\s*([\w-]+)\s*:[^]*?url\("#([^"]*)"/.exec(one)).filter(Boolean)
         .map(([, property, id]) => ({ selector, property: plain(property.toLowerCase()), id: id.replace(/\\/g, "") })));
-    function block(css, place, isFont) {
+    function block(css, place, isFont, isPicture) {
         let out = "";
         split(css, ";").forEach((one) => {
             const at = one.indexOf(":"), said = one.slice(0, Math.max(0, at)), name = said.slice(said.includes("*/") ? said.lastIndexOf("*/") + 2 : 0).trim();
             if (at < 0 || !/^[\w-]+$/.test(name)) return;
-            const given = value(name, one.slice(at + 1).trim(), place === "drawing", !isFont);
+            const given = value(name, one.slice(at + 1).trim(), place === "drawing", !isFont, isPicture);
             if (given === null || (place === "sheet" && given.includes('url("#'))) return;
             out += name + ":" + given + ";";
         });
@@ -197,7 +344,7 @@
     }
     // CSS is read once from its start to its end, past strings and comments, so its length is all that it costs
     function sheet(css, place) {
-        const found = { parts: [], rules: 0, tables: false, links: [] };
+        const found = { parts: [], rules: 0, tables: false, links: [], looks: [] };
         const { length } = css;
         let at = 0, text = "", ends = 0;
         // to the first of `marks` that is in no string, comment or brackets
@@ -233,11 +380,12 @@
             const from = at, inner = upTo("{}");
             if (css[at] === "{") { at = from; skip(); continue; }
             at++;
-            const rule = kind ? { head, count: 1 } : selectors(head), given = rule && head.length <= 100000 ? block(inner, place, kind === "font-face") : "";
+            const rule = kind ? { head, count: 1 } : selectors(head), given = rule && head.length <= 100000 ? block(inner, place, kind === "font-face", !kind && areOfPictures(rule.head)) : "";
             if (!given) continue;
             found.rules += rule.count;
             if (given.includes("table")) found.tables = true;
             found.links.push(...linksOf(rule.head, given));
+            if (!kind) found.looks.push(...looksOf(given).concat(/:first-l(ine|etter)(,|$)/i.test(rule.head) ? "first" : []).map((look) => [rule.head, look]));
             text += rule.head + "{" + given + "}\n";
         }
         found.parts.push(text + "}".repeat(ends));
@@ -257,6 +405,7 @@
         const space = el.namespaceURI, tag = String(el.localName);
         if (space === HTML || space === MATH) {
             if (["colspan", "rowspan", "columnspan", "span"].includes(name)) return first(100);
+            if (space === HTML && name === "height" && !isPicture(tag) && text.includes("%")) return null;
             if (space === HTML) return name === "width" || name === "height" ? first(tag === "img" ? 10000 : 4000) : ["border", "cellpadding", "cellspacing", "hspace", "vspace", "size"].includes(name) ? first(200) : text;
             if (name === "scriptlevel") return first(10);
             if (name === "scriptsizemultiplier") return null;
@@ -278,6 +427,7 @@
     // ---- a whole page ----
 
     const isTurn = (code) => (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+    const isTurning = (code) => code === 0x202a || code === 0x202b || code === 0x202d || code === 0x202e || (code >= 0x2066 && code <= 0x2068);
     const isAccent = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f);
     const isBreak = (code) => code <= 32 || code === 0x85 || code === 0xa0 || (code >= 0x2000 && code <= 0x200a) || (code >= 0x2e80 && code <= 0xd7ff) || (code >= 0xf900 && code <= 0xfaff) || code >= 0xff00;
     // The length of the text of a page, or Infinity for one of a kind that takes a browser long: very much, or much of it one word, one
@@ -291,10 +441,10 @@
             all += data.length;
             if (parent && parent.namespaceURI === SVG) drawn += data.length;
             if (all > MOST_TEXT || drawn > MOST_DRAWN_TEXT) return Infinity;
-            let word = 0, accents = 0;
+            let word = 0, accents = 0, turned = 0;
             for (let at = 0; at < data.length; at++) {
                 const code = data.charCodeAt(at);
-                if (code === 10) lines++; else if (isTurn(code)) turns++;
+                if (code === 10) { lines++; turned = 0; } else if (isTurn(code)) { turns++; turned = isTurning(code) ? turned + 1 : Math.max(0, turned - 1); if (turned > MOST_TURNED) return Infinity; }
                 word = isBreak(code) ? 0 : word + 1;
                 accents = isAccent(code) ? accents + 1 : 0;
                 if (word > MOST_WORD || accents > MOST_ACCENTS) return Infinity;
@@ -335,22 +485,39 @@
         }
         return most;
     }
-    // Whether the last compound of a selector may be of the element: its name, its id and its classes, whatever else it asks
-    const mayBe = (selector, el) => selector.includes("\\") || split(selector, ",").some((one) => {
-        const last = compounds(one.trim()).pop() || "", names = last.split(/[[:]/)[0];
-        return (names.match(/[.#]?[^.#]+/g) || []).every((part) => part.includes("/*") || (part[0] === "." ? el.classList.contains(part.slice(1)) : part[0] === "#" ? el.getAttribute("id") === part.slice(1) : ["*", el.localName.toLowerCase()].includes(part.split("|").pop().toLowerCase())));
-    });
+    // Say declarations last in an element's own style, so that they count before any other
+    const restyle = (el, css) => el.setAttribute("style", (el.getAttribute("style") || "").replace(/;*$/, ";") + css);
+    const BOXES = new Set(["table", "ruby", "fieldset"]), TABLE_PARTS = new Set(["caption", "col", "colgroup", "rb", "rp", "rt", "rtc", "tbody", "td", "tfoot", "th", "thead", "tr"]);
+    // Give each element that is too deep in boxes of their own kind, or in text that is turned about, its plain form, and mark a first line or
+    // letter within another's. A browser lays out such a box more than once for each that it is in. False when there are too many rules for it.
+    function settleLooks(all, looks) {
+        const index = indexOf(looks), within = new Map(), none = { boxes: 0, turned: 0, isFirst: false, isTable: false };
+        for (const el of all) {
+            const now = Object.assign({}, within.get(el.parentElement) || none), name = el.localName, space = el.namespaceURI;
+            const found = new Set(index.of(el).concat(looksOf(el.getAttribute("style") || "")));
+            const isPart = space === HTML && TABLE_PARTS.has(name);
+            const isBox = found.has("box") || (space === HTML ? BOXES.has(name) : space === SVG ? name === "svg" : name === "math") || (isPart && !now.isTable);
+            const isTurned = found.has("turned") || el.hasAttribute("dir") || name === "bdi" || name === "bdo";
+            now.isTable = isPart || isBox;
+            if (isBox && now.boxes >= MOST_BOXES) { restyle(el, PLAIN_BOX); now.isTable = false; } else if (isBox) now.boxes++;
+            if (isTurned && now.turned >= MOST_TURNED) restyle(el, PLAIN_TEXT); else if (isTurned) now.turned++;
+            if (found.has("first")) { if (now.isFirst) el.setAttribute(WITHIN, ""); now.isFirst = true; }
+            within.set(el, now);
+        }
+        return !index.isOver();
+    }
     const wayOf = (name) => ({ href: "again", mask: "surface", "clip-path": "surface", filter: "filter", fill: "paint", stroke: "paint" }[name] || (/^marker(-start|-mid|-end)?$/.test(name) ? "marker" : null));
     // Count what the parts of drawings take in of each other, each time for all that is in it, and take away the names by which it would be too
-    // much, those that go round in a circle, and those that follow each other too often. Answers how much is drawn again.
+    // much, those that go round in a circle, and those that follow each other too often. Answers how much is drawn again, -1 when there are too
+    // many rules for it.
     function links(root, all, styles) {
         const named = new Map(), drawn = new Map(), open = new Set(), next = [root];
         for (const el of all) { const id = el.getAttribute("id"); if (id && !named.has(id)) named.set(id, el); }
-        if (styles.length * all.length > 20000000) styles = [];
+        const index = indexOf(styles.map((one) => [one.selector, one]));
         const linked = (el) => {
             const found = new Map(), add = (name, id) => { if (wayOf(name) && (named.has(id) || id.includes("%")) && !found.has(name)) found.set(name, id.includes("%") ? el : named.get(id)); };
             linksOf("", el.getAttribute("style") || "").forEach((one) => add(one.property, one.id));
-            styles.forEach((one) => { if (mayBe(one.selector, el)) add(one.property, one.id); });
+            index.of(el).forEach((one) => add(one.property, one.id));
             if (el.namespaceURI === SVG) for (const attr of el.attributes) {
                 if (attr.localName === "href") { if (el.localName !== "a" && attr.value.startsWith("#")) add("href", attr.value.slice(1)); }
                 else linksOf("", attr.localName + ":" + attr.value).forEach((one) => add(one.property, one.id));
@@ -379,7 +546,7 @@
                     : way === "surface" ? inner.elements + 20 : /Gradient$/.test(target.localName) ? Math.floor(inner.elements / 16) : (inner.elements + 20) * sums.elements;
                 if (cost > left) {
                     Array.from(el.attributes).forEach((attr) => { if (attr.localName === name) el.removeAttributeNode(attr); });
-                    if (name !== "href") el.setAttribute("style", (el.getAttribute("style") || "").replace(/;*$/, ";") + name + ":none!important;");
+                    if (name !== "href") restyle(el, name + ":none!important;");
                     return;
                 }
                 left -= cost;
@@ -389,14 +556,20 @@
             });
             drawn.set(el, sums);
         }
-        return MOST_DRAWN - left;
+        return index.isOver() ? -1 : MOST_DRAWN - left;
     }
-    function settle(root, { rules, tables, links: named }) {
+    function settle(root, { rules, tables, links: named, looks }) {
         const all = [root].concat(Array.from(root.querySelectorAll("*"))), text = textOf(root);
         if (rules * all.length > MOST_MATCHES || text === Infinity) return 0;
         const places = cells(all);
-        if (places === Infinity || (tables && places > MOST_PLACES)) return 0;
-        return all.length + Math.floor(text / 200) + (all.some((el) => el.namespaceURI === SVG) ? links(root, all, named) : 0);
+        if (places === Infinity || (tables && places > MOST_PLACES) || !settleLooks(all, looks)) return 0;
+        const drawn = all.some((el) => el.namespaceURI === SVG) ? links(root, all, named) : 0;
+        if (drawn < 0) return 0;
+        // each element as often as it is deep, which is what a browser goes over for it
+        const deep = new Map(), tablesIn = all.filter((el) => el.localName === "table").length;
+        let cost = 0;
+        for (const el of all) { const depth = (deep.get(el.parentElement) || 0) + 1; deep.set(el, depth); cost += depth; }
+        return cost + Math.floor(text / 50) + 10 * drawn + 50 * tablesIn + Math.floor(rules * all.length / 1000);
     }
     // Before anything else is done with a page: how many elements it has, and how deep they go
     function isLargeTree(root) {
@@ -407,5 +580,5 @@
         return false;
     }
 
-    window.MoquiBookBounds = { sheet, block, attribute, settle, isLargeTree, PAINT };
+    window.MoquiBookBounds = { sheet, block, attribute, settle, isLargeTree, isPicture, PAINT, setFixed: (is) => { isFixed = !!is; } };
 })();

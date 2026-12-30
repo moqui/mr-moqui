@@ -18,8 +18,9 @@
 //! every element, rules times elements. A browser does it all on one thread, in Firefox the one of the whole application, and nothing
 //! stops it. So each thing that grows has a limit here ([`docs/interfaces/Books.md`], Limits), far above what books have.
 //!
-//! - **Styles** ([`value`], [`selectors`]): properties and functions that are known, their numbers held to a range, lists, words and
-//!   variables of so many. What is over is not written.
+//! - **Styles** ([`value`], [`super::selectors`]): what may be is named, and the rest goes to its plain form. Properties, functions, words and
+//!   selectors are those that books use, numbers are held to a range, lists and words are so many. What is over is not written.
+//! - **What is deep in each other** ([`super::looks`]): tables and other boxes of their own kind, text that is turned about, first lines.
 //! - **Drawings** ([`Page::links`]): each time that one part of a drawing names another counts for all that is in that one. What is over
 //!   loses the name.
 //! - **The page** ([`Page::settle`]): its elements and how deep they go, the places of its tables, its rules times its elements, and
@@ -32,17 +33,21 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::tree::{Attr, Space, Tree, What};
+use super::looks::{self, Looks};
+use super::selectors::{past_string, split, Index};
+use super::tree::{Space, Tree, What};
 use super::Fault;
 
 /// The elements of a page, and how deep they go.
 const MOST_ELEMENTS: usize = 25_000;
-const MOST_DEPTH: usize = 200;
+pub(super) const MOST_DEPTH: usize = 60;
 /// The rules times the elements.
 const MOST_MATCHES: u64 = 40_000_000;
 /// What a page draws by names, in elements: see [`Page::links`].
 const MOST_DRAWN: u64 = 30_000;
 const MOST_LINKS_DEEP: u32 = 16;
+/// The looks at a selector for an element.
+const MOST_LOOKS: u64 = 5_000_000;
 /// The places of a table, its columns, and the places of what a style makes a table.
 const MOST_CELLS: u64 = 400_000;
 const MOST_PLACES: u64 = 5_000_000;
@@ -52,50 +57,70 @@ const MOST_TEXT: usize = 3_000_000;
 const MOST_DRAWN_TEXT: usize = 20_000;
 const MOST_LINES: usize = 100_000;
 const MOST_TURNS: usize = 2000;
+const MOST_TURNED: usize = 20;
 const MOST_WORD: usize = 20_000;
 const MOST_ACCENTS: usize = 200;
 
 /// The properties of styles that stay, without what a browser's maker puts before one. Those of columns, grids, motion, layers of their own
 /// and blending are not here: a few words of them are much work, and a page of a book has the reader's columns.
-pub(super) const PROPERTIES: &str = "align-content align-items align-self alignment-baseline background background-attachment \
-    background-clip background-color background-image background-origin background-position background-repeat background-size \
-    baseline-shift block-size border border-block border-block-end border-block-start border-bottom border-bottom-color \
-    border-bottom-left-radius border-bottom-right-radius border-bottom-style border-bottom-width border-collapse border-color \
-    border-inline border-inline-end border-inline-end-color border-inline-end-style border-inline-end-width border-inline-start \
-    border-inline-start-color border-inline-start-style border-inline-start-width border-left border-left-color border-left-style \
-    border-left-width border-radius border-right border-right-color border-right-style border-right-width border-spacing border-style \
-    border-top border-top-color border-top-left-radius border-top-right-radius border-top-style border-top-width border-width bottom \
-    box-decoration-break box-shadow box-sizing break-after break-before break-inside caption-side clear clip clip-path clip-rule color \
-    color-interpolation color-interpolation-filters color-scheme content counter-increment counter-reset counter-set cursor cx cy direction \
-    display dominant-baseline empty-cells fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-flow flex-grow flex-shrink \
-    flex-wrap float flood-color flood-opacity font font-family font-feature-settings font-kerning font-language-override \
-    font-optical-sizing font-size font-size-adjust font-stretch font-style font-synthesis font-variant font-variant-alternates \
-    font-variant-caps font-variant-east-asian font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings \
-    font-weight gap hanging-punctuation height hyphenate-character hyphenate-limit-chars hyphens image-rendering inline-size inset \
-    inset-block inset-block-end inset-block-start inset-inline inset-inline-end inset-inline-start justify-content justify-items \
-    justify-self left letter-spacing lighting-color line-break line-height list-style list-style-image list-style-position \
-    list-style-type margin margin-block margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end \
-    margin-inline-start margin-left margin-right margin-top marker marker-end marker-mid marker-start mask max-block-size max-height \
-    max-inline-size max-width min-block-size min-height min-inline-size min-width object-fit object-position opacity order orphans outline \
-    outline-color outline-offset outline-style outline-width overflow overflow-wrap overflow-x overflow-y padding padding-block \
-    padding-block-end padding-block-start padding-bottom padding-inline padding-inline-end padding-inline-start padding-left \
-    padding-right padding-top page-break-after page-break-before page-break-inside paint-order pointer-events position quotes r right \
-    row-gap ruby-align ruby-position rx ry shape-rendering stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap \
-    stroke-linejoin stroke-miterlimit stroke-opacity stroke-width tab-size table-layout text-align text-align-last text-anchor text-combine \
-    text-combine-upright text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style \
-    text-decoration-thickness text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style text-fill-color text-indent \
-    text-justify text-orientation text-overflow text-rendering text-shadow text-stroke text-stroke-color text-stroke-width text-transform \
-    text-underline-offset text-underline-position text-wrap top transform transform-box transform-origin unicode-bidi user-select \
-    vector-effect vertical-align visibility white-space widows width word-break word-spacing word-wrap writing-mode x y z-index \
-    ascent-override descent-override font-display line-gap-override size-adjust src unicode-range \
+pub(super) const PROPERTIES: &str = "alignment-baseline background background-clip background-color background-image background-origin background-position \
+    background-repeat background-size baseline-shift block-size border border-block border-block-end border-block-start \
+    border-bottom border-bottom-color border-bottom-left-radius border-bottom-right-radius border-bottom-style \
+    border-bottom-width border-collapse border-color border-inline border-inline-end border-inline-end-color \
+    border-inline-end-style border-inline-end-width border-inline-start border-inline-start-color border-inline-start-style \
+    border-inline-start-width border-left border-left-color border-left-style border-left-width border-radius border-right \
+    border-right-color border-right-style border-right-width border-spacing border-style border-top border-top-color \
+    border-top-left-radius border-top-right-radius border-top-style border-top-width border-width bottom box-decoration-break \
+    box-shadow box-sizing break-after break-before break-inside caption-side clear clip clip-path clip-rule color \
+    color-interpolation color-interpolation-filters color-scheme content counter-increment counter-reset counter-set cursor cx cy \
+    direction display dominant-baseline empty-cells fill fill-opacity fill-rule filter float flood-color flood-opacity font \
+    font-family font-feature-settings font-kerning font-language-override font-optical-sizing font-size font-size-adjust \
+    font-stretch font-style font-synthesis font-variant font-variant-alternates font-variant-caps font-variant-east-asian \
+    font-variant-ligatures font-variant-numeric font-variant-position font-variation-settings font-weight hanging-punctuation \
+    height hyphenate-character hyphens image-rendering inline-size inset inset-block inset-block-end inset-block-start \
+    inset-inline inset-inline-end inset-inline-start left letter-spacing lighting-color line-break line-height list-style \
+    list-style-image list-style-position list-style-type margin margin-block margin-block-end margin-block-start margin-bottom \
+    margin-inline margin-inline-end margin-inline-start margin-left margin-right margin-top marker marker-end marker-mid \
+    marker-start mask max-block-size max-height max-inline-size max-width min-block-size min-height min-inline-size min-width \
+    object-fit object-position opacity orphans outline outline-color outline-offset outline-style outline-width overflow \
+    overflow-wrap overflow-x overflow-y padding padding-block padding-block-end padding-block-start padding-bottom padding-inline \
+    padding-inline-end padding-inline-start padding-left padding-right padding-top page-break-after page-break-before \
+    page-break-inside paint-order pointer-events position quotes r right ruby-align ruby-position rx ry shape-rendering \
+    stop-color stop-opacity stroke stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit \
+    stroke-opacity stroke-width tab-size table-layout text-align text-align-last text-anchor text-combine text-combine-upright \
+    text-decoration text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style \
+    text-decoration-thickness text-emphasis text-emphasis-color text-emphasis-position text-emphasis-style text-fill-color \
+    text-indent text-justify text-orientation text-overflow text-rendering text-shadow text-stroke text-stroke-color \
+    text-stroke-width text-transform text-underline-offset text-underline-position top transform transform-box transform-origin \
+    unicode-bidi user-select vector-effect vertical-align visibility white-space widows width word-break word-spacing word-wrap \
+    writing-mode x y z-index ascent-override descent-override font-display line-gap-override size-adjust src unicode-range \
     additive-symbols fallback negative pad prefix range suffix symbols system";
 
+/// The words that a property may have, of those where another one is more work than it looks: each with a colon, and its words after it.
+pub(super) const WORDS: &str = "display: block inline inline-block list-item none table inline-table table-row-group table-header-group \
+    table-footer-group table-row table-cell table-column-group table-column table-caption \
+    float: left right none inline-start inline-end \
+    position: static relative absolute fixed \
+    width: auto none height: auto none min-width: auto none min-height: auto none max-width: auto none max-height: auto none \
+    inline-size: auto none block-size: auto none min-inline-size: auto none min-block-size: auto none max-inline-size: auto none \
+    max-block-size: auto none \
+    background-size: auto contain cover";
+
+/// The heights that are of what is around an element: in percent they stay for pictures, and where a page has a size of its own.
+const HEIGHTS: &[&str] = &[
+    "height",
+    "min-height",
+    "max-height",
+    "block-size",
+    "min-block-size",
+    "max-block-size",
+];
+
 /// The functions that a value may have.
-pub(super) const FUNCTIONS: &str = "abs annotation atan2 attr calc character-variant circle clamp color color-mix conic-gradient \
-    counter counters cos ellipse env fit-content format hsl hsla hwb inset lab lch light-dark linear-gradient local matrix max min mod \
-    oklab oklch ornaments path polygon radial-gradient rect rem repeating-conic-gradient repeating-linear-gradient \
-    repeating-radial-gradient rgb rgba rotate round scale scalex scaley sign sin skew skewx skewy styleset stylistic swash symbols tan tech \
-    translate translatex translatey url var xywh";
+pub(super) const FUNCTIONS: &str = "abs annotation atan2 attr calc character-variant circle clamp color color-mix counter counters cos ellipse format hsl hsla \
+    hwb inset lab lch light-dark linear-gradient local matrix max min mod oklab oklch ornaments path polygon radial-gradient rect \
+    rem rgb rgba rotate round scale scalex scaley sign sin skew skewx skewy styleset stylistic swash symbols tan tech translate \
+    translatex translatey url xywh";
 
 /// `name` without what a browser's maker puts before it.
 fn plain(name: &str) -> &str {
@@ -109,17 +134,41 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'\\') || byte >= 0x80
 }
 
-/// The end of the string that begins at `from`.
-fn past_string(text: &[u8], from: usize) -> usize {
-    let mut at = from + 1;
-    while at < text.len() && text[at] != text[from] {
-        at += if text[at] == b'\\' { 2 } else { 1 };
-    }
-    (at + 1).min(text.len())
+/// What a value is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Scope {
+    /// A part of a drawing.
+    pub(super) in_drawing: bool,
+    /// A page of a fixed layout: some are drawn twenty times as large and made small again.
+    pub(super) is_fixed: bool,
+    /// Pictures alone.
+    pub(super) is_picture: bool,
+}
+
+/// Whether an element is one that shows a picture.
+pub(super) fn is_picture(name: &str) -> bool {
+    matches!(name, "img" | "svg" | "image")
+}
+
+/// The least that a size of a ground has in `unit`: it is drawn as often as it has room. None for a unit that goes by the letters, which may
+/// be of any size themselves.
+fn least_of(unit: &str) -> Option<f64> {
+    Some(match unit {
+        "px" | "q" => 4.0,
+        "pt" => 3.0,
+        "pc" => 0.25,
+        "in" => 0.05,
+        "cm" => 0.1,
+        "mm" | "%" | "vw" | "vh" | "vmin" | "vmax" | "vi" | "vb" => 1.0,
+        _ => return None,
+    })
 }
 
 /// The largest number of `unit` that a property has.
-fn most_of(property: &str, unit: &str, in_drawing: bool, is_under: bool) -> f64 {
+fn most_of(property: &str, unit: &str, scope: Scope, is_under: bool) -> f64 {
+    let Scope {
+        in_drawing, is_fixed, ..
+    } = scope;
     let is_letters = matches!(property, "font" | "font-size" | "line-height");
     let is_shadow = matches!(property, "box-shadow" | "text-shadow");
     let is_edge = (property.starts_with("border") || property.starts_with("outline"))
@@ -128,9 +177,22 @@ fn most_of(property: &str, unit: &str, in_drawing: bool, is_under: bool) -> f64 
     // of a length in px; a drawing has units of its own, of which a page may be many
     let pixels = match () {
         () if in_drawing => 100_000.0,
-        () if is_letters => 400.0,
+        () if is_letters => {
+            if is_fixed {
+                10_000.0
+            } else {
+                400.0
+            }
+        }
+        () if is_edge && is_fixed => 2000.0,
         () if is_shadow || is_edge => 100.0,
-        () => 4000.0,
+        () => {
+            if is_fixed {
+                100_000.0
+            } else {
+                4000.0
+            }
+        }
     };
     match unit {
         "" if property == "line-height" || is_under => 10.0,
@@ -152,25 +214,29 @@ fn most_of(property: &str, unit: &str, in_drawing: bool, is_under: bool) -> f64 
 }
 
 /// The value of the property `name`, as [`super::css`] writes it, with its numbers held to their ranges; none for one that does not stay.
-pub(super) fn value(name: &str, text: &str, in_drawing: bool) -> Option<String> {
+pub(super) fn value(name: &str, text: &str, scope: Scope) -> Option<String> {
     let lower = name.to_ascii_lowercase();
-    let is_own = lower.starts_with("--");
     let property = plain(&lower);
-    if !is_own && !PROPERTIES.split(' ').any(|known| known == property) {
+    if !PROPERTIES.split(' ').any(|known| known == property) {
         return None;
     }
     if matches!(property, "src" | "unicode-range") {
         return Some(text.to_string());
     }
+    let words_of = words_of(property);
+    let is_sized = !scope.is_picture && !scope.is_fixed && !scope.in_drawing && HEIGHTS.contains(&property);
+    let is_ground = property.starts_with("background");
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     // the open brackets, each with whether numbers are reckoned with in it
     let mut open: Vec<bool> = Vec::new();
     let mut is_reckoned = false;
-    let (mut variables, mut products, mut lists, mut items, mut words, mut parts, mut named) = (0, 0, 0, 1, 0, 0, 0);
+    let (mut products, mut lists, mut items, mut words, mut parts, mut named) = (0, 0, 1, 0, 0, 0);
     // after a slash: the height of a line in `font`, what is divided by in a calculation
     let mut is_under = false;
+    // the size of a ground, which is after a slash where there is more than that
+    let mut is_size = property == "background-size";
     while at < bytes.len() {
         let from = at;
         let byte = bytes[at];
@@ -222,9 +288,23 @@ pub(super) fn value(name: &str, text: &str, in_drawing: bool) -> Option<String> 
                 return None;
             }
             let unit = text[unit..at].to_ascii_lowercase();
-            let most = most_of(property, &unit, in_drawing, is_under && open.is_empty());
+            if is_sized && unit == "%" {
+                return None;
+            }
+            let most = most_of(property, &unit, scope, is_under && open.is_empty());
+            let least = if (is_size && open.is_empty()) && number != 0.0 {
+                least_of(&unit)?
+            } else if property == "text-decoration-thickness" || (property == "text-decoration" && open.is_empty()) {
+                1.0_f64.min(number.abs() * 1e9)
+            } else {
+                0.0
+            };
             is_under = false;
             parts += 1;
+            if number.abs() < least {
+                out.push_str(&format!("{least}{unit}"));
+                continue;
+            }
             if number.abs() > most {
                 out.push_str(&format!("{}{unit}", most.copysign(number)));
                 continue;
@@ -235,16 +315,23 @@ pub(super) fn value(name: &str, text: &str, in_drawing: bool) -> Option<String> 
             }
             parts += 1;
             is_under = false;
+            let word = &lower_of(&text[from..at]);
+            // a minus stands by itself
+            let is_other =
+                |words: &Vec<&str>| !words.contains(&word.as_str()) && !matches!(word.as_str(), "important" | "-");
+            if words_of.as_ref().is_some_and(is_other) && !RECKONED.contains(&word.as_str()) {
+                return None;
+            }
             if bytes.get(at) == Some(&b'(') {
                 let function = text[from..at].to_ascii_lowercase();
                 if !FUNCTIONS.split(' ').any(|known| known == plain(&function)) {
                     return None;
                 }
-                is_reckoned = matches!(
-                    plain(&function),
-                    "calc" | "min" | "max" | "clamp" | "abs" | "mod" | "rem" | "round"
-                );
-                variables += usize::from(function == "var");
+                is_reckoned = RECKONED.contains(&plain(&function));
+                // no size that is reckoned is known to be so large
+                if is_ground && is_reckoned {
+                    return None;
+                }
                 lists += usize::from(function.ends_with("-gradient") || function == "attr" || function == "counters");
             }
         } else {
@@ -257,7 +344,11 @@ pub(super) fn value(name: &str, text: &str, in_drawing: bool) -> Option<String> 
                     open.pop();
                 }
                 b'*' => products += 1,
-                b',' => items += 1,
+                b',' => {
+                    items += 1;
+                    is_size &= !open.is_empty() || property == "background-size";
+                }
+                b'/' if property == "background" && open.is_empty() => is_size = true,
                 _ => {}
             }
             is_under = byte == b'/' || (is_under && byte == b' ');
@@ -266,12 +357,7 @@ pub(super) fn value(name: &str, text: &str, in_drawing: bool) -> Option<String> 
         out.push_str(&text[from..at]);
     }
     let is_names = property == "font-family";
-    // a grid has as many places as its lines cross
-    let is_over = (property == "display" && out.contains("grid"))
-        || variables > 4
-        || (is_own && (variables > 0 || out.contains("url(") || out.len() > 1000))
-        || named > 1
-        || (property == "line-height" && variables > 0)
+    let is_over = named > 1
         || products > 1
         || lists > 4
         || words > if is_names { 2000 } else { 200 }
@@ -281,78 +367,20 @@ pub(super) fn value(name: &str, text: &str, in_drawing: bool) -> Option<String> 
     (!is_over).then_some(out)
 }
 
-/// The selectors of `head`, a list as [`super::css`] writes one, that stay, and how many rules they are to a browser: one that looks at
-/// what is around an element is as many as the elements it looks at. Not those that look at all the elements before or after one.
-pub(super) fn selectors(head: &str) -> Option<(String, u64)> {
-    let mut kept = Vec::new();
-    let mut count = 0;
-    for selector in split(head, b',') {
-        let selector = trimmed(selector);
-        let lower = selector.to_ascii_lowercase();
-        let looks = compounds(selector).len();
-        let has_list = [":has(", ":is(", ":where(", "-any(", ":matches(", ":host", " of "]
-            .iter()
-            .any(|word| lower.contains(word));
-        let looks_in = |inner: &str| {
-            inner
-                .split(')')
-                .next()
-                .is_some_and(|inner| inner.contains([' ', '>', '+', '~']))
-        };
-        let looks_around = lower.split(":not(").skip(1).any(looks_in) || split(selector, b'~').len() > 1;
-        if looks == 0 || looks > 8 || selector.len() > 1000 || has_list || looks_around {
-            continue;
-        }
-        count += if looks > 3 { 10 * looks as u64 } else { looks as u64 };
-        kept.push(selector);
-    }
-    (!kept.is_empty()).then(|| (kept.join(","), count))
+/// The functions that reckon with numbers.
+const RECKONED: &[&str] = &["calc", "min", "max", "clamp", "abs", "mod", "rem", "round"];
+
+fn lower_of(word: &str) -> String {
+    plain(&word.to_ascii_lowercase()).to_string()
 }
 
-/// `selector` with no blank at either end but one that an escape is of: without it the escape would be of what is written next.
-fn trimmed(selector: &str) -> &str {
-    let short = selector.trim();
-    let slashes = short.bytes().rev().take_while(|byte| *byte == b'\\').count();
-    if slashes % 2 == 1 {
-        let from = selector.trim_start();
-        from.get(..=short.len()).unwrap_or(short)
-    } else {
-        short
-    }
-}
-
-/// The parts of `text` between those of `mark` that are in no string and no brackets.
-fn split(text: &str, mark: u8) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let (mut parts, mut from, mut at, mut depth) = (Vec::new(), 0, 0, 0_usize);
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' | b'\'' => {
-                at = past_string(bytes, at);
-                continue;
-            }
-            b'\\' => at += 1,
-            b'(' | b'[' => depth += 1,
-            b')' | b']' => depth = depth.saturating_sub(1),
-            byte if byte == mark && depth == 0 => {
-                parts.push(&text[from..at]);
-                from = at + 1;
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    parts.push(text.get(from..).unwrap_or_default());
-    parts
-}
-
-/// The compounds of one selector: what stands between its blanks, `>` and `+`.
-fn compounds(selector: &str) -> Vec<&str> {
-    let parts = split(selector, b' ').into_iter();
-    let parts = parts
-        .flat_map(|part| split(part, b'>'))
-        .flat_map(|part| split(part, b'+'));
-    parts.filter(|part| !part.is_empty()).collect()
+/// The words that `property` may have; none where any may be.
+fn words_of(property: &str) -> Option<Vec<&'static str>> {
+    let mut words = WORDS
+        .split_ascii_whitespace()
+        .skip_while(|word| word.strip_suffix(':') != Some(property));
+    words.next()?;
+    Some(words.take_while(|word| !word.ends_with(':')).collect())
 }
 
 /// A part of a drawing that a style names, for the elements of a selector or for the one that has the style.
@@ -392,6 +420,7 @@ pub(super) struct Styles {
     /// Whether it makes tables of other elements.
     pub(super) tables: bool,
     links: Vec<Link>,
+    pub(super) looks: Looks,
 }
 
 impl Styles {
@@ -399,6 +428,7 @@ impl Styles {
         self.rules += other.rules;
         self.tables |= other.tables;
         self.links.extend(other.links);
+        self.looks.add(other.looks);
     }
 
     /// A rule was written.
@@ -406,6 +436,7 @@ impl Styles {
         self.rules += rules;
         self.tables |= block.contains("table");
         self.links.extend(links_of(head, block));
+        self.looks.rule(head, block);
     }
 }
 
@@ -424,16 +455,18 @@ pub(super) fn attribute(space: Space, element: &str, name: &str, text: &str) -> 
     match (space, name) {
         (Space::Html | Space::Math, "colspan" | "rowspan" | "columnspan" | "span") => first(100.0),
         (Space::Html, "width" | "height") if element == "img" => first(10_000.0),
+        // as in a style
+        (Space::Html, "height") if text.contains('%') => None,
         (Space::Html, "width" | "height") => first(4000.0),
         (Space::Html, "border" | "cellpadding" | "cellspacing" | "hspace" | "vspace" | "size") => first(200.0),
         (Space::Math, "scriptlevel") => first(10.0),
-        (Space::Math, "mathsize") => value("font-size", text, false),
+        (Space::Math, "mathsize") => value("font-size", text, Scope::default()),
         (
             Space::Math,
             "width" | "height" | "depth" | "lspace" | "rspace" | "voffset" | "minsize" | "maxsize" | "linethickness",
-        ) => value("width", text, false),
+        ) => value("width", text, Scope::default()),
         (Space::Math, "columnspacing" | "rowspacing" | "framespacing" | "columnwidth" | "scriptminsize") => {
-            value("padding", text, false)
+            value("padding", text, Scope::default())
         }
         (Space::Svg, "numOctaves") => first(8.0),
         (Space::Svg, "stdDeviation") => (numbers(text).0 <= 20.0).then(|| text.to_string()),
@@ -527,12 +560,12 @@ struct Drawn {
     deep: u32,
 }
 
-/// Hold a clean page to its limits.
+/// Hold a clean page to its limits; `sheets` has the looks of the style sheets that it may take in.
 ///
 /// # Errors
 ///
 /// [`Fault::TooComplicated`].
-pub(super) fn settle(tree: &mut Tree, styles: &Styles) -> Result<Size, Fault> {
+pub(super) fn settle(tree: &mut Tree, styles: &Styles, sheets: Looks) -> Result<Size, Fault> {
     let (mut elements, mut has_drawing) = (0, false);
     let mut deep = vec![0_usize; tree.nodes.len()];
     let mut within = vec![false; tree.nodes.len()];
@@ -566,8 +599,11 @@ pub(super) fn settle(tree: &mut Tree, styles: &Styles) -> Result<Size, Fault> {
     if elements > MOST_ELEMENTS || text.is_over() {
         return Err(Fault::TooComplicated);
     }
+    let mut looks = styles.looks.clone();
+    looks.add(sheets);
+    looks.settle(tree, &ids)?;
     if has_drawing {
-        links(tree, &ids, &styles.links);
+        links(tree, &ids, &styles.links)?;
     }
     Ok(Size {
         elements: elements as u64,
@@ -584,18 +620,27 @@ struct Text {
     drawn: usize,
     lines: usize,
     turns: usize,
+    /// How deep the marks of direction of one text go.
+    turned: usize,
     word: usize,
     accents: usize,
 }
 
 impl Text {
     fn add(&mut self, text: &str, in_drawing: bool) {
-        let (mut word, mut accents) = (0, 0);
+        let (mut word, mut accents, mut turned) = (0, 0, 0_usize);
         for c in text.chars() {
             self.all += 1;
             self.drawn += usize::from(in_drawing);
             self.lines += usize::from(c == '\n');
             self.turns += usize::from(matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
+            match c {
+                '\u{202a}' | '\u{202b}' | '\u{202d}' | '\u{202e}' | '\u{2066}'..='\u{2068}' => turned += 1,
+                '\u{202c}' | '\u{2069}' => turned = turned.saturating_sub(1),
+                '\n' => turned = 0,
+                _ => {}
+            }
+            self.turned = self.turned.max(turned);
             // a line of the scripts of East Asia breaks at each letter
             word = if c.is_whitespace() || matches!(c, '\u{2e80}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..)
             {
@@ -619,6 +664,7 @@ impl Text {
             || self.drawn > MOST_DRAWN_TEXT
             || self.lines > MOST_LINES
             || self.turns > MOST_TURNS
+            || self.turned > MOST_TURNED
             || self.word > MOST_WORD
             || self.accents > MOST_ACCENTS
     }
@@ -682,56 +728,24 @@ fn is_large(tree: &Tree, id: usize) -> bool {
     named > MOST_COLUMNS || columns > MOST_COLUMNS || rows.saturating_mul(columns).max(places) > MOST_CELLS
 }
 
-/// Whether the last compound of `selector` may be of the element: its name, its id and its classes, whatever else it asks.
-fn may_be(selector: &str, element: &super::tree::Element) -> bool {
-    // a name with an escape may be any
-    if selector.contains('\\') {
-        return true;
-    }
-    split(selector, b',').into_iter().any(|selector| {
-        let compounds = compounds(selector.trim());
-        let last = compounds.last().copied().unwrap_or_default();
-        // what is in brackets, and what follows a colon, is not looked at
-        let end = last.find(['[', ':']).unwrap_or(last.len());
-        let (mut at, plain) = (0, &last[..end]);
-        while at < plain.len() {
-            let from = at;
-            at = plain[from + 1..]
-                .find(['.', '#'])
-                .map_or(plain.len(), |next| from + 1 + next);
-            let part = &plain[from..at];
-            let is_so = match part.as_bytes()[0] {
-                b'.' => element
-                    .attr("class")
-                    .is_some_and(|names| names.split_ascii_whitespace().any(|name| name == &part[1..])),
-                b'#' => element.attr("id") == Some(&part[1..]),
-                b'*' => true,
-                // after its namespace, if it says one
-                _ => matches!(part.rsplit('|').next(), Some(name) if name == "*" || name.eq_ignore_ascii_case(&element.name)),
-            };
-            if !is_so && !part.contains("/*") {
-                return false;
-            }
-        }
-        true
-    })
-}
-
 /// Count what the parts of drawings take in of each other, each time for all that is in it, and take away the names by which it would be
 /// more than [`MOST_DRAWN`], those that go round in a circle, and those that follow each other too often.
-fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) {
+///
+/// # Errors
+///
+/// [`Fault::TooComplicated`]: there are too many rules for so many elements.
+fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) -> Result<(), Fault> {
     let mut named: HashMap<String, usize> = HashMap::new();
     for id in ids {
         if let Some(name) = tree.element(*id).and_then(|element| element.attr("id")) {
             named.entry(name.to_string()).or_insert(*id);
         }
     }
-    // so many looks at a style for each element, and no more
-    let styles = if styles.len().saturating_mul(ids.len()) > 20_000_000 {
-        &[]
-    } else {
-        styles
-    };
+    let mut index = Index::default();
+    for link in styles {
+        index.add(&link.selector, &(link.property.clone(), link.id.clone()));
+    }
+    let mut room = MOST_LOOKS;
     let mut left = MOST_DRAWN;
     let mut drawn: Vec<Option<Drawn>> = vec![None; tree.nodes.len()];
     let mut is_open = vec![false; tree.nodes.len()];
@@ -741,7 +755,7 @@ fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) {
             next.pop();
             continue;
         }
-        let found = found_links(tree, id, styles, &named);
+        let found = found_links(tree, id, &index, &mut room, &named).ok_or(Fault::TooComplicated)?;
         if !is_open[id] {
             is_open[id] = true;
             next.extend(tree.nodes[id].children.iter().filter(|child| drawn[**child].is_none()));
@@ -795,12 +809,19 @@ fn links(tree: &mut Tree, ids: &[usize], styles: &[Link]) {
         }
         drawn[id] = Some(all);
     }
+    Ok(())
 }
 
 /// The parts that the element `id` names, each by the attribute or the property.
-fn found_links(tree: &Tree, id: usize, styles: &[Link], named: &HashMap<String, usize>) -> Vec<(String, Way, usize)> {
+fn found_links(
+    tree: &Tree,
+    id: usize,
+    styles: &Index<(String, String)>,
+    room: &mut u64,
+    named: &HashMap<String, usize>,
+) -> Option<Vec<(String, Way, usize)>> {
     let Some(element) = tree.element(id) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let mut found = Vec::new();
     let mut add = |name: &str, target: &str| {
@@ -821,10 +842,8 @@ fn found_links(tree: &Tree, id: usize, styles: &[Link], named: &HashMap<String, 
             .iter()
             .for_each(|link| add(&link.property, &link.id));
     }
-    for link in styles {
-        if may_be(&link.selector, element) {
-            add(&link.property, &link.id);
-        }
+    for (property, id) in styles.of(tree, id, room)? {
+        add(&property, &id);
     }
     if element.space == Space::Svg {
         for attr in &element.attrs {
@@ -841,7 +860,7 @@ fn found_links(tree: &Tree, id: usize, styles: &[Link], named: &HashMap<String, 
     }
     // what is drawn again first: the others count for it too
     found.sort_by_key(|(_, way, _)| *way != Way::Again);
-    found
+    Some(found)
 }
 
 /// Take the name away by which the element `id` takes in a part: its attribute, and what a style says.
@@ -853,13 +872,5 @@ fn unlink(tree: &mut Tree, id: usize, name: &str) {
     if name == "href" {
         return;
     }
-    let own = format!("{name}:none!important;");
-    match element.attrs.iter_mut().find(|attr| attr.name == "style") {
-        Some(style) => style.value = format!("{};{own}", style.value.trim_end_matches(';')),
-        None => element.attrs.push(Attr {
-            space: Space::None,
-            name: "style".to_string(),
-            value: own,
-        }),
-    }
+    looks::style(element, &format!("{name}:none!important;"));
 }

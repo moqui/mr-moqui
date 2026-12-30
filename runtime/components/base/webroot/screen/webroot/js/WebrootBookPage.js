@@ -7,11 +7,11 @@
  * the steps of a position (EPUB CFI) are those of the book. Nothing is put into it but behind its body.
  *
  * It takes a port once, from the document around it. m-book-reader (js/WebrootBookReader.js) sends over it
- *   alive   to be answered with the same   now   that a page laid out ahead is the one that is read
+ *   alive {n}   to be answered with the same   now   that a page laid out ahead is the one that is read
  *   none   that there is no such page   show {page: {text, isDrawing, path, base, language, ids}, view, at, marks, isAhead}   what to show, once
  *   view {view}   go {at, reason}   turn {by, reason}   marks {kind, list}   member {id, text | bytes, contentType}   unselect
  * and is told
- *   ready   need {id, path, what, isLater}   size {width, height} (of a fixed page)   laid {ms}   place {...}   edge {by}
+ *   ready   work (it begins something that may take long)   waiting (a page ahead that costs much, until now)   need {id, path, what, isLater}   size {width, height} (of a fixed page)   laid {ms}   place {...}   edge {by}
  *   link {path, fragment}   note {text, path, fragment}   out {href}   select {cfi, text, rect}   mark {id, rect}
  *   tap {x, isTouch}   key {key, ctrlKey, shiftKey}   failed {why}
  * at, a place to go to: {cfi, text, fragment, share, edge}, the first that is found, in that order.
@@ -25,6 +25,9 @@
     const REST = 180;
     let port = null;
     const say = (message) => { if (port) port.postMessage(message); };
+    // Said before each piece of work: of a few pages that are silent the last to say so is the one that is at it, as they have a thread together
+    const work = () => say({ t: "work" });
+    const WORK = ["show", "now", "view", "go", "turn", "marks"];
     // no policy covers WebRTC in every browser
     ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel"].forEach((name) => { try { window[name] = undefined; } catch (err) { /* it stays */ } });
 
@@ -80,7 +83,7 @@
 
     // The pieces of a sheet with those of the sheets it imports in their place
     async function sheetPieces(css, place, seen) {
-        const out = [], read = (text, place) => { const one = Bounds.sheet(text, place); seen.rules += one.rules; seen.tables = seen.tables || one.tables; seen.links.push(...one.links); return one.parts; };
+        const out = [], read = (text, place) => { const one = Bounds.sheet(text, place); seen.rules += one.rules; seen.tables = seen.tables || one.tables; seen.links.push(...one.links); seen.looks.push(...one.looks); return one.parts; };
         // sheets within sheets, by hand: how deep they go is the book's to say
         const open = [{ pieces: read(css, place), n: 0, end: "" }];
         while (open.length) {
@@ -105,23 +108,23 @@
         return within((found && found.text) || "", seen);
     }
     const within = (text, seen) => { if (seen.length + text.length > MOST_CSS) return ""; seen.length += text.length; return text; };
-    let hasShadows = false, weight = 0;
+    let hasShadows = false, cost = 0;
     // Each sheet of the page as a style element in its place. The pictures and fonts it names are waited for a moment; those that
     // come later are put in then.
     async function styles(root) {
-        const list = [], seen = { paths: new Set(), length: 0, rules: 0, tables: false, links: [] };
+        const list = [], seen = { paths: new Set(), length: 0, rules: 0, tables: false, links: [], looks: [] };
         for (const el of Array.from(root.querySelectorAll("link, style"))) {
             const own = root.ownerDocument.createElementNS(XHTML, "style");
             if (el.getAttribute("media")) own.setAttribute("media", el.getAttribute("media"));
             if (el.id) own.id = el.id;
-            list.push({ own, pieces: [], place: el.localName === "link" ? "sheet" : el.namespaceURI === SVG ? "drawing" : "page", href: el.localName === "link" ? el.getAttribute("href") : "", text: el.localName === "link" ? "" : el.textContent });
+            list.push({ own, pieces: [], place: el.localName === "link" ? "sheet" : root.namespaceURI === SVG ? "drawing" : "page", href: el.localName === "link" ? el.getAttribute("href") : "", text: el.localName === "link" ? "" : el.textContent });
             el.replaceWith(own);
         }
         // asked for at once, taken in their order
         list.forEach((one, n) => { const at = one.href && n < MOST_SHEETS && memberOf(one.href); if (at) member(at[0], "style"); });
         for (const one of list) one.pieces = (await sheetPieces(one.href ? await sheetOf(one.href, seen) : within(one.text, seen), one.place, seen)).join("").split(/url\("(book:[^"]*)"\)/);
-        weight = Bounds.settle(root, seen);
-        if (!weight) return false;
+        cost = Bounds.settle(root, seen);
+        if (!cost) return false;
         hasShadows = list.some((one) => one.pieces.some((piece) => piece.includes("-shadow:"))) || !!root.querySelector('[style*="-shadow:"]');
         // of the pieces each second is the address of a file
         const wanted = new Set();
@@ -141,12 +144,13 @@
         const parsed = new window.DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml"), root = parsed.documentElement;
         if (!root || root.localName !== "svg" || parsed.getElementsByTagName("parsererror").length || Bounds.isLargeTree(root)) return "";
         guard(root);
-        const seen = { rules: 0, tables: false, links: [] };
+        const seen = { rules: 0, tables: false, links: [], looks: [] };
         root.querySelectorAll("style").forEach((el) => {
             const one = Bounds.sheet(el.textContent, "drawing");
             el.textContent = one.parts.filter((part) => typeof part === "string").join("");
             seen.rules += one.rules;
             seen.links.push(...one.links);
+            seen.looks.push(...one.looks);
         });
         if (!Bounds.settle(root, seen)) return "";
         return { text: new window.XMLSerializer().serializeToString(root), parts: root.getElementsByTagName("*").length };
@@ -194,7 +198,7 @@
                     if (name === "area" && own === "href" && isKept) el.setAttribute("data-moqui-to", attr.value);
                     if (!isKept || name === "area") drop(attr);
                 } else {
-                    const given = own === "style" ? Bounds.block(attr.value, el.namespaceURI === SVG ? "drawing" : "page") : Bounds.attribute(el, attr.localName, attr.value);
+                    const given = own === "style" ? Bounds.block(attr.value, el.namespaceURI === SVG && (el === root || el.parentElement.namespaceURI === SVG) ? "drawing" : "page", false, Bounds.isPicture(name)) : Bounds.attribute(el, attr.localName, attr.value);
                     if (given === null) drop(attr); else if (given !== attr.value) attr.value = given;
                 }
             }
@@ -570,6 +574,7 @@
     const again = () => { window.clearTimeout(relay); relay = window.setTimeout(relayout, 40); };
     function relayout() {
         if (!laid) return;
+        work();
         // the person is on the way by the wheel or a finger: the place is what they see now
         if (!view.isPaged && !isMoving && isByPerson() && Math.abs(at() - goal) > 2) { anchor = firstAfter(at()) || anchor; isAtEnd = false; isTurning = true; turnedBy = "scroll"; }
         if (!layout()) return;
@@ -777,8 +782,8 @@
         const box = drawing && (drawing.getAttribute("viewBox") || "").slice(0, 200).trim().split(/[\s,]+/).map(Number);
         return box && box[2] > 0 && box[3] > 0 ? { width: box[2], height: box[3] } : null;
     };
-    // The weight of a page that is laid out whether or not it is read yet, the elements those of its first part, and how much larger each part is
-    const MOST_AHEAD = 3000, FIRST = 1500, GROWS = 2;
+    // What a page may cost that is laid out before it is read (elements times how deep they are, with its tables, drawings, text and rules), the elements those of its first part, and how much larger each part is
+    const MOST_AHEAD = 15000, FIRST = 1500, GROWS = 2;
     // How tall a page may be, and how many of its elements may lie one on another in a screen
     const MOST_TALL = 8e6, MOST_LAYERS = 400, MOST_MS = 2500;
     const HIDDEN = new window.CSSStyleSheet(), LATE = "data-moqui-late";
@@ -804,13 +809,14 @@
         trial.replaceSync(hide);
         let isFine = true, last = 0, before = 0;
         for (let most = Math.min(FIRST, all.length); ; most = Math.min(all.length, most * GROWS)) {
+            work();
             upTo(most);
             const begin = window.performance.now();
             if (!natural) { document.adoptedStyleSheets = [trial]; measureNatural(); }
             trial.replaceSync(hide + (page.size ? fixedRules(page.size) : rulesOf(natural, window.innerWidth || 800, window.innerHeight || 600, asLong).rules).join("\n"));
             isFine = !isMuch(all, most);
             // a very large one is laid out as screens too, which may take longer
-            if (isFine && weight > MOST_AHEAD && !page.size) {
+            if (isFine && cost > MOST_AHEAD && !page.size) {
                 trial.replaceSync(hide + rulesOf(natural, window.innerWidth || 800, window.innerHeight || 600, view).rules.join("\n"));
                 document.body.getBoundingClientRect();
             }
@@ -865,6 +871,7 @@
         view = message.view;
         const parsed = new window.DOMParser().parseFromString(String(page.text), page.isDrawing ? "image/svg+xml" : "application/xhtml+xml");
         page.text = "";
+        Bounds.setFixed(page.isFixed);
         let root = parsed.documentElement;
         if (parsed.getElementsByTagName("parsererror").length || !root) { fail("markup"); return; }
         const own = page.isFixed || page.isDrawing ? sizeOf(root) || page.size || { width: 1000, height: 1400 } : null;
@@ -887,10 +894,12 @@
         if (language) root.setAttribute("lang", language);
         if (!await styles(root)) { fail("complicated"); return; }
         // a large one that is laid out ahead waits until it is the one that is read: a browser may have one thread for both
-        if (message.isAhead && !isAsked && weight > MOST_AHEAD) await new Promise((resolve) => { asked = resolve; });
+        if (message.isAhead && !isAsked && cost > MOST_AHEAD) { say({ t: "waiting" }); await new Promise((resolve) => { asked = resolve; }); }
+        work();
         document.replaceChild(document.adoptNode(root), document.documentElement);
         listen();
         if (!await tryOut()) { document.adoptedStyleSheets = [HIDDEN]; fail("complicated"); return; }
+        work();
         document.adoptedStyleSheets = [sheet];
         collect();
         // a frame has its size before it has a page
@@ -911,19 +920,20 @@
         window.removeEventListener("message", onPort);
         port = event.ports[0];
         port.onmessage = ({ data }) => {
+            if (WORK.includes(data.t)) work();
             if (data.t === "now") { isAsked = true; if (asked) asked(); }
             // whoever asks for a sign of life has one as soon as the page is not at work
-            else if (data.t === "alive") say({ t: "alive" });
+            else if (data.t === "alive") say({ t: "alive", n: data.n });
             else if (data.t === "show") show(data).catch((err) => { console.error("The page of the book", err); laid = null; fail(String((err && err.message) || err).slice(0, 200)); });
             else if (data.t === "none") fail("missing");
             else if (data.t === "member") { const done = needs.get(data.id); needs.delete(data.id); if (done) done(data.text !== undefined || data.bytes ? data : null); }
             else if (data.t === "fonts") data.list.forEach((one) => { const face = new window.FontFace(one.family, one.bytes, { style: one.style, weight: "200 800", unicodeRange: one.range }); document.fonts.add(face); face.load().then(again, () => {}); });
             else if (!laid) return;
+            else if (data.t === "unselect") window.getSelection().removeAllRanges();
             else if (data.t === "view") { view = data.view; isAtEnd = false; relayout(); }
             else if (data.t === "go") go(data.at, data.reason || "go");
             else if (data.t === "turn") turn(data.by, data.reason);
             else if (data.t === "marks") draw(data.kind, data.list);
-            else if (data.t === "unselect") { window.getSelection().removeAllRanges(); }
         };
         say({ t: "ready" });
     });

@@ -33,11 +33,13 @@ mod contents;
 mod css;
 mod limits;
 mod lists;
+mod looks;
 mod opf;
 mod package;
 mod pages;
 mod refs;
 mod search;
+mod selectors;
 mod sheets;
 mod tree;
 
@@ -66,9 +68,9 @@ use crate::resource::source::ByteSource;
 pub(crate) use away::{work_apart, APART};
 
 /// The end of the name that a book's package is kept by. Raise the number when what is read of one changes.
-const KEPT: &str = ".book-4.json";
+const KEPT: &str = ".book-5.json";
 /// Raise this when what cleaning leaves of a member changes: a browser then asks for it anew.
-const CLEANED: u32 = 4;
+const CLEANED: u32 = 5;
 /// The longest words that are looked for, in characters, and the most finds of an answer.
 const MOST_QUERY: usize = 200;
 const MOST_FINDS: usize = 200;
@@ -301,6 +303,10 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
     if member.kind == Kind::Other {
         return Err(Fault::Unsupported);
     }
+    // what it would do to a page is not known
+    if book.is_unread(member) {
+        return Err(Fault::TooLarge);
+    }
     let bytes = book.bytes(&*source, member, &limits)?;
     let side = |side: u32| i32::try_from(side).ok().map(Value::I32);
     let (kind, content_type, text, bytes, size) = match member.kind {
@@ -313,7 +319,15 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
             let parts = [bytes];
             let clean = |members| -> Result<(Cleaned, _), Fault> {
                 let path = member.path.clone();
-                ask(Ask::Clean { path, kind, members }, &parts, limits.left()?)
+                let (looks, fixed) = (book.looks.clone(), book.is_fixed(member));
+                let question = Ask::Clean {
+                    path,
+                    kind,
+                    members,
+                    looks,
+                    fixed,
+                };
+                ask(question, &parts, limits.left()?)
             };
             let mut members = book.named(member);
             let (mut cleaned, mut text) = clean(members.clone())?;

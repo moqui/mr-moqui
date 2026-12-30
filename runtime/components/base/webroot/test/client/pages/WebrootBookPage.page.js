@@ -79,12 +79,16 @@ test("a place is said to be the person's own only when they went there", async (
 
 test("a page has only so much in it as a browser can show, and is shown as it is otherwise", async () => {
     const svg = 'xmlns="http://www.w3.org/2000/svg"', groups = Array.from({ length: 20 }, (none, n) => '<g id="g' + (n + 1) + '"><use href="#g' + n + '"/><use href="#g' + n + '"/></g>').join("");
-    const page = await open('<p class="tall">One</p><table><tr><td colspan="9000">a</td></tr></table><svg ' + svg + ' id="plain"><path id="a" d="M0 0L1 1"/><use href="#a"/><rect style="fill:url(&quot;#b&quot;)"/></svg><svg ' + svg + ' id="much"><path id="g0"/>' + groups + "</svg>",
-        { head: "<style>.tall { height: 30000000px; letter-spacing: 1px; color: #25408f; will-change: transform } h1 ~ p { color: red }</style>" });
+    const page = await open('<p class="tall">One</p><table><tr><td colspan="9000">a</td></tr></table><svg ' + svg + ' id="plain"><path id="a" d="M0 0L1 1"/><use href="#a"/><rect style="fill:url(&quot;#b&quot;)"/></svg><svg ' + svg + ' id="much"><path id="g0"/>' + groups + "</svg>" + '<div class="box">'.repeat(10) + "a" + "</div>".repeat(10) + '<img alt="a" height="50%"/>',
+        { head: "<style>.box { display: inline-table; height: 100% } .box::first-line { color: red } .box:has(a), .box[class^=b] { width: 9px } .tall { height: 30000000px; letter-spacing: 1px; color: #25408f; will-change: transform } h1 ~ p { color: red }</style>" });
     const { document: held } = page, count = (selector) => held.querySelectorAll(selector).length;
     const look = page.window.getComputedStyle(held.querySelector(".tall"));
     assert.equal([look.height, look.letterSpacing, look.color, look.willChange, held.querySelector("td").colSpan].join(" "), "4000px 1px rgb(37, 64, 143) auto 100");
     assert.equal(count("#plain use[href]"), 1);
+    // what is deep in each other has its plain form
+    const boxes = Array.from(held.querySelectorAll(".box"), (el) => page.window.getComputedStyle(el).display);
+    assert.equal([boxes.filter((one) => one === "inline-table").length, boxes.filter((one) => one === "block").length, count("[data-moqui-within]")].join(" "), "8 2 9");
+    assert.equal(Array.from(page.document.adoptedStyleSheets, (one) => Array.from(one.cssRules, (rule) => rule.cssText).join("")).join("").match(/:has|class\^|height: 100%; }/g), null);
     const left = count("#much use[href]");
     assert.ok(left >= 10 && left < 40 && count("#much use") === 40, left + " are left");
     page.close();
@@ -97,7 +101,8 @@ test("a page has only so much in it as a browser can show, and is shown as it is
 });
 
 test("a large page that is not read yet waits until it is, and gives a sign of life", async () => {
-    const page = await open(words(3100), { isAhead: true });
+    const page = await open(words(4000), { isAhead: true });
+    await page.heard((one) => one.t === "waiting", "that it waits");
     page.say({ t: "alive" });
     await page.heard((one) => one.t === "alive", "a sign of life");
     assert.equal(page.said.some((one) => one.t === "laid"), false);

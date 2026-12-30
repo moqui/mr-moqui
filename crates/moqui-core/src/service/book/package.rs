@@ -25,6 +25,7 @@ use super::archive::{self, Entry};
 use super::away::{ask, Ask, Contents};
 use super::bounds::Size;
 use super::contents::Place;
+use super::looks::Looks;
 use super::opf::{Container, Hidden, Package};
 use super::refs::{fragment, located, type_of, written, Kind};
 use super::sheets::{Sheet, Sheets};
@@ -36,8 +37,9 @@ type Reader<'a> = &'a dyn Fn(&str) -> Option<Result<Vec<u8>, Fault>>;
 
 /// The most bytes of names of members in what is said of a book ([`Book::names`]).
 const MOST_NAMES: usize = 16 << 20;
-/// The most style sheets that are read to see whether they have an import.
+/// The most style sheets of a book, and those that one process reads.
 const MOST_SHEETS: usize = 2000;
+const SHEETS_AT_ONCE: usize = 200;
 const CONTAINER: &str = "META-INF/container.xml";
 const ENCRYPTION: &str = "META-INF/encryption.xml";
 const OPTIONS: &str = "META-INF/com.apple.ibooks.display-options.xml";
@@ -74,6 +76,8 @@ pub(super) struct Book {
     pub(super) spine: Vec<Leaf>,
     contents: Contents,
     sheets: Sheets,
+    /// What the style sheets make of elements, for the pages that take them in.
+    pub(super) looks: Looks,
     /// The paths that addresses are from: those of the page of lists, of the ncx and of the guide.
     nav_path: String,
     ncx_path: String,
@@ -149,6 +153,7 @@ impl Book {
             spine: Vec::new(),
             contents: Contents::default(),
             sheets: Sheets::default(),
+            looks: Looks::default(),
             nav_path: String::new(),
             ncx_path: String::new(),
             package_path,
@@ -323,57 +328,87 @@ impl Book {
         Ok(())
     }
 
-    /// Read what the style sheets come to and what they take in of each other. Of very many those with an import are read; one that is not
-    /// takes in none, and counts by its size.
+    /// Read what the style sheets come to and what they take in of each other. One that is not read, of more than [`MOST_SHEETS`] or of
+    /// more text than a page may have, is not given.
     fn read_sheets(&mut self, text: Reader<'_>, limits: &Limits) -> Result<(), Fault> {
-        // what may be an import: the word, one written with escapes, or letters of two bytes
-        let has_some = |css: &[u8]| {
-            css.windows(6).any(|word| word.eq_ignore_ascii_case(b"import")) || css.contains(&b'\\') || css.contains(&0)
-        };
-        let (mut sheets, mut read, mut room) = (BTreeMap::new(), Vec::new(), limits.text_bytes);
-        for member in self
-            .members
-            .iter()
-            .filter(|member| member.kind == Kind::Style && !member.locked)
-        {
-            sheets.insert(member.path.clone(), Sheet::of_size(member.entry.size));
-            let Some(left) = room.checked_sub(member.work()).filter(|_| read.len() < MOST_SHEETS) else {
+        let (mut read, mut room) = (Vec::new(), limits.text_bytes);
+        let sheets = self.members.iter().filter(|member| member.kind == Kind::Style);
+        for member in sheets.filter(|member| !member.locked).take(MOST_SHEETS) {
+            let Some(left) = room.checked_sub(member.work()) else {
                 continue;
             };
             room = left;
             match text(&member.path) {
-                Some(Ok(css)) => read.push((!has_some(&css), member.path.clone(), css)),
+                Some(Ok(css)) => read.push((member.path.clone(), css)),
                 // the storage's fault, or that of the time, is none of the book's
                 Some(Err(fault @ (Fault::Failed(_) | Fault::TooMuch))) => return Err(fault),
                 _ => {}
             }
         }
-        if read.is_empty() {
-            return Ok(());
+        let mut sheets = BTreeMap::new();
+        let mut read = read.into_iter().peekable();
+        while read.peek().is_some() {
+            let (paths, parts): (Vec<String>, Vec<Vec<u8>>) = read.by_ref().take(SHEETS_AT_ONCE).unzip();
+            let question = Ask::Sheets {
+                paths: paths.clone(),
+                members: self.kinds(),
+                fixed: self.has_fixed_pages(),
+            };
+            match ask::<Vec<Sheet>>(question, &parts, limits.left()?) {
+                Ok((found, _)) => sheets.extend(paths.into_iter().zip(found)),
+                Err(Fault::Failed(why)) => return Err(Fault::Failed(why)),
+                Err(_) => {}
+            }
         }
-        read.sort_by_key(|(has_none, _, _)| *has_none);
-        read.truncate(Sheets::MOST);
-        let (paths, parts): (Vec<String>, Vec<Vec<u8>>) = read.into_iter().map(|(_, path, css)| (path, css)).unzip();
-        let question = Ask::Sheets {
-            paths: paths.clone(),
-            members: self.kinds(),
-        };
-        match ask::<Vec<Sheet>>(question, &parts, limits.left()?) {
-            Ok((found, _)) => sheets.extend(paths.into_iter().zip(found)),
-            Err(Fault::Failed(why)) => return Err(Fault::Failed(why)),
-            Err(_) => {}
+        for sheet in sheets.values_mut() {
+            self.looks.add(std::mem::take(&mut sheet.looks));
         }
         self.sheets = Sheets::of(&sheets);
         Ok(())
     }
 
-    /// What `member` may name: [`Self::kinds`], and of the style sheets, for one of them, those that it takes in.
+    /// Whether `member` is a style sheet that was not read, and so is not given.
+    pub(super) fn is_unread(&self, member: &Member) -> bool {
+        member.kind == Kind::Style && !member.locked && !self.sheets.has(&member.path)
+    }
+
+    /// The layout that a page says for itself, whatever that of the book is.
+    fn own_layout(leaf: &Leaf) -> Option<bool> {
+        let says = |property: &str| leaf.properties.iter().any(|said| said == property);
+        if says("rendition:layout-pre-paginated") {
+            Some(true)
+        } else {
+            says("rendition:layout-reflowable").then_some(false)
+        }
+    }
+
+    fn has_fixed_pages(&self) -> bool {
+        let mut leaves = self.spine.iter();
+        leaves.any(|leaf| Self::own_layout(leaf).unwrap_or(self.fixed))
+    }
+
+    /// Whether `member` is a page of a fixed layout, or a style sheet that may be of one.
+    pub(super) fn is_fixed(&self, member: &Member) -> bool {
+        if member.kind == Kind::Style {
+            return self.has_fixed_pages();
+        }
+        let mut leaves = self.spine.iter();
+        let is_this = |leaf: &&Leaf| leaf.member.is_some_and(|at| self.members[at].path == member.path);
+        leaves.find(is_this).and_then(Self::own_layout).unwrap_or(self.fixed)
+    }
+
+    /// What `member` may name: [`Self::kinds`] but for the style sheets that were not read; for one of them those that it takes in.
     pub(super) fn named(&self, member: &Member) -> HashMap<String, Kind> {
         let mut kinds = self.kinds();
-        if member.kind == Kind::Style {
-            let imports = self.sheets.imports(&member.path);
-            kinds.retain(|path, kind| *kind != Kind::Style || imports.contains(path));
-        }
+        let imports = self.sheets.imports(&member.path);
+        kinds.retain(|path, kind| {
+            *kind != Kind::Style
+                || if member.kind == Kind::Style {
+                    imports.contains(path)
+                } else {
+                    self.sheets.has(path)
+                }
+        });
         kinds
     }
 
@@ -597,13 +632,7 @@ impl Book {
     fn leaf(&self, at: usize, leaf: &Leaf) -> Json {
         let says = |property: &str| leaf.properties.iter().any(|said| said == property);
         let member = leaf.member.map(|at| &self.members[at]);
-        let layout = if says("rendition:layout-pre-paginated") {
-            Some("fixed")
-        } else if says("rendition:layout-reflowable") {
-            Some("reflowable")
-        } else {
-            None
-        };
+        let layout = Self::own_layout(leaf).map(|is_fixed| if is_fixed { "fixed" } else { "reflowable" });
         let side = ["left", "right", "center"]
             .into_iter()
             .find(|side| says(&format!("page-spread-{side}")) || says(&format!("rendition:page-spread-{side}")));

@@ -169,6 +169,8 @@ pub(super) struct Refs {
     own: String,
     members: HashMap<String, Kind>,
     sheets: RefCell<Vec<String>>,
+    /// Whether what names them is a page of a fixed layout, or a style sheet of one.
+    pub(super) is_fixed: bool,
 }
 
 impl Refs {
@@ -177,7 +179,12 @@ impl Refs {
             own: own.to_string(),
             members,
             sheets: RefCell::default(),
+            is_fixed: false,
         }
+    }
+
+    pub(super) fn fixed(self, is_fixed: bool) -> Self {
+        Self { is_fixed, ..self }
     }
 
     pub(super) fn find(&self, address: &str) -> Found {

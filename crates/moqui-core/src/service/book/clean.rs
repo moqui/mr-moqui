@@ -71,7 +71,10 @@ enum Fate {
 pub(super) fn clean(tree: &mut Tree, refs: &Refs) -> Styles {
     let mut styles = Styles::default();
     let Some(root) = tree.root() else { return styles };
-    let mut next = vec![(root, Space::Html)];
+    let is_drawing = tree.element(root).is_some_and(|root| root.space == Space::Svg);
+    // a drawing by itself is as a part of one
+    let around = if is_drawing { Space::Svg } else { Space::Html };
+    let mut next = vec![(root, around)];
     while let Some((id, within)) = next.pop() {
         let Node {
             what: What::Element(element),
@@ -83,15 +86,20 @@ pub(super) fn clean(tree: &mut Tree, refs: &Refs) -> Styles {
         };
         let (space, fate) = fate(element, within);
         let is_style = fate == Fate::Stays && element.name.eq_ignore_ascii_case("style");
-        rename(element, space, fate, refs);
+        rename(element, (space, within), fate, refs);
         if fate == Fate::Emptied {
             children.clear();
             continue;
         }
         let space = element.space;
+        // the styles that a drawing has are of the whole page that it is in
+        let place = match space {
+            Space::Svg if is_drawing => Place::Drawing,
+            _ => Place::Page,
+        };
         let children = children.clone();
         if is_style {
-            restyle(tree, id, &children, refs, &mut styles);
+            restyle(tree, id, &children, refs, &mut styles, place);
         } else {
             // in the order of the page: of a style sheet that is named again the first counts
             next.extend(children.into_iter().rev().map(|child| (child, space)));
@@ -126,8 +134,9 @@ fn fate(element: &Element, within: Space) -> (Space, Fate) {
     }
 }
 
-fn place_of(space: Space) -> Place {
-    if space == Space::Svg {
+/// What the styles of an element of `space` are for: of a drawing in a page only its parts have the units of a drawing.
+fn place_of(space: Space, within: Space) -> Place {
+    if space == Space::Svg && within == Space::Svg {
         Place::Drawing
     } else {
         Place::Page
@@ -156,7 +165,8 @@ fn plain_attr(name: &str, value: impl Into<String>) -> Attr {
 }
 
 /// Give the element the name and the attributes that it keeps.
-fn rename(element: &mut Element, space: Space, fate: Fate, refs: &Refs) {
+fn rename(element: &mut Element, (space, within): (Space, Space), fate: Fate, refs: &Refs) {
+    let place = place_of(space, within);
     let was = element.name.to_ascii_lowercase();
     let attrs = std::mem::take(&mut element.attrs);
     element.space = space;
@@ -182,8 +192,9 @@ fn rename(element: &mut Element, space: Space, fate: Fate, refs: &Refs) {
     }
     for attr in attrs {
         let kept = match fate {
-            Fate::Stays => keep(&element.name, space, attr, refs),
-            _ => every(&attr, space, refs).filter(|attr| attr.space == Space::Xml || attr.name != "style"),
+            Fate::Stays => keep(&element.name, (space, place), attr, refs),
+            _ => every(&attr, (&element.name, place), refs)
+                .filter(|attr| attr.space == Space::Xml || attr.name != "style"),
         };
         // one name twice is no XML
         if let Some(kept) = kept.filter(|kept| element.attr_of(kept.space, &kept.name).is_none()) {
@@ -193,7 +204,7 @@ fn rename(element: &mut Element, space: Space, fate: Fate, refs: &Refs) {
 }
 
 /// An attribute that every element may have.
-fn every(attr: &Attr, space: Space, refs: &Refs) -> Option<Attr> {
+fn every(attr: &Attr, (element, place): (&str, Place), refs: &Refs) -> Option<Attr> {
     let name = match attr.space {
         Space::None => attr.name.to_ascii_lowercase(),
         Space::Xml if matches!(attr.name.as_str(), "lang" | "space") => return Some(attr.clone()),
@@ -201,7 +212,7 @@ fn every(attr: &Attr, space: Space, refs: &Refs) -> Option<Attr> {
         _ => return None,
     };
     if name == "style" {
-        return Some(css::declarations(&attr.value, refs, place_of(space)))
+        return Some(css::declarations(&attr.value, refs, place, bounds::is_picture(element)))
             .filter(|style| !style.is_empty())
             .map(|style| plain_attr("style", style));
     }
@@ -214,8 +225,8 @@ fn every(attr: &Attr, space: Space, refs: &Refs) -> Option<Attr> {
 }
 
 /// The attribute as `element` of `space` keeps it.
-fn keep(element: &str, space: Space, attr: Attr, refs: &Refs) -> Option<Attr> {
-    if let Some(attr) = every(&attr, space, refs) {
+fn keep(element: &str, (space, place): (Space, Place), attr: Attr, refs: &Refs) -> Option<Attr> {
+    if let Some(attr) = every(&attr, (element, place), refs) {
         return Some(attr);
     }
     if attr.space != Space::None && attr.space != Space::Xlink {
@@ -286,15 +297,14 @@ fn address(element: &str, space: Space, name: &str, value: &str, refs: &Refs) ->
 }
 
 /// Clean the CSS of the `style` element `id`: its text is one, whatever was in it.
-fn restyle(tree: &mut Tree, id: usize, children: &[usize], refs: &Refs, styles: &mut Styles) {
+fn restyle(tree: &mut Tree, id: usize, children: &[usize], refs: &Refs, styles: &mut Styles, place: Place) {
     let mut text = String::new();
     for child in children {
         if let What::Text(part) = &tree.nodes[*child].what {
             text.push_str(part);
         }
     }
-    let space = tree.element(id).map_or(Space::Html, |element| element.space);
-    let (css, own) = css::sheet(&text, refs, place_of(space));
+    let (css, own) = css::sheet(&text, refs, place);
     styles.add(own);
     match children.first() {
         Some(first) => {

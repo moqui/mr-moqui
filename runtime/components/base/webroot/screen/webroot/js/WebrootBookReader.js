@@ -10,7 +10,7 @@
  * (js/WebrootBookFrame.js, js/WebrootBookPage.js), and what a frame says is taken as text and numbers of limited size.
  *
  * moqui.bookReader.engines has what reads a kind of file. epub, below, is the only one; one for PDF has the same methods: open,
- * close, goTo, goShare, goPlace, turn, back, compare, resize, applyView, applyMarks, applyFinds, unselect, focus. It asks the host's
+ * close, goTo, goShare, goPlace, turn, back, compare, resize, applyView, applyMarks, applyFinds, unselect, focus, showEnded. It asks the host's
  * functions that it needs, tells the component of what happens only while it is the component's engine, and nothing once closed.
  */
 (function (root) {
@@ -113,6 +113,69 @@
     const AT_ONCE = 3, TRIES = 7;
     // What a page may ask for in all, and say in a second
     const MOST_NEEDS = 6000, MOST_HEARD = 120;
+    // A person whose browser stops at a chapter has to close the tab, and would be caught there again at the next opening. So the reader notes
+    // in this browser's storage that it is about to lay a chapter out, and takes the note away when the chapter answers. A note that is
+    // still there is of a page that ended in between: that chapter is laid out only when the person asks for it. Of the book a note has the
+    // hash of its pages, of the chapter its number.
+    const NOTE = "moqui.book.open.", LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2, 10), NOTE_DAYS = 30, STILL = 5000;
+    // those of this page that wait for an answer, and of them the ones whose chapter gives no sign of life
+    const noted = new Set(), silent = new Set();
+    const notes = {
+        prefix: () => moqui.scopedKey(NOTE + String((moqui.config && moqui.config.userId) || "") + "/"),
+        storage() { try { return root.localStorage || null; } catch (err) { return null; } },
+        add(key, book, member) {
+            notes.watch();
+            noted.add(key);
+            try { notes.storage().setItem(notes.prefix() + key, JSON.stringify({ book, member, at: Date.now() })); } catch (err) { /* no storage: nothing is noted */ }
+        },
+        remove(key) { silent.delete(key); if (noted.delete(key)) notes.drop([key]); },
+        drop(keys) { keys.forEach((key) => { try { notes.storage().removeItem(notes.prefix() + key); } catch (err) { /* no storage */ } }); },
+        keys() { try { const { length } = notes.prefix(); return moqui.storageKeys(notes.storage(), NOTE).filter((full) => full.startsWith(notes.prefix())).map((full) => full.slice(length)); } catch (err) { return []; } },
+        // The chapters of a book, by their numbers, at which a page ended, each with the keys of its notes. A tab that is open beside this one
+        // answers when it is asked, also one that is hidden.
+        async ended(book) {
+            const found = [], ended = new Map();
+            notes.keys().filter((key) => !noted.has(key)).forEach((key) => {
+                let one = null;
+                try { one = JSON.parse(notes.storage().getItem(notes.prefix() + key)); } catch (err) { /* it is none */ }
+                if (!one || !(Date.now() - one.at < NOTE_DAYS * 86400000)) notes.drop([key]);
+                else if (one.book === book) found.push({ key, member: one.member, load: key.split(".")[0] });
+            });
+            const open = found.some((one) => one.load !== LOAD) ? await notes.others() : new Set();
+            found.filter((one) => !open.has(one.load)).forEach((one) => ended.set(one.member, (ended.get(one.member) || []).concat(one.key)));
+            return ended;
+        },
+        // Where a chapter has one thread with this page, this page stands still with it: its own last beat is then long ago. A page that is
+        // hidden beats seldom; one that is being closed is hidden already, so it goes by what it was at that beat. Whoever closes the page
+        // moments after it stood still had given it up, also when the chapter came in the end.
+        beaten: 0, stoodAt: 0,
+        beat() { if (notes.isStill()) notes.stoodAt = Date.now(); notes.beaten = root.document.hidden ? 0 : Date.now(); },
+        isStill: () => !!notes.beaten && Date.now() - notes.beaten > STILL,
+        channel: null, heard: new Set(), isWatched: false,
+        async others() {
+            notes.watch();
+            if (!notes.channel) return new Set();
+            notes.heard.clear();
+            notes.channel.postMessage({ t: "who" });
+            await wait(400);
+            return new Set(notes.heard);
+        },
+        // Whoever leaves the page while its chapters answer has not been stopped by one. At a sign-out the shell takes the notes away
+        // (WebrootVue.qvt.js).
+        watch() {
+            if (notes.isWatched) return;
+            notes.isWatched = true;
+            if (root.BroadcastChannel) {
+                notes.channel = new root.BroadcastChannel(moqui.scopedKey("moqui.book"));
+                notes.channel.onmessage = ({ data }) => { if (data && data.t === "who") notes.channel.postMessage({ t: "here", load: LOAD }); else if (data && data.t === "here") notes.heard.add(String(data.load)); };
+            }
+            root.addEventListener("pagehide", () => { const isStill = notes.isStill() || Date.now() - notes.stoodAt < 2000; Array.from(noted).forEach((key) => { if (!isStill && !silent.has(key)) notes.remove(key); }); });
+        }
+    };
+
+    let readers = 0;
+    // The most that the box over the words takes with a note in it, its text field as it is at first
+    const NOTE_HEIGHT = 184;
     // How often a page is asked for a sign of life, and how many times it may give none
     const BEAT = 1000, MOST_SILENT = 8;
     // What styles and fonts are kept while the book is open, as most of its pages have the same
@@ -125,6 +188,9 @@
     function epub(vm) {
         let pkg = null, items = [], units = [], weights = [], whole = 1, lastLinear = -1, counts = (item) => item.isLinear;
         let holder = null, control = null, stage = { width: 0, height: 0 };
+        // the number of this reader among those of the page, and the book as a note names it
+        const myself = ++readers;
+        let book = "";
         let lastId = 0, now = -1, isOver = false, going = 0, isPair = false;
         // by the index in the spine: {id, index, port, at, isReady, isLaid, size, place, laid (a promise)}
         const frames = new Map();
@@ -232,15 +298,23 @@
         const indexOf = (cfi) => {
             try { const parts = root.Foliate.parse(cfi), first = (parts.parent || parts)[0]; const found = bySpine.get(first[first.length - 1].index); return found === undefined ? -1 : found; } catch (err) { return -1; }
         };
+        // Work and questions by their order, as many are of one moment
+        let order = 0;
+        const ask = (frame) => frame.port.postMessage({ t: "alive", n: order });
+        // The note of a chapter goes once it answers what it was asked at `until` or later
+        function note(frame) { frame.until = Infinity; if (!frame.isNoted) { frame.isNoted = true; notes.add(frame.note, book, frame.index); } }
+        function unnote(frame) { if (frame.isNoted) { frame.isNoted = false; notes.remove(frame.note); } }
         function ensure(index, at) {
             if (frames.has(index)) return frames.get(index);
-            if (items[index].isStuck) {
-                const none = { id: 0, index, port: null, isLaid: true, isBad: "complicated", laid: Promise.resolve(false), placed: Promise.resolve(), size: null, place: null };
+            // one that stopped this page, or one before it, is not laid out by itself
+            if (items[index].isStuck || items[index].ended) {
+                const none = { id: 0, index, port: null, at, isLaid: true, isBad: items[index].isStuck ? "complicated" : "ended", laid: Promise.resolve(false), placed: Promise.resolve(), size: null, place: null };
                 frames.set(index, none);
                 return none;
             }
             const item = items[index], id = ++lastId, channel = new root.MessageChannel();
-            const frame = { id, index, port: channel.port1, at: at || { edge: "start" }, isLaid: false, size: null, place: null, given: {}, heard: 0, needs: 0, since: Date.now(), silent: 0, began: 0, isReady: false };
+            const frame = { id, index, port: channel.port1, at: at || { edge: "start" }, isLaid: false, size: null, place: null, given: {}, heard: 0, needs: 0, since: Date.now(), isReady: false,
+                silent: 0, began: 0, note: LOAD + "." + myself + "." + id, isNoted: false, until: 0 };
             frame.laid = new Promise((resolve) => { frame.settle = resolve; });
             frame.placed = new Promise((resolve) => { frame.arrive = resolve; });
             frames.set(index, frame);
@@ -282,24 +356,32 @@
         // some seconds, while this page's own time runs, goes with its frame and all the others, as they may have a thread together. It is not
         // asked for again in this book, and what was read is shown anew.
         let beaten = 0;
+        notes.beat();
         const beat = root.setInterval(() => {
             const time = Date.now(), isLate = time - beaten > BEAT * 1.8;
             beaten = time;
+            notes.beat();
             let stuck = null;
             frames.forEach((frame) => {
                 if (!frame.isReady || !frame.port) return;
                 if (isLate || root.document.hidden) frame.silent = 0; else frame.silent += 1;
-                frame.port.postMessage({ t: "alive" });
-                // of all that are silent the one that is not laid out yet, else the last that had something new to do
-                if (frame.silent > MOST_SILENT && (!stuck || (stuck.isLaid && (!frame.isLaid || frame.began > stuck.began)))) stuck = frame;
+                ask(frame);
+                if (frame.isNoted && frame.silent > 2) silent.add(frame.note);
+                // of those that are silent it is the one that said last that it goes to work: they have a thread together
+                if (frame.silent > MOST_SILENT && (!stuck || frame.began > stuck.began)) stuck = frame;
             });
             if (stuck && !isMending) mend(stuck);
         }, BEAT);
         let isMending = false;
-        async function mend({ index }) {
+        async function mend(frame) {
+            const { index } = frame;
             isMending = true;
             console.warn("m-book-reader: a page gave no sign of life and was closed", items[index].path);
             items[index].isStuck = true;
+            // its note stays: it is not opened by itself the next time either
+            if (!frame.isNoted) notes.add(frame.note, book, index);
+            frame.isNoted = false;
+            noted.delete(frame.note);
             const place = vm.place, wasShown = isShown(index), had = root.document.activeElement === holder;
             // whoever waits for one of them goes on
             going += 1;
@@ -323,6 +405,7 @@
             if (!frame) return;
             frames.delete(index);
             if (!frame.port) return;
+            unnote(frame);
             frame.port.onmessage = null;
             frame.port.close();
             for (let n = queue.length - 1; n >= 0; n--) if (queue[n].frame === frame) queue.splice(n, 1);
@@ -347,7 +430,10 @@
                 if (!found || found.text === undefined) { frame.port.postMessage({ t: "none" }); spoil(frame, !!found && found.isOver); return; }
                 const item = items[index];
                 const ids = vm.contents.concat(vm.pages).filter((line) => line.spineIndex === index && line.fragment).map((line) => line.fragment).slice(0, 3000);
-                frame.began = Date.now();
+                note(frame);
+                // the browser has the note once what this page does now is done
+                await wait(0);
+                if (frames.get(index) !== frame) return;
                 frame.port.postMessage({ t: "show", page: { text: found.text, isDrawing: String(found.contentType).startsWith("image/svg+xml"), isFixed: item.isFixed, size: item.isFixed && pkg.viewportWidth ? { width: pkg.viewportWidth, height: pkg.viewportHeight } : null, path: item.path, base: item.base, language: pkg.language || "", isRtl: pkg.direction === "rtl", ids },
                     isAhead: !isShown(index), view: tellFrame(frame, "view", true), at: frame.at, marks: { note: tellFrame(frame, "note", true), find: tellFrame(frame, "find", true) } });
             } else if (data.t === "need") {
@@ -356,8 +442,11 @@
                 const message = Object.assign({ t: "member", id: data.id }, found);
                 if (found && found.bytes && !kept.has(data.path)) frame.port.postMessage(message, [found.bytes]); else frame.port.postMessage(message);
             } else if (data.t === "size") { frame.size = { width: num(data.width, 1, 20000), height: num(data.height, 1, 20000) }; placeFrames(); }
-            else if (data.t === "laid") { frame.isLaid = true; frame.ms = data.ms; Object.keys(given).forEach((name) => tellFrame(frame, name)); frame.settle(true); }
-            else if (data.t === "failed") { console.warn("m-book-reader: a page was not shown", items[index].path, text(data.why, 200)); spoil(frame, data.why === "complicated"); }
+            else if (data.t === "alive") { if (data.n >= frame.began) silent.delete(frame.note); if (data.n >= frame.until) unnote(frame); }
+            else if (data.t === "work") frame.began = ++order;
+            else if (data.t === "waiting") unnote(frame);
+            else if (data.t === "laid") { if (!isShown(index)) frame.until = ++order; frame.isLaid = true; ask(frame); frame.ms = data.ms; Object.keys(given).forEach((name) => tellFrame(frame, name)); frame.settle(true); }
+            else if (data.t === "failed") { console.warn("m-book-reader: a page was not shown", items[index].path, text(data.why, 200)); unnote(frame); spoil(frame, data.why === "complicated"); }
             else if (data.t === "place") placed(frame, data);
             // what the person does counts only in what is shown
             else if (data.t === "edge" && isGoing && (frame.isSeen || isShown(index))) { waiting = data.by > 0 ? 1 : -1; return; }
@@ -444,7 +533,7 @@
             let unit = unitOf(index);
             if (unit < 0) { units.splice(Math.max(0, now) + 1, 0, Object.assign([{ index, side: "center" }], { isBeside: true })); unit = unitOf(index); }
             const list = units[unit].map((one) => ensure(one.index, one.index === index ? at : undefined));
-            list.forEach((frame) => { if (!frame.port) return; if (!frame.wasSeen) frame.began = Date.now(); frame.port.postMessage({ t: "now" }); });
+            list.forEach((frame) => { if (frame.port && !frame.wasSeen) { if (frame.isReady) note(frame); frame.port.postMessage({ t: "now" }); } });
             now = unit;
             tells("onState", true);
             pump();
@@ -468,6 +557,8 @@
             list.forEach((frame) => { frame.isSeen = frame.wasSeen = true; });
             Array.from(frames.keys()).forEach((one) => { if (!isShown(one)) { const frame = frames.get(one); frame.isSeen = false; if (!beside().includes(one)) drop(one); } });
             placeFrames();
+            // what is drawn for the first time may stop the browser too: it answers for that once it was drawn
+            list.forEach((frame) => { if (frame.isNoted) root.requestAnimationFrame(() => root.requestAnimationFrame(() => { frame.until = ++order; if (frames.get(frame.index) === frame) ask(frame); })); });
             // the keys go on in the page that is there now
             if (isHeld && root.document.activeElement === vm.$el) holder.focus();
             isHeld = false;
@@ -563,6 +654,10 @@
             whole = sum || 1;
             items.forEach((item) => { if (counts(item)) lastLinear = item.index; });
             plan();
+            book = String(pkg.structureTag || "").slice(0, 200) || "-";
+            const ended = await notes.ended(book);
+            if (isOver) return "";
+            items.forEach((item) => { item.ended = ended.get(item.index) || null; });
             connect(iframe);
             return goTo(position, "open");
         }
@@ -582,6 +677,7 @@
                 signal.abort();
                 root.clearTimeout(ahead);
                 root.clearInterval(beat);
+                notes.beaten = 0;
                 Array.from(frames.keys()).forEach(drop);
                 if (control) { control.onmessage = null; control.close(); }
                 kept.clear();
@@ -601,6 +697,14 @@
                 // one beside the text keeps its place among the others
                 if (index !== undefined && now < 0) { now = text < 0 ? units.filter((unit) => unit[0].index < index).length : text + 1; units.splice(now, 0, Object.assign([{ index, side: "center" }], { isBeside: true })); }
                 if (was !== isPair && index !== undefined && items[index].isFixed) show(index, { edge: "start" }, "layout"); else placeFrames();
+            },
+            // the chapter that a page ended at, as the person asks for it all the same
+            showEnded() {
+                const { index } = units[now][0], { at } = frames.get(index) || {};
+                notes.drop(items[index].ended || []);
+                items[index].ended = null;
+                drop(index);
+                return show(index, at || { edge: "start" }, "layout");
             },
             applyView() { each((frame) => tellFrame(frame, "view")); },
             applyMarks() { each((frame) => tellFrame(frame, "note")); },
@@ -641,7 +745,7 @@
         data() {
             return { phase: "waiting", problem: "", isWaiting: false, isBad: false, bookTitle: "", contents: [], pages: [], landmarks: [], place: null, canGoBack: false,
                 panel: "", isSetting: false, isBare: false, isNarrow: false, isFull: false, isRtlBook: false, stage: { width: 0, height: 0 },
-                selection: null, mark: null, noteText: "", isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
+                selection: null, mark: null, noteText: "", keptNote: "", isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
                 isSignedOut: false, query: "", asked: "", finds: [], found: null, after: null, unread: 0, isSearching: false, searchProblem: "", pageLabel: "", frameKey: 0 };
         },
         computed: {
@@ -738,7 +842,7 @@
                 if (size.width === this.stage.width && size.height === this.stage.height) return;
                 this.stage = size;
                 root.clearTimeout(this.resizing);
-                if (this.engine && !isNow) this.resizing = root.setTimeout(() => { if (this.engine) { this.selection = this.mark = null; this.engine.resize(this.stage); } }, 80);
+                if (this.engine && !isNow) this.resizing = root.setTimeout(() => { if (this.engine) { if (!this.isNoting) this.selection = this.mark = null; this.engine.resize(this.stage); } }, 80);
             },
             viewOf() {
                 const { setup } = this;
@@ -760,7 +864,7 @@
             onPlace(place, reason) {
                 const before = this.line;
                 this.place = place;
-                if (reason === "turn" || reason === "go") { this.selection = this.mark = null; if (this.notice) this.notice = null; }
+                if (reason === "turn" || reason === "go") { if (!this.isWriting()) this.selection = this.mark = null; if (this.notice) this.notice = null; }
                 if (reason === "turn" && (this.isNarrow || this.isFull)) this.bare(true);
                 // a new chapter is said, and so is each screen that the person turned to by a key or a button
                 const isTurned = reason === "turn" && ["key", "button", "edge"].includes(place.how);
@@ -777,8 +881,10 @@
             onEnd() { this.said = L("This is the end of the book."); },
             // the file is another by now: the book is opened anew, at the same place if that is still there
             onChanged() { if (this.isReopening) return; this.isReopening = true; const { place } = this; root.setTimeout(() => { this.isReopening = false; if (this.$el && this.$el.isConnected) this.start(place || undefined); }, 0); },
-            onSelect(selection) { this.isNoting = false; this.mark = null; this.selection = selection; },
-            onMark(id, rect) { const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, cfi: one.cfi, text: one.text, color: one.color, rect }, noteText: one.note || "", isNoting: !!one.note }); },
+            // Whether the note that is open has something typed, which goes only when it is saved or left
+            isWriting() { return this.isNoting && !!(this.selection || this.mark) && this.noteText.trim() !== this.keptNote; },
+            onSelect(selection) { if (this.isWriting()) return; this.isNoting = false; this.mark = null; this.selection = selection; },
+            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, cfi: one.cfi, text: one.text, color: one.color, rect }, noteText: one.note || "", keptNote: (one.note || "").trim(), isNoting: !!one.note }); },
             onNote(note) { this.footnote = note; this.$nextTick(() => { if (this.$refs.footnote) this.$refs.footnote.focus(); }); },
             onOut(href) {
                 href = outside(href);
@@ -796,6 +902,7 @@
             onTap(share, isTouch) {
                 // a click in a frame is not seen by the menu
                 if (this.isSetting) { this.isSetting = false; return; }
+                if (this.isWriting()) return;
                 if (this.selection || this.mark || this.footnote) { this.selection = this.mark = this.footnote = null; return; }
                 // a mouse has the buttons and the wheel: its click only brings the tools of the full screen, or takes them away
                 if (!isTouch) { if (this.isFull || this.isNarrow) this.bare(!this.isBare); return; }
@@ -883,7 +990,7 @@
                 this.leaveSelection();
             },
             leaveSelection() { Object.assign(this, { selection: null, mark: null, isNoting: false, noteText: "" }); if (this.engine) { this.engine.unselect(); this.engine.focus(); } },
-            startNote() { this.isNoting = true; if (!this.mark) this.noteText = ""; this.$nextTick(() => { const el = this.$refs.pop && this.$refs.pop.querySelector("textarea"); if (el) el.focus(); }); },
+            startNote() { this.isNoting = true; if (!this.mark) this.noteText = this.keptNote = ""; this.$nextTick(() => { const el = this.$refs.pop && this.$refs.pop.querySelector("textarea"); if (el) el.focus(); }); },
             copy(text) { root.navigator.clipboard.writeText(text).then(() => { this.said = L("Copied"); }, () => { this.said = L("The text was not copied. Use the keys of your browser."); }); },
             toggleBookmark() {
                 if (this.isReadOnly || !this.place) return;
@@ -998,16 +1105,20 @@
             drawPop() {
                 const one = this.selection || this.mark;
                 if (!one || !one.rect) return null;
-                const { width, height } = this.stage, above = one.rect.top > 72 || one.rect.bottom > height - 72;
+                // a note has more room than the tools alone, and all of it stays to be seen, also over the words
+                const { width, height } = this.stage, own = this.isNoting && !this.isReadOnly ? NOTE_HEIGHT : 52;
+                const above = one.rect.top > own + 16 || one.rect.bottom > height - own - 16, room = Math.max(8, height - own - 8);
                 const x = clamp((one.rect.left + one.rect.right) / 2, Math.min(150, width / 2), Math.max(width - 150, width / 2));
-                const style = Object.assign({ left: x + "px" }, above ? { bottom: clamp(height - one.rect.top + 8, 8, height - 60) + "px" } : { top: clamp(one.rect.bottom + 8, 8, height - 60) + "px" });
+                const style = Object.assign({ left: x + "px" }, above ? { bottom: clamp(height - one.rect.top + 8, 8, room) + "px" } : { top: clamp(one.rect.bottom + 8, 8, room) + "px" });
                 const words = String((this.selection || this.mark).text || "");
                 return h("div", { ref: "pop", class: "m-book-pop", style, role: "group", "aria-label": L("The selected words") }, [
                     h("div", { class: "m-book-pop-row" }, (this.isReadOnly ? [] : Object.keys(MARKS).map((color) => h("button", { type: "button", class: "m-book-color", "data-book-color": color, "aria-label": L("Mark in {color}", { color: L(COLOR_NAMES[color]) }), title: L(COLOR_NAMES[color]), "aria-pressed": this.mark ? String(this.mark.color === color) : undefined, onClick: () => this.paint(color) }))
                         .concat(this.button("edit_note", L("Note"), () => this.startNote(), { dense: true, "data-book-note": "" }))).concat(words ? this.button("content_copy", L("Copy"), () => this.copy(words), { dense: true, "data-book-copy": "" }) : null,
                         words && this.searchBook && words.length < 100 ? this.button("search", L("Search for these words"), () => { this.query = words; this.selection = this.mark = null; this.openPanel("search"); this.search(); }, { dense: true }) : null,
                         this.mark && !this.isReadOnly ? this.button("delete", L("Remove the mark"), () => { this.$emit("highlight-remove", { id: this.mark.id }); this.leaveSelection(); }, { dense: true, "data-book-unmark": "" }) : null)),
-                    this.isNoting && !this.isReadOnly ? h("form", { class: "m-book-pop-note", onSubmit: (event) => { event.preventDefault(); this.saveNote(); } }, [h("textarea", { value: this.noteText, rows: 3, maxlength: 10000, "aria-label": L("Note"), onInput: (event) => { this.noteText = event.target.value; }, onKeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this.saveNote(); } } }), h(part("q-btn"), { type: "submit", unelevated: true, dense: true, noCaps: true, color: "primary", label: L("Save"), class: "q-px-md" })]) : null
+                    this.isNoting && !this.isReadOnly ? h("form", { class: "m-book-pop-note", onSubmit: (event) => { event.preventDefault(); this.saveNote(); } }, [h("textarea", { value: this.noteText, rows: 3, maxlength: 10000, "aria-label": L("Note"), onInput: (event) => { this.noteText = event.target.value; }, onKeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this.saveNote(); } } }), h("div", { class: "m-book-pop-row" }, [
+                        h(part("q-btn"), { flat: true, dense: true, noCaps: true, label: L("Cancel"), class: "q-px-sm", "data-book-note-cancel": "", onClick: () => this.leaveSelection() }),
+                        h(part("q-btn"), { type: "submit", unelevated: true, dense: true, noCaps: true, color: "primary", label: L("Save"), class: "q-px-md" })])]) : null
                 ]);
             },
             drawFootnote() {
@@ -1051,8 +1162,9 @@
                         h("div", { ref: "stage", class: "m-book-stage" }, [
                             this.phase === "failed" ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.problem), h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start() })])
                                 : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: "/bookFrame" + (moqui.assetVersion ? "?v=" + encodeURIComponent(moqui.assetVersion) : ""), title: this.bookTitle || L("Book"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
-                            this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : this.isBad === "complicated" ? L("This page of the book is too complicated to be shown.") : L("This page of the book could not be shown.")),
-                                this.isBad === "complicated" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
+                            this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : this.isBad === "ended" ? L("The browser stopped at this chapter last time.") : this.isBad === "complicated" ? L("This page of the book is too complicated to be shown.") : L("This page of the book could not be shown.")),
+                                this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Show it anyway"), "data-book-anyway": "", onClick: () => this.engine.showEnded() }) : null,
+                                this.isBad === "complicated" || this.isBad === "ended" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
                             this.isWaiting ? h("div", { class: "m-book-state" }, h(part("q-spinner"), { size: "40px" })) : null,
                             this.drawPop(), this.drawFootnote()
                         ]),

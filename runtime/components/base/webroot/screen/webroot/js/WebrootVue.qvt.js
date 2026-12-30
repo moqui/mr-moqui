@@ -87,6 +87,10 @@
         }
     };
     moqui.beforeLogoutHooks.add(() => moqui.shellIndicators.clear());
+    // What the book reader noted of the chapters at which the browser stopped (js/WebrootBookReader.js, which this page may not have loaded)
+    moqui.beforeLogoutHooks.add(() => {
+        try { moqui.storageKeys(root.localStorage, "moqui.book.open." + String((moqui.config && moqui.config.userId) || "") + "/").forEach((key) => root.localStorage.removeItem(key)); } catch (err) { /* no storage */ }
+    });
 
     moqui.getQuasarColor = (bootstrapColor) => {
         // Quasar colors: primary, secondary, accent, dark, positive, negative, info, warning

@@ -16,6 +16,7 @@
 
 use super::bounds::{Size, Styles};
 use super::css::Place;
+use super::looks::Looks;
 use super::refs::{Kind, Refs};
 use super::tree::{Rules, Space, Tree};
 use super::{bounds, clean, css, opf, Fault};
@@ -86,19 +87,20 @@ pub(super) fn cleaned(bytes: &[u8], kind: Kind, refs: &Refs) -> Result<Tree, Fau
     Ok(tree)
 }
 
-/// The tree of a page of `kind` that is to be shown, cleaned and held to what a browser can do, and what it comes to.
+/// The tree of a page of `kind` that is to be shown, cleaned and held to what a browser can do, and what it comes to; `sheets` has the
+/// looks of the style sheets that it may take in.
 ///
 /// # Errors
 ///
 /// As [`cleaned`], and [`Fault::TooComplicated`].
-pub(super) fn settled(bytes: &[u8], kind: Kind, refs: &Refs) -> Result<(Tree, Size), Fault> {
+pub(super) fn settled(bytes: &[u8], kind: Kind, refs: &Refs, sheets: Looks) -> Result<(Tree, Size), Fault> {
     // a tree that is more than one of this server's holds is more than a browser's too
     let mut tree = read_as(&text_of(bytes), kind).map_err(|fault| match fault {
         Fault::TooLarge => Fault::TooComplicated,
         other => other,
     })?;
     let styles = clean::clean(&mut tree, refs);
-    let size = bounds::settle(&mut tree, &styles)?;
+    let size = bounds::settle(&mut tree, &styles, sheets)?;
     Ok((tree, size))
 }
 

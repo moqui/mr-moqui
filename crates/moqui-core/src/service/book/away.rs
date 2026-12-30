@@ -26,6 +26,7 @@ use serde_json::{json, Value as Json};
 
 use super::bounds::Size;
 use super::contents::{self, Lists};
+use super::looks::Looks;
 use super::refs::{Kind, Refs};
 use super::search::{self, Hit, Room};
 use super::sheets::Sheet;
@@ -50,11 +51,15 @@ pub(super) enum Ask {
         path: String,
         kind: Kind,
         members: HashMap<String, Kind>,
+        /// Those of the book's style sheets.
+        looks: Looks,
+        fixed: bool,
     },
     /// Style sheets, by their paths, for what each takes in of the others: a [`Sheet`] for each.
     Sheets {
         paths: Vec<String>,
         members: HashMap<String, Kind>,
+        fixed: bool,
     },
     /// Pages to look for words in, and how much may be found: [`Finds`].
     Find {
@@ -144,27 +149,34 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
                 size,
             }))?
         }
-        Ask::Clean { path, kind, members } => {
+        Ask::Clean {
+            path,
+            kind,
+            members,
+            looks,
+            fixed,
+        } => {
             let bytes = next(true)?.unwrap_or_default();
-            let refs = Refs::new(&path, members);
+            let refs = Refs::new(&path, members).fixed(fixed);
             let (size, text, load) = if kind == Kind::Style {
                 (None, pages::style(bytes, &refs).0, Size::default())
             } else {
-                let (tree, load) = pages::settled(bytes, kind, &refs)?;
+                let (tree, load) = pages::settled(bytes, kind, &refs, looks)?;
                 (pages::size(&tree), tree.write(), load)
             };
             let sheets = refs.sheets();
             return Ok((said(serde_json::to_value(Cleaned { size, sheets, load }))?, Some(text)));
         }
-        Ask::Sheets { paths, members } => {
+        Ask::Sheets { paths, members, fixed } => {
             let mut sheets = Vec::new();
             for path in paths {
-                let refs = Refs::new(&path, members.clone());
+                let refs = Refs::new(&path, members.clone()).fixed(fixed);
                 let (css, styles) = pages::style(next(true)?.unwrap_or_default(), &refs);
                 sheets.push(Sheet {
                     bytes: css.len() as u64,
                     rules: styles.rules,
                     tables: styles.tables,
+                    looks: styles.looks,
                     imports: refs.sheets(),
                 });
             }

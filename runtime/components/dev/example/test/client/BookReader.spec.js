@@ -76,6 +76,33 @@ feature("the book opens again where it was left, and words are found", {
     },
 })
 
+feature("a note that is being written stays open as the window gets smaller, until it is left", {
+    expect() {
+        const written = () => page.evaluate(() => document.querySelector(".m-book-pop-note textarea")?.value ?? null)
+        press("[data-book-search]")
+        page.evaluate(() => { document.querySelector(".m-book iframe").focus(); return true })
+        page.settle()
+        page.keyboard.press("Tab")
+        page.keyboard.press("Control+A")
+        page.waitFor(() => { const one = document.querySelector("[data-book-note]"); if (one) one.click(); return !!one })
+        page.waitFor(() => document.activeElement.matches(".m-book-pop-note textarea"))
+        page.keyboard.type("By the water")
+        // as low as with the keyboard of a phone, and narrower than the width at which the application changes its layout
+        for (const [width, height] of [[560, 420], [1000, 700]]) {
+            page.setViewport(width, height)
+            page.waitFor((width) => window.innerWidth === width && document.querySelector(".m-book").getBoundingClientRect().width <= width, { arg: width })
+            page.settle()
+            written() == "By the water"
+            // all of its box can be seen
+            page.waitFor(() => { const box = document.querySelector(".m-book-pop").getBoundingClientRect(), stage = document.querySelector(".m-book-stage").getBoundingClientRect(); return box.top >= stage.top && box.bottom <= stage.bottom })
+        }
+        press("[data-book-note-cancel]")
+        page.waitFor(() => !document.querySelector(".m-book-pop, .m-book.is-narrow"))
+        press("[data-book-search]")
+        page.waitFor(() => !!document.querySelector("[data-book-tab=contents]"))
+    },
+})
+
 feature("what is asked for while a chapter is laid out waits for it: a turn, and a new size of the text", {
     expect() {
         const lines = (label) => page.waitFor((label) => { const one = Array.from(document.querySelectorAll(".m-book-line")).find((el) => el.innerText === label); if (one) one.click(); return !!one }, { arg: label })
@@ -141,6 +168,38 @@ feature("a chapter that is too much to be shown is said to be, with a way on to 
         page.waitFor(() => document.querySelector(".m-book-state")?.innerText.includes("too complicated to be shown"))
         press(".m-book-state button")
         page.waitFor(() => !document.querySelector(".m-book-state"))
-        isIn("The Gate")
+        isIn("The Long Way")
+    },
+})
+
+feature("a chapter at which the browser stopped is laid out again only when the person asks for it", {
+    expect() {
+        const open = (name) => {
+            press(".m-book-bar .q-select")
+            page.waitFor((name) => { const one = Array.from(document.querySelectorAll(".q-menu [role=option]")).find((el) => el.innerText === name); if (one) one.click(); return !!one }, { arg: name })
+        }
+        const notes = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes("moqui.book.open.")).length)
+        open("Pictures")
+        page.waitFor(() => document.querySelector(".m-book-title").innerText === "Four Seasons")
+        // nothing is left of a chapter that came; the note of one at which a page ended is as those that the reader writes
+        page.waitFor(() => !Object.keys(localStorage).some((key) => key.includes("moqui.book.open.")))
+        page.evaluate(async () => {
+            const own = Storage.prototype.setItem
+            Storage.prototype.setItem = function (key, value) { if (key.includes("moqui.book.open.")) window.lastNote = [key, value]; return own.call(this, key, value) }
+            const book = await (await fetch("/apps/gallery/Book/book?kind=text")).json()
+            const key = moqui.scopedKey(`moqui.book.open.${moqui.config.userId}/ended.1.1`)
+            localStorage.setItem(key, JSON.stringify({ book: book.structureTag, member: book.spineList.findIndex((one) => one.path.includes("three.xhtml")), at: Date.now() }))
+            return true
+        })
+        open("Text")
+        page.waitFor(() => document.querySelector(".m-book-state")?.innerText.includes("The browser stopped at this chapter last time"))
+        // it goes with a sign-out
+        const kept = page.evaluate(() => { const all = Object.assign({}, localStorage); moqui.beforeLogoutHooks.forEach((hook) => { if (String(hook).includes("moqui.book.open.")) hook() }); return all })
+        notes() == 0
+        Object.keys(kept).some((key) => key.endsWith("/ended.1.1"))
+        press("[data-book-anyway]")
+        page.waitFor(() => !document.querySelector(".m-book-state") && document.querySelector(".m-book-chapter").innerText === "The Long Way")
+        page.waitFor(() => !Object.keys(localStorage).some((key) => key.includes("moqui.book.open.")))
+        Object.keys(JSON.parse(page.evaluate(() => window.lastNote[1]))).sort().join() == "at,book,member"
     },
 })

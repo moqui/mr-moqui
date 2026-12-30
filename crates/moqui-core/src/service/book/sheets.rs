@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::bounds::Size;
+use super::looks::Looks;
 
 /// The sheets that a page or a sheet may have in it, and the bytes of all of them, which is as much as the reader takes.
 const MOST_SHEETS: usize = 64;
@@ -36,19 +37,8 @@ pub(super) struct Sheet {
     /// Its rules, and whether it makes tables ([`super::bounds::Styles`]).
     pub(super) rules: u64,
     pub(super) tables: bool,
+    pub(super) looks: Looks,
     pub(super) imports: Vec<String>,
-}
-
-impl Sheet {
-    /// One that was not looked at: a rule for each few of its bytes.
-    pub(super) fn of_size(bytes: u64) -> Self {
-        Self {
-            bytes,
-            rules: bytes / 40,
-            tables: false,
-            imports: Vec::new(),
-        }
-    }
 }
 
 /// How much is in a sheet, or in a few, with those that they take in.
@@ -78,9 +68,6 @@ impl Weight {
 pub(super) struct Sheets(BTreeMap<String, (Weight, Vec<String>)>);
 
 impl Sheets {
-    /// The most sheets of a book whose imports are looked at.
-    pub(super) const MOST: usize = 200;
-
     pub(super) fn of(sheets: &BTreeMap<String, Sheet>) -> Self {
         let mut kept = Self::default();
         for path in sheets.keys() {
@@ -89,8 +76,8 @@ impl Sheets {
         kept
     }
 
-    /// The weight of the sheet at `path`, whose imports are settled first; none for one that `within` it is. It goes as deep as
-    /// there are sheets with imports, of which there are [`Self::MOST`].
+    /// The weight of the sheet at `path`, whose imports are settled first; none for one that `within` it is, or that is
+    /// deeper than a page has sheets.
     fn weigh<'a>(
         &mut self,
         path: &'a str,
@@ -100,7 +87,7 @@ impl Sheets {
         if let Some((weight, _)) = self.0.get(path) {
             return Some(*weight);
         }
-        if within.contains(&path) {
+        if within.contains(&path) || within.len() >= MOST_SHEETS {
             return None;
         }
         let sheet = sheets.get(path)?;
@@ -124,6 +111,10 @@ impl Sheets {
         within.pop();
         self.0.insert(path.to_string(), (weight, imports));
         Some(weight)
+    }
+
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.0.contains_key(path)
     }
 
     /// The sheets that the one at `path` takes in.

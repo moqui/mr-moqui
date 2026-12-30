@@ -14,7 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The book reader over a book made on the server: what a page gives it and what it keeps of what comes out. -->
 <template><div class="m-page-fill">
     <m-book-reader ref="reader" :source-key="kind" :load-package="loadPackage" :load-member="loadMember" :search-book="searchBook" v-model:settings="settings"
-            :position="positions[kind]" :highlights="marks" :bookmarks="bookmarks" height="calc(100vh - 110px)"
+            :position="positions[kind]" :highlights="marks" :bookmarks="bookmarks" height="calc(100vh - var(--m-foot, 0px) - 110px)"
             @position="positions[kind] = $event" @highlight="mark" @highlight-change="change" @highlight-remove="marks = marks.filter((one) => one.id !== $event.id)"
             @bookmark="bookmarks.push(Object.assign({id: ++last}, $event))" @bookmark-remove="bookmarks = bookmarks.filter((one) => one.id !== $event.id)">
         <template #actions="{ isDark }"><q-select :dark="isDark" :model-value="kind" @update:model-value="open" dense borderless options-dense emit-value map-options :options="kinds" label="Book" style="min-width:110px"></q-select></template>
