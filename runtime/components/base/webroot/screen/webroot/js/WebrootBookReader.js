@@ -113,6 +113,8 @@
     const AT_ONCE = 3, TRIES = 7;
     // What a page may ask for in all, and say in a second
     const MOST_NEEDS = 6000, MOST_HEARD = 120;
+    // How often a page is asked for a sign of life, and how many times it may give none
+    const BEAT = 1000, MOST_SILENT = 8;
     // What styles and fonts are kept while the book is open, as most of its pages have the same
     const KEPT_BYTES = 16 * 1024 * 1024;
     const FACE = "/libs/atkinson-next/atkinson-hyperlegible-next-";
@@ -144,6 +146,7 @@
                 if (given.status === 429 || given.status === 503) return { isBusy: true, after: Number(given.headers.get("Retry-After")) || 0 };
                 if (given.status === 409) return { isChanged: true };
                 if (given.status === 401) return { isSignedOut: true };
+                if (given.status === 422) return { isOver: true };
                 if (!given.ok) return null;
                 const contentType = (given.headers.get("Content-Type") || "").split(";")[0];
                 given = what === "part" ? { contentType, bytes: await given.arrayBuffer() } : { contentType, text: await given.text() };
@@ -152,6 +155,7 @@
             if (given.reasonCode === "busy") return { isBusy: true, after: 0 };
             if (given.reasonCode === "changed") return { isChanged: true };
             if (given.reasonCode === "signedOut") return { isSignedOut: true };
+            if (given.reasonCode === "tooComplicated") return { isOver: true };
             if (given.reasonCode) return null;
             if (given.text !== undefined && given.text !== null && what !== "part") return { text: String(given.text), contentType: given.contentType };
             // a drawing is a picture too
@@ -167,6 +171,7 @@
                     if (isOver) return null;
                     const status = statusOf(err);
                     if (status === 401) { tells("onSignedOut"); return null; }
+                    if (status === 422) return { isOver: true };
                     // no answer at all is tried again too
                     if (status && status !== 429 && status < 502) { console.warn("m-book-reader: " + job.path, err); return null; }
                     found = { isBusy: true, after: 0 };
@@ -229,12 +234,17 @@
         };
         function ensure(index, at) {
             if (frames.has(index)) return frames.get(index);
+            if (items[index].isStuck) {
+                const none = { id: 0, index, port: null, isLaid: true, isBad: "complicated", laid: Promise.resolve(false), placed: Promise.resolve(), size: null, place: null };
+                frames.set(index, none);
+                return none;
+            }
             const item = items[index], id = ++lastId, channel = new root.MessageChannel();
-            const frame = { id, index, port: channel.port1, at: at || { edge: "start" }, isLaid: false, size: null, place: null, given: {}, heard: 0, needs: 0, since: 0 };
+            const frame = { id, index, port: channel.port1, at: at || { edge: "start" }, isLaid: false, size: null, place: null, given: {}, heard: 0, needs: 0, since: Date.now(), silent: 0, began: 0, isReady: false };
             frame.laid = new Promise((resolve) => { frame.settle = resolve; });
             frame.placed = new Promise((resolve) => { frame.arrive = resolve; });
             frames.set(index, frame);
-            frame.port.onmessage = ({ data }) => { if (frames.get(index) === frame && data && typeof data.t === "string" && !isFlood(frame, data)) heard(frame, data); };
+            frame.port.onmessage = ({ data }) => { if (frames.get(index) === frame && data && typeof data.t === "string" && !isFlood(frame, data)) { frame.silent = 0; heard(frame, data); } };
             control.postMessage({ t: "open", id, title: titleOf(index) }, [channel.port2]);
             placeFrames();
             frame.text = need(frame, item.path, "page");
@@ -244,11 +254,12 @@
         function isFlood(frame, data) {
             if (data.t === "need") frame.needs += 1;
             else {
+                // so many for each second since the one before, saved up for some seconds: after the application was at work they come at once
                 const time = Date.now();
-                if (time - frame.since > 1000) { frame.since = time; frame.heard = 0; }
-                frame.heard += 1;
+                frame.heard = Math.max(0, frame.heard - (time - frame.since) * MOST_HEARD / 1000) + 1;
+                frame.since = time;
             }
-            if (frame.needs <= MOST_NEEDS && frame.heard <= MOST_HEARD) return false;
+            if (frame.needs <= MOST_NEEDS && frame.heard <= MOST_HEARD * 10) return false;
             console.warn("m-book-reader: a page said too much and was closed", items[frame.index].path);
             lose(frame.index);
             return true;
@@ -262,18 +273,56 @@
             hold();
         }
         // One that cannot be shown. The reader says so where it is the one that is read, and not for the one after it.
-        function spoil(frame) {
-            Object.assign(frame, { isLaid: true, isBad: true });
+        function spoil(frame, isOver) {
+            Object.assign(frame, { isLaid: true, isBad: isOver || frame.isBad === "complicated" ? "complicated" : true });
             frame.settle(true);
-            if (isShown(frame.index) && !isGoing) tells("onState", false, false, true);
+            if (isShown(frame.index) && !isGoing) tells("onState", false, false, frame.isBad);
+        }
+        // A page may keep its browser at work for good, in spite of all its limits. Each is asked for a sign of life; one that gives none for
+        // some seconds, while this page's own time runs, goes with its frame and all the others, as they may have a thread together. It is not
+        // asked for again in this book, and what was read is shown anew.
+        let beaten = 0;
+        const beat = root.setInterval(() => {
+            const time = Date.now(), isLate = time - beaten > BEAT * 1.8;
+            beaten = time;
+            let stuck = null;
+            frames.forEach((frame) => {
+                if (!frame.isReady || !frame.port) return;
+                if (isLate || root.document.hidden) frame.silent = 0; else frame.silent += 1;
+                frame.port.postMessage({ t: "alive" });
+                // of all that are silent the one that is not laid out yet, else the last that had something new to do
+                if (frame.silent > MOST_SILENT && (!stuck || (stuck.isLaid && (!frame.isLaid || frame.began > stuck.began)))) stuck = frame;
+            });
+            if (stuck && !isMending) mend(stuck);
+        }, BEAT);
+        let isMending = false;
+        async function mend({ index }) {
+            isMending = true;
+            console.warn("m-book-reader: a page gave no sign of life and was closed", items[index].path);
+            items[index].isStuck = true;
+            const place = vm.place, wasShown = isShown(index), had = root.document.activeElement === holder;
+            // whoever waits for one of them goes on
+            going += 1;
+            Array.from(frames.keys()).forEach(drop);
+            control.onmessage = null;
+            control.close();
+            const iframe = await vm.reframe();
+            isMending = false;
+            if (isOver || !iframe) return;
+            connect(iframe);
+            if (had) holder.focus();
+            const [first] = units[now];
+            if (wasShown || !place || place.spineIndex !== first.index) show(first.index, { edge: "start" }, "layout");
+            else show(first.index, { cfi: place.cfi }, "layout");
         }
         let isHeld = false;
-        const hold = () => { if (holder && root.document.activeElement === holder && !frames.has(units[now][0].index)) { isHeld = true; vm.$el.focus({ preventScroll: true }); } };
+        const hold = () => { if (holder && root.document.activeElement === holder && !(frames.get(units[now][0].index) || {}).port) { isHeld = true; vm.$el.focus({ preventScroll: true }); } };
         const titleOf = (index) => { const line = lineAt(vm.contents, index, []); return [vm.bookTitle, line && line.label].filter(Boolean).join(", ").slice(0, 300) || L("Book"); };
         function drop(index) {
             const frame = frames.get(index);
             if (!frame) return;
             frames.delete(index);
+            if (!frame.port) return;
             frame.port.onmessage = null;
             frame.port.close();
             for (let n = queue.length - 1; n >= 0; n--) if (queue[n].frame === frame) queue.splice(n, 1);
@@ -290,15 +339,17 @@
         async function heard(frame, data) {
             const { index } = frame;
             if (data.t === "ready") {
+                frame.isReady = true;
                 await sendFonts(frame);
                 const found = await frame.text;
                 frame.text = null;
                 if (frames.get(index) !== frame) return;
-                if (!found || found.text === undefined) { frame.port.postMessage({ t: "none" }); spoil(frame); return; }
+                if (!found || found.text === undefined) { frame.port.postMessage({ t: "none" }); spoil(frame, !!found && found.isOver); return; }
                 const item = items[index];
                 const ids = vm.contents.concat(vm.pages).filter((line) => line.spineIndex === index && line.fragment).map((line) => line.fragment).slice(0, 3000);
+                frame.began = Date.now();
                 frame.port.postMessage({ t: "show", page: { text: found.text, isDrawing: String(found.contentType).startsWith("image/svg+xml"), isFixed: item.isFixed, size: item.isFixed && pkg.viewportWidth ? { width: pkg.viewportWidth, height: pkg.viewportHeight } : null, path: item.path, base: item.base, language: pkg.language || "", isRtl: pkg.direction === "rtl", ids },
-                    view: tellFrame(frame, "view", true), at: frame.at, marks: { note: tellFrame(frame, "note", true), find: tellFrame(frame, "find", true) } });
+                    isAhead: !isShown(index), view: tellFrame(frame, "view", true), at: frame.at, marks: { note: tellFrame(frame, "note", true), find: tellFrame(frame, "find", true) } });
             } else if (data.t === "need") {
                 const found = await need(frame, text(data.path, 2000), ["page", "style"].includes(data.what) ? data.what : "part", data.isLater);
                 if (frames.get(index) !== frame) return;
@@ -306,7 +357,7 @@
                 if (found && found.bytes && !kept.has(data.path)) frame.port.postMessage(message, [found.bytes]); else frame.port.postMessage(message);
             } else if (data.t === "size") { frame.size = { width: num(data.width, 1, 20000), height: num(data.height, 1, 20000) }; placeFrames(); }
             else if (data.t === "laid") { frame.isLaid = true; frame.ms = data.ms; Object.keys(given).forEach((name) => tellFrame(frame, name)); frame.settle(true); }
-            else if (data.t === "failed") { console.warn("m-book-reader: a page was not shown", items[index].path, text(data.why, 200)); spoil(frame); }
+            else if (data.t === "failed") { console.warn("m-book-reader: a page was not shown", items[index].path, text(data.why, 200)); spoil(frame, data.why === "complicated"); }
             else if (data.t === "place") placed(frame, data);
             // what the person does counts only in what is shown
             else if (data.t === "edge" && isGoing && (frame.isSeen || isShown(index))) { waiting = data.by > 0 ? 1 : -1; return; }
@@ -381,9 +432,9 @@
         let isGoing = false, waiting = 0;
         const goOn = () => { const by = waiting; isGoing = false; waiting = 0; if (by) turn(by); };
         const unitOf = (index) => units.findIndex((unit) => unit.some((one) => one.index === index));
-        // Show a page of the spine at a place; answers whether the place was found
+        // Show a page of the spine at a place; answers whether the place was found, and null when the person went elsewhere before it was
         async function show(index, at, reason) {
-            if (isOver) return false;
+            if (isOver) return null;
             const mine = ++going;
             isGoing = true;
             waiting = 0;
@@ -393,13 +444,14 @@
             let unit = unitOf(index);
             if (unit < 0) { units.splice(Math.max(0, now) + 1, 0, Object.assign([{ index, side: "center" }], { isBeside: true })); unit = unitOf(index); }
             const list = units[unit].map((one) => ensure(one.index, one.index === index ? at : undefined));
+            list.forEach((frame) => { if (!frame.port) return; if (!frame.wasSeen) frame.began = Date.now(); frame.port.postMessage({ t: "now" }); });
             now = unit;
             tells("onState", true);
             pump();
             const isLate = root.setTimeout(() => { if (mine === going) tells("onState", true, true); }, 250);
             await Promise.all(list.map((frame) => frame.laid));
             root.clearTimeout(isLate);
-            if (mine !== going || isOver) return false;
+            if (mine !== going || isOver) return null;
             const main = frames.get(index);
             // it went elsewhere while it was laid out, and was closed
             if (!main) { tells("onState", false, false, true); hold(); goOn(); return true; }
@@ -412,15 +464,15 @@
             }
             if (!main.isBad) await Promise.race([main.placed, wait(2000)]);
             main.isGoing = false;
-            if (mine !== going || isOver) return false;
+            if (mine !== going || isOver) return null;
             list.forEach((frame) => { frame.isSeen = frame.wasSeen = true; });
             Array.from(frames.keys()).forEach((one) => { if (!isShown(one)) { const frame = frames.get(one); frame.isSeen = false; if (!beside().includes(one)) drop(one); } });
             placeFrames();
             // the keys go on in the page that is there now
             if (isHeld && root.document.activeElement === vm.$el) holder.focus();
             isHeld = false;
-            if (holder && root.document.activeElement === holder) control.postMessage({ t: "focus", id: main.id });
-            tells("onState", false, false, !!main.isBad);
+            if (holder && root.document.activeElement === holder) { if (main.port) control.postMessage({ t: "focus", id: main.id }); else hold(); }
+            tells("onState", false, false, main.isBad || false);
             if (main.isLost) { goOn(); return false; }
             tell(reason);
             root.clearTimeout(ahead);
@@ -474,21 +526,28 @@
         // Where the person was, in a book that is as it was; else by the text there, in its page and then in the whole book
         async function goTo(position, reason) {
             const start = units[0][0].index;
-            if (!position || (!position.cfi && !(position.fraction > 0))) { await show(start, { edge: "start" }, reason); return "start"; }
+            if (!position || (!position.cfi && !(position.fraction > 0))) { return await show(start, { edge: "start" }, "layout") === null ? "" : "start"; }
             const isChanged = !!position.structureTag && !!pkg.structureTag && position.structureTag !== pkg.structureTag;
             const byPath = isChanged && position.memberPath ? items.findIndex((item) => item.path === position.memberPath) : -1;
             const index = byPath >= 0 ? byPath : position.cfi ? indexOf(position.cfi) : -1;
-            if (index >= 0 && items[index].path && await show(index, { cfi: position.cfi, text: position.text, isChanged }, reason) && (!isChanged || position.text)) return isChanged ? "text" : "same";
-            if (isOver) return "";
+            if (index >= 0 && items[index].path) {
+                const isFound = await show(index, { cfi: position.cfi, text: position.text, isChanged }, reason);
+                // the person is where they went meanwhile
+                if (isFound === null) return "";
+                if (isFound && (!isChanged || position.text)) return isChanged ? "text" : "same";
+            }
             if (position.text && vm.searchBook) {
+                const mine = going;
                 try {
                     const found = await answerOf(() => vm.searchBook({ query: position.text.slice(0, 60).replace(/\s+\S*$/, ""), limit: 1, signal: signal.signal }));
-                    if (found && found.matchList && found.matchList.length && await goCfi(found.matchList[0].cfi, reason)) return "text";
+                    if (mine !== going || isOver) return "";
+                    const isFound = found && found.matchList && found.matchList.length ? await goCfi(found.matchList[0].cfi, reason) : false;
+                    if (isFound === null) return "";
+                    if (isFound) return "text";
                 } catch (err) { console.info("m-book-reader: the place was not looked for", err); }
             }
-            if (isOver) return "";
-            await goShare(position.fraction || 0, reason);
-            return "share";
+            // a guess is no place that the person chose: what they had stays kept until they move
+            return await goShare(position.fraction || 0, "layout") === null ? "" : "share";
         }
         async function open(given, iframe, size, position) {
             if (!vm.loadMember) throw new Error("loadMember is needed for an EPUB");
@@ -504,12 +563,15 @@
             whole = sum || 1;
             items.forEach((item) => { if (counts(item)) lastLinear = item.index; });
             plan();
+            connect(iframe);
+            return goTo(position, "open");
+        }
+        function connect(iframe) {
             const channel = new root.MessageChannel();
             holder = iframe;
             control = channel.port1;
             control.onmessage = ({ data }) => { if (data && data.t === "left") frames.forEach((frame, index) => { if (frame.id === data.id) { console.warn("m-book-reader: a page went elsewhere and was closed"); lose(index); } }); };
             holder.contentWindow.postMessage({ t: "book" }, root.location.origin, [channel.port2]);
-            return goTo(position, "open");
         }
         const each = (run) => frames.forEach((frame, index) => { if (frame.isLaid && !frame.isBad) run(frame, index); });
         self = {
@@ -519,6 +581,7 @@
                 isOver = true;
                 signal.abort();
                 root.clearTimeout(ahead);
+                root.clearInterval(beat);
                 Array.from(frames.keys()).forEach(drop);
                 if (control) { control.onmessage = null; control.close(); }
                 kept.clear();
@@ -658,6 +721,14 @@
                 if (!this.panel && !this.isSetting && (!at || at === root.document.body || this.$el.contains(at))) engine.focus();
             },
             fail(text, reasonCode) { Object.assign(this, { phase: "failed", problem: text, isWaiting: false }); this.$emit("error", { reasonCode: reasonCode || "failed", message: text }); },
+            // the frame anew, for the engine: the one before does not answer
+            async reframe() {
+                const { engine } = this;
+                this.frameKey += 1;
+                await this.$nextTick();
+                await this.framed;
+                return this.engine === engine ? this.$refs.frame : null;
+            },
             onFrame() { if (this.frameLoaded) this.frameLoaded(); },
             measure(isNow) {
                 const { stage } = this.$refs;
@@ -685,7 +756,7 @@
             },
 
             // ---- what the engine says ----
-            onState(isWaiting, isLate, isBad) { this.isWaiting = !!isWaiting && (!!isLate || this.isWaiting); this.isBad = !!isBad; },
+            onState(isWaiting, isLate, isBad) { this.isWaiting = !!isWaiting && (!!isLate || this.isWaiting); this.isBad = isBad || false; },
             onPlace(place, reason) {
                 const before = this.line;
                 this.place = place;
@@ -980,7 +1051,8 @@
                         h("div", { ref: "stage", class: "m-book-stage" }, [
                             this.phase === "failed" ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.problem), h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start() })])
                                 : h("iframe", { ref: "frame", key: this.frameKey, class: "m-book-frame", src: "/bookFrame" + (moqui.assetVersion ? "?v=" + encodeURIComponent(moqui.assetVersion) : ""), title: this.bookTitle || L("Book"), referrerpolicy: "no-referrer", allow: "", onLoad: this.onFrame }),
-                            this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : L("This page of the book could not be shown.")), h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
+                            this.isBad && isOpen ? h("div", { class: "m-book-state", role: "alert" }, [h("p", {}, this.isSignedOut ? L(SIGNED_OUT) : this.isBad === "complicated" ? L("This page of the book is too complicated to be shown.") : L("This page of the book could not be shown.")),
+                                this.isBad === "complicated" ? h(part("q-btn"), { outline: true, noCaps: true, label: L("Go on to the next one"), onClick: () => this.step(1) }) : h(part("q-btn"), { outline: true, noCaps: true, label: L("Try again"), onClick: () => this.start(this.place || undefined) })]) : null,
                             this.isWaiting ? h("div", { class: "m-book-state" }, h(part("q-spinner"), { size: "40px" })) : null,
                             this.drawPop(), this.drawFootnote()
                         ]),

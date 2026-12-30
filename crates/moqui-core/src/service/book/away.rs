@@ -24,6 +24,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use super::bounds::Size;
 use super::contents::{self, Lists};
 use super::refs::{Kind, Refs};
 use super::search::{self, Hit, Room};
@@ -78,6 +79,8 @@ pub(super) struct Cleaned {
     pub(super) size: Option<(u32, u32)>,
     /// The paths of the style sheets that it takes in.
     pub(super) sheets: Vec<String>,
+    /// What a page comes to without them.
+    pub(super) load: Size,
 }
 
 /// What was found in the pages of an [`Ask::Find`].
@@ -144,22 +147,24 @@ fn work(ask: Ask, members: &[&[u8]]) -> Result<Answer, Fault> {
         Ask::Clean { path, kind, members } => {
             let bytes = next(true)?.unwrap_or_default();
             let refs = Refs::new(&path, members);
-            let (size, text) = if kind == Kind::Style {
-                (None, pages::style(bytes, &refs))
+            let (size, text, load) = if kind == Kind::Style {
+                (None, pages::style(bytes, &refs).0, Size::default())
             } else {
-                let tree = pages::cleaned(bytes, kind, &refs)?;
-                (pages::size(&tree), tree.write())
+                let (tree, load) = pages::settled(bytes, kind, &refs)?;
+                (pages::size(&tree), tree.write(), load)
             };
             let sheets = refs.sheets();
-            return Ok((said(serde_json::to_value(Cleaned { size, sheets }))?, Some(text)));
+            return Ok((said(serde_json::to_value(Cleaned { size, sheets, load }))?, Some(text)));
         }
         Ask::Sheets { paths, members } => {
             let mut sheets = Vec::new();
             for path in paths {
                 let refs = Refs::new(&path, members.clone());
-                let css = pages::style(next(true)?.unwrap_or_default(), &refs);
+                let (css, styles) = pages::style(next(true)?.unwrap_or_default(), &refs);
                 sheets.push(Sheet {
                     bytes: css.len() as u64,
+                    rules: styles.rules,
+                    tables: styles.tables,
                     imports: refs.sheets(),
                 });
             }

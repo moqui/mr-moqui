@@ -24,7 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response type="none"/>
     </transition>
-    <!-- a member as it is, with a status that the reader knows: 503 to ask again, 409 for another version of the book -->
+    <!-- a member as it is, with a status that the reader knows: 503 to ask again, 409 for another version of the book,
+        422 for a page that is too much to be shown -->
     <transition name="member" method="get" read-only="true">
         <parameter name="kind"/><parameter name="memberPath"/><parameter name="structureTag"/>
         <actions>
@@ -32,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 if (member.text != null) ec.web.sendTextResponse(member.text, member.contentType, null)
                 else if (member.contentBytes) ec.web.sendBytesResponse(member.contentBytes, member.contentType, true, null)
-                else ec.web.sendError(member.reasonCode === 'busy' ? 503 : member.reasonCode === 'changed' ? 409 : 404, member.message || 'Not in the book', null)
+                else ec.web.sendError(member.reasonCode === 'busy' ? 503 : member.reasonCode === 'changed' ? 409 : member.reasonCode === 'tooComplicated' ? 422 : 404, member.message || 'Not in the book', null)
             ]]></script>
         </actions>
         <default-response type="none"/>

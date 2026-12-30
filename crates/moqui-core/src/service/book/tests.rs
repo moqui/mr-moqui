@@ -20,6 +20,7 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
+use super::bounds::{self, Size};
 use super::refs::{Found, Refs};
 use super::sheets::{Sheet, Sheets};
 use super::tree::{Rules, Tree, What};
@@ -343,7 +344,7 @@ fn css_keeps_its_looks_and_names_members_only() {
         // ordinary
         (
             "h1, h2.title::before { font: italic bold .8em/1.2 \"Sans\", serif; margin: 0 -1px !important }",
-            "h1, h2.title::before{font:italic bold 0.8em/1.2 \"Sans\", serif;margin:0 -1px !important;}",
+            "h1,h2.title::before{font:italic bold 0.8em/1.2 \"Sans\", serif;margin:0 -1px !important;}",
         ),
         ("@media (min-width: 30em) { a[href^='x'] { color: #FFF } }", "@media (min-width: 30em){a[href^=\"x\"]{color:#FFF;}\n}"),
         ("@charset \"utf-8\"; p { position: fixed; width: calc(100% - 2em) }", "p{position:fixed;width:calc(100% - 2em);}"),
@@ -378,7 +379,7 @@ fn css_keeps_its_looks_and_names_members_only() {
         ("} p { color: red } b { color: red }", "b{color:red;}"),
         ("p { color: red } <!-- b { color: red } -->", "p{color:red;}\nb{color:red;}"),
     ] {
-        let found = css::sheet(css, &refs);
+        let (found, _) = css::sheet(css, &refs, css::Place::Page);
         assert_eq!(found.trim_end(), clean, "{css}");
     }
     let deep = format!(
@@ -386,7 +387,10 @@ fn css_keeps_its_looks_and_names_members_only() {
         "calc(".repeat(5000),
         ")".repeat(5000)
     );
-    assert_eq!(css::sheet(&deep, &refs).trim_end(), "p{}\nb{color:red;}");
+    assert_eq!(
+        css::sheet(&deep, &refs, css::Place::Page).0.trim_end(),
+        "p{}\nb{color:red;}"
+    );
 }
 
 #[test]
@@ -410,6 +414,8 @@ fn a_page_takes_in_each_style_sheet_once() {
 fn sheets(bytes: u64, imports: &[(&str, &[&str])]) -> Sheets {
     let sheet = |imports: &[&str]| Sheet {
         bytes,
+        rules: 1,
+        tables: false,
         imports: imports.iter().map(ToString::to_string).collect(),
     };
     Sheets::of(
@@ -454,7 +460,140 @@ fn style_sheets_take_in_so_much_of_each_other() {
     let large = sheets(3 << 20, &[("a", &["b"]), ("b", &[])]);
     assert!(large.imports("a").is_empty());
     let named = ["a", "b", "small"].map(String::from);
-    assert_eq!(large.over(&named, &HashMap::from([("small", 100)])), ["b"]);
+    let (over, page) = large.over(&named, Size::default());
+    assert_eq!((over, page.rules), (vec!["b".to_string()], 1));
+}
+
+/// A page with `body` as it is to be shown, and whether it is too much with its styles.
+fn shown(body: &str) -> Result<String, Fault> {
+    let source = format!("{XHTML}<head/><body>{body}</body></html>");
+    let (tree, size) = pages::settled(source.as_bytes(), Kind::Markup, &refs())?;
+    if size.is_over() {
+        return Err(Fault::TooComplicated);
+    }
+    Ok(tree.write())
+}
+
+fn drawn(inner: &str) -> String {
+    shown(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inner}</svg>")).unwrap()
+}
+
+#[test]
+fn a_value_is_held_to_its_range() {
+    let value = |name: &str, value: &str| bounds::value(name, value, false);
+    for (name, given, kept) in [
+        ("height", "30000000px", Some("4000px")),
+        ("margin", "-9999px auto 1.5em", Some("-4000px auto 1.5em")),
+        ("font", "bold 9000px/1000 serif", Some("bold 400px/10 serif")),
+        ("line-height", "1.4", Some("1.4")),
+        ("width", "calc(100% - 1e9px)", Some("calc(100% - 4000px)")),
+        ("width", "calc(9px*9*9)", None),
+        ("width", "calc(9px/0.001)", None),
+        ("color", "rgb(0 0 0 / 0.5)", Some("rgb(0 0 0 / 0.5)")),
+        ("color", "#25408f", Some("#25408f")),
+        ("z-index", "99999", Some("10000")),
+        ("content", "\"word\" counter(a)", Some("\"word\" counter(a)")),
+        ("--a", "var(--b)", None),
+        ("--a", "9000px", Some("4000px")),
+        ("color", "var(--a, red)", Some("var(--a, red)")),
+        ("-webkit-hyphens", "auto", Some("auto")),
+        ("column-count", "2", None),
+        ("will-change", "transform", None),
+        ("fill", "url(\"#a\")", Some("url(\"#a\")")),
+        ("--a", "url(\"#a\")", None),
+        ("filter", "url(\"#a\") url(\"#b\")", None),
+    ] {
+        assert_eq!(value(name, given).as_deref(), kept, "{name}: {given}");
+    }
+    assert_eq!(value("content", &format!("\"{}\"", "a".repeat(300))), None);
+    assert_eq!(value("box-shadow", &["0 0 1px red"; 9].join(",")), None);
+    let kept = |head: &str| bounds::selectors(head).map(|(head, _)| head);
+    assert_eq!(
+        kept("h1 + p, a:not(.b), li:nth-child(2n + 1)").as_deref(),
+        Some("h1 + p,a:not(.b),li:nth-child(2n + 1)")
+    );
+    assert_eq!(kept("p:has(a), a ~ b, c").as_deref(), Some("c"));
+}
+
+#[test]
+fn the_parts_of_a_drawing_take_in_so_much_of_each_other() {
+    let count = |text: &str, part: &str| text.matches(part).count();
+    // a drawing as they are: each part named a few times, by an attribute, a class or an element around them
+    let plain = "<defs><g id=\"a\"><path d=\"M0 0L1 1\"/></g><linearGradient id=\"b\"><stop/></linearGradient><clipPath id=\"c\"><rect/></clipPath></defs>\
+        <style>.x{fill:url(#b)}</style><use href=\"#a\"/><use href=\"#a\"/><rect class=\"x\" clip-path=\"url(#c)\"/>";
+    let written = drawn(plain);
+    assert_eq!(
+        (count(&written, "href=\"#a\""), count(&written, "none!important")),
+        (2, 0),
+        "{written}"
+    );
+    assert!(written.contains("clip-path=\"url(&quot;#c&quot;)\""), "{written}");
+    // each group has the one before it twice, so it is twice as much
+    let groups: String = (1..20)
+        .map(|at| format!("<g id=\"g{at}\"><use href=\"#g{0}\"/><use href=\"#g{0}\"/></g>", at - 1))
+        .collect();
+    let left = count(&drawn(&format!("<path id=\"g0\"/>{groups}")), "href=");
+    assert!((10..38).contains(&left), "{left}");
+    // one in itself, by a class too
+    let circle = drawn(
+        "<style>.x{mask:url(#m)}</style><mask id=\"m\"><rect class=\"x\"/></mask><g id=\"a\"><use href=\"#a\"/></g>",
+    );
+    assert_eq!(
+        (count(&circle, "href="), count(&circle, "mask:none!important")),
+        (0, 1),
+        "{circle}"
+    );
+    // of any namespace, and of all that an element draws again
+    let shown = "<style>@namespace s \"http://www.w3.org/2000/svg\"; s|use{fill:url(#p)}</style><pattern id=\"p\"><rect/></pattern>";
+    let parts = format!("<g id=\"a\">{}</g><use href=\"#a\"/>", "<path/>".repeat(2000));
+    assert_eq!(count(&drawn(&format!("{shown}{parts}")), "fill:none!important"), 1);
+    // a marker is drawn at each point
+    let line = "L1 1".repeat(40);
+    let marked = |parts: usize| {
+        let marker = format!("<marker id=\"m\">{}</marker>", "<path/>".repeat(parts));
+        count(
+            &drawn(&format!("{marker}<path d=\"M0 0{line}\" marker-mid=\"url(#m)\"/>")),
+            "marker-mid=",
+        )
+    };
+    assert_eq!((marked(5), marked(2000)), (1, 0));
+}
+
+#[test]
+fn a_page_that_is_too_much_is_refused() {
+    let is_over = |body: &str| shown(body) == Err(Fault::TooComplicated);
+    assert!(!is_over(&format!(
+        "<table>{}</table>",
+        "<tr><td colspan=\"2\">a</td><td>b</td></tr>".repeat(500)
+    )));
+    let wide = shown("<table><tr><td colspan=\"9000\" rowspan=\"9000\">a</td></tr></table>").unwrap();
+    assert!(wide.contains("<td colspan=\"100\" rowspan=\"100\">"), "{wide}");
+    for body in [
+        "<b/>".repeat(25_001),
+        format!("{}{}", "<b>".repeat(200), "</b>".repeat(200)),
+        format!("<style>{}</style>{}", "b{color:red}".repeat(9000), "<b/>".repeat(9000)),
+        format!("<table><tr>{}</tr></table>", "<td/>".repeat(1001)),
+        "\u{202e}".repeat(2001),
+        "a".repeat(20_001),
+    ] {
+        assert!(is_over(&body), "{}", &body[..20]);
+    }
+}
+
+#[test]
+fn the_reader_has_the_same_lists() {
+    let path = "../../runtime/components/base/webroot/screen/webroot/js/WebrootBookBounds.js";
+    let script = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
+    let words = |text: &str| {
+        text.split([' ', '\\', '\n'])
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    for (name, list) in [("PROPERTIES", bounds::PROPERTIES), ("FUNCTIONS", bounds::FUNCTIONS)] {
+        let (_, after) = script.split_once(&format!("const {name} = new Set(\"")).unwrap();
+        assert_eq!(words(after.split('"').next().unwrap()), words(list), "{name}");
+    }
 }
 
 #[test]
@@ -972,6 +1111,23 @@ fn a_style_sheet_names_those_it_takes_in() {
     assert_eq!(named("OEBPS/styles/one.css"), ["OEBPS/styles/two.css"]);
     assert!(named("OEBPS/styles/two.css").is_empty());
     assert!(named("OEBPS/text/one.xhtml").len() > 2);
+}
+
+#[test]
+fn a_book_of_many_style_sheets_keeps_its_imports() {
+    let (mut items, mut book) = (String::new(), Made::new());
+    for at in 0..230 {
+        items += &format!("<item id=\"c{at}\" href=\"styles/c{at}.css\" media-type=\"text/css\"/>");
+        let import = if at == 229 { "@import 'c0.css';" } else { "" };
+        book = book.with(
+            &format!("OEBPS/styles/c{at}.css"),
+            format!("{import} p {{ color: red }}"),
+        );
+    }
+    let book = book.package("<item id=\"js\"", &format!("{items}<item id=\"js\""));
+    let book = apart(|| book.book()).unwrap();
+    let named = book.named(book.member("", "OEBPS/styles/c229.css").unwrap());
+    assert!(named.iter().any(|(path, _)| path == "OEBPS/styles/c0.css"), "{named:?}");
 }
 
 #[test]

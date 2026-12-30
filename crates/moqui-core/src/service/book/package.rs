@@ -14,7 +14,7 @@
 
 //! A book as it is kept: what its package says, with each name led to the member it names.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 
 use super::archive::{self, Entry};
 use super::away::{ask, Ask, Contents};
+use super::bounds::Size;
 use super::contents::Place;
 use super::opf::{Container, Hidden, Package};
 use super::refs::{fragment, located, type_of, written, Kind};
@@ -35,6 +36,8 @@ type Reader<'a> = &'a dyn Fn(&str) -> Option<Result<Vec<u8>, Fault>>;
 
 /// The most bytes of names of members in what is said of a book ([`Book::names`]).
 const MOST_NAMES: usize = 16 << 20;
+/// The most style sheets that are read to see whether they have an import.
+const MOST_SHEETS: usize = 2000;
 const CONTAINER: &str = "META-INF/container.xml";
 const ENCRYPTION: &str = "META-INF/encryption.xml";
 const OPTIONS: &str = "META-INF/com.apple.ibooks.display-options.xml";
@@ -320,42 +323,47 @@ impl Book {
         Ok(())
     }
 
-    /// Read what the style sheets take in of each other. Those that cannot be read, or are more than are looked at, take in none.
+    /// Read what the style sheets come to and what they take in of each other. Of very many those with an import are read; one that is not
+    /// takes in none, and counts by its size.
     fn read_sheets(&mut self, text: Reader<'_>, limits: &Limits) -> Result<(), Fault> {
         // what may be an import: the word, one written with escapes, or letters of two bytes
         let has_some = |css: &[u8]| {
             css.windows(6).any(|word| word.eq_ignore_ascii_case(b"import")) || css.contains(&b'\\') || css.contains(&0)
         };
-        let (mut paths, mut parts, mut room) = (Vec::new(), Vec::new(), limits.text_bytes);
-        let sheets = self.members.iter().filter(|member| member.kind == Kind::Style);
-        for member in sheets.filter(|member| !member.locked).take(Sheets::MOST) {
-            let Some(left) = room.checked_sub(member.work()) else {
+        let (mut sheets, mut read, mut room) = (BTreeMap::new(), Vec::new(), limits.text_bytes);
+        for member in self
+            .members
+            .iter()
+            .filter(|member| member.kind == Kind::Style && !member.locked)
+        {
+            sheets.insert(member.path.clone(), Sheet::of_size(member.entry.size));
+            let Some(left) = room.checked_sub(member.work()).filter(|_| read.len() < MOST_SHEETS) else {
                 continue;
             };
             room = left;
             match text(&member.path) {
-                Some(Ok(css)) => {
-                    paths.push(member.path.clone());
-                    parts.push(css);
-                }
+                Some(Ok(css)) => read.push((!has_some(&css), member.path.clone(), css)),
                 // the storage's fault, or that of the time, is none of the book's
                 Some(Err(fault @ (Fault::Failed(_) | Fault::TooMuch))) => return Err(fault),
                 _ => {}
             }
         }
-        if !parts.iter().any(|css| has_some(css)) {
+        if read.is_empty() {
             return Ok(());
         }
+        read.sort_by_key(|(has_none, _, _)| *has_none);
+        read.truncate(Sheets::MOST);
+        let (paths, parts): (Vec<String>, Vec<Vec<u8>>) = read.into_iter().map(|(_, path, css)| (path, css)).unzip();
         let question = Ask::Sheets {
             paths: paths.clone(),
             members: self.kinds(),
         };
-        let sheets: Vec<Sheet> = match ask(question, &parts, limits.left()?) {
-            Ok((sheets, _)) => sheets,
+        match ask::<Vec<Sheet>>(question, &parts, limits.left()?) {
+            Ok((found, _)) => sheets.extend(paths.into_iter().zip(found)),
             Err(Fault::Failed(why)) => return Err(Fault::Failed(why)),
-            Err(_) => return Ok(()),
-        };
-        self.sheets = Sheets::of(&paths.into_iter().zip(sheets).collect());
+            Err(_) => {}
+        }
+        self.sheets = Sheets::of(&sheets);
         Ok(())
     }
 
@@ -369,11 +377,10 @@ impl Book {
         kinds
     }
 
-    /// Those of `named`, the style sheets of a page in their order, that are too much for it with what they take in.
-    pub(super) fn over(&self, named: &[String]) -> Vec<String> {
-        let sheets = self.members.iter().filter(|member| member.kind == Kind::Style);
-        let sizes = sheets.map(|member| (member.path.as_str(), member.entry.size)).collect();
-        self.sheets.over(named, &sizes)
+    /// Those of `named`, the style sheets of a page in their order, that are too much for it with what they take in, and what the page
+    /// comes to with the others.
+    pub(super) fn over(&self, named: &[String], page: Size) -> (Vec<String>, Size) {
+        self.sheets.over(named, page)
     }
 
     /// The member that a manifest's id or a path within the package names.

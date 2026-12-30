@@ -7,7 +7,8 @@
  * the steps of a position (EPUB CFI) are those of the book. Nothing is put into it but behind its body.
  *
  * It takes a port once, from the document around it. m-book-reader (js/WebrootBookReader.js) sends over it
- *   none   that there is no such page   show {page: {text, isDrawing, path, base, language, ids}, view, at, marks}   what to show, once
+ *   alive   to be answered with the same   now   that a page laid out ahead is the one that is read
+ *   none   that there is no such page   show {page: {text, isDrawing, path, base, language, ids}, view, at, marks, isAhead}   what to show, once
  *   view {view}   go {at, reason}   turn {by, reason}   marks {kind, list}   member {id, text | bytes, contentType}   unselect
  * and is told
  *   ready   need {id, path, what, isLater}   size {width, height} (of a fixed page)   laid {ms}   place {...}   edge {by}
@@ -20,7 +21,7 @@
  */
 (function () {
     "use strict";
-    const Foliate = window.Foliate;
+    const Foliate = window.Foliate, Bounds = window.MoquiBookBounds;
     const REST = 180;
     let port = null;
     const say = (message) => { if (port) port.postMessage(message); };
@@ -49,11 +50,21 @@
         }));
         return members.get(path);
     };
-    const urls = new Map();
-    const blobUrl = async (path, what, isLater) => {
+    // The addresses of pictures and fonts, as they are made of the bytes. A drawing is drawn anew wherever it is shown, so there may be so
+    // many of its parts in a page, and fewer in one that a style names, as nobody knows for how many elements it does.
+    const urls = new Map(), MOST_PARTS = 25000, MOST_STYLED = 1000;
+    let parts = 0;
+    const blobUrl = async (path, what, isLater, isStyled) => {
         const found = await member(path, what, isLater);
-        if (!urls.has(path)) urls.set(path, found && found.bytes ? URL.createObjectURL(new Blob([found.bytes], { type: found.contentType })) : "");
-        return urls.get(path);
+        if (!urls.has(path)) {
+            const isDrawing = !!found && !!found.bytes && /svg|xml/i.test(found.contentType || ""), drawing = isDrawing ? drawingOf(found.bytes) : null;
+            const blob = !found || !found.bytes || drawing === "" ? null : new Blob([drawing ? drawing.text : found.bytes], { type: drawing ? "image/svg+xml" : found.contentType });
+            urls.set(path, { url: blob ? URL.createObjectURL(blob) : "", parts: drawing ? drawing.parts : 0 });
+        }
+        const one = urls.get(path);
+        if (isStyled) return one.parts > MOST_STYLED ? "" : one.url;
+        parts += one.parts;
+        return parts > MOST_PARTS ? "" : one.url;
     };
     // "book:<path>#<fragment>" as [path, fragment], each decoded, or null
     const memberOf = (href) => {
@@ -64,70 +75,14 @@
     // ---- the styles of the book ----
 
     // A page has so many sheets, each once wherever it is named, and so much text of them; what is over is left out. So many of the
-    // files they name are asked for.
+    // files they name are asked for. What a style may say is with js/WebrootBookBounds.js.
     const MOST_SHEETS = 64, MOST_CSS = 4 * 1024 * 1024, MOST_FILES = 300;
-    const isWord = (code) => (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 45 || code === 95 || code > 127;
-    const isDigit = (code) => code >= 48 && code <= 57;
-    const isBlank = (code) => code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
 
-    // CSS as pieces: a text, {sheet, media} for an @import and {file} for a url() of the book. It is read once from its start to its
-    // end, past strings and comments, so its length is all that it costs. A size of a font in px or pt grows with the reader's, as one
-    // in em does by itself.
-    function cssPieces(css) {
-        const pieces = [], { length } = css;
-        let from = 0, at = 0, isFont = false;
-        const past = (test, n) => { while (n < length && test(css.charCodeAt(n))) n++; return n; };
-        // the end of the string that begins at n
-        const pastString = (n) => { const quote = css[n++]; while (n < length && css[n] !== quote && css[n] !== "\n") n += css[n] === "\\" ? 2 : 1; return Math.min(length, n + 1); };
-        // the address in url("...") whose bracket is before n, and the end of it
-        const address = (n) => {
-            n = past(isBlank, n);
-            if (css[n] !== '"' && css[n] !== "'") return null;
-            const end = pastString(n), close = past(isBlank, end);
-            return css[close] === ")" ? { href: css.slice(n + 1, end - 1), end: close + 1 } : null;
-        };
-        const put = (piece, end) => { if (at > from) pieces.push(css.slice(from, at)); if (piece) pieces.push(piece); from = at = end; };
-        while (at < length) {
-            const code = css.charCodeAt(at), char = css[at];
-            if (char === '"' || char === "'") at = pastString(at);
-            else if (char === "/" && css[at + 1] === "*") { const end = css.indexOf("*/", at + 2); at = end < 0 ? length : end + 2; }
-            else if (char === "\\") at += 2;
-            else if (char === ";" || char === "{" || char === "}") { isFont = false; at++; }
-            else if (char === "#") at = past(isWord, at + 1);
-            else if (char === "@") {
-                const end = past(isWord, at + 1);
-                if (css.slice(at, end).toLowerCase() !== "@import") { at = end; continue; }
-                const open = past(isBlank, end), found = css.slice(open, open + 4).toLowerCase() === "url(" ? address(open + 4) : null;
-                if (!found) { at = end; continue; }
-                let last = found.end;
-                while (last < length && !";{}".includes(css[last])) last = css[last] === '"' || css[last] === "'" ? pastString(last) : last + 1;
-                put({ sheet: found.href, media: css.slice(found.end, last).trim().slice(0, 1000) }, css[last] === ";" ? last + 1 : last);
-            } else if (isDigit(code) || (char === "." && isDigit(css.charCodeAt(at + 1)))) {
-                let end = past(isDigit, at);
-                if (css[end] === "." && isDigit(css.charCodeAt(end + 1))) end = past(isDigit, end + 1);
-                const unit = past(isWord, end), name = unit - end === 2 ? css.slice(end, unit).toLowerCase() : "";
-                if (isFont && (name === "px" || name === "pt")) put("calc(" + css.slice(at, unit) + "*var(--m-book-size,1))", unit);
-                else at = unit;
-            } else if (isWord(code)) {
-                const end = past(isWord, at), name = end - at <= 9 ? css.slice(at, end).toLowerCase() : "";
-                if (name === "url" && css[end] === "(") {
-                    const found = address(end + 1);
-                    if (found && found.href.startsWith("book:")) put({ file: found.href }, found.end); else at = found ? found.end : end + 1;
-                    continue;
-                }
-                if ((name === "font" || name === "font-size") && css[past(isBlank, end)] === ":") isFont = true;
-                at = end;
-            } else at++;
-        }
-        at = length;
-        put(null, length);
-        return pieces;
-    }
     // The pieces of a sheet with those of the sheets it imports in their place
-    async function sheetPieces(first, seen) {
-        const out = [];
+    async function sheetPieces(css, place, seen) {
+        const out = [], read = (text, place) => { const one = Bounds.sheet(text, place); seen.rules += one.rules; seen.tables = seen.tables || one.tables; seen.links.push(...one.links); return one.parts; };
         // sheets within sheets, by hand: how deep they go is the book's to say
-        const open = [{ pieces: first, n: 0, end: "" }];
+        const open = [{ pieces: read(css, place), n: 0, end: "" }];
         while (open.length) {
             const now = open[open.length - 1];
             if (now.n >= now.pieces.length) { if (now.end) out.push(now.end); open.pop(); continue; }
@@ -137,7 +92,7 @@
             if (!text) continue;
             const isMedia = piece.media && !/^(layer|supports)/i.test(piece.media) && !/[{}]/.test(piece.media);
             if (isMedia) out.push("@media " + piece.media + "{");
-            open.push({ pieces: cssPieces(text), n: 0, end: isMedia ? "}" : "" });
+            open.push({ pieces: read(text, "sheet"), n: 0, end: isMedia ? "}" : "" });
         }
         return out;
     }
@@ -150,29 +105,51 @@
         return within((found && found.text) || "", seen);
     }
     const within = (text, seen) => { if (seen.length + text.length > MOST_CSS) return ""; seen.length += text.length; return text; };
+    let hasShadows = false, weight = 0;
     // Each sheet of the page as a style element in its place. The pictures and fonts it names are waited for a moment; those that
     // come later are put in then.
     async function styles(root) {
-        const list = [], seen = { paths: new Set(), length: 0 };
+        const list = [], seen = { paths: new Set(), length: 0, rules: 0, tables: false, links: [] };
         for (const el of Array.from(root.querySelectorAll("link, style"))) {
             const own = root.ownerDocument.createElementNS(XHTML, "style");
             if (el.getAttribute("media")) own.setAttribute("media", el.getAttribute("media"));
             if (el.id) own.id = el.id;
-            list.push({ own, pieces: [], href: el.localName === "link" ? el.getAttribute("href") : "", text: el.localName === "link" ? "" : el.textContent });
+            list.push({ own, pieces: [], place: el.localName === "link" ? "sheet" : el.namespaceURI === SVG ? "drawing" : "page", href: el.localName === "link" ? el.getAttribute("href") : "", text: el.localName === "link" ? "" : el.textContent });
             el.replaceWith(own);
         }
         // asked for at once, taken in their order
         list.forEach((one, n) => { const at = one.href && n < MOST_SHEETS && memberOf(one.href); if (at) member(at[0], "style"); });
-        for (const one of list) one.pieces = await sheetPieces(cssPieces(one.href ? await sheetOf(one.href, seen) : within(one.text, seen)), seen);
+        for (const one of list) one.pieces = (await sheetPieces(one.href ? await sheetOf(one.href, seen) : within(one.text, seen), one.place, seen)).join("").split(/url\("(book:[^"]*)"\)/);
+        weight = Bounds.settle(root, seen);
+        if (!weight) return false;
+        hasShadows = list.some((one) => one.pieces.some((piece) => piece.includes("-shadow:"))) || !!root.querySelector('[style*="-shadow:"]');
+        // of the pieces each second is the address of a file
         const wanted = new Set();
-        list.forEach((one) => one.pieces.forEach((piece) => { if (piece.file && wanted.size < MOST_FILES) wanted.add(piece.file); }));
+        list.forEach((one) => one.pieces.forEach((piece, n) => { if (n % 2 && wanted.size < MOST_FILES) wanted.add(piece); }));
         const pathOf = (href) => (memberOf(href) || [""])[0];
-        const fill = () => list.forEach((one) => { one.own.textContent = one.pieces.map((piece) => (piece.file ? 'url("' + (urls.get(pathOf(piece.file)) || "data:,") + '")' : piece)).join(""); });
-        const all = Promise.all(Array.from(wanted, (href) => { const path = pathOf(href); return path ? blobUrl(path, "part") : null; }));
+        const styled = new Map();
+        const fill = () => list.forEach((one) => { one.own.textContent = one.pieces.map((piece, n) => (n % 2 ? 'url("' + (styled.get(pathOf(piece)) || "data:,") + '")' : piece)).join(""); });
+        const all = Promise.all(Array.from(wanted, (href) => { const path = pathOf(href); return path ? blobUrl(path, "part", false, true).then((url) => styled.set(path, url)) : null; }));
         let isAll = false;
         await Promise.race([all.then(() => { isAll = true; }), new Promise((resolve) => window.setTimeout(resolve, 800))]);
         fill();
         if (!isAll) all.then(() => { fill(); again(); });
+        return true;
+    }
+    // A drawing that is shown as a picture, held to what a page may be, as {text, parts}; "" for one that is more
+    function drawingOf(bytes) {
+        const parsed = new window.DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml"), root = parsed.documentElement;
+        if (!root || root.localName !== "svg" || parsed.getElementsByTagName("parsererror").length || Bounds.isLargeTree(root)) return "";
+        guard(root);
+        const seen = { rules: 0, tables: false, links: [] };
+        root.querySelectorAll("style").forEach((el) => {
+            const one = Bounds.sheet(el.textContent, "drawing");
+            el.textContent = one.parts.filter((part) => typeof part === "string").join("");
+            seen.rules += one.rules;
+            seen.links.push(...one.links);
+        });
+        if (!Bounds.settle(root, seen)) return "";
+        return { text: new window.XMLSerializer().serializeToString(root), parts: root.getElementsByTagName("*").length };
     }
 
     // ---- the page's own guard ----
@@ -182,7 +159,7 @@
     // Each element stays in its place, as the steps of a position count it.
     const XHTML = "http://www.w3.org/1999/xhtml", SVG = "http://www.w3.org/2000/svg", MATH = "http://www.w3.org/1998/Math/MathML";
     const EMPTIED = new Set(["script", "link", "meta", "base", "iframe", "frame", "frameset", "object", "embed", "applet", "template", "portal", "fencedframe", "video", "audio", "source", "track",
-        "animate", "animatemotion", "animatetransform", "set", "discard", "annotation-xml"]);
+        "animate", "animatemotion", "animatetransform", "set", "discard", "annotation-xml", "feimage", "femorphology", "feconvolvematrix", "canvas", "marquee", "input", "select", "textarea", "button", "progress", "meter", "dialog"]);
     const LEADING = new Set(["href", "src", "background", "data", "poster", "srcdoc", "srcset", "imagesrcset", "action", "formaction", "ping", "target", "manifest", "codebase", "archive", "classid", "code", "lowsrc", "dynsrc", "longdesc", "cite", "profile",
         "attributionsrc", "popovertarget", "commandfor", "command", "is"]);
     // The address of a link out of the book as it is opened, or "": an address of the web in full, and nothing that this site would complete
@@ -190,6 +167,8 @@
     // What a form is and has by the browser's own getters: a field in it may have the name of one
     const ownOf = (name) => { const { get } = Object.getOwnPropertyDescriptor(window.Element.prototype, name); return (el) => get.call(el); };
     const nameOf = ownOf("localName"), attributesOf = ownOf("attributes");
+    // a picture made of dots, in the address itself: a drawing there would be one that nobody looked at
+    const isDots = (href) => /^data:image\/(png|jpeg|gif|webp);base64,/i.test(href.slice(0, 40));
     function guard(root) {
         for (const el of [root].concat(Array.from(root.querySelectorAll("*")))) {
             // one in what was emptied
@@ -209,11 +188,14 @@
                 else if (own === "data-moqui-href") { const href = outside(attr.value); if (href) attr.value = href; else drop(attr); }
                 else if (LEADING.has(own)) {
                     const start = attr.value.slice(0, 12).toLowerCase();
-                    const isKept = own === "href" ? start.startsWith("#") || start.startsWith("book:") || (name === "image" && start.startsWith("data:image/"))
-                        : own === "src" ? start.startsWith("book:") || start.startsWith("data:image/") : false;
+                    const isKept = own === "href" ? start.startsWith("#") || start.startsWith("book:") || (name === "image" && isDots(attr.value))
+                        : own === "src" ? start.startsWith("book:") || isDots(attr.value) : false;
                     // an area leads where it is asked to by this script alone
                     if (name === "area" && own === "href" && isKept) el.setAttribute("data-moqui-to", attr.value);
                     if (!isKept || name === "area") drop(attr);
+                } else {
+                    const given = own === "style" ? Bounds.block(attr.value, el.namespaceURI === SVG ? "drawing" : "page") : Bounds.attribute(el, attr.localName, attr.value);
+                    if (given === null) drop(attr); else if (given !== attr.value) attr.value = given;
                 }
             }
         }
@@ -254,7 +236,7 @@
     const FONTS = { sans: "'m-book-sans', sans-serif", serif: "Georgia, 'Noto Serif', 'Times New Roman', serif" };
     const MARGINS = { narrow: [0.025, 46], normal: [0.06, 38], wide: [0.11, 31] };
 
-    function rulesOf(natural, width, height) {
+    function rulesOf(natural, width, height, view) {
         const size = view.size / 100;
         let { colors } = view;
         // in the theme of the book's own colors its letters lie on its own ground; where the two cannot be read, both are the reader's
@@ -289,7 +271,7 @@
             "a[href],[data-moqui-href]{cursor:pointer}", "[data-moqui-href]{text-decoration:underline}", ":focus-visible{outline:2px solid " + colors.link + "!important;outline-offset:2px}",
             "::selection{background:" + colors.selection + "}");
         // lines drawn in black on nothing are seen on a light ground alone; one that is not see-through covers it
-        if (colors.isDark && !colors.isOwn) all.push("img,:not(svg)>svg{background-color:#ece9e2!important;color:#1b1b1b}");
+        if (colors.isDark) all.push("img,:not(svg)>svg{background-color:#ece9e2!important;color:#1b1b1b}");
         if (!colors.isOwn) all.push("body,body *:not(svg):not(svg *):not(img){" + important({ color: "inherit", "background-color": "transparent", "border-color": "color-mix(in srgb, currentColor 40%, transparent)", "text-shadow": "none" }) + "}",
             ":root:root>body{color:" + colors.text + "!important}", "body a[href],body [data-moqui-href]{color:" + colors.link + "!important}");
         if (FONTS[view.family]) all.push("body,body *:not(code):not(pre):not(kbd):not(samp):not(math *):not(svg *){font-family:" + FONTS[view.family] + "!important}");
@@ -349,7 +331,7 @@
             laid = { axis: "y", size: page.size.height, total: page.size.height, screens: 1, count: 1, width, height };
             return true;
         }
-        const made = rulesOf(natural, width, height);
+        const made = rulesOf(natural, width, height, view);
         sheet.replaceSync(made.rules.join("\n"));
         const isRtl = natural.direction === "rtl";
         const axis = view.isPaged ? (natural.isVertical ? "y" : isRtl ? "-x" : "x") : natural.isVertical ? (natural.writingMode === "vertical-lr" ? "x" : "-x") : "y";
@@ -795,6 +777,81 @@
         const box = drawing && (drawing.getAttribute("viewBox") || "").slice(0, 200).trim().split(/[\s,]+/).map(Number);
         return box && box[2] > 0 && box[3] > 0 ? { width: box[2], height: box[3] } : null;
     };
+    // The weight of a page that is laid out whether or not it is read yet, the elements those of its first part, and how much larger each part is
+    const MOST_AHEAD = 3000, FIRST = 1500, GROWS = 2;
+    // How tall a page may be, and how many of its elements may lie one on another in a screen
+    const MOST_TALL = 8e6, MOST_LAYERS = 400, MOST_MS = 2500;
+    const HIDDEN = new window.CSSStyleSheet(), LATE = "data-moqui-late";
+    HIDDEN.replaceSync(":root{display:none!important}");
+    let isAsked = false, asked = null;
+    // Lay the page out before it is made into screens: as one long text, whose cost does not grow with its height, and a large one in parts,
+    // each some times the one before. A page that is too tall, that has too much in one place, or whose next part would take too long is not
+    // shown. It is what no limit on the text of a page tells; the others are with js/WebrootBookBounds.js.
+    async function tryOut() {
+        // the frame has its place a moment after it is there, and nothing can be measured before
+        while (!window.innerWidth || !window.innerHeight) await new Promise((resolve) => { window.addEventListener("resize", resolve, { once: true }); window.setTimeout(resolve, 100); });
+        const all = Array.from(document.documentElement.getElementsByTagName("*")), numbers = new Map(all.map((el, n) => [el, n]));
+        const trial = new window.CSSStyleSheet(), asLong = Object.assign({}, view, { isPaged: false });
+        let hidden = [];
+        // what is after the first `most` elements is not laid out: the first of it on each way down
+        const upTo = (most) => {
+            hidden.forEach((el) => el.removeAttribute(LATE));
+            hidden = [];
+            for (let n = most; n < all.length; n++) if (!(numbers.get(all[n].parentElement) >= most) && !/^(head|body)$/.test(all[n].localName)) hidden.push(all[n]);
+            hidden.forEach((el) => el.setAttribute(LATE, ""));
+        };
+        const hide = "*{visibility:hidden!important}[" + LATE + "]{display:none!important}";
+        trial.replaceSync(hide);
+        let isFine = true, last = 0, before = 0;
+        for (let most = Math.min(FIRST, all.length); ; most = Math.min(all.length, most * GROWS)) {
+            upTo(most);
+            const begin = window.performance.now();
+            if (!natural) { document.adoptedStyleSheets = [trial]; measureNatural(); }
+            trial.replaceSync(hide + (page.size ? fixedRules(page.size) : rulesOf(natural, window.innerWidth || 800, window.innerHeight || 600, asLong).rules).join("\n"));
+            isFine = !isMuch(all, most);
+            // a very large one is laid out as screens too, which may take longer
+            if (isFine && weight > MOST_AHEAD && !page.size) {
+                trial.replaceSync(hide + rulesOf(natural, window.innerWidth || 800, window.innerHeight || 600, view).rules.join("\n"));
+                document.body.getBoundingClientRect();
+            }
+            const ms = window.performance.now() - begin;
+            if (!isFine || most >= all.length) break;
+            // as the time grew with the part before, it may grow again
+            const grew = last ? Math.max(1, Math.min(4, Math.log(ms / last) / Math.log(most / before))) : 1;
+            if (ms > 250 && ms * (Math.min(all.length, most * GROWS) / most) ** grew > MOST_MS) { isFine = false; break; }
+            last = ms;
+            before = most;
+            await new Promise((resolve) => window.setTimeout(resolve, 0));
+        }
+        hidden.forEach((el) => el.removeAttribute(LATE));
+        return isFine;
+    }
+    function isMuch(all, most) {
+        const isAcross = !page.size && natural.isVertical, wide = window.innerWidth || 800, high = window.innerHeight || 600, step = isAcross ? wide : high;
+        const root = document.scrollingElement;
+        if (Math.max(root.scrollHeight, root.scrollWidth) > MOST_TALL) return true;
+        // a shadow is drawn around what has it
+        const more = hasShadows ? 100 : 0, layers = new Map();
+        let everywhere = 0, paper = null;
+        for (let n = 0; n < most; n++) {
+            const inDrawing = all[n].namespaceURI === SVG && !!all[n].parentElement && all[n].parentElement.namespaceURI === SVG;
+            let rect = all[n].getBoundingClientRect();
+            if (all[n].namespaceURI === SVG && !inDrawing) paper = rect;
+            // of a part of a drawing what is within it, and that costs less than a box with its text
+            if (inDrawing && paper) {
+                const left = Math.max(rect.left, paper.left), right = Math.min(rect.right, paper.right), top = Math.max(rect.top, paper.top), bottom = Math.min(rect.bottom, paper.bottom);
+                rect = { left, right, top, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+            }
+            if (!rect.width || !rect.height) continue;
+            const [from, to, side] = isAcross ? [rect.left - more, rect.right + more, rect.height + 2 * more] : [rect.top - more, rect.bottom + more, rect.width + 2 * more];
+            const share = Math.min(4, side / (isAcross ? high : wide)) * (inDrawing ? 0.3 : more ? 2 : 1), first = Math.floor(from / step), end = Math.floor(to / step);
+            if (end - first > 50) { everywhere += share; continue; }
+            for (let at = first; at <= end; at++) layers.set(at, (layers.get(at) || 0) + share * Math.max(0, Math.min(to, (at + 1) * step) - Math.max(from, at * step)) / step);
+        }
+        let largest = 0;
+        layers.forEach((value) => { largest = Math.max(largest, value); });
+        return largest + everywhere > MOST_LAYERS;
+    }
     let isFailed = false;
     const fail = (why) => {
         isFailed = true;
@@ -822,15 +879,18 @@
         if (root.localName !== "html" || root.namespaceURI !== XHTML) { fail("markup"); return; }
         if (!Array.from(root.children).some((el) => el.localName === "body")) root.appendChild(root.ownerDocument.createElementNS(XHTML, "body"));
         if (page.size) say({ t: "size", width: page.size.width, height: page.size.height });
+        if (Bounds.isLargeTree(root)) { fail("complicated"); return; }
         guard(root);
         const list = pictures(root);
         root.querySelectorAll("[data-moqui-href], [data-moqui-to]").forEach((el) => { el.setAttribute("tabindex", "0"); el.setAttribute("role", "link"); });
         const language = root.getAttribute("lang") || root.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang") || page.language;
         if (language) root.setAttribute("lang", language);
-        await styles(root);
+        if (!await styles(root)) { fail("complicated"); return; }
+        // a large one that is laid out ahead waits until it is the one that is read: a browser may have one thread for both
+        if (message.isAhead && !isAsked && weight > MOST_AHEAD) await new Promise((resolve) => { asked = resolve; });
         document.replaceChild(document.adoptNode(root), document.documentElement);
         listen();
-        measureNatural();
+        if (!await tryOut()) { document.adoptedStyleSheets = [HIDDEN]; fail("complicated"); return; }
         document.adoptedStyleSheets = [sheet];
         collect();
         // a frame has its size before it has a page
@@ -851,7 +911,10 @@
         window.removeEventListener("message", onPort);
         port = event.ports[0];
         port.onmessage = ({ data }) => {
-            if (data.t === "show") show(data).catch((err) => { console.error("The page of the book", err); laid = null; fail(String((err && err.message) || err).slice(0, 200)); });
+            if (data.t === "now") { isAsked = true; if (asked) asked(); }
+            // whoever asks for a sign of life has one as soon as the page is not at work
+            else if (data.t === "alive") say({ t: "alive" });
+            else if (data.t === "show") show(data).catch((err) => { console.error("The page of the book", err); laid = null; fail(String((err && err.message) || err).slice(0, 200)); });
             else if (data.t === "none") fail("missing");
             else if (data.t === "member") { const done = needs.get(data.id); needs.delete(data.id); if (done) done(data.text !== undefined || data.bytes ? data : null); }
             else if (data.t === "fonts") data.list.forEach((one) => { const face = new window.FontFace(one.family, one.bytes, { style: one.style, weight: "200 800", unicodeRange: one.range }); document.fonts.add(face); face.load().then(again, () => {}); });

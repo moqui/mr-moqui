@@ -5,10 +5,10 @@ const COLORS = { ground: "#ffffff", text: "#1b1b1b", link: "#1a5fb4", isOwn: tru
 const VIEW = { isPaged: true, columns: 1, size: 100, family: "book", line: 0, margin: "normal", isHyphenated: false, isMoving: false, colors: COLORS };
 
 // a frame with `body`, whose members are given by `member(path)`; said has all that it said
-async function open(body, { head = "", member = () => null, view = {}, marks = {}, at = { edge: "start" } } = {}) {
+async function open(body, { head = "", member = () => null, view = {}, marks = {}, at = { edge: "start" }, isAhead = false, isLate = false } = {}) {
     const frame = document.createElement("iframe"), channel = new MessageChannel(), said = [], waits = [];
-    frame.style.cssText = "position:fixed;left:0;top:0;border:0;width:500px;height:400px";
-    frame.srcdoc = '<!doctype html><html><head><script src="/libs/foliate/foliate.min.js"></script><script src="/js/WebrootBookPage.js"></script></head><body></body></html>';
+    frame.style.cssText = "position:fixed;left:0;top:0;border:0;width:" + (isLate ? 0 : 500) + "px;height:400px";
+    frame.srcdoc = '<!doctype html><html><head><script src="/libs/foliate/foliate.min.js"></script><script src="/js/WebrootBookBounds.js"></script><script src="/js/WebrootBookPage.js"></script></head><body></body></html>';
     const loaded = new Promise((resolve) => { frame.onload = resolve; });
     document.body.appendChild(frame);
     await loaded;
@@ -21,8 +21,9 @@ async function open(body, { head = "", member = () => null, view = {}, marks = {
     };
     frame.contentWindow.postMessage({ t: "port" }, "*", [channel.port2]);
     await heard((one) => one.t === "ready", "ready");
-    say({ t: "show", page: { text: '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title>' + head + "</head><body>" + body + "</body></html>", path: "one.xhtml", base: "epubcfi(/6/2)", language: "en", ids: [] }, view: Object.assign({}, VIEW, view), at, marks });
-    await heard((one) => one.t === "place" || one.t === "failed", "a place");
+    say({ t: "show", page: { text: '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title>' + head + "</head><body>" + body + "</body></html>", path: "one.xhtml", base: "epubcfi(/6/2)", language: "en", ids: [] }, view: Object.assign({}, VIEW, view), at, marks, isAhead });
+    if (isLate) setTimeout(() => { frame.style.width = "500px"; }, 150);
+    if (!isAhead) await heard((one) => one.t === "place" || one.t === "failed", "a place");
     return { frame, say, said, heard, document: frame.contentDocument, window: frame.contentWindow, close() { port.close(); frame.remove(); } };
 }
 const words = (count) => Array.from({ length: count }, (none, n) => "<p>Paragraph " + n + " of the lane behind the house, that runs down to the water.</p>").join("");
@@ -73,5 +74,35 @@ test("a place is said to be the person's own only when they went there", async (
     assert.equal(page.said.filter((one) => one.t === "place" && ["turn", "go"].includes(one.reason)).length, 0);
     page.say({ t: "turn", by: -1, reason: "button" });
     await page.heard((one) => one.t === "place" && one.reason === "turn", "a turn");
+    page.close();
+});
+
+test("a page has only so much in it as a browser can show, and is shown as it is otherwise", async () => {
+    const svg = 'xmlns="http://www.w3.org/2000/svg"', groups = Array.from({ length: 20 }, (none, n) => '<g id="g' + (n + 1) + '"><use href="#g' + n + '"/><use href="#g' + n + '"/></g>').join("");
+    const page = await open('<p class="tall">One</p><table><tr><td colspan="9000">a</td></tr></table><svg ' + svg + ' id="plain"><path id="a" d="M0 0L1 1"/><use href="#a"/><rect style="fill:url(&quot;#b&quot;)"/></svg><svg ' + svg + ' id="much"><path id="g0"/>' + groups + "</svg>",
+        { head: "<style>.tall { height: 30000000px; letter-spacing: 1px; color: #25408f; will-change: transform } h1 ~ p { color: red }</style>" });
+    const { document: held } = page, count = (selector) => held.querySelectorAll(selector).length;
+    const look = page.window.getComputedStyle(held.querySelector(".tall"));
+    assert.equal([look.height, look.letterSpacing, look.color, look.willChange, held.querySelector("td").colSpan].join(" "), "4000px 1px rgb(37, 64, 143) auto 100");
+    assert.equal(count("#plain use[href]"), 1);
+    const left = count("#much use[href]");
+    assert.ok(left >= 10 && left < 40 && count("#much use") === 40, left + " are left");
+    page.close();
+    const over = await open("<b/>".repeat(25001));
+    assert.equal(over.said.find((one) => one.t === "failed").why, "complicated");
+    over.close();
+    const layers = await open('<div></div>'.repeat(450), { head: "<style>div { position: absolute; inset: 0 }</style>", isLate: true });
+    assert.equal(layers.said.find((one) => one.t === "failed").why, "complicated");
+    layers.close();
+});
+
+test("a large page that is not read yet waits until it is, and gives a sign of life", async () => {
+    const page = await open(words(3100), { isAhead: true });
+    page.say({ t: "alive" });
+    await page.heard((one) => one.t === "alive", "a sign of life");
+    assert.equal(page.said.some((one) => one.t === "laid"), false);
+    page.say({ t: "now" });
+    await page.heard((one) => one.t === "laid", "the layout");
+    assert.equal(page.document.querySelectorAll("[data-moqui-late]").length, 0);
     page.close();
 });

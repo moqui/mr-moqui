@@ -19,13 +19,15 @@
 //!   store of derived pictures ([`super::derived::store`]), as reading it takes some processes.
 //! - [`away`] has a process of its own read each member: [`opf`] and [`contents`] the lists of the package, [`pages`] a page by
 //!   [`tree`], [`clean`] and [`css`], and [`search`] the words of one.
-//! - [`refs`] is the form in which one member names another, and [`sheets`] how much the style sheets may take in of each other.
+//! - [`refs`] is the form in which one member names another, [`sheets`] how much the style sheets may take in
+//!   of each other, and [`bounds`] how much a page may come to once it is shown.
 //! - **Access** is as the other services of MediaServices have it ([`super::photo::location`]), at every call.
 //! - **Refusals** of the request are errors with a `reasonCode`; a book that cannot be read answers its `reasonCode` and
 //!   `message` with no error.
 
 mod archive;
 mod away;
+mod bounds;
 mod clean;
 mod contents;
 mod css;
@@ -64,9 +66,9 @@ use crate::resource::source::ByteSource;
 pub(crate) use away::{work_apart, APART};
 
 /// The end of the name that a book's package is kept by. Raise the number when what is read of one changes.
-const KEPT: &str = ".book-3.json";
+const KEPT: &str = ".book-4.json";
 /// Raise this when what cleaning leaves of a member changes: a browser then asks for it anew.
-const CLEANED: u32 = 3;
+const CLEANED: u32 = 4;
 /// The longest words that are looked for, in characters, and the most finds of an answer.
 const MOST_QUERY: usize = 200;
 const MOST_FINDS: usize = 200;
@@ -95,6 +97,8 @@ enum Fault {
     Protected,
     Damaged,
     TooLarge,
+    /// A page that is more than a browser can show ([`bounds`]).
+    TooComplicated,
     /// Reading it took more time or memory than there was, which another time may do.
     TooMuch,
     /// The book has no such member.
@@ -120,12 +124,13 @@ impl From<Why> for Fault {
 
 impl Fault {
     /// Those that are the book's own, and the same at another try.
-    const LASTING: [Self; 5] = [
+    const LASTING: [Self; 6] = [
         Self::Unsupported,
         Self::Encrypted,
         Self::Protected,
         Self::Damaged,
         Self::TooLarge,
+        Self::TooComplicated,
     ];
 
     fn code(&self) -> &str {
@@ -135,6 +140,7 @@ impl Fault {
             Self::Protected => "protected",
             Self::Damaged => "badInput",
             Self::TooLarge | Self::TooMuch => "refused",
+            Self::TooComplicated => "tooComplicated",
             Self::NoMember => "noMember",
             Self::Changed => "changed",
             Self::Busy => "busy",
@@ -156,6 +162,7 @@ impl Fault {
             Self::Protected => "The book has copy protection and cannot be read here",
             Self::Damaged => "The book is damaged and cannot be read",
             Self::TooLarge => "The book, or this part of it, is too large to read here",
+            Self::TooComplicated => "This page of the book is too complicated to be shown",
             Self::TooMuch => "Reading this part of the book took too long",
             Self::NoMember => "The book has no such part",
             Self::Changed => "The book has changed since it was opened",
@@ -310,12 +317,12 @@ fn member(location: &str, id: &str, path: &str, tag: &str) -> Result<BTreeMap<St
             };
             let mut members = book.named(member);
             let (mut cleaned, mut text) = clean(members.clone())?;
-            let over = if kind == Kind::Style {
-                Vec::new()
-            } else {
-                book.over(&cleaned.sheets)
-            };
-            if !over.is_empty() {
+            let (over, load) = book.over(&cleaned.sheets, cleaned.load);
+            // a page with all of its sheets; one of its own is held to its limits already
+            if load.is_over() {
+                return Err(Fault::TooComplicated);
+            }
+            if kind != Kind::Style && !over.is_empty() {
                 members.retain(|path, _| !over.contains(path));
                 (cleaned, text) = clean(members)?;
             }

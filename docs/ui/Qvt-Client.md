@@ -951,7 +951,7 @@ service: the page gives it functions, and keeps what it says. How a book is held
 - `loadPackage()` answers what `read#BookPackage` does, or the `Response` of `fetch` with it; with a `reasonCode` its `message` is shown (`busy` is asked again).
   A `Response` of 401 to any of the three, or an error with that `status`, is said as a lost sign-in.
 - `loadMember(path, {what, structureTag, signal})`, which an EPUB needs and another kind of file may not, answers a `Response` of `fetch` (429 or 503 is asked again, by its `Retry-After`; 409 says that the
-  book is another by now, and it is opened anew) or `{text}` or `{bytes}` with `contentType`, or a `reasonCode` of `get#BookMember`. `what` is `page`, `style` or `part`. `bytes` (an `ArrayBuffer`, a view of one or a `Blob`) stay the page's own: they are copied.
+  book is another by now, and it is opened anew; 422 that the page is too complicated to be shown, `reasonCode` `tooComplicated`) or `{text}` or `{bytes}` with `contentType`, or a `reasonCode` of `get#BookMember`. `what` is `page`, `style` or `part`. `bytes` (an `ArrayBuffer`, a view of one or a `Blob`) stay the page's own: they are copied.
   Give an address that answers at once (`/apps/...`, not `/qapps/...`): the app on a phone follows no redirect.
   Three are asked for at a time, those of the shown page first.
 - `searchBook({query, after, limit, signal})` answers what `search#Book` does, or the `Response` with it. Without it there is no search.
@@ -962,7 +962,11 @@ book has a list), `screen`, `screens`, `isEnd`, `isFixed`, and `isMoved`: false 
 looked for by its text, in its page and then by `searchBook`; else the reader goes to `fraction` and says that the book changed. It is saved only once the person moves.
 
 In a book that is open the method `goTo(position)` of the component goes to such a position, as after "Go there, or stay here?" about a place read on another device. It answers a promise of `same`,
-`text` or `share`, by what the place was found (`start` for one that says none), and the way back leads to where the person was. The event that follows has `isMoved`.
+`text` or `share`, by what the place was found (`start` for one that says none), and the way back leads to where the person was. The event that follows has `isMoved`, but not after `share` or `start`:
+a guess is not to be saved over the place that was looked for, until the person moves. The promise is of an empty text, and nothing is said, when the person went elsewhere before the place was there.
+
+**A page that is too much.** One that would keep the browser at work for long ([Books, Limits](../interfaces/Books.md#limits)) is not shown: "This page of the book is too complicated to be shown", with a button to the next one.
+What follows the page that is read is laid out ahead only when it is small.
 
 **Marks.** `highlights` are `[{id, cfi, text, color, note}]` (`yellow`, `green`, `blue`, `pink`) and `bookmarks` `[{id, cfi, text, chapter, label}]`. Nothing is kept in the reader: `highlight`
 (`cfi`, `text`, `color`, `note`, `chapter`), `highlight-change` (`id`, `color`, `note`), `highlight-remove`, `bookmark` (as a position) and `bookmark-remove` (`id`) ask the page to, and it is

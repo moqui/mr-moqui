@@ -31,7 +31,8 @@
 //! address is written in the form of [`super::refs`] or goes; an address out of the book is kept in `data-moqui-href` for
 //! the reader to ask about, with no `href` that a browser would follow. Styles are cleaned by [`super::css`].
 
-use super::css;
+use super::bounds::{self, Styles};
+use super::css::{self, Place};
 use super::lists::{
     EVERY, HTML, HTML_ATTRIBUTES, HTML_EMPTIED, MATH, MATH_ATTRIBUTES, MATH_EMPTIED, SVG, SVG_ATTRIBUTES,
 };
@@ -66,9 +67,10 @@ enum Fate {
     Emptied,
 }
 
-/// Clean `tree` in place.
-pub(super) fn clean(tree: &mut Tree, refs: &Refs) {
-    let Some(root) = tree.root() else { return };
+/// Clean `tree` in place; answers what its own styles come to.
+pub(super) fn clean(tree: &mut Tree, refs: &Refs) -> Styles {
+    let mut styles = Styles::default();
+    let Some(root) = tree.root() else { return styles };
     let mut next = vec![(root, Space::Html)];
     while let Some((id, within)) = next.pop() {
         let Node {
@@ -89,12 +91,13 @@ pub(super) fn clean(tree: &mut Tree, refs: &Refs) {
         let space = element.space;
         let children = children.clone();
         if is_style {
-            restyle(tree, id, &children, refs);
+            restyle(tree, id, &children, refs, &mut styles);
         } else {
             // in the order of the page: of a style sheet that is named again the first counts
             next.extend(children.into_iter().rev().map(|child| (child, space)));
         }
     }
+    styles
 }
 
 /// The namespace an element counts as, and what becomes of it; `within` is its parent's.
@@ -120,6 +123,14 @@ fn fate(element: &Element, within: Space) -> (Space, Fate) {
         // of another's namespace: words of a page, and nothing that a drawing shows
         _ if within == Space::Svg => (Space::Svg, Fate::Emptied),
         _ => (within, Fate::Holds),
+    }
+}
+
+fn place_of(space: Space) -> Place {
+    if space == Space::Svg {
+        Place::Drawing
+    } else {
+        Place::Page
     }
 }
 
@@ -172,7 +183,7 @@ fn rename(element: &mut Element, space: Space, fate: Fate, refs: &Refs) {
     for attr in attrs {
         let kept = match fate {
             Fate::Stays => keep(&element.name, space, attr, refs),
-            _ => every(&attr, refs).filter(|attr| attr.space == Space::Xml || attr.name != "style"),
+            _ => every(&attr, space, refs).filter(|attr| attr.space == Space::Xml || attr.name != "style"),
         };
         // one name twice is no XML
         if let Some(kept) = kept.filter(|kept| element.attr_of(kept.space, &kept.name).is_none()) {
@@ -182,7 +193,7 @@ fn rename(element: &mut Element, space: Space, fate: Fate, refs: &Refs) {
 }
 
 /// An attribute that every element may have.
-fn every(attr: &Attr, refs: &Refs) -> Option<Attr> {
+fn every(attr: &Attr, space: Space, refs: &Refs) -> Option<Attr> {
     let name = match attr.space {
         Space::None => attr.name.to_ascii_lowercase(),
         Space::Xml if matches!(attr.name.as_str(), "lang" | "space") => return Some(attr.clone()),
@@ -190,7 +201,7 @@ fn every(attr: &Attr, refs: &Refs) -> Option<Attr> {
         _ => return None,
     };
     if name == "style" {
-        return Some(css::declarations(&attr.value, refs))
+        return Some(css::declarations(&attr.value, refs, place_of(space)))
             .filter(|style| !style.is_empty())
             .map(|style| plain_attr("style", style));
     }
@@ -204,7 +215,7 @@ fn every(attr: &Attr, refs: &Refs) -> Option<Attr> {
 
 /// The attribute as `element` of `space` keeps it.
 fn keep(element: &str, space: Space, attr: Attr, refs: &Refs) -> Option<Attr> {
-    if let Some(attr) = every(&attr, refs) {
+    if let Some(attr) = every(&attr, space, refs) {
         return Some(attr);
     }
     if attr.space != Space::None && attr.space != Space::Xlink {
@@ -232,13 +243,17 @@ fn keep(element: &str, space: Space, attr: Attr, refs: &Refs) -> Option<Attr> {
     };
     let known = |list: &[&str], name: &str| list.contains(&name);
     match space {
-        Space::Html if of_one || known(HTML_ATTRIBUTES, &lower) => Some(plain_attr(&lower, attr.value)),
-        Space::Math if known(MATH_ATTRIBUTES, &lower) => Some(plain_attr(&lower, attr.value)),
+        Space::Html if of_one || known(HTML_ATTRIBUTES, &lower) => {
+            bounds::attribute(space, element, &lower, &attr.value).map(|value| plain_attr(&lower, value))
+        }
+        Space::Math if known(MATH_ATTRIBUTES, &lower) => {
+            bounds::attribute(space, element, &lower, &attr.value).map(|value| plain_attr(&lower, value))
+        }
         Space::Svg if known(SVG_ATTRIBUTES, &attr.name) => {
             let value = if PAINT.contains(&attr.name.as_str()) {
-                css::value(&attr.value, refs)?
+                css::value(&attr.name, &attr.value, refs)?
             } else {
-                attr.value
+                bounds::attribute(space, element, &attr.name, &attr.value)?
             };
             Some(plain_attr(&attr.name, value))
         }
@@ -271,14 +286,16 @@ fn address(element: &str, space: Space, name: &str, value: &str, refs: &Refs) ->
 }
 
 /// Clean the CSS of the `style` element `id`: its text is one, whatever was in it.
-fn restyle(tree: &mut Tree, id: usize, children: &[usize], refs: &Refs) {
+fn restyle(tree: &mut Tree, id: usize, children: &[usize], refs: &Refs, styles: &mut Styles) {
     let mut text = String::new();
     for child in children {
         if let What::Text(part) = &tree.nodes[*child].what {
             text.push_str(part);
         }
     }
-    let css = css::sheet(&text, refs);
+    let space = tree.element(id).map_or(Space::Html, |element| element.space);
+    let (css, own) = css::sheet(&text, refs, place_of(space));
+    styles.add(own);
     match children.first() {
         Some(first) => {
             tree.nodes[*first].what = What::Text(css);

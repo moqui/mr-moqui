@@ -127,3 +127,20 @@ feature("the end of the book is its last page of text, also after a page of note
         isAt("100%")
     },
 })
+
+feature("a chapter that is too much to be shown is said to be, with a way on to the next one", {
+    expect() {
+        page.evaluate(() => {
+            const own = window.fetch
+            window.fetch = (url, more) => decodeURIComponent(String(url)).includes("two.xhtml") ? Promise.resolve(new Response("", { status: 422 })) : own(url, more)
+            document.querySelector(".m-book").dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }))
+            return true
+        })
+        const isIn = (chapter) => page.waitFor((chapter) => document.querySelector(".m-book-chapter").innerText === chapter, { arg: chapter })
+        page.waitFor(() => { const one = Array.from(document.querySelectorAll(".m-book-line")).find((el) => el.innerText === "The Water"); if (one) one.click(); return !!one })
+        page.waitFor(() => document.querySelector(".m-book-state")?.innerText.includes("too complicated to be shown"))
+        press(".m-book-state button")
+        page.waitFor(() => !document.querySelector(".m-book-state"))
+        isIn("The Gate")
+    },
+})
