@@ -393,7 +393,17 @@ fn find_field_of(key: &str) -> &str {
         .unwrap_or(key)
 }
 
-/// The `ai-opt-out` field of a form-list that the request finds or sorts by, if any: in an agent's render such a list
+/// The names of the fields that an `orderByField` sorts by.
+fn ordered_fields(order: &str) -> impl Iterator<Item = &str> {
+    order.split(',').filter_map(|part| {
+        part.trim()
+            .trim_start_matches(['-', '+', '^'])
+            .split_whitespace()
+            .next()
+    })
+}
+
+/// The `ai-opt-out` field of a form-list that the request or its saved find finds or sorts by, if any: in an agent's render such a list
 /// shows no rows, as the rows a find keeps would tell the field's text that the render leaves out (design-people
 /// PE-21). Checked once here, at the list every agent render shows (the `screen` tool, the canvas reads, `data`),
 /// whatever the path's query asked for (plans/archive/Security-Review-Low.md SEC-AI-94).
@@ -413,18 +423,24 @@ fn ai_off_find(form: &FormInstance) -> Result<Option<String>, Error> {
         .get("orderByField")
         .map(moqui_lib::object::to_plain_string)
         .unwrap_or_default();
-    let mut named = parameters
+    let asked = parameters
         .iter()
         .filter(|(_, value)| !moqui_lib::object::to_plain_string(value).trim().is_empty())
-        .map(|(key, _)| find_field_of(key).to_string())
-        .chain(ordered.split(',').filter_map(|part| {
-            part.trim()
-                .trim_start_matches(['-', '+', '^'])
-                .split_whitespace()
-                .next()
-                .map(str::to_string)
-        }));
-    Ok(named.find(|field| off.contains(field)))
+        .map(|(key, _)| find_field_of(key));
+    let mut named = asked.chain(ordered_fields(&ordered));
+    if let Some(field) = named.find(|field| off.iter().any(|name| name == field)) {
+        return Ok(Some(field.to_string()));
+    }
+    // what a saved find brings is in the context alone, beside the names that the screen's actions set there
+    let found = crate::screen::with_current_render(|state| {
+        let find = state.saved_find.borrow();
+        let named = find.parameters.iter().map(|name| find_field_of(name));
+        let mut named = named.chain(ordered_fields(&find.order));
+        named
+            .find(|field| off.iter().any(|name| name == field))
+            .map(str::to_string)
+    });
+    Ok(found.flatten())
 }
 
 /// The list a form-list shows: what its find gives (the cursor variant when `cursor`), else its `list`.

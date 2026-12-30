@@ -67,7 +67,7 @@ spec({
         // a document a failed feature left shared with the group goes first
         // each on its own: one already gone adds an error, which would stop the next delete
         const left = ["spec-calcgrid-revoke", "spec-calcgrid-revoke-board", "spec-calcgrid-params-board", "spec-calcgrid-ds", "spec-calcgrid-params",
-            "spec-calcgrid-charts-board", "spec-calcgrid-charts", "spec-calcgrid-upload", "spec-calcgrid-alone", "spec-calcgrid-planted"]
+            "spec-calcgrid-charts-board", "spec-calcgrid-charts", "spec-calcgrid-upload", "spec-calcgrid-alone", "spec-calcgrid-planted", "spec-calcgrid-many"]
         left.push("spec-calcgrid-shared")
         for (let at = 0; at < 9; at++) left.push("spec-calcgrid-ds-" + at)
         for (const definitionId of left) {
@@ -411,6 +411,42 @@ feature("a new document has a sheet to type in, over data or blank, and a blank 
         blank == "Sheet1"
         again == "Sheet1"
         text == "42"
+    },
+})
+
+feature("one who may change a document is told what was past the limits when it opened, until it is saved", {
+    when() {
+        const definitionId = "spec-calcgrid-many"
+        const ask = (name, parameters) => ec.service.sync().name("org.moqui.calc.CalcServices." + name).parameters(parameters).call() || {}
+        const open = () => {
+            ec.message.clearAll()
+            const out = ask("open#CalcDocument", {definitionId})
+            const told = Array.from(ec.message.messages).join(" ")
+            ec.message.clearAll()
+            return {roomId: out.roomId, charts: Array.from(out.charts || []).length, told}
+        }
+        const blank = ask("open#CalcDocument", {blank: true, title: "Many"})
+        const saved = ask("save#CalcDocument", {roomId: blank.roomId, definitionId, title: "Many"})
+        ask("close#CalcDocument", {roomId: saved.roomId})
+        const REPORT = "org.moqui.report.ReportServices."
+        const definition = (ec.service.sync().name(REPORT + "get#Definition").parameters({definitionId}).call() || {}).definition
+        definition.body.charts = Array.from({length: 101}, (_, at) => ({id: "c" + at, title: "Chart " + at, type: "bar", series: []}))
+        ec.service.sync().name(REPORT + "save#Definition").parameters({definition, note: "more charts than are kept"}).call()
+        const errors = ec.message.errorsString || ""
+        const first = open()
+        ask("save#CalcDocument", {roomId: first.roomId, title: "Many"})
+        const again = open()
+        ask("close#CalcDocument", {roomId: again.roomId})
+        ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId}).call()
+        ec.message.clearAll()
+        return {errors, first, again}
+    },
+    then({errors, first, again}) {
+        errors == ""
+        first.charts == 100
+        first.told.includes("the charts after the first 100")
+        again.charts == 100
+        again.told == ""
     },
 })
 

@@ -26,6 +26,8 @@
 //! DTSTART is always the first instance and counts for COUNT; UNTIL is inclusive; a date that does not exist (the
 //! 30th of February, the 31st of a 30-day month) is no instance and is not counted.
 
+use std::collections::HashSet;
+
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ToSpan};
@@ -41,7 +43,8 @@ const MAX_INTERVAL: i64 = 1_000_000;
 /// second would build 31.5 million date-times before any other limit applied. A period is built in order, so the
 /// candidates kept are its first ones; BYSETPOS then counts within them.
 const MAX_PERIOD_CANDIDATES: usize = MAX_INSTANCES;
-/// The most work one expansion does, its periods and their candidates together (SEC-FIL-85): with COUNT a rule is
+/// The most work one expansion does, its periods and their candidates together, with the dates that its set adds and
+/// leaves out ([`expand_set`]) (SEC-FIL-85): with COUNT a rule is
 /// walked from DTSTART, so a range far after it would otherwise look at up to `MAX_PERIODS` periods of up to
 /// `MAX_PERIOD_CANDIDATES` each. Past it the expansion ends with what it found, logged.
 const MAX_EXPAND_WORK: usize = 4_000_000;
@@ -664,8 +667,8 @@ pub(crate) fn instant(tz: &TimeZone, local: DateTime) -> Option<Timestamp> {
         .map(|zoned| zoned.timestamp())
 }
 
-/// The instances of `rule` from `dtstart`, those that start from `range_start` to `range_end` (both included),
-/// ascending, at most `limit` of them. DTSTART is the first instance.
+/// [`expand_within`] with all the work of one expansion.
+#[cfg(test)]
 pub(crate) fn expand(
     rule: &Rule,
     dtstart: Timestamp,
@@ -677,7 +680,9 @@ pub(crate) fn expand(
     expand_within(rule, dtstart, tz, (range_start, range_end), limit, MAX_EXPAND_WORK)
 }
 
-/// [`expand`] doing at most `work` periods and candidates together.
+/// The instances of `rule` from `dtstart`, those that start from `range_start` to `range_end` (both included),
+/// ascending, at most `limit` of them, doing at most `work` periods and candidates together. DTSTART is the first
+/// instance.
 fn expand_within(
     rule: &Rule,
     dtstart: Timestamp,
@@ -858,8 +863,13 @@ pub(crate) fn expand_set(
     resolve: &dyn Fn(&str) -> Option<TimeZone>,
 ) -> Result<Vec<Timestamp>, String> {
     let in_range = |at: Timestamp| range_start.is_none_or(|from| at >= from) && range_end.is_none_or(|to| at <= to);
+    let dates: usize = exdates.iter().chain(rdates).map(|text| text.split(',').count()).sum();
+    let work = MAX_EXPAND_WORK.saturating_sub(dates);
     let mut out = match rrule.map(str::trim).filter(|text| !text.is_empty()) {
-        Some(text) => expand(&Rule::parse(text)?, dtstart, tz, range_start, range_end, MAX_INSTANCES),
+        Some(text) => {
+            let range = (range_start, range_end);
+            expand_within(&Rule::parse(text)?, dtstart, tz, range, MAX_INSTANCES, work)
+        }
         None => {
             if in_range(dtstart) {
                 vec![dtstart]
@@ -882,17 +892,17 @@ pub(crate) fn expand_set(
             out.push(at);
         }
     }
-    let mut excluded_days = Vec::new();
-    let mut excluded = Vec::new();
+    let mut excluded_days = HashSet::new();
+    let mut excluded = HashSet::new();
     for text in exdates
         .iter()
         .flat_map(|text| text.split(','))
         .filter(|text| !text.trim().is_empty())
     {
         match parse_set_date(text, tz, resolve).ok_or_else(|| format!("EXDATE {text} is not a date"))? {
-            SetDate::Instant(at) => excluded.push(at),
-            SetDate::Date(date) => excluded_days.push(date),
-        }
+            SetDate::Instant(at) => excluded.insert(at),
+            SetDate::Date(date) => excluded_days.insert(date),
+        };
     }
     out.retain(|at| {
         !excluded.contains(at)

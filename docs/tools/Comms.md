@@ -1235,6 +1235,9 @@ room with no member yet, and a seed or install load. An accepted invite lets its
 invite link and has at most `location@max-audience` members. A member who leaves, is taken out or blocks the room ends
 their own location shares with it.
 
+In a room of any type, a person whom somebody else takes out loses the invites to it that they have not answered
+(`ChatRoomInvite` becomes `CriExpired`): a new invite lets them back in. Someone who leaves by themselves keeps theirs.
+
 ## Tests
 
 `./moq test basic-comms`: the user search, the System Voice screens and no call into Mantle or an app component

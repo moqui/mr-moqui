@@ -583,6 +583,18 @@
     };
     moqui.applyPreferences = (map) => { if (moqui.isPlainObject(map)) Object.keys(map).forEach((key) => moqui.applyPreference(key, map[key])); };
     moqui.onPreferences = moqui.applyPreferences;
+    // An answer said that the saved find it was asked with is not used: it is not there, or is another's, which the words do not tell
+    // apart. Said once for the find that the page's own address names, whichever of its parts, lists and pages answer so; a find
+    // that an embedded part names by itself is not said.
+    let findTold = "";
+    moqui.onSavedFindNotUsed = () => {
+        const vm = rootVm();
+        const findId = vm && vm.currentParameters && vm.currentParameters.formListFindId;
+        const at = findId ? vm.currentPath + "?" + findId : "";
+        if (!at || at === findTold) return;
+        findTold = at;
+        moqui.notifyMessages([{ type: "info", message: locText("The saved find of this link was not used: it is not there, or it is not shared with you.") }]);
+    };
     // SHELL_DENSITY: compact puts m-density-compact on the body (the style sheet tightens the page, lists, fields and cards);
     // comfortable, empty or anything else is the default.
     // A screen's density (the density attribute, in the menu data of the path) wins over the preference: on a handheld screen the

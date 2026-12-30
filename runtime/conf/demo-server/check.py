@@ -118,6 +118,9 @@ status, _, text = get(APPS, "/apps/tools/Service/ServiceRun")
 check("Service Run is disabled", "This screen is disabled on this demo server" in text, status)
 status, _, text = get(SHOP, "/Login")
 check("the Shop's host has no staff sign-in", status == 404, status)
+for page in ("/marketing/Subscribe", "/marketing/Event", "/billing/Invoices"):
+    status, _, text = get(SHOP, page)
+    check(f"the Shop's host has no {page}", status == 404, status)
 for page in ("/Login", "/account/Login", "/rest/login", "/apps"):
     status, _, text = get(COMMUNITY, page)
     check(f"the Community's host has no {page}", status == 404, status)

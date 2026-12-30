@@ -137,6 +137,12 @@ fn a_cell_changed_after_it_was_read_is_not_written_over() {
     assert_eq!(check(&[bold]), "", "a format writes over nothing");
     let row = |at: i64| json!({"op": "deleteRows", "sheet": 1, "row": at, "count": 1});
     assert!(check(&[row(2)]).starts_with("Summary!B2"));
+    let sheet = |at: i64| json!({"op": "deleteSheet", "sheet": at});
+    assert!(
+        check(&[sheet(1)]).starts_with("Summary!B2"),
+        "the sheet goes with what was typed on it"
+    );
+    assert_eq!(check(&[sheet(2)]), "", "nothing was typed on it since");
     // the cells are named where they are once its own rows are in or out
     let above = json!({"op": "insertRows", "sheet": 1, "row": 1, "count": 1});
     assert!(check(&[above.clone(), input("Summary!B3", "5")]).starts_with("Summary!B2"));

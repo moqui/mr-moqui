@@ -897,7 +897,10 @@ fn read_filter_sets(authz_id: &str) -> Result<Vec<FilterSet>, Error> {
             .eq("entityFilterSetId", Value::string(&set_id))
             .one()?
         else {
-            continue;
+            // to go on without it would show the records it is there to keep back
+            return Err(Error::new(format!(
+                "the authorization {authz_id} is limited by the filter set {set_id}, and there is no such set"
+            )));
         };
         let filters: Vec<_> = filter_records(&facade, &set)?
             .into_iter()

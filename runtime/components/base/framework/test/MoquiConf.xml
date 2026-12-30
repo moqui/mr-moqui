@@ -16,7 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
     for a component's, which no production file may hold. The MapsConfig spec's map adapter
     (test/service/org/moqui/mapstest/MapsTestServices.xml), and the ResourceTrash spec's owner restore
     (test/service/org/moqui/trashtest/TrashTestServices.xml), and the Uploads spec's target of its own
-    (test/service/org/moqui/uploadtest/UploadTestServices.xml). The moqui.test entities (test/entity/TestEntities.xml) are
+    (test/service/org/moqui/uploadtest/UploadTestServices.xml), and the EcApi spec's service that is given a resource
+    reference (test/service/org/moqui/ecapitest/EcApiTestServices.xml). The moqui.test entities (test/entity/TestEntities.xml) are
     every component's specs' to use. The Rust tests have them from the entity facade (framework_entity_dirs).
     The app root of the PageParametersPage client spec (test/screen/PageParameterApp.xml).
     The password hash cost of a test run is argon2's minimum (19 MiB, 2 passes), not the shipped 64 MiB and 3 passes:
@@ -31,6 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
         <service-file location="component://framework/test/service/org/moqui/mapstest/MapsTestServices.xml"/>
         <service-file location="component://framework/test/service/org/moqui/trashtest/TrashTestServices.xml"/>
         <service-file location="component://framework/test/service/org/moqui/uploadtest/UploadTestServices.xml"/>
+        <service-file location="component://framework/test/service/org/moqui/ecapitest/EcApiTestServices.xml"/>
     </service-facade>
     <screen-facade>
         <screen location="component://webroot/screen/webroot/apps.xml">

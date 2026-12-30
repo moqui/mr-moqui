@@ -127,7 +127,7 @@ feature("a room takes no type but the four, or one registered as invite-only", {
     when() {
         const create = roomTypeEnumId => as(SAM, CHAT + "create#Room", {roomName: "Typed", roomTypeEnumId})
         // another network's rooms are its bridge's to make, and an enumeration of another type is no room type
-        return {external: create("CrtExternal"), other: create("CmrOwner"), inviteOnly: create(TYPE)}
+        return {external: create("CrtExternal"), other: create("CmrOwner"), inviteOnly: create("LRA_INVITE_ONLY")}
     },
     then({external, other, inviteOnly}) {
         !external.chatRoomId && external.errors.includes("Unknown chat room type CrtExternal")

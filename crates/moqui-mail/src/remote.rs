@@ -41,8 +41,8 @@ use super::inbound::stamp_millis;
 use super::store::{update_fields, MESSAGE_REMOTE};
 use super::sync::{
     connection_lost, encode_mutf7, label_keyword, load_account, load_folders, quoted, run_sync, search_message_id,
-    select, update_folder, value_millis, value_number, FolderInfo, ImapConn, Lease, SyncFailure, SyncOptions, CHANGE,
-    FOLDER,
+    select, uid_ranges, update_folder, value_millis, value_number, FolderInfo, ImapConn, Lease, SyncFailure,
+    SyncOptions, CHANGE, FOLDER,
 };
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
@@ -680,10 +680,22 @@ fn copy_uid(response: &[u8], source: u32) -> Option<u32> {
     let [_, sources, targets, ..] = parts.as_slice() else {
         return None;
     };
-    let sources = super::sync::expand_set(sources);
-    let targets = super::sync::expand_set(targets);
-    let position = sources.iter().position(|uid| *uid == source)?;
-    targets.get(position).copied()
+    // the two sets name as many UIDs in the same order: the one at the source's place, by the lengths of the ranges
+    let length = |range: &std::ops::RangeInclusive<u32>| u64::from(range.end() - range.start()) + 1;
+    let mut place = 0;
+    let range = uid_ranges(sources).find(|range| {
+        let found = range.contains(&source);
+        place += if found { 0 } else { length(range) };
+        found
+    })?;
+    place += u64::from(source - range.start());
+    for range in uid_ranges(targets) {
+        if place < length(&range) {
+            return range.start().checked_add(u32::try_from(place).ok()?);
+        }
+        place -= length(&range);
+    }
+    None
 }
 
 fn apply_move(
@@ -1170,6 +1182,10 @@ mod tests {
         );
         assert_eq!(copy_uid(b"a1 OK [COPYUID 1 5 9] done", 5), Some(9));
         assert_eq!(copy_uid(b"a1 OK done", 5), None);
+        // a whole mailbox moved at once
+        let all = b"* OK [COPYUID 7 1:3000000,3000005 11:2000010,5000001:6000001] Done\r\n";
+        assert_eq!(copy_uid(all, 2_000_001), Some(5_000_001));
+        assert_eq!(copy_uid(all, 3_000_005), Some(6_000_001));
         assert_eq!(copy_uid(b"a1 ok [copyuid 1 5:6 8:9] done", 6), Some(9));
         assert_eq!(copy_uid(b"a1 OK [COPYUID 1 5] done", 5), None);
         assert_eq!(copy_uid(b"a1 OK [COPYUID 1 5 9", 5), None);

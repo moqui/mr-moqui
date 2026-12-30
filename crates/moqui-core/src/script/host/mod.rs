@@ -70,6 +70,9 @@ mod web;
 pub(crate) use l10n::rounding_strategy_named;
 #[cfg(test)]
 pub(crate) use sri::{HOLD_EXPECTED as SRI_HOLD_EXPECTED, HOLD_SCRIPT as SRI_HOLD_SCRIPT};
+#[cfg(test)]
+pub(crate) use tools::wrap_mark;
+pub(crate) use tools::WRAP_MARK;
 pub use upload::{bytes_upload, text_upload};
 
 /// How the binder converts one argument. A required kind counts toward the function's `length` and a call with fewer
@@ -832,6 +835,7 @@ static RETURNED: &[&HostClass] = &[
     &edi::EDI_HANDLER,
     &urls::URL,
     &sri::NODE_LIT,
+    &tools::WRAP_MARK,
     &sftp::SFTP_CLIENT,
     &entities::FIND,
     &entities::LIST,

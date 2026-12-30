@@ -1473,6 +1473,8 @@ interface MoquiScreenRenderOptions {
     baseLinkUrl?: string;
     lastStandalone?: string;
     parameters?: MoquiMap;
+    /** A saved find to render with, whoever it is of: never an id that a request gives. */
+    savedFind?: string;
     /** Under the read fence, every writing transition held: nothing the render runs may write or reach outside. */
     fenced?: boolean;
     /** A path whose target is a transition answers 404 and runs nothing. */
@@ -1489,6 +1491,8 @@ interface MoquiScreenRenderBuilder {
     baseLinkUrl(url: string): MoquiScreenRenderBuilder;
     lastStandalone(value: string): MoquiScreenRenderBuilder;
     parameters(parameters: MoquiMap): MoquiScreenRenderBuilder;
+    /** A saved find to render with, whoever it is of: never an id that a request gives. */
+    savedFind(id: string): MoquiScreenRenderBuilder;
     render(): string;
     /** The document of a binary mode such as xlsx, or the UTF-8 of a text mode. */
     renderBytes(): Uint8Array;
