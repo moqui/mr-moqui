@@ -1626,6 +1626,7 @@
             const rootVm_ = vm.$root;
             const comp = vm.activeComponent || vm.curComponent;
             const mine = vm.inPlaceAsked_ = { unasked };
+            if (!unasked && moqui.watch) moqui.watch.afresh(vm);
             const { saves } = inPlace;
             const isPage = !!vm.activeComponent;
             const page = isPage ? rootVm_.basePath + "/" + rootVm_.currentPathList.join("/") : "";
@@ -1738,6 +1739,7 @@
         // The same for a page that reads its data again itself (own): that, once, and the levels above it in place, whose dialog opens.
         ownAgain(vm, above, params, shown, done, alone, unasked) {
             const rootVm_ = vm.$root;
+            if (!unasked && moqui.watch) moqui.watch.afresh(vm);
             try { inPlace.own(vm).shellRefresh(); } catch (err) { console.error("shellRefresh of " + rootVm_.currentPath + " failed", err); }
             Promise.all(above.map((level) => new Promise((ended) => inPlace.refresh(level, shown, ended, null, unasked)))).then((drawn) => vm.$nextTick(() => {
                 const dialog = params._openDialog && rootVm_.activeContainers[params._openDialog];

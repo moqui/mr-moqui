@@ -522,6 +522,92 @@ feature("a link or a save that adds a record to the address, or takes it away, p
     }
 })
 
+// a page with a level above it and a panel, all watched, on a clock of its own
+const WATCHED = PAGE.replaceAll("/apps/Order", "/apps/Rec/Order").replace("currentPathList:['Order']", "currentPathList:['Rec','Order']")
+    .replace("'/apps/Panel.qvt':", "'/apps/Rec.qvt':()=>'<h2 id=\"Over\">'+order.name+'</h2><m-subscreens-active></m-subscreens-active>','/apps/Panel.qvt':")
+    .replace("'<i id=\"PanelText\">'+order.status+'</i>'", "'<i id=\"PanelText\">'+order.status+'</i><b>'+order.name+'</b>'")
+    .replace("inPlace&&at.pathname==='/apps/Rec/Order.qvt'?{'X-Moqui-In-Place':'true'}:{}", "{'X-Moqui-In-Place':'true','X-Moqui-Watch':'1'}")
+    .replace("window.asked=[];", "window.asked=[];window.shift=0;moqui.watch.now=()=>Date.now()+shift;Object.assign(moqui.watch,{LOOK:5,random:()=>0});moqui.watch.begin({userId:'u',notificationEndpoint:'/notws'});")
+    .replace("window.vm=moqui.webrootVue=app.mount('#app');", "window.vm=moqui.webrootVue=app.mount('#app');moqui.watch.start(Object.assign(vm,{notificationClient:{send:()=>true,registerListener(){},onState(){},isOpen:()=>true}}));")
+feature("after the user's own save, their Apply or a link of theirs another person's change is looked at at once again in what was drawn for it, though the page stays, as in one made anew; it is looked at ever later as others' changes go on", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(WATCHED)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        return page.evaluate(async () => {
+            const { watch } = moqui, wait = (ms) => new Promise((done) => setTimeout(done, ms))
+            const quiet = async () => { do await wait(15); while (!idle() || watch.checking || moqui.formsSending.size) }
+            const parts = () => [vm.activeSubscreens[1], vm.activeSubscreens[0], vm.activeContainers.Panel].map((one) => one.watchPart_)
+            // the rows that a list of the page read on its own, which stay the same part
+            const list = watch.part({ watchPart_: null }, "list", watch.forms().find((form) => form.$attrs.id === "Note"))
+            list.live = true
+            // in how many seconds a change of another person would be looked at, in the page, the level above it, the panel and the list
+            const next = () => parts().concat(list).map((part) => {
+                watch.tell(part, { changed: true })
+                const seconds = Math.round((part.due - watch.now()) / 1000)
+                Object.assign(part, { told: null, due: 0 })
+                return seconds
+            }).join()
+            const told = async (news) => { shift += 61000; parts().forEach((part) => watch.tell(part, news)); await quiet() }
+            const others = async (times) => { for (; times; times--) { order.name = "Theirs " + shift; await told({ changed: true }) } Object.assign(list, { step: 2, checkedAt: watch.now() }) }
+            const out = { loaded: next() }
+            await others(2)
+            out.others = next()
+            type("Edit", "Mine"); named("Save").click()
+            await quiet()
+            out.saved = next()
+            // the server tells of that save too
+            await told({ own: true }); await told({ own: true })
+            out.own = next()
+            // a line is gone in which something was typed, as in the note
+            type("Note", "half a note"); type("Line_0", "70"); order.lines.shift()
+            await others(1)
+            out.one = next()
+            const theirs = order.name
+            watch.apply({})
+            await quiet()
+            out.taken = [text("Over"), text("Title"), document.querySelector("#PanelText + b").textContent].map((name) => name === theirs).join()
+            out.left = [parts().some((part) => part.pending), !!watch.state.notice, input("Note").value].join()
+            await wait(watch.ASK + 30)
+            out.lost = watch.state.lost.map((one) => one.text).join()
+            out.applied = next()
+            // two lines alike: what is typed in one of them cannot be kept, which is said before it is given up
+            order.lines = [["L9", "5"], ["L9", "5"]]
+            type("Edit", "Mine again"); named("Save").click()
+            await quiet()
+            type("Line_0", "80")
+            await others(1)
+            watch.apply({})
+            out.blocked = watch.state.notice.blocked.join()
+            watch.apply({ anyway: true })
+            await quiet()
+            await others(2)
+            vm.activeContainers.Panel.load("/apps/Panel?list=all")
+            await quiet()
+            out.link = next()
+            // for a change that a component is told of, which is no act of the user's
+            moqui.inPlace.reload(vm.activeContainers.Panel)
+            await quiet()
+            out.reload = next()
+            return out
+        })
+    },
+    then(out) {
+        out.loaded == "0,0,0,0"
+        out.others == "15,15,15,15"
+        [out.saved, out.own] == ["0,0,0,0", "0,0,0,0"]
+        out.one == "5,5,5,15"
+        // one Apply takes what changed in each of them, with what was typed kept or offered once
+        out.taken == "true,true,true"
+        out.left == "false,false,half a note"
+        out.lost == "70"
+        out.blocked == "80"
+        out.applied == "0,0,0,0"
+        out.link == "15,15,0,15"
+        out.reload == "0,0,0,15"
+    }
+})
+
 // a form that adds a page of a space, whose pages are fetched for the space, and one that adds to a list, of which there is none yet
 const ADDS = PAGE.replace("'<m-dynamic-container id=\"Panel\"", `'<m-form id="Add" name="Add" action="/note" :fields-initial="{space:null,page:null}" v-slot="f">'+
                 '<m-drop-down name="space" id="space" label="Space" v-model="f.fields.space" :fields="f.fields" :options="[{value:\\'S1\\',label:\\'One\\'},{value:\\'S2\\',label:\\'Two\\'}]"></m-drop-down>'+

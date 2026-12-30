@@ -587,6 +587,9 @@
             part.due = part.due ? Math.min(part.due, due) : due;
             watch.pump();
         },
+        // What vm shows is drawn again for a save, a link or an Apply of the user's own: changes to all in it are looked at as soon again as in a page
+        // made anew. A part that is loaded again is a new one; the rows that a list read on its own, and what an Apply takes, stay the same part.
+        afresh(vm) { watch.parts.forEach((part) => { if (watch.ownersOf(part).some((one) => watch.within(one, vm))) part.step = 0; }); },
         // What is shown by a page in use is registered again before the server lets it go.
         renew() {
             const now = watch.now();
@@ -628,7 +631,8 @@
         async check(part) {
             const told = part.told || { changed: false, own: false, records: [] };
             const { load: shown, ask, text, textAt } = part;
-            Object.assign(part, { told: null, due: 0, lapsed: false, checkedAt: watch.now(), step: Math.min(part.step + 1, WAITS.length - 1) });
+            // the next is looked at later, but not for a save of the user's own
+            Object.assign(part, { told: null, due: 0, lapsed: false, checkedAt: watch.now(), step: told.own && !told.changed ? part.step : Math.min(part.step + 1, WAITS.length - 1) });
             // what the user does not look at now is read again when they do
             if (part.vm.watchUnseen && part.vm.watchUnseen()) { part.vm.watchTake(); return; }
             // a page of live readings reads itself again (m-page-refresh)
@@ -880,8 +884,15 @@
             const over = watch.openDialogs("mDynamicDialog");
             return watch.pendingParts().filter((part) => over.every((dialog) => watch.ownersOf(part).some((vm) => watch.within(vm, dialog))));
         },
-        // Inside a screen that is made anew, so it loads by itself
-        inside: (part, screens) => screens.some((outer) => outer !== part && watch.within(watch.ownerOf(part), outer.vm)),
+        // Inside a screen that takes its changes, so it loads by itself: all that is in one made anew; of one drawn in place the rows of a list in
+        // its own text, as the levels, containers and panels in it keep what they show (moqui.inPlace).
+        inside: (part, screens) => screens.some((outer) => outer !== part && watch.within(watch.ownerOf(part), outer.vm) &&
+            (!(moqui.inPlace && moqui.inPlace.of(outer.vm)) || (part.kind === "list" && watch.shownBy(watch.ownerOf(part)) === outer.vm))),
+        // the nearest level or container around a component
+        shownBy(vm) {
+            for (let at = vm.$parent; at; at = at.$parent) if (at.activeComponent || at.curComponent) return at;
+            return null;
+        },
         showNotice() {
             const state = watch.state;
             const parts = watch.on ? watch.applicable() : [];
@@ -1195,7 +1206,8 @@
             // what is inside a screen made anew loads by itself
             const anew = parts.filter((part) => part.kind === "screen");
             parts = parts.filter((part) => !watch.inside(part, anew));
-            const kept = parts.reduce((all, part) => all.concat(watch.keepOf(part)), []);
+            // a form is in each of the parts around it, and is asked once
+            const kept = parts.reduce((all, part) => all.concat(watch.keepOf(part).filter((item) => !all.some((one) => one.form === item.form && one.field === item.field))), []);
             const blocked = opts.anyway ? [] : watch.cannotKeep(parts, kept);
             if (blocked.length && opts.part) return false;
             if (blocked.length) {
@@ -1217,6 +1229,8 @@
                 const { pending } = part;
                 const { text, textAt, result, reload } = pending;
                 part.pending = null;
+                // the user asked for them
+                if (!opts.part) watch.ownersOf(part).forEach(watch.afresh);
                 if (part.follow) {
                     const { text: shown, textAt: shownAt } = part.taking || part;
                     part.taking = { pending, text: shown, textAt: shownAt, after: watch.loadNo };
