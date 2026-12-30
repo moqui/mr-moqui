@@ -1412,13 +1412,7 @@ impl Session {
                 let at = self.row_at(&item.key);
                 self.list_page(&item.key)
                     .get(at)
-                    .map(|row| {
-                        row.cells
-                            .iter()
-                            .map(Cell::plain)
-                            .collect::<Vec<_>>()
-                            .join("\t")
-                    })
+                    .map(|row| row.cells.iter().map(Cell::plain).collect::<Vec<_>>().join("\t"))
                     .unwrap_or_default()
             }
             FocusKind::Link => self
