@@ -58,12 +58,15 @@
     // Name_3 in the list, Name_t3 in a tree, Name_c3 on a card or a step. rowless is the name of all of them, those of a view apart.
     const inRow = (name) => /_[tc]?\d+$/.test(name || "");
     const rowless = (name) => name.replace(/\d+$/, "");
+    // The name of a value that is another after a save of the same record: a version of it, what a save expects it to be still, when it
+    // was changed last.
+    const VERSION = /(?:stamp|version|revision|hash)$|operationKey|^expected|^last\w*(?:date|time)$/i;
     // A dialog, as it is known in the page made again: by its id. A row's dialog that loads a screen goes by its address, but for what a
     // change makes new in it.
     const dialogKey = (vm) => {
         if (vm.$options.name !== "mDynamicDialog" || !inRow(vm.id) || !vm.url) return vm.id;
         const [path, search] = vm.url.split("?");
-        const params = Array.from(new URLSearchParams(search || "")).filter(([name]) => !/(stamp|version|revision|hash|operationKey)$/i.test(name));
+        const params = Array.from(new URLSearchParams(search || "")).filter(([name]) => !VERSION.test(name));
         return rowless(vm.id) + " " + path + "?" + params.map((pair) => pair.join("=")).sort().join("&");
     };
     // Where a form is: the level of the page, or the container or the dialog that loaded its screen. Two screens of a page may each have
@@ -1001,21 +1004,39 @@
             const given = names.filter((name) => ![undefined, null, ""].includes(form.fieldsOriginal[name]));
             return names.length && given.length === names.length ? Object.fromEntries(names.map((name) => [name, String(form.fieldsOriginal[name])])) : null;
         },
-        // What a row (or a form of one) is known by: those, since another value of a row may be of its place. Else the values that no
-        // control shows, which are what its save finds the record by. A stamp is not.
+        // What a row (or a form of one) is known by: those, since another value of a row may be of its place. Else the key fields of the
+        // entity its list is of, as the server names them (data-key-fields), and what it posts and does not show, as a view may lack a
+        // part of the key. For rows a script made, or that do not post the key, all it has that no control shows, as one cannot tell
+        // which of these are of its key: with another count or status than before it is taken for another row, so what was typed in it
+        // is offered to be copied, and never put in a row that may be of another record. No version (VERSION), nor how long ago
+        // something was.
         rowKey(form, suffix) {
             const key = {};
             const listed = suffix ? null : watch.listKey(form);
             if (listed) return listed;
-            Object.keys(form.fieldsOriginal).forEach((name) => {
+            const values = form.fieldsOriginal;
+            const given = (name) => ![undefined, null, ""].includes(values[name]);
+            const el = form.$el;
+            const table = el && el.closest && (el.closest("[data-key-fields]") || el.querySelector("[data-key-fields]"));
+            const named = table ? table.getAttribute("data-key-fields").split(" ") : [];
+            const known = named.length > 0 && named.every((name) => given(name + suffix) && !watch.control(form, name + suffix));
+            Object.keys(values).forEach((name) => {
                 if (suffix && !name.endsWith(suffix)) return;
                 const bare = suffix ? name.slice(0, -suffix.length) : name;
-                if (/stamp$|operationKey|version$|^moqui|^pageIndex$|^orderByField$|^_/i.test(bare) || watch.control(form, name)) return;
-                const value = form.fieldsOriginal[name];
-                if (value !== null && value !== undefined && value !== "") key[bare] = String(value);
+                // the text shown for a value is no more than that
+                const of = bare.replace(/_display$/, "");
+                const shown = of !== bare || own(values, bare + "_display" + suffix);
+                if (!(known && named.includes(bare)) && ((known ? shown : of !== bare && own(values, of + suffix)) || VERSION.test(of) ||
+                    /^moqui|^pageIndex$|^orderByField$|^_/i.test(bare) || watch.control(form, name))) return;
+                if (given(name)) key[bare] = watch.timeless(String(values[name]));
             });
             return Object.keys(key).length ? key : null;
         },
+        // whether a form, or a row of one that is a whole list (suffix), has the values a row was known by
+        holds: (form, suffix, key) => Object.keys(key).every((name) => watch.timeless(String(form.fieldsOriginal[name + suffix])) === key[name]),
+        // the rows of such a form with a field of that name, as their endings, that have them
+        rowsWith: (form, field, key) => Object.keys(form.fieldsOriginal).filter((one) => one.startsWith(field + "_") && /^\d+$/.test(one.slice(field.length + 1)))
+            .map((one) => one.slice(field.length)).filter((suffix) => watch.holds(form, suffix, key)),
         // What the user typed in the forms of a part, to be put in the forms made in their place.
         keepOf(part) {
             const out = [];
@@ -1030,10 +1051,15 @@
                 const [box, shown] = [boxOf(form), shownIn(form)];
                 const multi = form.fields._isMulti === "true";
                 const row = !multi && inRow(nameOf(form));
+                const formName = row ? rowless(nameOf(form)) : nameOf(form);
+                // one that another row has too tells nothing
+                const alone = (key, others) => (key && !others(key) ? key : null);
+                const rowKey = row ? alone(watch.rowKey(form, ""), (key) => watch.forms().some((one) => one !== form && inRow(nameOf(one)) && rowless(nameOf(one)) === formName && boxOf(one) === box && watch.holds(one, "", key))) : undefined;
                 names.forEach((name) => {
                     const at = multi ? /_\d+$/.exec(name) : null;
-                    out.push({ form, box, shown, field: name, formName: row ? rowless(nameOf(form)) : nameOf(form), row, key: row ? watch.rowKey(form, "") : at ? watch.rowKey(form, at[0]) : undefined,
-                        inRow: !!at, name: at ? name.slice(0, -at[0].length) : name, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
+                    const bare = at ? name.slice(0, -at[0].length) : name;
+                    out.push({ form, box, shown, field: name, formName, row, key: at ? alone(watch.rowKey(form, at[0]), (key) => watch.rowsWith(form, bare, key).length > 1) : rowKey,
+                        inRow: !!at, name: bare, base: copy(own(saved, name) ? saved[name] : form.fieldsOriginal[name]), mine: copy(form.fields[name]),
                         label: watch.labelOf(form, name), mineText: watch.textOf(form, name), text: watch.isText(form, name) });
                 });
             }
@@ -1204,7 +1230,7 @@
             }
             if (watch.now() > watch.keptUntil) return;
             const wrong = now ? null : watch.errors.find((one) => one.here() && sameForm(one.form, form) &&
-                Object.keys(one.row || {}).every((name) => String(form.fieldsOriginal[name]) === one.row[name]));
+                watch.holds(form, "", one.row || {}));
             if (wrong) {
                 watch.errors = watch.errors.filter((one) => one !== wrong);
                 Object.assign(form.fieldErrorValues, wrong.values);
@@ -1218,11 +1244,9 @@
                 const row = item.row && inRow(name);
                 if ((row ? rowless(name) : name) !== item.formName) return true;
                 let at = item.name;
-                const holds = (suffix) => Object.keys(item.key).every((key) => String(values[key + suffix]) === item.key[key]);
-                if (item.row && !holds("")) return true;
+                if (item.row && !watch.holds(form, "", item.key)) return true;
                 if (item.inRow) {
-                    const rows = Object.keys(values).filter((one) => one.startsWith(item.name + "_") && /^\d+$/.test(one.slice(item.name.length + 1)))
-                        .map((one) => one.slice(item.name.length)).filter(holds);
+                    const rows = watch.rowsWith(form, item.name, item.key);
                     if (rows.length !== 1) return true;
                     at = item.name + rows[0];
                 }

@@ -406,6 +406,44 @@ feature("a row that left a list is not posted by a later save, nor a field its f
     }
 })
 
+// rows with a form each, which post what a save changes: a hash, a revision, when it was changed; and show how long ago that was, and a count
+const ROWS = PAGE.replace("window.asked=[];", "window.asked=[];window.rows=[['R1',4],['R2',4],['R3',4],['',7],['',7]];window.turn=1;window.keyed='';")
+    .replace("'<div class=\"tbody\">'+order.lines", `'<div class="tbody"'+(keyed?' data-key-fields="orderId rowId"':'')+'>'+rows.map(([id,left],at)=>'<m-form id="Row_'+at+'" name="Row_'+at+'" action="/note" :fields-initial="{orderId:\\'O1\\',rowId:\\''+id+'\\',hash:\\'h'+turn+'\\',expectedRevision:\\''+turn+'\\',lastChangeDate:\\'179'+turn+'\\',whenText:\\''+turn+' min ago\\',whenText_display:\\''+turn+' min ago\\',left:\\''+left+'\\',left_display:\\''+left+'\\',note:\\'\\'}" v-slot="f">'+line('note','Note')+'</m-form>').join('')+'</div>'+
+            '<div class="tbody">'+order.lines`)
+feature("what is typed in a row stays with its record though a save changes its hash, its revision and how long ago it was; in another record, one that may be another, or one of two alike it is not put, but can be copied", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(ROWS)
+        page.waitFor(() => text("PanelText") === "Open" && idle())
+        // the first row goes; the third has another count; the last two are the same but for their place. Then the only row is another
+        // record at its place
+        const saved = (name, change) => {
+            page.evaluate(() => { asked.length = 0; rows.forEach((one, at) => type("Row_" + at, "of " + (one[0] || "none"))); type("Edit", "x"); return true })
+            page.evaluate(change)
+            page.evaluate((name) => { turn++; type("Edit", name); return true }, name)
+            pressed(page, "Save", 3)
+            page.waitFor((name) => text("Title") === name, { arg: name })
+            return page.evaluate(() => new Promise((done) => setTimeout(() => done([rows.map((one, at) => one[0] + "=" + input("Row_" + at).value).join(), moqui.watch.kept.map((item) => item.mineText).join()]), 60)))
+        }
+        // the page as it is with other rows; keyed: the server says which are the key fields of a row
+        const shown = (name, of, keyed) => {
+            page.evaluate(([name, of, keyed]) => { moqui.watch.kept = []; Object.assign(window, { rows: of, keyed }); order.name = name; return moqui.inPlace.reload(vm.activeContainers.Panel) }, [name, of, keyed])
+            page.waitFor((name) => text("Title") === name && idle(), { arg: name })
+        }
+        const first = saved("Second", () => { rows.shift(); rows[1][1] = 3; return true })
+        shown("Third", [["R2", 4]], false)
+        const other = saved("Fourth", () => { rows[0] = ["R9", 4]; return true })
+        shown("Fifth", [["R1", 4], ["R2", 4], ["", 5]], true)
+        const keyed = saved("Sixth", () => { rows = [["R7", 4], ["R2", 1], ["", 6]]; return true })
+        return { first, other, keyed }
+    },
+    then({ first, other, keyed }) {
+        keyed == ["R7=,R2=of R2,=", "of R1,of none"]
+        first == ["R2=of R2,R3=,=,=", "of R1,of R3,of none,of none"]
+        other == ["R9=", "of R2"]
+    }
+})
+
 // the record layout: an alert that comes before its body as a hint after it goes, none with an id
 const RECORD = PAGE.replace(`'<m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container>'`, `(order.held?'<div class="alert">Held</div>':'')+'<div class="row m-record-body"><div class="m-record-main"><p contenteditable="true"></p><m-dynamic-container id="Panel" url="/apps/Panel"></m-dynamic-container></div></div>'+(order.held?'':'<i>Not held</i>')`)
 feature("the body of a record stays, with what is typed in it, when a save puts an alert before it", {
