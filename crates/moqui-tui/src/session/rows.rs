@@ -26,11 +26,11 @@ use std::sync::Arc;
 use super::shell::MenuAct;
 use super::{Overlay, Session};
 use crate::forms::{FormInfo, Index, Scope};
-use crate::model::{Cell, Node};
+use crate::model::{Cell, Node, Widget};
 use crate::state::{Purpose, Then};
 
 /// What a row's record is known by, or an entry's of a `section-iterate`: what it repeats is as a row of a list here, under the
-/// name it shares ([`Index::repeats`]).
+/// name it shares ([`Index::repeats`]), and the lists in its entries are one list ([`Index::repeated_lists`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Record {
     /// The values its forms post that they do not show, but those that are the screen's own, which all rows have.
@@ -39,6 +39,9 @@ struct Record {
     key: BTreeMap<String, String>,
     /// What its cells say, which tells rows apart that post the same.
     shown: Vec<String>,
+    /// Nothing says which of the values are the key: it is the record that posts all of them. So for what a `section-iterate`
+    /// repeats, whose screen names no key fields, and a list in it names what is a key in that one list.
+    by_all: bool,
 }
 
 impl Record {
@@ -46,14 +49,17 @@ impl Record {
         if let Some(id) = repeat_of(index, list, at) {
             return Some(Self::of_repeat(index, id, screen));
         }
+        let in_entry = index.repeated_lists.contains_key(list);
+        let (list, at) = own_row(index, list, at);
         let info = index.lists.get(list)?;
         let row = info.rows.get(at)?;
-        if !row.id.is_empty() && row.id != at.to_string() {
+        let has_id = !row.id.is_empty() && row.id != at.to_string();
+        if has_id && !in_entry {
             let id = BTreeMap::from([("id".to_string(), row.id.clone())]);
             return Some(Self {
                 key: id.clone(),
                 posted: id,
-                shown: Vec::new(),
+                ..Self::default()
             });
         }
         let mut posted = BTreeMap::new();
@@ -61,7 +67,28 @@ impl Record {
             posted.insert(bare(&hidden.name, at, info.multi), hidden.value.clone());
         }
         let named = |name: &String| posted.get(name).map(|value| (name.clone(), value.clone()));
-        let key = info.key_fields.iter().filter_map(named).collect();
+        let mut key: BTreeMap<String, String> = info.key_fields.iter().filter_map(named).collect();
+        if in_entry {
+            key.clear();
+            let mut all = Self {
+                posted,
+                ..Self::default()
+            };
+            if has_id {
+                all.posts("id", &row.id);
+            }
+            all.leads_to(&info.transition_url);
+            info.hidden
+                .iter()
+                .for_each(|hidden| all.posts(&hidden.name, &hidden.value));
+            for node in row.cells.iter().flat_map(Cell::nodes) {
+                match node {
+                    Node::Field { name, w, .. } if matches!(w, Widget::Editable { .. }) => all.says(name, w),
+                    _ => {}
+                }
+            }
+            posted = all.posted;
+        }
         for (number, id) in dialogs_of(index, list, at).iter().enumerate() {
             // the body of one that loads it says nothing of the row it is shown in
             if let Some(url) = index.dynamic.get(id).map(|info| &info.url) {
@@ -75,8 +102,15 @@ impl Record {
                     .iter()
                     .any(|item| within(item) && form.fields.contains(&item.node))
             });
-            for (name, value) in forms.flat_map(|form| &form.hidden) {
-                posted.insert(format!("{number}.{name}"), value.clone());
+            for form in forms {
+                for (name, value) in &form.hidden {
+                    posted.insert(format!("{number}.{name}"), value.clone());
+                }
+                for field in form.fields.iter().filter_map(|id| index.fields.get(id)) {
+                    if let Widget::Hidden { value } = &field.widget {
+                        posted.insert(format!("{number}.{}", field.name), value.clone());
+                    }
+                }
             }
         }
         posted.retain(|name, value| !value.is_empty() && !is_passing(name) && screen.get(name) != Some(value));
@@ -84,31 +118,41 @@ impl Record {
         for cell in &row.cells {
             texts_of(cell, &mut shown);
         }
-        Some(Self { posted, key, shown })
+        Some(Self {
+            posted,
+            key,
+            shown,
+            by_all: in_entry,
+        })
     }
 
     /// The entry that a repeated dialog or form is of: what its forms post and its links lead to.
-    fn of_repeat(index: &Index, id: &str, screen: &BTreeMap<String, String>) -> Self {
+    fn of_repeat(index: &Index, id: &String, screen: &BTreeMap<String, String>) -> Self {
         let mut record = Self::default();
-        let scope = Scope::Dialog(id.to_string());
+        record.shown.extend(index.dialogs.get(id).cloned());
+        // the body that it loads says nothing more
+        if let Some(info) = index.dynamic.get(id) {
+            record.leads_to(&info.url);
+            return record.settle(screen);
+        }
+        let scope = Scope::Dialog(id.clone());
         let within = index.order.iter().filter(|item| item.scope == scope);
         let nodes: BTreeSet<&String> = within.map(|item| &item.node).collect();
-        let is_its = |form: &&FormInfo| form.id == id || form.fields.iter().any(|field| nodes.contains(field));
+        let mut fields: BTreeSet<&String> = nodes.iter().copied().chain([id]).collect();
+        let is_its = |form: &&FormInfo| form.id == *id || form.fields.iter().any(|field| nodes.contains(field));
         for form in index.forms.values().filter(is_its) {
             record.leads_to(&form.transition_url);
             for (name, value) in &form.hidden {
                 record.posts(name, value);
             }
+            fields.extend(&form.fields);
+        }
+        for field in fields.into_iter().filter_map(|field| index.fields.get(field)) {
+            record.says(&field.name, &field.widget);
         }
         for link in nodes.iter().filter_map(|node| index.links.get(*node)) {
             record.leads_to(&link.url);
         }
-        // the body that it loads says nothing more
-        if let Some(info) = index.dynamic.get(id) {
-            record.posted.clear();
-            record.leads_to(&info.url);
-        }
-        record.shown.extend(index.dialogs.get(id).cloned());
         record.settle(screen)
     }
 
@@ -119,6 +163,20 @@ impl Record {
             record.shown = vec![link.text.clone(), link.confirm.clone()];
         }
         record.settle(screen)
+    }
+
+    /// What a field that is not typed in posts, and what another one shows as the page comes.
+    fn says(&mut self, name: &str, widget: &Widget) {
+        match widget {
+            Widget::Hidden { value } => self.posts(name, value),
+            Widget::Display { value: Some(value), .. } if is_id(name) || is_like_a_key(name) => self.posts(name, value),
+            Widget::Editable { url, parameters, .. } => {
+                self.leads_to(url);
+                parameters.iter().for_each(|(name, value)| self.posts(name, value));
+            }
+            Widget::Submit { .. } | Widget::Reset { .. } => {}
+            _ => self.shown.push(widget.value().to_string()),
+        }
     }
 
     /// One more value under a name; the forms and links of one entry may each have their own.
@@ -148,12 +206,17 @@ impl Record {
         }
         self.posted
             .retain(|name, value| !value.is_empty() && !is_passing(name) && screen.get(name) != Some(value));
+        self.shown.sort_unstable();
+        self.by_all = true;
         self
     }
 
     /// The row of `now` with this record, which was at `at` among the rows `before`. None when it is not there, or that
     /// cannot be said for sure.
     fn find(&self, at: Option<usize>, before: &[Self], now: &[Self]) -> Option<usize> {
+        if self.by_all {
+            return self.find_by_all(at, before, now, is_status);
+        }
         let has_key = !self.key.is_empty();
         let posts_the_same = |row: &Self| {
             if has_key {
@@ -179,6 +242,41 @@ impl Record {
         at.filter(|at| before.len() == now.len() && now.get(*at).is_some_and(is_like))
     }
 
+    /// The one of `now` that posts all that this one did, but for a value that `may_change` in a record with an id of its own.
+    /// `at` when `now` is what `before` was.
+    fn find_by_all(
+        &self,
+        at: Option<usize>,
+        before: &[Self],
+        now: &[Self],
+        may_change: impl Fn(&str) -> bool,
+    ) -> Option<usize> {
+        let only = |which: &dyn Fn(&Self) -> bool| {
+            let there = places(now, which);
+            (there.len() == 1 && places(before, which).len() == 1).then(|| there[0])
+        };
+        // where all of them go to says nothing of one
+        let says_which = self.posted.keys().any(|name| name != "/");
+        let same = || only(&|row| row.posted == self.posted);
+        let alike = || only(&|row| row.posted == self.posted && row.shown == self.shown);
+        let steady = |row: &Self| -> Vec<(String, String)> {
+            let kept = row.posted.iter().filter(|(name, _)| !may_change(name));
+            kept.map(|(name, value)| (name.clone(), value.clone())).collect()
+        };
+        let own_id = |(name, value): &(String, String)| {
+            is_id(name) && places(before, |row| row.posted.get(name) == Some(value)).len() == 1
+        };
+        let changed = || {
+            let own = steady(self);
+            own.iter()
+                .any(own_id)
+                .then(|| only(&|row| steady(row) == own))
+                .flatten()
+        };
+        let found = says_which.then(same).flatten().or_else(alike);
+        found.or_else(|| at.filter(|_| before == now)).or_else(changed)
+    }
+
     /// The row whose posted values are not all what they were, as another changed one.
     fn find_changed(&self, before: &[Self], now: &[Self]) -> Option<usize> {
         let names = || self.posted.keys().filter(|name| !is_state(name));
@@ -189,7 +287,8 @@ impl Record {
         if before.len() > 1 {
             says = names().filter(own).collect();
             if says.iter().any(|name| is_id(name)) {
-                says.retain(|name| is_id(name));
+                // with those that others have too: an item is of its order, and is one of it
+                says = names().filter(|name| is_id(name)).collect();
             }
         }
         let there = places(now, |row| says.iter().all(|name| has(row, name)));
@@ -225,6 +324,26 @@ fn is_state(name: &str) -> bool {
     name == "statusId" || name.ends_with("StatusId") || name.ends_with("EnumId")
 }
 
+/// Whether a value is the state of a record, which others change.
+fn is_status(name: &str) -> bool {
+    name == "statusId" || name.ends_with("StatusId")
+}
+
+/// Whether a value that is no id may still say which record it is, by its name.
+fn is_like_a_key(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let parts = [
+        "code", "date", "enum", "file", "index", "item", "key", "line", "name", "num", "part", "path", "pos", "row",
+        "seq", "type",
+    ];
+    name == "/" || name == "id" || parts.iter().any(|part| name.contains(part))
+}
+
+/// Whether a value may be another one on the same button or link: what it does next.
+fn is_of_act(name: &str) -> bool {
+    is_status(name) || !(is_id(name) || is_like_a_key(name))
+}
+
 /// A name in a row of a form with all rows, without the row's number.
 fn bare(name: &str, at: usize, multi: bool) -> String {
     let own = name.strip_suffix(&format!("_{at}")).filter(|_| multi);
@@ -244,11 +363,26 @@ fn is_passing(name: &str) -> bool {
         || name == "orderbyfield"
 }
 
+/// The list and the row of it that are meant: the lists that a `section-iterate` repeats are one, with the rows of each after
+/// those of the one before.
+fn own_row<'a>(index: &'a Index, name: &'a str, at: usize) -> (&'a str, usize) {
+    let mut left = at;
+    for id in index.repeated_lists.get(name).into_iter().flatten() {
+        let count = index.lists.get(id).map_or(0, |list| list.rows.len());
+        if left < count {
+            return (id, left);
+        }
+        left -= count;
+    }
+    (name, at)
+}
+
 fn dialogs_of<'a>(index: &'a Index, list: &str, at: usize) -> &'a [String] {
     if let Some(id) = repeat_of(index, list, at) {
         let is_dialog = index.dialogs.contains_key(id);
         return if is_dialog { std::slice::from_ref(id) } else { &[] };
     }
+    let (list, at) = own_row(index, list, at);
     index
         .row_dialogs
         .get(&(list.to_string(), at))
@@ -256,13 +390,19 @@ fn dialogs_of<'a>(index: &'a Index, list: &str, at: usize) -> &'a [String] {
 }
 
 /// The fields of a row and of its dialogs, each by a name that is the same in every row.
-fn fields_of(index: &Index, list: &str, at: usize) -> BTreeMap<String, String> {
+fn fields_of(index: &Index, name: &str, at: usize) -> BTreeMap<String, String> {
+    let repeat = repeat_of(index, name, at);
+    let dialogs = dialogs_of(index, name, at);
+    let (list, at) = own_row(index, name, at);
     let multi = index.lists.get(list).is_some_and(|list| list.multi);
-    let own = index.rows.get(&(list.to_string(), at)).map(|row| row.fields.clone());
-    let form = repeat_of(index, list, at).and_then(|id| index.forms.get(id));
-    let own = own.or_else(|| form.map(|form| form.fields.clone()));
+    let own = if let Some(id) = repeat {
+        let form = index.forms.get(id).map(|form| form.fields.clone());
+        form.or_else(|| index.fields.contains_key(id).then(|| vec![id.clone()]))
+    } else {
+        index.rows.get(&(list.to_string(), at)).map(|row| row.fields.clone())
+    };
     let mut places = vec![own.unwrap_or_default()];
-    for id in dialogs_of(index, list, at) {
+    for id in dialogs {
         let mut seen = BTreeSet::new();
         let within = index
             .order
@@ -283,7 +423,7 @@ fn fields_of(index: &Index, list: &str, at: usize) -> BTreeMap<String, String> {
     out
 }
 
-/// The dialog or the form of an entry of a `section-iterate`.
+/// The dialog, the form or the value to edit of an entry of a `section-iterate`.
 fn repeat_of<'a>(index: &'a Index, name: &str, at: usize) -> Option<&'a String> {
     index.repeats.get(name)?.get(at)
 }
@@ -291,8 +431,35 @@ fn repeat_of<'a>(index: &'a Index, name: &str, at: usize) -> Option<&'a String> 
 /// Where the record of the row or the entry at `at` is now. An entry that cannot be told from another is not taken for it, but
 /// where all of them are what they were.
 fn place_of(index: &Index, list: &str, at: usize, was: &[Record], now: &[Record]) -> Option<usize> {
-    let may_stay = !index.repeats.contains_key(list) || was == now;
-    was[at].find(may_stay.then_some(at), was, now)
+    let is_repeat = index.repeats.contains_key(list) || index.repeated_lists.contains_key(list);
+    was[at].find((!is_repeat || was == now).then_some(at), was, now)
+}
+
+/// The names by which rows are looked for: the lists, those in entries as one, and what entries have of their own.
+fn names_of(index: &Index) -> impl Iterator<Item = &String> {
+    let in_entry = |id: &&String| index.repeated_lists.values().any(|ids| ids.contains(id));
+    let lists = index.lists.keys().filter(move |id| !in_entry(id));
+    lists.chain(index.repeated_lists.keys()).chain(index.repeats.keys())
+}
+
+/// The dialogs of a row, which may be those of entries in it: what each is known by.
+fn dialogs_in(index: &Index, list: &str, at: usize, screen: &BTreeMap<String, String>) -> Vec<Record> {
+    let ids = dialogs_of(index, list, at).iter();
+    ids.map(|id| Record::of_repeat(index, id, screen)).collect()
+}
+
+/// Which of the dialogs `now` in a row is the one at `number` among those `before`.
+fn dialog_now(number: usize, before: &[Record], now: &[Record]) -> Option<usize> {
+    before.get(number)?.find((before == now).then_some(number), before, now)
+}
+
+/// A field's name in a row ([`fields_of`]) as the dialog it is in is numbered now; None when that is gone.
+fn field_now(field: &str, before: &[Record], now: &[Record]) -> Option<String> {
+    let (place, name) = field.split_once('.')?;
+    match place.parse::<usize>().ok()?.checked_sub(1) {
+        None => Some(field.to_string()),
+        Some(number) => Some(format!("{}.{name}", dialog_now(number, before, now)? + 1)),
+    }
 }
 
 /// A row of a list that came again: the list, where the row was and among which, and where it is now.
@@ -307,6 +474,8 @@ pub(super) struct Apart {
     among: Arc<[Record]>,
     /// Which of the row's fields it is ([`fields_of`]).
     field: String,
+    /// The row's dialogs, of which the field may be in one.
+    dialogs: Arc<[Record]>,
 }
 
 impl Session {
@@ -323,12 +492,12 @@ impl Session {
         self.rows_apart.retain(|key, _| dirty.contains(key));
         let mut moves: Vec<Move<'_>> = Vec::new();
         let mut dialogs = BTreeMap::new();
-        for list in before.lists.keys().chain(before.repeats.keys()) {
+        for list in names_of(before) {
             let is_repeat = before.repeats.contains_key(list);
             let rows: Vec<usize> = (0..count_of(before, list))
                 .filter(|at| {
                     let is_open = |overlay: &Overlay| match overlay {
-                        Overlay::Row(id, row) => id == list && row == at,
+                        Overlay::Row(id, row) => (id.as_str(), *row) == own_row(before, list, *at),
                         Overlay::Dialog(id) => dialogs_of(before, list, *at).contains(id),
                         _ => false,
                     };
@@ -339,7 +508,8 @@ impl Session {
                         || (is_repeat && dialogs_of(before, list, *at).contains(&on))
                 })
                 .collect();
-            if rows.is_empty() || !(is_repeat || self.index.lists.contains_key(list)) {
+            let is_there = is_repeat || before.repeated_lists.contains_key(list) || self.index.lists.contains_key(list);
+            if rows.is_empty() || !is_there {
                 continue;
             }
             let was: Arc<[Record]> = records_of(before, list, self.parameters()).into();
@@ -350,34 +520,56 @@ impl Session {
                 .collect();
             for (at, to) in &places {
                 let ids = to.map(|to| dialogs_of(&self.index, list, to)).unwrap_or_default();
+                let own = self.dialogs_were_and_are(before, list, *at, *to);
                 for (number, id) in dialogs_of(before, list, *at).iter().enumerate() {
-                    dialogs.insert(id.clone(), ids.get(number).cloned());
+                    let to = if is_repeat {
+                        Some(0)
+                    } else {
+                        dialog_now(number, &own.0, &own.1)
+                    };
+                    dialogs.insert(id.clone(), to.and_then(|to| ids.get(to)).cloned());
                 }
             }
-            self.overlays.retain_mut(|overlay| match overlay {
-                Overlay::Row(id, row) if id == list => match places.get(row) {
-                    Some(Some(to)) => {
-                        *row = *to;
-                        true
-                    }
-                    Some(None) => false,
-                    None => true,
-                },
-                _ => true,
+            let row_now = |id: &str, row: usize| {
+                let (_, to) = places.iter().find(|(at, _)| own_row(before, list, **at) == (id, row))?;
+                Some(to.map(|to| own_row(&self.index, list, to)))
+            };
+            let mut open_rows = Vec::new();
+            for overlay in &self.overlays {
+                open_rows.push(match overlay {
+                    Overlay::Row(id, row) => row_now(id, *row).map(|to| to.map(|(id, row)| (id.to_string(), row))),
+                    _ => None,
+                });
+            }
+            let mut open_rows = open_rows.into_iter();
+            self.overlays.retain_mut(|overlay| match open_rows.next().flatten() {
+                Some(Some((id, row))) => {
+                    *overlay = Overlay::Row(id, row);
+                    true
+                }
+                Some(None) => false,
+                None => true,
             });
             moves.extend(places.into_iter().map(|(at, to)| (list, at, Arc::clone(&was), to)));
         }
         self.follow_dialogs(&dialogs);
-        self.follow_entry(before, &on, &dialogs, &moves);
+        self.follow_entry(before, &on);
         let mut keys = BTreeMap::new();
         let mut gone = Vec::new();
         for (list, at, among, to) in moves {
             let there = to.map(|to| fields_of(&self.index, list, to)).unwrap_or_default();
+            let is_repeat = before.repeats.contains_key(list);
+            let (own, own_now) = self.dialogs_were_and_are(before, list, at, to);
             for (field, id) in fields_of(before, list, at) {
                 if !dirty.contains(&id) {
                     continue;
                 }
-                if let Some(new) = there.get(&field) {
+                let place = if is_repeat {
+                    Some(field.clone())
+                } else {
+                    field_now(&field, &own, &own_now)
+                };
+                if let Some(new) = place.and_then(|field| there.get(&field)) {
                     keys.insert(id, new.clone());
                     continue;
                 }
@@ -390,6 +582,7 @@ impl Session {
                     record: among[at].clone(),
                     among: Arc::clone(&among),
                     field,
+                    dialogs: own.clone().into(),
                 };
                 self.rows_apart.insert(key.clone(), apart);
                 keys.insert(id, key);
@@ -402,7 +595,13 @@ impl Session {
             .filter_map(|(key, apart)| {
                 let now = records_of(&self.index, &apart.list, self.parameters());
                 let at = apart.record.find(None, &apart.among, &now)?;
-                let id = fields_of(&self.index, &apart.list, at).remove(&apart.field)?;
+                let field = if self.index.repeats.contains_key(&apart.list) {
+                    apart.field.clone()
+                } else {
+                    let own = dialogs_in(&self.index, &apart.list, at, self.parameters());
+                    field_now(&apart.field, &apart.dialogs, &own)?
+                };
+                let id = fields_of(&self.index, &apart.list, at).remove(&field)?;
                 Some((key.clone(), id))
             })
             .collect();
@@ -443,31 +642,47 @@ impl Session {
         }
     }
 
-    /// The focus goes with its entry of a `section-iterate`, and to no other's: `on` is the node that has it.
-    fn follow_entry(
-        &mut self,
+    /// The dialogs of a row before, and of the row where its record is now.
+    fn dialogs_were_and_are(
+        &self,
         before: &Index,
-        on: &str,
-        dialogs: &BTreeMap<String, Option<String>>,
-        moves: &[Move<'_>],
-    ) {
+        list: &str,
+        at: usize,
+        to: Option<usize>,
+    ) -> (Vec<Record>, Vec<Record>) {
+        let now = to.map(|to| dialogs_in(&self.index, list, to, self.parameters()));
+        (dialogs_in(before, list, at, self.parameters()), now.unwrap_or_default())
+    }
+
+    /// The focus goes with its entry of a `section-iterate`, and to no other's: `on` is the node that has it. A button or a link
+    /// may say another thing to do now than before, as Go on where Pause was.
+    fn follow_entry(&mut self, before: &Index, on: &str) {
         let to = if let Some(name) = name_of_link(before, on) {
-            self.link_now(before, name, on)
-        } else if let Some(to) = dialogs.get(on) {
-            to.clone()
+            self.link_now(before, name, on, is_of_act)
         } else {
-            let mut fields = moves
+            let of = |name: &&String, at: usize| {
+                let field = fields_of(before, name, at).into_iter().find(|(_, id)| id == on);
+                field.map(|(field, _)| field).or_else(|| {
+                    let is_dialog = dialogs_of(before, name, at).iter().any(|id| id == on);
+                    is_dialog.then(String::new)
+                })
+            };
+            let mut entries = before
+                .repeats
                 .iter()
-                .filter(|(name, ..)| before.repeats.contains_key(*name))
-                .filter_map(|(name, at, _, to)| {
-                    let was = fields_of(before, name, *at);
-                    let (field, _) = was.iter().find(|(_, id)| *id == on)?;
-                    Some(to.and_then(|to| fields_of(&self.index, name, to).remove(field)))
-                });
-            let Some(to) = fields.next() else {
+                .flat_map(|(name, ids)| (0..ids.len()).map(move |at| (name, at)));
+            let Some((name, at, field)) = entries.find_map(|(name, at)| Some((name, at, of(&name, at)?))) else {
                 return;
             };
-            to
+            let was = records_of(before, name, self.parameters());
+            let now = records_of(&self.index, name, self.parameters());
+            let place = was[at].find_by_all(Some(at), &was, &now, is_of_act);
+            place.and_then(|to| {
+                if field.is_empty() {
+                    return dialogs_of(&self.index, name, to).first().cloned();
+                }
+                fields_of(&self.index, name, to).remove(&field)
+            })
         };
         if to.as_deref() == Some(on) {
             return;
@@ -479,7 +694,7 @@ impl Session {
 
     /// The id that a repeated link has now, `name` being what it shares with the others; None when it is gone, or that cannot be
     /// said.
-    fn link_now(&self, before: &Index, name: &str, id: &str) -> Option<String> {
+    fn link_now(&self, before: &Index, name: &str, id: &str, may_change: impl Fn(&str) -> bool) -> Option<String> {
         let ids = before.repeated_links.get(name)?;
         let at = ids.iter().position(|one| one == id)?;
         let none = Vec::new();
@@ -490,7 +705,7 @@ impl Session {
                 .collect()
         };
         let (was, now) = (of(before, ids), of(&self.index, ids_now));
-        let to = was[at].find((was == now).then_some(at), &was, &now)?;
+        let to = was[at].find_by_all(Some(at), &was, &now, may_change)?;
         ids_now.get(to).cloned()
     }
 
@@ -500,14 +715,13 @@ impl Session {
         let is_other = |id: &str| {
             let id = id.split('#').next().unwrap_or(id);
             if let Some(name) = name_of_link(before, id) {
-                return self.link_now(before, name, id).as_deref() != Some(id);
+                return self.link_now(before, name, id, is_status).as_deref() != Some(id);
             }
             // of a link in a row's dialog
             let within = before.order.iter().find(|item| item.node == id).map(|item| &item.scope);
-            before.lists.keys().chain(before.repeats.keys()).any(|list| {
+            names_of(before).any(|list| {
+                let is_it = |dialog: &String| dialog == id || matches!(within, Some(Scope::Dialog(of)) if of == dialog);
                 let has = |at: &usize| {
-                    let is_it =
-                        |dialog: &String| dialog == id || matches!(within, Some(Scope::Dialog(of)) if of == dialog);
                     dialogs_of(before, list, *at).iter().any(is_it)
                         || fields_of(before, list, *at).values().any(|field| field == id)
                 };
@@ -516,7 +730,15 @@ impl Session {
                 };
                 let was = records_of(before, list, self.parameters());
                 let now = records_of(&self.index, list, self.parameters());
-                place_of(before, list, at, &was, &now) != Some(at)
+                if place_of(before, list, at, &was, &now) != Some(at) {
+                    return true;
+                }
+                // in a dialog that is not the row's only one
+                let (own, own_now) = self.dialogs_were_and_are(before, list, at, Some(at));
+                let number = dialogs_of(before, list, at).iter().position(is_it);
+                number.is_some_and(|number| {
+                    !before.repeats.contains_key(list) && dialog_now(number, &own, &own_now) != Some(number)
+                })
             })
         };
         let is_meant = |overlay: &Overlay| match overlay {
@@ -608,8 +830,14 @@ fn name_of_link<'a>(index: &'a Index, id: &str) -> Option<&'a str> {
 
 /// How many rows a list has, or a `section-iterate` entries with this dialog or form.
 fn count_of(index: &Index, list: &str) -> usize {
-    let rows = index.lists.get(list).map(|list| list.rows.len());
-    rows.or_else(|| index.repeats.get(list).map(Vec::len)).unwrap_or(0)
+    let rows = |id: &String| index.lists.get(id).map_or(0, |list| list.rows.len());
+    if let Some(ids) = index.repeated_lists.get(list) {
+        return ids.iter().map(rows).sum();
+    }
+    index
+        .repeats
+        .get(list)
+        .map_or_else(|| rows(&list.to_string()), Vec::len)
 }
 
 /// The records of a list's rows. `screen`: the parameters of the screen.

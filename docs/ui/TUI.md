@@ -565,9 +565,10 @@ with no reason (its transition out of the user's reach) is left out, as before.
 **Changes made elsewhere.** When others change what the screen shows, the title line says so and by whom ("Changed by Ana, F5
 reads it"), and it says who else has the record open ("Also here: Ben (editing)"). F5, or a click on the notice, reads the
 changes and keeps what was typed; a field typed in that others changed too is asked about. What is typed in a row of a list or
-in an entry of a `section-iterate`, its open dialog and the focus go with its record, known by what its forms and links send
-without the user (not a version of it); when it is gone, or cannot be told from another, the dialog closes and the message says
-what was typed. A question or a menu that is open for a record with another place then closes too. With others at the record Alt+E
+in an entry of a `section-iterate`, its open dialog and the focus go with its record. A list's row is known by the list's key
+fields; an entry, a list in it and a dialog that is one of several in a row are known by all that they send without the user:
+hidden fields, the parameters of links, not a version nor the record's status. When the record is gone, one of these values is
+another, or it cannot be told from another record, the dialog closes and the message says what was typed. A question or a menu that is open for a record with another place then closes too. With others at the record Alt+E
 fills in its form together with them, and again Alt+E stops. What they typed there is not the user's to discard. See [Entity Watch](../logic/Entity-Watch.md#the-terminal).
 
 A successful write and F5 refresh the current screen and its cached parent screens, so a record's header and actions
