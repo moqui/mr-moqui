@@ -311,6 +311,13 @@ fn a_page_that_only_names_a_record_did_not_read_it() {
 fn a_request_that_shows_no_records_registers_nothing() {
     let page = Page::open("none");
     let sets = || page.world.facade.watches().stats().sets;
+    // without it a server-static screen is sent as any other, with its data
+    let compiler = webroot().with_file_name("webroot/libs/vue/compiler-dom.cjs.js");
+    assert!(
+        compiler.exists(),
+        "{} is missing; run ./moq build-js",
+        compiler.display()
+    );
     for (path, tab) in [
         ("/PointStatic.qvt", "tab1;;page;1"),
         ("/Point.qvt", ""),
