@@ -94,6 +94,7 @@ mod photo;
 pub(crate) use photo::{work_apart as photo_apart, APART as APART_PHOTO};
 mod sound;
 pub(crate) use sound::{work_apart as sound_apart, APART as APART_SOUND};
+mod subtitle;
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;

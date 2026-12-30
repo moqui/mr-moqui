@@ -16,7 +16,7 @@
 //! helper, `moqui-gpl-helper media` (a separate GPL-3.0 program that links FFmpeg; nothing of it is linked here), driven
 //! over moqui-media's protocol by a pool of helpers on moqui-helper's supervisor ([`pool`]), with each job's directories
 //! ([`jobdir`]), its source given in windows ([`window`]) and its output stored ([`jobs`], [`resources`]), the variants made
-//! once and kept ([`variant`]), the settings ([`settings`]) and `org.moqui.media.MediaServices` ([`services`]).
+//! once and kept ([`variant`]), what a player waits for ([`wanted`]), the settings ([`settings`]) and `org.moqui.media.MediaServices` ([`services`]).
 //!
 //! - **One pool** for the settings of now: started at boot when `media@enabled` (so the status and the readiness check
 //!   know whether a helper is there), or at the first job; started again when what it runs with changes (the helper's
@@ -44,6 +44,7 @@ pub(crate) mod settings;
 pub(crate) mod subcommand;
 pub(crate) mod types;
 pub(crate) mod variant;
+pub(crate) mod wanted;
 pub(crate) mod window;
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -60,13 +61,14 @@ use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
     JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
-    StoredMedia, Transcoded, VariantState, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
+    StoredMedia, Transcoded, VariantState, Wanted, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 // a call recording composed into one video or its sound (plans/archive/Media.md §2.4), and its playback variants removed
 pub use cards::FONT_LICENSE;
 pub use compose::compose;
 pub use plain::plain_copy;
+pub use wanted::{subtitles, web_video};
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 
 /// This build has the media jobs.
@@ -119,6 +121,7 @@ struct Media {
     current: Mutex<Option<Current>>,
     variants: Variants,
     plain: plain::Making,
+    wanting: wanted::Wanting,
 }
 
 fn media() -> &'static Media {
@@ -320,6 +323,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
         reason: status.reason,
         tags: hello.takes_tags(),
         strips: hello.strips(),
+        subtitles: hello.has_subtitles(),
         helper: hello.helper,
         helper_version: hello.helper_version,
         ffmpeg: hello.ffmpeg,
@@ -378,6 +382,8 @@ pub fn status(factory: &ExecutionContextFactory, settle: bool) -> MediaStatus {
             .to_string(),
             variant_location: settings.variant_location.clone(),
             variant_days: settings.variant_days,
+            conversions: settings.films_at_once(),
+            conversion_idle_minutes: settings.conversion_idle.as_secs() / 60,
         }),
     }
 }
@@ -408,7 +414,10 @@ fn jobs_of<'a>(
         // the callers with no user, a public page's previews among them, share as one user does
         who: Some(moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()),
         max_output: None,
+        room: 0,
         progress: None,
+        cancel: None,
+        time_limit: None,
         free: jobs::free_bytes,
     }
 }
@@ -448,7 +457,7 @@ pub fn probe(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<
                 },
                 || {
                     let hello = ready_pool(factory, &settings).ok().and_then(|pool| pool.hello());
-                    hello.is_some_and(|hello| hello.reads_windows())
+                    hello.is_some_and(|hello| hello.has_subtitles())
                 },
             )
         },
@@ -745,6 +754,8 @@ fn transcode_params(params: &MediaParams) -> TranscodeParams {
         sample_rate: params.sample_rate,
         loudness: params.loudness,
         tags: params.tags.clone(),
+        keep_video: false,
+        keep_audio: false,
     }
 }
 

@@ -45,6 +45,10 @@ pub(crate) struct MediaSettings {
     pub web_format: WebFormat,
     pub variant_location: String,
     pub variant_days: u64,
+    /// The films converted at once for who waits to play them.
+    pub conversions: usize,
+    /// Without an ask for so long a conversion is broken off.
+    pub conversion_idle: Duration,
 }
 
 impl MediaSettings {
@@ -90,7 +94,14 @@ impl MediaSettings {
             },
             variant_location,
             variant_days: number("variant-days", 30, 1),
+            conversions: usize::try_from(number("conversions", 1, 1)).unwrap_or(1),
+            conversion_idle: Duration::from_secs(number("conversion-idle-minutes", 10, 1).saturating_mul(60)),
         }
+    }
+
+    /// The films converted at once: fewer than the helpers, where there are two or more, so that one is left for all else.
+    pub(crate) fn films_at_once(&self) -> usize {
+        self.conversions.min(self.workers.saturating_sub(1).max(1))
     }
 
     /// The settings of the running conf.

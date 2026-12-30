@@ -299,7 +299,10 @@ What a photo says of itself (when and where it was taken, camera, rating, keywor
 ([Media-Helper, Photos](../interfaces/Media-Helper.md#photos)); a copy of a video or sound file without that is its
 `copy#MediaWithoutMetadata`, which answers `preparing` until the media helper has made it
 ([A copy without metadata](../interfaces/Media-Helper.md#a-copy-without-metadata)). What a sound file says of itself (title, artist, album, chapters, length) is its
-`read#SoundInfo` ([Sound files](../interfaces/Media-Helper.md#sound-files)). The pictures of a page of many photos, videos or covers are
+`read#SoundInfo` ([Sound files](../interfaces/Media-Helper.md#sound-files)). A subtitle file as WebVTT is its `read#Subtitles`
+([Subtitles](../interfaces/Media-Helper.md#subtitles)); a film made into one that a browser plays, and the subtitles inside a film, are its
+`prepare#WebVideo` and `prepare#Subtitles`, which answer `preparing` with how far they are
+([What a player waits for](../interfaces/Media-Helper.md#what-a-player-waits-for)). The pictures of a page of many photos, videos or covers are
 its `get#DerivedPicture`, kept in a store with a limit ([Derived pictures](../interfaces/Media-Helper.md#derived-pictures)). An e-book is read by its
 `read#BookPackage`, `get#BookMember` and `search#Book` ([Books](../interfaces/Books.md)).
 

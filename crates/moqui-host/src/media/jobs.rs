@@ -22,13 +22,14 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
 use moqui_core::resource::source::ByteSource;
 use moqui_media::proto::{
-    Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Strip, Thumbnail, Thumbnailed,
-    Transcode, TranscodeParams, Waveform, MAX_WINDOW,
+    Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Strip, Subtitles, Thumbnail,
+    Thumbnailed, Transcode, TranscodeParams, Waveform, MAX_SUBTITLES_BYTES, MAX_WINDOW,
 };
 
 use super::jobdir::{too_large, JobDir};
@@ -45,7 +46,7 @@ const PICTURE_MOST: u64 = 64 * 1024 * 1024;
 
 /// The most a transcode writes of a source of `input` bytes: four times it and 1 GiB, so a long recording kept small
 /// (speech of ten hours in 100 MB) is made whole in any preset's rate.
-fn transcoded_most(input: u64) -> u64 {
+pub(crate) fn transcoded_most(input: u64) -> u64 {
     input.saturating_mul(4).saturating_add(1024 * 1024 * 1024)
 }
 
@@ -101,7 +102,13 @@ pub(crate) struct Jobs<'a> {
     pub who: Option<String>,
     /// The most a transcode writes, where an administrator's preset says it; else what the source's size allows.
     pub max_output: Option<u64>,
+    /// The disk a transcode is to have beside the margin, for one whose output is as large as its source.
+    pub room: u64,
     pub progress: Option<ProgressFn>,
+    /// Once set the job is cancelled, in the queue too.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// The job's time limit in place of the pool's.
+    pub time_limit: Option<Duration>,
     /// The free bytes under a root; [`free_bytes`] but in the tests.
     pub free: fn(&Path) -> Option<u64>,
 }
@@ -132,6 +139,31 @@ impl Jobs<'_> {
         let extension = extension_of_container(&made.container)
             .ok_or_else(|| JobError::Refused("the media helper's copy is in no container it may be in".to_string()))?;
         store(&file, extension)
+    }
+
+    /// The subtitles inside the source that are text, handed to `store` before the job's directory goes.
+    pub(crate) fn subtitles(
+        &self,
+        input: SourceInput,
+        store: impl FnOnce(&Path) -> Result<(), JobError>,
+    ) -> Result<(), JobError> {
+        let mut asked = String::new();
+        let (dir, answer) = self.run(
+            input,
+            |_| MAX_SUBTITLES_BYTES + PICTURE_MOST,
+            |dir, path| {
+                asked = dir.output("subtitles", "");
+                Command::Subtitles(Subtitles {
+                    dirs: dir.dirs(),
+                    input: path,
+                    output: asked.clone(),
+                })
+            },
+        )?;
+        let FromHelper::Encoded(made) = answer else {
+            return Err(unexpected(&answer));
+        };
+        store(&dir.take_output(&made.output, &asked)?)
     }
 
     /// Runs the command `command` builds from the job's directory and its source's path, its source given in windows, or
@@ -165,7 +197,7 @@ impl Jobs<'_> {
         };
         // said before a wait in the queue where it is known, and again of the helper held
         copies(self.pool.hello().is_none_or(|hello| hello.reads_windows()))?;
-        self.pool.run(
+        self.pool.run_cancellable(
             Turn {
                 wait: self.queue_wait,
                 who: self.who.clone(),
@@ -193,6 +225,8 @@ impl Jobs<'_> {
                 Ok((dir, command))
             },
             self.progress.clone(),
+            self.cancel.clone(),
+            self.time_limit,
         )
     }
 
@@ -202,8 +236,8 @@ impl Jobs<'_> {
         self.probe_told(input).map(|(info, _)| info)
     }
 
-    /// What the source is, and whether the helper that said so tells all a probe has: one that reads windows also tells the
-    /// tags of an audio stream, and one before it has them not.
+    /// What the source is, and whether the helper that said so tells all a probe has: one that knows subtitles also tells
+    /// what a browser is asked of a stream, and one before it does not.
     pub(crate) fn probe_told(&self, input: SourceInput) -> Result<(MediaInfo, bool), JobError> {
         let whole = std::cell::Cell::new(false);
         let (_dir, answer) = self.run(
@@ -211,7 +245,8 @@ impl Jobs<'_> {
             |_| PICTURE_MOST,
             |dir, path| {
                 let dirs = dir.dirs();
-                whole.set(dirs.windowed.is_some());
+                let says_all = self.pool.hello().is_some_and(|hello| hello.has_subtitles());
+                whole.set(dirs.windowed.is_some() && says_all);
                 Command::Probe(Probe { dirs, input: path })
             },
         )?;
@@ -294,8 +329,9 @@ impl Jobs<'_> {
         store: impl FnOnce(&Path, &str) -> Result<(), JobError>,
     ) -> Result<(Encoded, String), JobError> {
         let mut asked = String::new();
-        let most = |input| self.max_output.unwrap_or_else(|| transcoded_most(input));
-        let (dir, answer) = self.run(input, most, |dir, path| {
+        let size = input.source.len().min(self.max_input);
+        let most = self.max_output.unwrap_or_else(|| transcoded_most(size));
+        let (dir, answer) = self.run_writing(input, most, self.room, |dir, path| {
             asked = dir.output("output", extension);
             Command::Transcode(Transcode {
                 dirs: dir.dirs(),

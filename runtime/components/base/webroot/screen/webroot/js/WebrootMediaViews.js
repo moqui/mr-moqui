@@ -709,7 +709,7 @@
                 return this.refresh();
             },
             // Reads the groups again, and of those that changed the items in view, then shows both at once: what is in view, the item
-            // with the focus and the selection stay. removed: the ids of what is gone, which leave the selection.
+            // with the focus and the selection stay. removed: the ids of what is gone, which leave the selection. Of others that left it is said how many.
             async refresh(options) {
                 const turn = ++this.refreshes;
                 if (this.rangeDone) await this.rangeDone;
@@ -774,7 +774,10 @@
                 this.pagesOf(old).forEach((page) => { if (page.control) page.control.abort(); page.asked = page.control = null; });
                 this.m = model;
                 if (this.active) this.active.id = (this.itemAt(this.active.index) || {}).id;
-                this.unselect((removed || []).concat(this.lost()));
+                const taken = new Set(removed || []), lost = this.lost().filter((id) => !taken.has(id));
+                this.unselect((removed || []).concat(lost));
+                // somebody else took them out: what is done next is not done with them
+                if (lost.length) this.say(lost.length === 1 ? L("One of the chosen is not there any more, and is chosen no longer.") : L("{count} of the chosen are not there any more, and are chosen no longer.", { count: lost.length.toLocaleString() }));
                 const isFirst = this.state !== "ready";
                 this.state = "ready";
                 this.place(model);
