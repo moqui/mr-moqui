@@ -467,8 +467,17 @@ impl<T: Transport> Link<T> {
                 (path, asked) = (redirect.path, redirect.parameters);
                 continue;
             }
-            check_status(&output)?;
-            return Ok(Some(output));
+            return match (output.status, check_status(&output)) {
+                (403, _) => Err(LinkError::Refused {
+                    text: NOT_YOUR_PAGE.to_string(),
+                    gone: false,
+                }),
+                (404, Err(err)) => Err(LinkError::Refused {
+                    text: err.to_string(),
+                    gone: true,
+                }),
+                (_, checked) => checked.map(|()| Some(output)),
+            };
         }
         Err(LinkError::Remote(format!("{url} redirected too many times")))
     }
@@ -1325,6 +1334,10 @@ fn link_error(err: Error) -> LinkError {
     let shown = client_text(err.message());
     if shown != err.message() {
         tracing::warn!("Terminal request failed: {}", err.diagnostic());
+    }
+    let gone = err.kind() == ErrorKind::NotFound;
+    if (gone || err.kind() == ErrorKind::Unauthorized) && tab_ask().is_some_and(|tab| tab.check) {
+        return LinkError::Refused { text: shown, gone };
     }
     LinkError::Remote(shown)
 }

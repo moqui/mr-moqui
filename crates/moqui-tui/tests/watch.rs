@@ -36,6 +36,9 @@ struct Server {
     restless: Mutex<Option<u32>>,
     people: Mutex<Value>,
     entity_watch: Option<bool>,
+    /// What the screen shows without the form that edits it, and that the user does not have it.
+    reads_only: Mutex<bool>,
+    refused: Mutex<bool>,
     asked: Mutex<Vec<(LinkCall, Option<TabAsk>)>>,
     saved: Mutex<Vec<BTreeMap<String, String>>>,
 }
@@ -49,6 +52,8 @@ impl Server {
             restless: Mutex::new(None),
             people: Mutex::new(json!({ "recordList": [] })),
             entity_watch: Some(true),
+            reads_only: Mutex::default(),
+            refused: Mutex::default(),
             asked: Mutex::default(),
             saved: Mutex::default(),
         }
@@ -59,6 +64,11 @@ impl Server {
             *count += 1;
             *count
         });
+        if *self.reads_only.lock().unwrap() {
+            return json!({ "v": 1, "screen": { "path": PATH, "pathList": ["apps", "app", "Task"], "title": "Task" },
+                "c": [{ "t": "text", "id": "name", "text": *self.name.lock().unwrap() }] })
+            .to_string();
+        }
         json!({
             "v": 1, "screen": { "path": PATH, "pathList": ["apps", "app", "Task"], "title": "Task" },
             "c": [
@@ -154,6 +164,12 @@ impl ScreenLink for Server {
 
     fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
         self.asked.lock().unwrap().push((call.clone(), Some(tab.clone())));
+        if tab.check && *self.refused.lock().unwrap() {
+            return Reply::Looked(Err(LinkError::Refused {
+                text: "You do not have this page".to_string(),
+                gone: false,
+            }));
+        }
         if tab.check {
             let text = self.text();
             return Reply::Looked(Ok(self.watched(&text)));
@@ -342,6 +358,114 @@ fn what_is_no_news_to_the_user_is_not_told() {
     tell(&mut session, &once, json!({}));
     assert_eq!(once.looks(), 0);
     assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
+fn lapsed() -> Value {
+    json!({ "changed": false, "lapsed": true })
+}
+
+fn shown(session: &Session) -> String {
+    session.model().c.iter().map(|node| format!("{node:?}")).collect()
+}
+
+/// What the user was shown with a right that ended is read again and shown as it is, with no reason and no F5: not under
+/// their hands, and not before they use the terminal again.
+#[test]
+fn what_ran_out_is_shown_without_a_word() {
+    let server = Server::new();
+    let mut session = open(&server);
+    tell(&mut session, &server, lapsed());
+    let load = part(&server).2;
+    assert_eq!((server.looks(), load), (1, 2), "looked at, and nothing is another");
+
+    assert!(session.focus_key("F.note"));
+    press(&mut session, &server, Key::End);
+    typed(&mut session, &server, " s");
+    *server.name.lock().unwrap() = "Wall".to_string();
+    // the palette is open: it waits
+    session.press(&KeyPress::with_ctrl(Key::Char('k')), &server);
+    assert!(matches!(session.top_overlay(), Some(Overlay::Palette(_))));
+    tell(&mut session, &server, lapsed());
+    assert_eq!((server.looks(), session.buffer("F.name")), (1, "Fence"));
+    press(&mut session, &server, Key::Escape);
+    // also with a change of another's
+    tell(
+        &mut session,
+        &server,
+        json!({ "lapsed": true, "records": by_ana()["records"] }),
+    );
+    assert_eq!(session.buffer("F.name"), "Wall");
+    assert_eq!(
+        (changed(&session), session.message()),
+        (String::new(), ""),
+        "nothing is said"
+    );
+    assert_eq!(
+        (session.buffer("F.note"), session.focus_id()),
+        ("Along the road s", "F.note")
+    );
+
+    // the form is not for them any more: what they typed is told
+    *server.reads_only.lock().unwrap() = true;
+    tell(&mut session, &server, lapsed());
+    assert!(shown(&session).contains("Wall") && !shown(&session).contains("F.note"));
+    assert!(
+        session.message().contains("Note Along the road s"),
+        "{}",
+        session.message()
+    );
+
+    // nobody is at the terminal: a change is told, but what ran out waits
+    let server = Server::new();
+    let mut session = open(&server);
+    let (tab, scope, load) = part(&server);
+    *server.name.lock().unwrap() = "Wall".to_string();
+    let news = json!({ "scope": scope, "load": load, "changed": true, "lapsed": true, "records": [] });
+    session.on_time(Instant::now() + Duration::from_secs(400));
+    push(
+        &mut session,
+        json!({ "watch": "news", "tab": tab, "number": 1, "scopes": [news] }),
+    );
+    session.on_time(Instant::now() + Duration::from_secs(500));
+    session.run_now(&server);
+    assert_eq!((server.looks(), changed(&session)), (0, String::new()));
+}
+
+/// A screen the user may not see any more is not shown on, and is not asked for again and again.
+#[test]
+fn a_screen_the_user_does_not_have_any_more_goes() {
+    let server = Server::new();
+    let mut session = open(&server);
+    assert!(session.focus_key("F.note"));
+    typed(&mut session, &server, "!");
+    let (tab, scope, load) = part(&server);
+    assert!(session.focus_key("View"));
+    press(&mut session, &server, Key::Enter);
+    assert_eq!(session.dialogs_open(), ["View"]);
+    *server.refused.lock().unwrap() = true;
+    // the body of the dialog, and then the screen
+    tell(&mut session, &server, lapsed());
+    assert!(shown(&session).contains("This part did not load: You do not have this page"));
+    let news = json!({ "scope": scope, "load": load, "changed": false, "lapsed": true, "records": [] });
+    push(
+        &mut session,
+        json!({ "watch": "news", "tab": tab, "number": 2, "scopes": [news] }),
+    );
+    pass_time(&mut session, &server);
+    let page = shown(&session);
+    assert!(
+        page.contains("You do not have this page") && !page.contains("Fence"),
+        "{page}"
+    );
+    assert!(session.dialogs_open().is_empty() && changed(&session).is_empty());
+    assert!(session.message().contains("Note "), "{}", session.message());
+    let looks = server.looks();
+    tell(&mut session, &server, by_ana());
+    assert_eq!(server.looks(), looks);
+    // they may again, and read it: what they typed is in its place
+    *server.refused.lock().unwrap() = false;
+    press(&mut session, &server, Key::F(5));
+    assert!(shown(&session).contains("Fence") && session.buffer("F.note").contains('!'));
 }
 
 /// A field typed in whose value another changed is asked about when the screen comes again: the text typed stays unless

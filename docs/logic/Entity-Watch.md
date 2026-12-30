@@ -25,8 +25,19 @@ keys, with **Apply** and **Later**. It says who changed it: another person, by t
 tab. It says only that the page has changed when a job did it, and when what was changed is neither the record the page
 [is about](#what-a-screen-is-about) nor that of a form open in it that people may [edit together](#editing-a-form-together): a
 line of an order, or a part of it while the user does not have that part's form open. A change that only
-alters rows of a list, and one left for later, is a chip at the bottom. A change that alters nothing the user can see says
-nothing; the stamps the forms send are renewed without a word.
+alters rows of a list, and one left for later, is a chip at the bottom, one for all lists of the page. A change that alters nothing the user
+can see says nothing; the stamps the forms send are renewed without a word.
+
+- **A row that comes, goes or moves** counts as a change of its list. The numbers around a list go with it: how many are open, a
+  tab's title, a badge. So a page where only a list and such numbers are others has the chip. A word, a name, a status or a date outside
+  the lists, a number in a field, or a change of a record that the page is about opens the window.
+- **What the user made or changed in this tab** is not offered to them. A list that has not shown it yet draws it by itself, also where it
+  takes the row out of the list. What they do in another tab is offered as others' changes are.
+- **When a right of the user's ended** ([The rights of now](#the-rights-of-now)) the page is read again, and what is another is drawn at once
+  with no reason shown. Nothing is said when nothing is another. What they typed and has no place any more is offered to be copied, and a
+  dialog over a record that is gone closes. A page they may not see any more shows what it shows one who opens it, and is not asked for
+  again until they load it.
+- **What is drawn unasked** waits while the user drags a card or a row, and in a tab nobody used for five minutes until it is used.
 
 Apply shows the page as it is now and keeps what was typed:
 
@@ -41,6 +52,7 @@ Apply shows the page as it is now and keeps what was typed:
 - The text stays at the page and record it was typed at: it is not put in the same form of another record that the user went
   to, or that a link loaded in a container. When the page itself gives a container another record, the text goes with the
   container.
+- The row the user looks at stays where it is on the screen when rows come in above it.
 - An open dialog stays open. While one that loads a screen of its own is open, the page behind it waits until it is closed.
 
 A page that cannot be read again quietly has **Reload** in place of Apply. The user turns all of this off with "Tell me when
@@ -194,10 +206,18 @@ about, so the window "Also here" shows who has it open, who writes in it and the
 The [terminal client](../ui/TUI.md) of a person (over SSH, in the browser, and `moqui tui --server`) is told as a tab is. Every one
 of its dialogs takes the keys, so it opens none: the title line says **Changed by Ana, F5 reads it**, "by you elsewhere" for the
 user's own change in another tab, or only "Changed". Where there is little room that is **Changed (F5)**. Next to it stands who else has the
-record open and who types: **Also here: Ana, Ben (editing)**. Nothing is loaded before the user presses F5 (or clicks the notice), but for
-the text of a Knowledge page or a note.
+record open and who types: **Also here: Ana, Ben (editing)**. What others changed is not loaded before the user presses F5 (or clicks the
+notice), but for the text of a Knowledge page or a note.
 
 - F5 reads the dialog that is open too, also a quick create and the tray.
+- **The cursor of a list** goes with its record when rows come, go or move, as does the highlight of a board, a calendar, a tree and lanes. When
+  the record is gone it stays at the place. Selected rows stay selected, and one that is gone from the list is selected no more. Another
+  page or order starts at the first row, and keeps what is selected.
+- **When a right of the user's ended** the screen is read again and shown as it is now, with no notice and no reason. What was typed and has no
+  place any more is said on the message line and kept while the user stays. A screen they may not see any more says **You do not have this
+  page** in place of what it showed. This waits while a menu, a list of choices or a question is open, or a card is picked up, and in a
+  terminal nobody used for five minutes.
+- A list that does not show what the user saved in this session yet is read again in the same way.
 - What was typed stays over F5 as before. A field that was typed in and whose value others changed meanwhile is asked about, one
   by one: **Keep mine** (Enter or Esc) or **Take theirs**. A date and time that a form starts with as the present one is no such change.
 - A save on a screen that is said to have changed asks first: **Read it first**, **Save anyway** or Cancel.

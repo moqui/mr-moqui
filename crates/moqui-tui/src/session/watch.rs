@@ -13,9 +13,13 @@
  */
 //! Entity Watch in the terminal (docs/logic/Entity-Watch.md, "The terminal"): the session tells the server which parts it
 //! shows, looks at one again when the server says that something it read was changed, and says on the title line that the
-//! screen changed and who else has it open. Nothing is loaded anew without the user: every dialog takes the keys, so there is
-//! none, and F5 reads the changes. What the browser does is `WebrootWatch.js`; the terms are the same. A body with a text that
-//! others may be writing (a Knowledge page) is the exception: what they write is shown as it comes ([`FOLLOW`]).
+//! screen changed and who else has it open. What others changed is not loaded without the user: every dialog takes the keys, so
+//! there is none, and F5 reads the changes. What the browser does is `WebrootWatch.js`; the terms are the same.
+//!
+//! Three things are shown without F5. A body with a text that others may be writing (a Knowledge page): what they write is shown
+//! as it comes ([`FOLLOW`]). A part the server let go because something the user may see ended ("lapsed"), when it is another
+//! now: it is read again without a word, and one they may not see any more is gone. And a list that does not show what this
+//! session saved. None of these comes under the user's hands ([`Session::is_in_hand`]).
 //!
 //! A part is what one request loads: the leaf level, a level above it, the body of a dynamic container. Each has a scope (a
 //! name the server knows it by) and the number of the load it shows. Requests are marked as they go out
@@ -28,10 +32,11 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value as Json};
 
 use super::{Overlay, Session, Timer};
-use crate::forms::{FormInfo, LinkInfo};
+use crate::components::ComponentState;
+use crate::forms::{ComponentInfo, FormInfo, LinkInfo};
 use crate::keys::Action;
 use crate::link::{LinkCall, LinkError, Reply};
-use crate::model::{Node, ScreenModel};
+use crate::model::{Node, ScreenModel, Widget};
 use crate::nav::level_path;
 use crate::state::{Confirm, ConfirmKind, Purpose, Request, Save, TypedOver};
 use crate::watch::{Look, Mark, TabAsk, Watched, Window};
@@ -102,6 +107,16 @@ impl Told {
     }
 }
 
+/// Why the server tells of a part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    News,
+    /// It let the part go: a right the part was shown with ended, or the time of what was registered.
+    Lapsed,
+    /// It knows nothing of the part, as after its restart.
+    Missing,
+}
+
 #[derive(Clone, Debug)]
 struct Part {
     scope: String,
@@ -114,7 +129,7 @@ struct Part {
     told: Option<Told>,
     /// When it is looked at again.
     due: Option<Instant>,
-    /// It is due only because the server let it go.
+    /// The server let it go, and it was not looked at since: when it is another it is shown as it is, without a word.
     lapsed: bool,
     step: usize,
     looked: Option<Instant>,
@@ -158,11 +173,15 @@ impl Part {
     }
 
     /// It was told of: it is looked at within `spread`, later while changes go on.
-    fn tell(&mut self, told: Told, lapsed: bool, spread: Duration, now: Instant) {
+    fn tell(&mut self, told: Told, why: Why, spread: Duration, now: Instant) {
         self.told.get_or_insert_default().add(told);
-        self.lapsed |= lapsed;
+        self.lapsed |= why == Why::Lapsed;
         if self.live {
-            let spread = if lapsed { spread } else { Duration::from_millis(300) };
+            let spread = if why == Why::News {
+                Duration::from_millis(300)
+            } else {
+                spread
+            };
             let due = (self.at + FOLLOW).max(now) + part_of(spread);
             self.due = Some(self.due.map_or(due, |set| set.min(due)));
             return;
@@ -316,6 +335,11 @@ fn person_name(person: &Json) -> String {
     })
 }
 
+/// The field a key of the edits is of: one of a find field's parts has its own.
+fn node_of(key: &str) -> &str {
+    key.split('#').next().unwrap_or(key)
+}
+
 /// What a message of the server says of a part.
 fn told_of(news: &Json) -> Told {
     let documents = news
@@ -419,12 +443,11 @@ impl Watch {
             .iter()
             .filter(|(_, part)| part.is_watched())
             .filter_map(|(key, part)| {
-                let told = part.told.as_ref().is_some_and(|told| told.changed);
                 if part.mark == Mark::Watched && part.due.is_none() && self.shared.contains(key) {
                     return Some((key.clone(), part.at + RENEW_SHARED));
                 }
                 let at = match part.due {
-                    Some(due) if !(idle && part.lapsed && !told) => due,
+                    Some(due) if !(idle && part.lapsed) => due,
                     // what a screen gives once cannot be asked again
                     None if !idle && part.mark == Mark::Watched => renew(part),
                     _ => return None,
@@ -637,7 +660,7 @@ impl Session {
                         scope.as_str().unwrap_or_default(),
                         0,
                         told,
-                        true,
+                        Why::Missing,
                         Duration::from_secs(5),
                     );
                 }
@@ -647,11 +670,12 @@ impl Session {
                 for news in message.get("scopes").and_then(Json::as_array).into_iter().flatten() {
                     let load = news.get("load").and_then(Json::as_u64).unwrap_or(0);
                     let spread = Duration::from_millis(1500);
+                    let lapsed = flag_of(news, "lapsed");
                     self.watch_tell(
                         &text_of(news, "scope"),
                         load,
                         told_of(news),
-                        flag_of(news, "lapsed"),
+                        if lapsed { Why::Lapsed } else { Why::News },
                         spread,
                     );
                 }
@@ -679,15 +703,17 @@ impl Session {
 
     /// The part `scope` was told of. `load` is the load the news are of: one shown since then has it already; 0 for what the
     /// server has none for.
-    fn watch_tell(&mut self, scope: &str, load: u64, told: Told, lapsed: bool, spread: Duration) {
+    fn watch_tell(&mut self, scope: &str, load: u64, told: Told, why: Why, spread: Duration) {
         let now = Instant::now();
         let part = self
             .watch
             .parts
             .values_mut()
             .find(|part| part.scope == scope && part.is_watched());
+        // the server has nothing for one it let go, which it said before
+        let part = part.filter(|part| !(why == Why::Missing && part.lapsed));
         if let Some(part) = part.filter(|part| load == 0 || load >= part.load) {
-            part.tell(told, lapsed, spread, now);
+            part.tell(told, why, spread, now);
         }
     }
 
@@ -738,14 +764,20 @@ impl Session {
             return;
         };
         let call = self.watch_call(&key);
+        let in_hand = self.is_in_hand();
         let Some(part) = self.watch.parts.get_mut(&key) else {
             return;
         };
+        if part.lapsed && in_hand {
+            part.due = Some(now + FOLLOW);
+            self.watch_schedule();
+            return;
+        }
         part.due = None;
-        part.lapsed = false;
         part.looked = Some(now);
         part.step = (part.step + 1).min(WAITS.len() - 1);
-        match call.filter(|_| part.mark == Mark::Watched) {
+        // of a screen with something shown once all that is asked is whether the user may still see it
+        match call.filter(|_| part.mark == Mark::Watched || part.lapsed) {
             Some(call) => {
                 self.watch.looked = Some(now);
                 self.watch.looking = Some(key);
@@ -810,7 +842,7 @@ impl Session {
         let mut result = result;
         let watched = match &mut result {
             Ok(model) => Ok(model.watched.take().map(|watched| *watched).unwrap_or_default()),
-            Err(_) => Err(LinkError::Missing(flown.scope.clone())),
+            Err(err) => Err(err.clone()),
         };
         // one that has no place for a text typed in it is told of, and read with F5
         let keeps = match (&flown.key, &result) {
@@ -883,6 +915,7 @@ impl Session {
 
     fn watch_compare(&mut self, flown: &Flown, result: Result<Watched, LinkError>) {
         let now = Instant::now();
+        let (in_hand, has_rows) = (self.is_in_hand(), self.watch_has_rows(&flown.key));
         let Some(part) = self.watch.parts.get_mut(&flown.key) else {
             return;
         };
@@ -895,8 +928,18 @@ impl Session {
             return;
         }
         let told = part.told.take().unwrap_or_default();
+        let lapsed = part.lapsed;
         let watched = match result {
             Ok(watched) => watched,
+            // not any more, or it is gone: as it is for one who comes to it now
+            Err(LinkError::Refused { text, gone }) if lapsed || !gone => {
+                if in_hand {
+                    (part.told, part.lapsed, part.due) = (Some(told), true, Some(now + FOLLOW));
+                } else {
+                    self.watch_refused(&flown.key, &text);
+                }
+                return;
+            }
             Err(_) => {
                 // no answer now: what was told is still to be looked at, for a while
                 part.failed += 1;
@@ -910,14 +953,18 @@ impl Session {
             }
         };
         part.failed = 0;
+        part.lapsed = false;
         let look = match watched {
             Watched {
                 mark: Mark::Watched,
                 look: Some(look),
             } => look,
             // a screen that cannot be looked at quietly
-            _ => {
+            watched => {
                 part.at = now;
+                if watched.mark == Mark::Once {
+                    part.load = flown.load;
+                }
                 let told = Some(told).filter(|told| told.changed);
                 self.watch_changed(&flown.key, told);
                 return;
@@ -934,12 +981,21 @@ impl Session {
             self.together_looked();
             return;
         }
+        let own = told.own && !told.changed;
+        if lapsed || (own && has_rows && part.changed.is_none()) {
+            if in_hand {
+                (part.told, part.lapsed, part.due) = (Some(told), lapsed, Some(now + FOLLOW));
+            } else {
+                self.watch_redraw(&flown.key);
+            }
+            return;
+        }
         if let Some(changed) = &mut part.changed {
             changed.add(told);
             self.watch_name_changer();
             return;
         }
-        if told.own && !told.changed {
+        if own {
             // the user's own save here: what it answered with is what they saw
             part.look = Some(look);
             return;
@@ -974,6 +1030,154 @@ impl Session {
         };
         part.changed.get_or_insert_default().add(told);
         self.watch_name_changer();
+    }
+
+    // ---- what is shown without F5 ----
+
+    /// Whether the user is at something that a screen shown anew would take from under their hands: a list of choices, a
+    /// question, a card they move, or a save or another screen on its way. Not a dialog or a row's editor, which stay with
+    /// their record, and not a text.
+    fn is_in_hand(&self) -> bool {
+        let is_open = |overlay: &Overlay| !matches!(overlay, Overlay::Dialog(_) | Overlay::Row(..));
+        let on_its_way = |purpose: &Purpose| matches!(purpose, Purpose::Level | Purpose::Transition | Purpose::Login);
+        let is_moving = |(id, info): (&String, &ComponentInfo)| {
+            let moves = crate::components::find(&info.name).is_some_and(|component| component.shows_rows());
+            moves && self.components.get(id).is_some_and(ComponentState::is_moving)
+        };
+        self.overlays.iter().any(is_open)
+            || self.index.components.iter().any(is_moving)
+            || self.lanes.any_waiting(on_its_way)
+    }
+
+    /// Whether the part `key` shows a list, or a board or another view of its rows.
+    fn watch_has_rows(&self, key: &Key) -> bool {
+        let nodes = match key {
+            Key::Leaf => Some(&self.model().c),
+            Key::Parent(path) => {
+                let mut parents = self.nav.parents().iter();
+                parents
+                    .find(|level| level.model.screen.path == *path)
+                    .map(|level| &level.model.c)
+            }
+            Key::Fragment(id) => self.fragments.get(id),
+        };
+        let mut found = false;
+        crate::model::walk(nodes.map_or(&[], Vec::as_slice), &mut |node| {
+            found |= match node {
+                Node::FormList { .. } => true,
+                Node::Component { name, .. } => crate::components::find(name).is_some_and(|one| one.shows_rows()),
+                _ => false,
+            };
+        });
+        found
+    }
+
+    /// Read the part `key` again and show it as it is now, without a word.
+    fn watch_redraw(&mut self, key: &Key) {
+        match key {
+            Key::Leaf => self.reload_quietly(),
+            Key::Parent(path) => {
+                let mut parents = self.nav.parents().iter();
+                let level = parents.find(|level| level.model.screen.path == *path);
+                if let Some(parameters) = level.map(|level| level.parameters.clone()) {
+                    self.reload_parent(path.clone(), parameters);
+                }
+            }
+            Key::Fragment(id) => self.reread_body(id),
+        }
+    }
+
+    /// The screen did not come again: it is looked at once more later.
+    pub(super) fn watch_not_redrawn(&mut self) {
+        if let Some(part) = self.watch.parts.get_mut(&Key::Leaf) {
+            (part.lapsed, part.due) = (true, Some(Instant::now() + RETRY));
+        }
+        self.watch_schedule();
+    }
+
+    /// The user does not have the part `key` any more, or it is gone: it goes, and what stands in its place is what one who
+    /// comes to it now is told. It is not asked for again before they read it again themselves.
+    fn watch_refused(&mut self, key: &Key, text: &str) {
+        if let Some(part) = self.watch.parts.get_mut(key) {
+            (part.mark, part.lapsed, part.changed) = (Mark::None, false, None);
+        }
+        self.watch_name_changer();
+        let typed = self.typed_in();
+        match key {
+            Key::Leaf => {
+                let mut screen = self.model().screen.clone();
+                screen.title = screen.path_titles.last().cloned().unwrap_or_default();
+                let model = ScreenModel {
+                    v: crate::model::MODEL_VERSION,
+                    screen,
+                    c: vec![Node::Error {
+                        id: "#refused".to_string(),
+                        text: text.to_string(),
+                    }],
+                    ..ScreenModel::default()
+                };
+                let parameters = self.nav.leaf_parameters().clone();
+                self.nav.set_leaf(model, parameters);
+                self.reindex(true);
+            }
+            Key::Parent(path) => {
+                self.nav.drop_parent(path);
+                self.reindex(true);
+            }
+            Key::Fragment(id) => {
+                self.rereading.insert(id.clone());
+                let text = text.to_string();
+                self.fragment_reply(id, Err(LinkError::Refused { text, gone: false }));
+            }
+        }
+        self.close_gone();
+        self.tell_kept(typed);
+    }
+
+    /// The fields the user typed in, by their keys, with what the screen calls them. Not a password, which is not to be said.
+    pub(super) fn typed_in(&self) -> Vec<(String, String)> {
+        let named = |key: &String| {
+            let field = self.index.fields.get(node_of(key))?;
+            if matches!(field.widget, Widget::Password {}) {
+                return None;
+            }
+            let title = if field.title.is_empty() {
+                &field.name
+            } else {
+                &field.title
+            };
+            Some((key.clone(), title.clone()))
+        };
+        self.own_edits().filter_map(named).collect()
+    }
+
+    /// The screen was shown anew without the user: what they had `typed` in fields it does not have any more is told, and kept
+    /// while they stay.
+    pub(super) fn tell_kept(&mut self, typed: Vec<(String, String)>) {
+        let has_no_place = |key: &String| self.edits.is_dirty(key) && !self.index.fields.contains_key(node_of(key));
+        let texts: Vec<String> = typed
+            .into_iter()
+            .filter(|(key, _)| has_no_place(key))
+            .map(|(key, title)| format!("{title} {}", self.edits.get(&key)))
+            .collect();
+        if !texts.is_empty() {
+            let text = texts.join(", ");
+            self.set_message(
+                format!("What you typed has no place here now, and is kept while you stay here: {text}"),
+                true,
+            );
+        }
+    }
+
+    /// Close the dialogs and editors of what the screen does not have any more.
+    pub(super) fn close_gone(&mut self) {
+        let index = &self.index;
+        self.overlays.retain(|overlay| match overlay {
+            Overlay::Dialog(id) => index.dialogs.contains_key(id),
+            Overlay::Row(list, at) => index.lists.get(list).is_some_and(|list| *at < list.rows.len()),
+            _ => true,
+        });
+        self.rebuild_focus();
     }
 
     // ---- who ----

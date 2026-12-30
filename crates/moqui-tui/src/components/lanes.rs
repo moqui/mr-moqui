@@ -213,6 +213,15 @@ impl Component for Lanes {
         None
     }
 
+    fn shows_rows(&self) -> bool {
+        true
+    }
+
+    fn items(&self, props: &Value, state: &ComponentState) -> Vec<String> {
+        let id = |row: Row<'_>| if row.divider.is_empty() { row.id } else { String::new() };
+        read(props, state).rows.into_iter().map(id).collect()
+    }
+
     fn lines(&self, props: &Value, state: &ComponentState, width: u16, _wide: bool) -> Vec<Line> {
         let read = read(props, state);
         if read.rows.is_empty() {

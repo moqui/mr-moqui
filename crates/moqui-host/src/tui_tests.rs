@@ -588,6 +588,8 @@ fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
             let (status, mark) = match path.rsplit('/').next() {
                 Some("Moved") => (302, None),
                 Some("Writes") => (200, Some("refused")),
+                Some("Theirs") => (403, None),
+                Some("Gone") => (404, None),
                 Some("Once") => (200, Some("once")),
                 _ => (200, Some("1")),
             };
@@ -648,6 +650,13 @@ fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
     assert_eq!(look(&level("/apps/x/Writes")).mark, Mark::Refused);
     let once = look(&level("/apps/x/Once"));
     assert!(once.mark == Mark::Once && once.look.is_none());
+    // one the user does not have, and one that is no more, are told from an answer that does not come
+    let refused = |path: &str| match link.call_at(&level(path), &tab(true)) {
+        Reply::Looked(Err(LinkError::Refused { text, gone })) => (text, gone),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused("/apps/x/Theirs"), (NOT_YOUR_PAGE.to_string(), false));
+    assert!(refused("/apps/x/Gone").1);
     let asked = lock(&seen).drain(..).collect::<Seen>();
     let paths: Vec<&str> = asked.iter().map(|(path, _, _)| path.as_str()).collect();
     assert_eq!(
@@ -658,7 +667,9 @@ fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
             "/apps/x/List",
             "/apps/x",
             "/apps/x/Writes",
-            "/apps/x/Once"
+            "/apps/x/Once",
+            "/apps/x/Theirs",
+            "/apps/x/Gone"
         ]
     );
     assert_eq!(asked[3].1, "/apps/x/List");

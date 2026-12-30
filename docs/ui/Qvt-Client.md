@@ -2457,7 +2457,7 @@ press just after a door counts for the place behind it: `noSound` there is taken
 `moqui.watch` (`WebrootWatch.js`) tells the user when a record the page shows was changed elsewhere, and puts the change in
 without losing what they typed. What the user sees and how the server knows is in [Entity-Watch](../logic/Entity-Watch.md).
 Screens drawn by the macros need nothing: each level of the screen, `m-dynamic-container`, `m-dynamic-dialog` and list of a
-server-static screen is a part of the page the server knows the records of.
+server-static screen is a part of the page the server knows the records of, and the conditions of its lists.
 
 A `.qvue` that loads its own data asks to be told, in `created()`:
 
@@ -2477,6 +2477,10 @@ nothing is left alone, as one with live updates of its own (Chat) should be.
 - The names are those of the GETs to watch, the only ones when they are given. A page told of a change asks each of them
   again by itself, to see whether the answer is another, so one that writes (Files' `detail` notes what was opened) or takes
   long must not be among them.
+- The server holds the conditions of the finds that a GET makes ([Lists](../logic/Entity-Watch.md#lists)), so the screen is told of a row that
+  comes into its list too, with nothing said for it. A row that the user made or changed in the same tab is not offered to them and not
+  drawn by itself: show it when its save is answered. When a right of the user's ended the callback runs unasked, with the paths that are
+  others now.
 - Leave out of an answer what is another at each change and is not shown, as the head commit of a git drive: the page would
   offer a refresh that shows nothing new.
 - A list that takes the place of another ends the watch of that one with `moqui.watch.unshown(this, ["orders"])`. A GET of

@@ -170,6 +170,11 @@ impl Nav {
         self.mark_active();
     }
 
+    /// The user does not have a parent level any more.
+    pub fn drop_parent(&mut self, path: &str) {
+        self.parents.retain(|level| level.model.screen.path != path);
+    }
+
     /// A parent level is asked for alone, so its tabs' and wizard steps' `active` is the default subscreen's, not the
     /// leaf's: each parent's item whose path holds the leaf's (the longest such) is made the active one. A bar with no
     /// such item keeps what the server said.

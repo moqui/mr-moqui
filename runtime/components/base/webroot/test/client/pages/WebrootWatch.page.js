@@ -608,6 +608,14 @@ test("a check without an answer is made again, and a part that ran out does not 
     assert.deepEqual([data.lapsed, data.due], [false, 0]);
     watch.used();
     await press("apply");
+    // what a screen that loads its own data shows is loaded again without asking, when a right ended
+    order.lines.push(["L14", "14"]);
+    const now = () => Array.from(watch.parts.values()).find((one) => one.path === "/apps/Data/rows");
+    const before = taken.length;
+    await checked(() => { watch.used(); news(now(), { changed: false, lapsed: true }); });
+    assert.equal(watch.state.lists, 0);
+    await until("the callback", () => taken.length > before);
+    assert.deepEqual(taken.at(-1), ["/apps/Data/rows"]);
     vm.data = false;
     await settle();
 });
