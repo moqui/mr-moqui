@@ -538,7 +538,8 @@ from `PendingWrite.posted`, which `llm/screens.rs` fills) lists all of it, each 
   fields ("as the page had it"), 40 of them and how many more there are. With no changed field, as when a button is pressed, what is
   posted with it is not folded.
 
-A value whose name is a secret's is `(hidden)`. The terminal shows the same. A room's card folds nothing, so it counts the fields that
+A value whose name is a secret's is `(hidden)`, and any other is whole: a long one scrolls in the card, and the terminal shows its
+beginning with how much more there is, and all of it under Details. So on every card. Otherwise the terminal shows the same. A room's card folds nothing, so it counts the fields that
 stay as they were. An Edit in screen fills only the agent's changes.
 
 ### What is hidden in what is approved

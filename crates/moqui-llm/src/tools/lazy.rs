@@ -1271,7 +1271,7 @@ fn page_changed(facade: &EntityFacade, checked: &Checked) -> Option<String> {
     })
 }
 
-pub(super) fn plain(value: &Json) -> String {
+pub(crate) fn plain(value: &Json) -> String {
     match value {
         Json::Null => String::new(),
         Json::String(text) => text.clone(),

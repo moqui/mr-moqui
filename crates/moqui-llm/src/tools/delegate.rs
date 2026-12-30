@@ -511,42 +511,20 @@ pub(crate) struct RemoteRequest {
     pub snapshot: Json,
 }
 
-fn plain(value: &Json) -> String {
-    match value {
-        Json::Null => String::new(),
-        Json::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// Ask for the approval of a remote call: its arguments as the rows of the card (secret-named ones left out), no sim
+/// Ask for the approval of a remote call: its arguments as the rows of the card ([`ChangeRow::of_arguments`]), no sim
 /// preview (a remote call has none). `Ok` is an approval a background agent's policy gave, to run now; `Err` the
 /// pause, or the refusal the model reads.
 pub(crate) fn request_approval(
     ctx: &mut TurnContext<'_>,
     request: &RemoteRequest,
 ) -> Result<ApprovalView, ToolOutcome> {
-    let changes: Vec<ChangeRow> = request
-        .args
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(name, _)| !super::data::secret_name(name))
-        .map(|(name, value)| ChangeRow {
-            field: name.clone(),
-            label: name.clone(),
-            current: String::new(),
-            proposed: super::format::cut(&plain(value), 2000),
-            ..ChangeRow::default()
-        })
-        .collect();
     let asked = ApprovalRequest {
         target_kind: TargetKind::Tool,
         target_name: request.target_name.clone(),
         classification: request.classification,
         args: request.args.clone(),
         summary: request.summary.clone(),
-        changes,
+        changes: ChangeRow::of_arguments(&request.args),
         snapshot: request.snapshot.clone(),
         record_refs: Json::Null,
         preview: PreviewMode::None,

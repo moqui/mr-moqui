@@ -823,6 +823,22 @@ fn a_delegation_asks_for_its_approval_and_its_answer_is_untrusted_text() {
     assert!(crate::text_of(&kept, "cardJson").is_some_and(|card| card.contains("Helps with colors")));
 }
 
+/// The card of a call that goes out holds all of it: a long value whole, and an argument named as a secret by its name.
+#[test]
+fn a_card_holds_a_long_argument_whole_and_a_secret_by_its_name() {
+    let letter = format!(
+        "Dear partner,\n{}\nand the last line",
+        "A paragraph of it. ".repeat(500)
+    );
+    let args = json!({"message": letter, "copies": 2, "password": "open sesame", "to": ["ada", "bob"]});
+    let rows = approval::ChangeRow::of_arguments(&args);
+    let row = |name: &str| rows.iter().find(|row| row.field == name).unwrap().proposed.as_str();
+    assert_eq!(row("message"), letter);
+    assert_eq!(row("copies"), "2");
+    assert_eq!(row("to"), r#"["ada","bob"]"#);
+    assert_eq!(row("password"), "(hidden)");
+}
+
 #[test]
 fn a_remote_question_pauses_the_run_and_the_answer_goes_to_the_same_task() {
     let a2a = a2a_fixture(false);
