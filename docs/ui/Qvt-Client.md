@@ -2551,6 +2551,21 @@ nothing is left alone, as one with live updates of its own (Chat) should be.
 - The callback runs beside what the user is doing, so a load that fails leaves the screen as it is: say so with
   `moqui.handleAjaxError`, and take nothing away. The changes are then offered again, when there was no answer (no network, 429, 5xx).
 
+A list that a screen reads without its user's rights is not held, so nobody is told of a row that comes into it. The server names the parts of the
+page with such a list, each with the seconds after which it is looked at again (`look` in its `hold` message). Then `moqui.watch.glance` reads
+the part by the clock:
+
+- **When.** Three quarters of that time to all of it after the part was read last, whatever for, one part after the other, and only while the page is
+  seen and was used in the last five minutes. One that is used again looks then. It waits while a save or a load is on its way. An answer
+  that a save came between is not used.
+- **What is told.** Only what lists have, with the chip. A list is what a table or `m-list-views` shows, the entries of a `section-iterate` where some
+  came or went and nothing else is another, and the arrays of objects in an answer that is data. Any other value, and a stamp that a form
+  sends, is left for the news of it. When nothing is another the page is not touched, and nothing is ever drawn unasked.
+- **A list that is another each time.** A difference is looked at again after a second and told only when both answers have the same. After three
+  times without that the part is not looked at by the clock until it is loaded again, so give a list an order, and mark
+  what is another each time `data-volatile`.
+- Such looks do not count for the waits between checks, so news are looked at as soon after ten of them as after none.
+
 A form several people fill in together is `moqui.together` (`WebrootTogether.js`): `m-form` hands it its fields when it has
 `co-edit`, the form's key, entity and record as the server's macros write them. A control that sets its own value when
 another field changes asks `moqui.together.others(fields, name)` first: true when another person set that field, whose value

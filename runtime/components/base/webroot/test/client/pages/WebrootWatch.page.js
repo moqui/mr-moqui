@@ -1050,6 +1050,190 @@ test("what the user may not see any more goes, and is not asked for again", asyn
     order.note = "";
 });
 
+// ---- looks by the clock: what the server says it cannot tell of (hold's look) ----
+
+const clocked = (seconds) => client.hear({ watch: "hold", member: "m2", expire: 15, missing: [], look: seconds ? { [part().id]: seconds } : undefined });
+// the time of the next look has come, or of the second one that a difference asks for
+const glanced = async (ms) => {
+    const before = checks();
+    later(ms || 90000);
+    watch.used();
+    watch.pump();
+    await until("a look", () => checks() > before && !watch.checking);
+    await settle();
+};
+const quiet = async (why) => { const before = checks(); watch.pump(); await sleep(40); assert.equal(checks(), before, why); };
+const shows = () => [watch.state.notice, watch.state.lists, !!part().pending];
+
+test("a list the server cannot tell of is looked at by the clock, which leaves no trace when nothing is another", async () => {
+    clocked(120);
+    assert.equal(part().lookAt - part().at, 90000, "from three quarters of the time on, by chance");
+    await type("note", "half a sen");
+    input("note").setSelectionRange(2, 4);
+    const [title, field, y] = [$("#title"), input("note"), scrollY];
+    const seen = new MutationObserver(() => null);
+    seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    later(80000);
+    await quiet("not before its time");
+    // a stamp that a form sends is left to the news of it
+    order.stamp = "clock";
+    await glanced(10000);
+    assert.deepEqual(seen.takeRecords().map((one) => one.type + " " + one.target.nodeName), []);
+    seen.disconnect();
+    assert.deepEqual([$("#title") === title, document.activeElement === field, field.value, field.selectionStart, field.selectionEnd, scrollY], [true, true, "half a sen", 2, 4, y]);
+    assert.deepEqual(shows(), [null, 0, false]);
+    assert.equal(part().lookAt - part().at, 90000);
+});
+
+test("what the clock finds beside the lists is not told, and is there for the news of it that come later", async () => {
+    const shown = part().from;
+    order.name = "Named elsewhere";
+    await glanced();
+    assert.deepEqual(shows(), [null, 0, false]);
+    assert.ok(part().load > shown);
+    // the server had it for the load before
+    await checked(() => client.hear({ watch: "news", number: ++number, scopes: [{ scope: part().id, load: shown, changed: true, own: false, lapsed: false, documents: [], records: [] }] }));
+    assert.equal(!!watch.state.notice, true);
+    await press("apply");
+    await until("the name", () => $("#title").textContent === "Named elsewhere");
+    assert.equal(input("note").value, "half a sen");
+});
+
+test("a row that the clock finds is the chip's once it is seen twice, and goes with it", async () => {
+    const row = () => input("count_" + (order.lines.length - 1));
+    order.lines.push(["L30", "30"]);
+    await glanced();
+    assert.deepEqual(shows(), [null, 0, false], "seen once");
+    await glanced(1000);
+    assert.deepEqual([shows(), !!row()], [[null, 1, true], false], "nothing is drawn unasked");
+    // someone took it back
+    order.lines.pop();
+    await glanced();
+    assert.deepEqual(shows(), [null, 0, false]);
+    // with a value beside it, of which the chip says nothing: the news of that do
+    order.lines.push(["L31", "31"]);
+    order.name = "And named again";
+    await glanced();
+    await glanced(1000);
+    assert.deepEqual(shows(), [null, 1, true]);
+    await checked(() => news(part(), { records: [{ entity: "Order", id: "O1", by: "user" }] }));
+    assert.equal(!!watch.state.notice, true);
+    await press("apply");
+    await until("the row", row);
+    assert.deepEqual([$("#title").textContent, input("note").value], ["And named again", "half a sen"]);
+    // what waits is taken as it is by then
+    order.lines.push(["L32", "32"]);
+    await glanced();
+    await glanced(1000);
+    order.lines.push(["L33", "33"]);
+    await glanced();
+    await press("lists");
+    await until("both rows", row);
+    assert.deepEqual(shows(), [null, 0, false]);
+});
+
+test("the clock's looks raise no wait, and are of a page that is used and seen, while nothing is saved", async () => {
+    const { step, checkedAt } = part();
+    for (let at = 0; at < 10; at++) await glanced();
+    assert.deepEqual([part().step, part().checkedAt], [step, checkedAt]);
+    news(part());
+    assert.ok(part().due <= watch.now() + watch.LOOK, "at once");
+    await until("the check", () => !part().due && !watch.checking);
+    // not in use, and then out of sight
+    later(90000);
+    watch.usedAt = watch.now() - 6 * 60000;
+    await quiet("nobody uses it");
+    const { visible } = watch;
+    watch.usedAt = watch.now();
+    watch.visible = () => false;
+    await quiet("nobody sees it");
+    watch.visible = visible;
+    // a save on its way, which the answer may lack
+    const answer = globalThis.fetch;
+    let done;
+    globalThis.fetch = (url, init) => (init.method === "POST" ? new Promise((resolve) => { done = () => resolve(new Response("{}")); }) : answer(url, init));
+    try {
+        const saved = moqui.request("/apps/slow", { method: "POST" });
+        await quiet("a save is on its way");
+        done();
+        await saved;
+    } finally { globalThis.fetch = answer; }
+    await glanced(1000);
+    assert.deepEqual(shows(), [null, 0, false]);
+    // one that came and went during the look, whose answer may be of before it
+    order.lines.push(["L40", "40"]);
+    await glanced();
+    let go;
+    hold = new Promise((resolve) => { go = resolve; });
+    const before = checks();
+    later(1000);
+    watch.pump();
+    await until("the look", () => checks() > before);
+    await moqui.request("/apps/slow", { method: "POST" });
+    hold = null;
+    go();
+    await until("its answer", () => !watch.checking);
+    assert.deepEqual(shows(), [null, 0, false], "not by that look");
+    await glanced(15000);
+    assert.deepEqual(shows(), [null, 1, true]);
+    order.lines.pop();
+    await glanced();
+    assert.deepEqual(shows(), [null, 0, false]);
+});
+
+test("a list that is another each time is not told, and the clock lets it be", async () => {
+    const [page, lines] = [pages["/apps/Order.qvt"], order.lines];
+    let count = 0;
+    pages["/apps/Order.qvt"] = () => { order.lines = lines.concat([["L99", String(++count)]]); return page(); };
+    for (let at = 0; at < 3; at++) {
+        await glanced();
+        await glanced(1000);
+        assert.deepEqual(shows(), [null, 0, false]);
+    }
+    later(200000);
+    await quiet("looked at no more");
+    Object.assign(pages, { "/apps/Order.qvt": page });
+    order.lines = lines;
+    vm.activeContainers.page.reload();
+    await until("the page anew", () => part() && part().live && part().restless === 0);
+    clocked(120);
+    assert.ok(part().lookAt, "loaded again it is looked at again");
+});
+
+test("a page that writes as it is made keeps the load that the server holds, and no change is told", async () => {
+    const { load } = part();
+    marks["/apps/Order.qvt"] = "refused";
+    await glanced();
+    assert.deepEqual([part().load, part().refused, part().lookAt], [load, false, 0]);
+    await sleep(40);
+    assert.deepEqual(client.last().scopes.find(([id]) => id === part().id), [part().id, load]);
+    // nor can it be registered again before it runs out: it is named no more, as the server would take it for one that it has nothing for
+    later(14 * 60000);
+    watch.usedAt = watch.now();
+    watch.renew();
+    await until("the renewal", () => part().refused && !watch.checking);
+    await until("the last word", () => !client.last().scopes.some(([id]) => id === part().id));
+    assert.deepEqual(shows(), [null, 0, false]);
+    delete marks["/apps/Order.qvt"];
+    vm.activeContainers.page.reload();
+    await until("the page anew", () => part().live && !part().refused);
+    clocked(0);
+    assert.equal(part().lookAt, 0);
+});
+
+test("what counts as another list", () => {
+    const differ = (kind, one, two) => watch.listsDiffer({ kind }, one, 0, two, 0);
+    const list = (title, ...rows) => `<h1>${title}</h1><div class="q-table__container">${rows.map((row) => "<p>" + row + "</p>").join("")}</div>`;
+    assert.deepEqual([differ("screen", list("A", 1), list("A", 1)), differ("screen", list("A", 1), list("A", 1, 2)), differ("screen", list("A", 1), list("B", 1, 2)), differ("screen", list("A", 1), list("B", 1))],
+        ["", "list", "page", ""]);
+    // the entries of a section-iterate, one of which came or went, and a value that is another
+    const entries = (...all) => "<h1>Notes</h1>" + all.map((one) => `<div><b>${one}</b><p>said</p></div>`).join("");
+    assert.deepEqual([differ("screen", entries("a", "b"), entries("a", "c", "b")), differ("screen", entries("a", "b"), entries("b")), differ("screen", entries("a", "b"), entries("a", "c"))], ["list", "list", ""]);
+    const data = (rows, name) => JSON.stringify({ rows, name, days: [1, 2] });
+    for (const kind of ["data", "package"])
+        assert.deepEqual([differ(kind, data([{ id: 1 }], "a"), data([{ id: 1 }, { id: 2 }], "a")), differ(kind, data([], "a"), data([{ id: 1 }], "b")), differ(kind, data([{ id: 1 }], "a"), data([{ id: 1 }], "b"))], ["list", "page", ""]);
+});
+
 test("a load given up as its answer comes is on its way no more", async () => {
     const answer = globalThis.fetch;
     const broken = { ok: true, status: 200, headers: new Headers(), text: async () => { throw new DOMException("given up", "AbortError"); } };
