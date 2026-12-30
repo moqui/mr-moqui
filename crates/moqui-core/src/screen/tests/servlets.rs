@@ -233,6 +233,71 @@ fn a_filter_chain_runs_around_its_servlet() {
     }
 }
 
+/// With https on, a script servlet and a filter answer over https; over plain http what a browser asks for goes to https,
+/// anything else is refused before a script runs, and a request from this machine is served (SEC-RTE-207).
+#[test]
+fn a_script_servlet_and_a_filter_are_served_over_https_only_when_it_is_on() {
+    let scripts = Scripts::new("https");
+    let servlet = scripts.write(
+        "Track.js",
+        r#"({ service(request, response) { response.write("tracked " + request.pathInfo) } })"#,
+    );
+    let filter = scripts.write(
+        "Api.js",
+        r#"({ doFilter(request, response) { response.write("api") } })"#,
+    );
+    let conf = conf(&format!(
+        r#"<filter name="Api" location="{filter}"><url-pattern>/api/x/*</url-pattern></filter>
+        <servlet name="Track" location="{servlet}"><url-pattern>/track/*</url-pattern></servlet>"#
+    ))
+    .replace(
+        r#"<webapp name="webroot">"#,
+        r#"<webapp name="webroot" https-enabled="true" https-host="erp.example" https-port="">"#,
+    );
+    let world = World::open_in_framework(&conf);
+    let root = webroot().to_string_lossy().into_owned();
+    let from = |method: &str, path: &str, peer: &str| {
+        let mut request = request(method, path);
+        request.peer_ip = peer.to_string();
+        request
+    };
+
+    let mut link = from("GET", "/track/site/code", "203.0.113.5");
+    link.query.push(("token".to_string(), "a b".to_string()));
+    let page = serve_at(&world.factory, link, &root);
+    assert_eq!(page.status, 302, "{}", page.body_text());
+    assert_eq!(
+        header_value(&page, "Location").as_deref(),
+        Some("https://erp.example/track/site/code?token=a%20b")
+    );
+    assert_eq!(header_value(&page, "Set-Cookie"), None);
+    for (method, path) in [
+        ("POST", "/track/site/code"),
+        ("POST", "/api/x/1"),
+        ("DELETE", "/api/x/1"),
+    ] {
+        let refused = serve_at(&world.factory, from(method, path, "203.0.113.5"), &root);
+        assert_eq!(refused.status, 403, "{method} {path}: {}", refused.body_text());
+        assert!(refused.body_text().contains("https only"), "{}", refused.body_text());
+    }
+    let mut keyed = from("GET", "/api/x/1", "203.0.113.5");
+    keyed.set_header("x-pass-client-secret", "front");
+    assert_eq!(serve_at(&world.factory, keyed, &root).status, 403);
+
+    for peer in ["127.0.0.1", "::1"] {
+        let here = serve_at(&world.factory, from("POST", "/api/x/1", peer), &root);
+        assert_eq!((here.status, here.body_text().as_str()), (200, "api"), "{peer}");
+    }
+    // a request through a proxy on this machine is its client's, not this machine's
+    let mut proxied = from("POST", "/api/x/1", "127.0.0.1");
+    proxied.set_header("x-forwarded-for", "203.0.113.5");
+    assert_eq!(serve_at(&world.factory, proxied, &root).status, 403);
+    let mut secure = from("POST", "/api/x/1", "203.0.113.5");
+    secure.https = true;
+    let secure = serve_at(&world.factory, secure, &root);
+    assert_eq!((secure.status, secure.body_text().as_str()), (200, "api"));
+}
+
 /// A webapp lifecycle element's actions hold the scope a service call holds (SEC-RTE-92): a `before-request` that
 /// disables authorization and entity ECA rules and never enables them leaves the request checked.
 #[test]

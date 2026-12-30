@@ -38,6 +38,7 @@ mod unknown_names;
 mod visit;
 pub mod withhold;
 
+pub(crate) use setup::from_this_machine;
 pub use setup::{initial_admin_allowed, initial_admin_local, log_initial_admin_setup};
 pub use system::as_system;
 pub(crate) use system::{in_own_scope, system_scope_allowed};

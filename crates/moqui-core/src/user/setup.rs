@@ -91,6 +91,16 @@ fn loopback(text: &str) -> bool {
         .is_ok_and(|address| address.to_canonical().is_loopback())
 }
 
+/// Whether `request` comes from this machine, straight to a listener or in process: a loopback peer whose request names no
+/// client of a proxy.
+pub(crate) fn from_this_machine(request: &crate::web::WebRequest) -> bool {
+    request_is_local(
+        request,
+        &crate::web::client_addressing().header().to_ascii_lowercase(),
+        false,
+    )
+}
+
 fn request_is_local(request: &crate::web::WebRequest, client_ip_header: &str, in_process_only: bool) -> bool {
     let via = if in_process_only {
         matches!(request.via, RequestVia::InProcess)

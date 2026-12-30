@@ -1923,7 +1923,9 @@ Left false, the URLs follow the listeners ([plan](../plans/archive/Runtime-Confi
 on, as by default, an http:// URL would reach nothing, so the URLs (in mail, notifications, a render with no request)
 are https at `https-host` (else `http-host`) on `https-port`, else the HTTPS listener's own port (8443); only
 `https-enabled` makes the server redirect a page asked for over http by GET, and refuse anything else over http (a
-transition, a REST call, a write) with 403, so a program with the wrong scheme fails at once.
+transition, a REST call, a write) with 403, so a program with the wrong scheme fails at once. Script servlets (the PASS
+and Smithy APIs) and paths with a filter are held to it too, but for a request from the server's own machine that comes
+through no proxy ([Web-Scripts](interfaces/Web-Scripts.md)).
 
 | Clients reach the server | Set |
 |---|---|

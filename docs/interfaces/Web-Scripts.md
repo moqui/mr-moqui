@@ -126,6 +126,11 @@ of the request is signed in:
 cannot call `ec.artifactExecution.runAsSystem` (it is only for a service's own code; [The system
 scope](../security/Attack-Surface-Web.md#the-system-scope)): a servlet that must write as the system calls a service that does.
 
+With `https-enabled` `true`, a request over plain http to a script servlet, or to a path with a filter, runs none of
+them: a GET or HEAD goes to the same URL over https, and anything else, or a request with a credential in its headers
+(`Authorization`, `api_key`, `login_key`, a session token, a PASS client's secret), is refused with 403. A request from
+this machine, through no proxy, is served.
+
 CORS preflights (`OPTIONS`) are answered before any servlet. A request from an origin CORS does not allow is refused with 401. An origin is its scheme, host and port, all three compared (Java compares the host
 only), so the same host on another port or scheme is another site. The request's own origin is never refused: https
 over TLS or from a believed proxy's `X-Forwarded-Proto`, with the host and port of `Host`, or of a believed proxy's
