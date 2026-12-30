@@ -38,8 +38,10 @@ module.exports = {
         // a browser asks for the parts of one address one after another, unless it keeps none of them
         loadMember(memberPath, { what, range, structureTag, signal }) { return what === 'range' ? fetch('/apps/gallery/Book/file?v=1', {headers: {Range: range}, cache: 'no-store', signal}) : fetch(this.address('member', {memberPath, structureTag}), {signal}); },
         searchBook({ query, after, signal }) { return fetch(this.address('search', after ? {query, after} : {query}), {signal}); },
-        mark(one) { this.marks.push(Object.assign({id: ++this.last}, one)); },
-        change(one) { this.marks = this.marks.map((mark) => mark.id === one.id ? Object.assign({}, mark, one) : mark); }
+        // a note stays open until the server has it; one that is sent again has the same key, and is the same mark
+        async sent() { const { ok } = await fetch(this.address('keep')); if (!ok) throw new Error('not kept'); },
+        mark(one, until) { const own = this.marks.find((mark) => one.key && mark.key === one.key); if (own) Object.assign(own, one); else this.marks.push(Object.assign({id: ++this.last}, one)); until(this.sent()); },
+        change(one, until) { this.marks = this.marks.map((mark) => mark.id === one.id ? Object.assign({}, mark, one) : mark); until(this.sent()); }
     }
 };
 </script>
