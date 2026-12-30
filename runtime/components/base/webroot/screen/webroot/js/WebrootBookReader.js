@@ -804,7 +804,7 @@
         data() {
             return { phase: "waiting", problem: "", isWaiting: false, isBad: false, bookTitle: "", contents: [], pages: [], landmarks: [], place: null, canGoBack: false,
                 panel: "", isSetting: false, isSilent: false, isBare: false, isNarrow: false, isFull: false, isRtlBook: false, stage: { width: 0, height: 0 },
-                selection: null, mark: null, noteText: "", keptNote: "", noteKey: "", noteProblem: "", isSaving: false, isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
+                selection: null, mark: null, was: null, noteText: "", keptNote: "", noteKey: "", noteProblem: "", isSaving: false, isNoting: false, footnote: null, outside: "", notice: null, said: "", sliding: null,
                 isSignedOut: false, query: "", asked: "", finds: [], found: null, after: null, unread: 0, isSearching: false, searchProblem: "", pageLabel: "", frameKey: 0,
                 canCopy: true, isLocked: false, isWrong: false, password: "", isOffline: false, progress: null };
         },
@@ -958,7 +958,7 @@
             // Whether the note that is open has something typed, which goes only when it is saved or left
             isWriting() { return this.isNoting && !!(this.selection || this.mark) && this.noteText.trim() !== this.keptNote; },
             onSelect(selection) { if (this.isWriting()) return; this.isNoting = false; this.mark = null; this.selection = selection; },
-            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, text: one.text, color: one.color, rect }, noteText: one.note || "", keptNote: one.isUnsent ? "" : (one.note || "").trim(), isNoting: !!one.note, noteKey: String(one.id), isSaving: false, noteProblem: one.isUnsent ? L("This note is not saved yet.") : "" }); },
+            onMark(id, rect) { if (this.isWriting()) return; const one = this.highlights.find((some) => String(some.id) === id); if (one) Object.assign(this, { selection: null, mark: { id: one.id, text: one.text, color: one.color, rect }, was: { color: one.color, note: (one.note || "").trim() }, noteText: one.note || "", keptNote: one.isUnsent ? "" : (one.note || "").trim(), isNoting: !!one.note, noteKey: String(one.id), isSaving: false, noteProblem: one.isUnsent ? L("This note is not saved yet.") : "" }); },
             onNote(note) { this.footnote = note; this.$nextTick(() => { if (this.$refs.footnote) this.$refs.footnote.focus(); }); },
             onOut(href) {
                 href = outside(href);
@@ -1058,7 +1058,12 @@
 
             // ---- marks, bookmarks ----
             paint(color) {
-                if (this.mark) { this.mark = Object.assign({}, this.mark, { color }); this.saveMark(color); return; }
+                if (this.mark) {
+                    const key = this.noteKey, saving = this.saveMark(color);
+                    this.mark = Object.assign({}, this.mark, { color });
+                    if (saving) saving.then(null, (err) => { if (this.mark && this.noteKey === key) this.noteFailed(err); });
+                    return;
+                }
                 // what was typed goes with the color
                 if (this.isWriting()) { this.saveNote(color); return; }
                 this.addMark(color, "");
@@ -1070,7 +1075,14 @@
             addMark(color, note, key) { return this.telling((until) => this.parts().forEach((one, n) => this.$emit("highlight", Object.assign(this.newMark(one, color, n ? "" : note), key ? { key: n ? key + "." + n : key } : {}), until))); },
             parts() { return ((this.selection && this.selection.parts) || [this.selection]).filter(Boolean); },
             newMark(one, color, note) { return Object.assign(this.engine.markOf(one), { text: one.text, color, note, chapter: this.line ? this.line.label : "" }); },
-            saveMark(color) { return this.telling((until) => this.$emit("highlight-change", { id: this.mark.id, color, note: this.noteText.trim().slice(0, 10000) }, until)); },
+            // was: the mark as the person had it before them, by which the page's server knows that it was changed elsewhere since. A page that made this one a mark of its own then says its id
+            saveMark(color) {
+                const { mark: { id }, was } = this, note = this.noteText.trim().slice(0, 10000);
+                this.was = { color, note };
+                const saving = this.telling((until) => this.$emit("highlight-change", { id, color, note, was }, until));
+                return saving && saving.then((answers) => { const own = answers.find((one) => one && one.id); if (own && this.mark && this.mark.id === id) this.mark = Object.assign({}, this.mark, { id: own.id }); });
+            },
+            noteFailed(err) { this.said = this.noteProblem = (err && err.isRefused && err.message) || L("The note is not saved. It stays here, so try again."); },
             // the field is there with its text until the page's server has the note; one that failed stays, and says so
             async saveNote(color) {
                 if (this.isSaving) return;
@@ -1088,20 +1100,20 @@
                     if (!this.isWriting()) this.leaveSelection();
                 } catch (err) {
                     if (!isOpen()) return;
-                    Object.assign(this, { isSaving: false, noteProblem: (err && err.isRefused && err.message) || L("The note is not saved. It stays here, so try again.") });
-                    this.said = this.noteProblem;
+                    this.isSaving = false;
+                    this.noteFailed(err);
                 }
             },
             // The page may keep what is typed until it is saved, as { id } of a mark or { key } with the place of a new one. Without a note it is left
             typeNote(text) {
                 this.noteText = text;
-                if (this.mark) { this.$emit("note-draft", { id: this.mark.id, color: this.mark.color, note: text }); return; }
+                if (this.mark) { this.$emit("note-draft", { id: this.mark.id, color: this.mark.color, note: text, was: this.was }); return; }
                 const [one] = this.parts();
                 if (one && this.engine) this.$emit("note-draft", Object.assign(this.newMark(one, "yellow", text), { key: this.noteKey }));
             },
             leaveSelection() {
                 if (this.isNoting) this.$emit("note-draft", this.mark ? { id: this.mark.id, note: null } : { key: this.noteKey, note: null });
-                Object.assign(this, { selection: null, mark: null, isNoting: false, isSaving: false, noteText: "", noteKey: "", noteProblem: "" });
+                Object.assign(this, { selection: null, mark: null, was: null, isNoting: false, isSaving: false, noteText: "", noteKey: "", noteProblem: "" });
                 if (this.engine) { this.engine.unselect(); this.engine.focus(); }
             },
             startNote() {
