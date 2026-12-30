@@ -48,14 +48,53 @@ fn a_page_cannot_pose_as_a_server_another_user_or_another_service() {
     assert!(!resource.contains("billing"), "{resource}");
 }
 
+/// A request in OTLP's other spelling is kept as the same records.
+#[test]
+fn a_request_in_either_spelling_is_kept_with_the_servers_attributes() {
+    let token = "0123456789abcdef0123456789abcdef";
+    let camel = json!({"resourceSpans":[{"resource":{"attributes":[
+        {"key":"service.name","value":{"stringValue":"shop"}},
+        {"key":"moqui.deletion.id","value":{"stringValue":token}}
+    ]},"scopeSpans":[{"spans":[
+        {"traceId":"6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a","spanId":"1111111111111111","name":"GET","kind":3,
+         "startTimeUnixNano":"1000000000","endTimeUnixNano":"2000000000",
+         "attributes":[{"key":"user.id","value":{"stringValue":"other"}},{"key":"url.path","value":{"stringValue":"/apps/x"}}]}
+    ]}]}]});
+    let snake = json!({"resource_spans":[{"resource":{"attributes":[
+        {"key":"service.name","value":{"string_value":"shop"}},
+        {"key":"moqui.deletion.id","value":{"string_value":token}}
+    ]},"scope_spans":[{"spans":[
+        {"trace_id":"6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a","span_id":"1111111111111111","name":"GET","kind":3,
+         "start_time_unix_nano":"1000000000","end_time_unix_nano":"2000000000",
+         "attributes":[{"key":"user.id","value":{"string_value":"other"}},{"key":"url.path","value":{"string_value":"/apps/x"}}]}
+    ]}]}]});
+    let kept = |mut request: Json| {
+        assert_eq!(scrub(Signal::Traces, &mut request, &identity(), 100), 0);
+        let decoded = Decoder::default().decode_value(Signal::Traces, &request, "browser", "browser");
+        assert_eq!(decoded.documents.len(), 1);
+        decoded.documents[0].clone()
+    };
+    let document = kept(snake);
+    assert_eq!(document, kept(camel));
+    assert_eq!(document.get("service.name"), Some(&Value::string("moqui-browser")));
+    assert_eq!(document.get("user.id"), Some(&Value::string("EX_JOHN_DOE")));
+    assert_eq!(document.get("moqui.deletion.id"), Some(&Value::string(token)));
+    assert_eq!(document.get("url.path"), Some(&Value::string("/apps/x")));
+}
+
 #[test]
 fn a_batch_keeps_at_most_its_record_limit() {
     let log = |body: &str| json!({"timeUnixNano":"1000000000","severityNumber":17,"body":{"stringValue":body}});
-    let mut request = json!({"resourceLogs":[{"scopeLogs":[{"logRecords":[log("a"),log("b"),log("c")]}]}]});
-    assert_eq!(scrub(Signal::Logs, &mut request, &identity(), 2), 1);
-    let decoded = Decoder::default().decode_value(Signal::Logs, &request, "browser", "browser");
-    assert_eq!(decoded.documents.len(), 2);
-    assert_eq!(decoded.documents[0].get("user.id"), Some(&Value::string("EX_JOHN_DOE")));
+    let other = |body: &str| json!({"time_unix_nano":"1000000000","severity_number":17,"body":{"string_value":body}});
+    for mut request in [
+        json!({"resourceLogs":[{"scopeLogs":[{"logRecords":[log("a"),log("b"),log("c")]}]}]}),
+        json!({"resource_logs":[{"scope_logs":[{"log_records":[other("a"),other("b"),other("c")]}]}]}),
+    ] {
+        assert_eq!(scrub(Signal::Logs, &mut request, &identity(), 2), 1);
+        let decoded = Decoder::default().decode_value(Signal::Logs, &request, "browser", "browser");
+        assert_eq!(decoded.documents.len(), 2);
+        assert_eq!(decoded.documents[0].get("user.id"), Some(&Value::string("EX_JOHN_DOE")));
+    }
 }
 
 fn village() -> PrivatePaths {
