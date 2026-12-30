@@ -226,6 +226,9 @@ test("a refused package shows its errors in place of the screen", async () => {
         moqui.handleLoadError = realHandle;
     }
     assert.equal(qvt.packageFailure({ status: 503, statusText: "Unavailable" }), "Error 503: Unavailable");
+    // a screen the user may not open is no place to name its file
+    assert.equal(qvt.packageFailure({ status: 403, json: { errors: "User A is not authorized for AT_XML_SCREEN [component://x/screen/X.xml] action view" } }), "You may not open this page");
+    assert.equal(qvt.packageFailure({ status: 403, json: { errors: "Not this organization" } }), "Not this organization");
 });
 
 test("paging and sorting a static form-list change the request and fetch again", async () => {

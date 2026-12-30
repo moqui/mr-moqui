@@ -1616,6 +1616,8 @@
             vm.activeComponent = comp;
             vm.useKey++;
         },
+        // whether a card, an event or a row is being moved, or the save of that is not answered yet
+        underWay: () => Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.sending()),
         // what stays the same of a component that vm shows when it is made anew
         first: (comp) => madeAgain.get(comp) || comp,
         // The screen that vm shows is asked for again with params, and drawn in place. done(drawn) once it is ("anew" when it was made anew,
@@ -1653,7 +1655,7 @@
                 const late = vm.inPlaceAsked_ !== mine;
                 if (!there() || (late && !once)) { over(false); return; }
                 // a card or an event is being dragged, or its save is not answered yet: the page asked for may be from before that
-                if (next && (Array.from(listViewsShown).some((list) => list.underWay()) || Array.from(laneQueues.values()).some((queue) => queue.sending()))) {
+                if (next && inPlace.underWay()) {
                     since = since || Date.now();
                     if (Date.now() - since < inPlace.WAIT) { setTimeout(() => take(now), 50); return; }
                     // a drag whose end was missed holds up no other
@@ -2455,12 +2457,15 @@
         return qvt.hostEc;
     };
 
-    // The text of a refused actions package: the errors it answered ({errorCode, errors}), else the status.
+    // The text of a refused actions package: the errors it answered ({errorCode, errors}), else the status. Of a screen the user may not open
+    // the server names the artifact, which is said as for any other page.
     qvt.packageFailure = (err) => {
         const errors = err && err.json && err.json.errors;
         const text = Array.isArray(errors) ? errors.join("\n") : errors ? String(errors) : "";
-        return text || (err && err.status ? "Error " + err.status + (err.statusText ? ": " + err.statusText : "") : "Could not load the screen");
+        return (qvt.mayNotOpen(err) && moqui.refusalWords(err)) || text || (err && err.status ? "Error " + err.status + (err.statusText ? ": " + err.statusText : "") : "Could not load the screen");
     };
+
+    qvt.mayNotOpen = (err) => !!err && err.status === 403 && /\bAT_XML_SCREEN\b/.test([].concat((err.json && err.json.errors) || []).join(" "));
 
     // The component of one use of a static template. Its data is fetched when it is made, so a cached template never shows another request's values.
     qvt.staticComponent = (key, factory, use) => {
@@ -2483,7 +2488,7 @@
                         // a refused package (the screen's guard: its errors, plans/archive/MR-Upgrade-Framework.md, Always-actions errors) shows
                         // the errors in place, as the merged render writes them, not a spinner that never ends
                         this.failure = qvt.packageFailure(err);
-                        moqui.handleLoadError(err);
+                        if (!qvt.mayNotOpen(err)) moqui.handleLoadError(err);
                     });
                 },
                 // the data again in place, for a list of the screen that posts what is in it (the lanes); true once it is there
@@ -3400,7 +3405,7 @@
             watchTake(answer) {
                 if (inPlace.of(this)) inPlace.put(this, answer.text, true, true); else this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id);
             },
-            watchReload() { this.reload(); },
+            watchReload(refused) { if (refused) moqui.componentCache.remove(bareUrl(this.curUrl).split("?")[0]); this.reload(); },
             // method "post": url names a transition that changes data, sent as a POST with the session token and its query as the body
             // (a GET of it is refused); then its messages are shown and the container's own screen loads again. method "again": the same
             // screen with other values in its address, as the present version, so what is typed in its forms stays
@@ -3493,7 +3498,7 @@
             hide() { this.isShown = false; },
             // changes made elsewhere (WebrootWatch.js): in place, the dialog stays open
             watchTake(answer) { this.curComponent = moqui.mergedFragmentComponent(answer.text, this.id); },
-            watchReload() { this.reload(); }
+            watchReload(refused) { if (refused) moqui.componentCache.remove(bareUrl(this.curUrl).split("?")[0]); this.reload(); }
         },
         watch: {
             curUrl(newUrl) {
@@ -8396,7 +8401,13 @@
                 this.activeComponent = moqui.mergedFragmentComponent(answer.text);
                 this.useKey++;
             },
-            watchReload() { this.$root.reloadTarget = true; this.$root.reloadSubscreens(); }
+            // refused: the user may not see it any more, so it and the levels it is in are asked for as for a page opened now, also those kept here
+            watchReload(refused) {
+                const rootVm_ = this.$root;
+                if (refused) for (let at = 0; at <= this.pathIndex; at++) moqui.componentCache.remove(rootVm_.basePath + "/" + rootVm_.currentPathList.slice(0, at + 1).join("/"));
+                rootVm_.reloadTarget = true;
+                rootVm_.reloadSubscreens();
+            }
         },
         created() { this.load_ = null; },
         mounted() { this.$root.addSubscreen(this); }
