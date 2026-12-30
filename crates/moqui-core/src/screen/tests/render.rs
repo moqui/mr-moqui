@@ -3505,6 +3505,68 @@ fn a_preview_renders_under_parents_that_read_and_runs_a_component_script_in_its_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A preview reads the objects the script host wraps: the trusted screen around the proposed text takes a component's
+/// resource reference, the proposed text reads that one from the context and an entity's definition of its own, and
+/// `JSON.stringify` of either writes its data.
+#[test]
+fn a_preview_reads_and_stringifies_a_resource_reference_and_an_entity_definition() {
+    let world = World::open_in_framework("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-wrapped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
+    let library = dir.join("pvnotes");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(library.join("Notes.txt"), "a note").unwrap();
+    let mut components = world.factory.components().as_ref().clone();
+    components.push(crate::context::ComponentInfo {
+        name: "pvnotes".to_string(),
+        version: String::new(),
+        location: library.clone(),
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    });
+    world.factory.replace_components(components);
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    std::fs::write(
+        &root,
+        r#"<screen require-authentication="false"><actions><script><![CDATA[
+            notesRef = ec.resource.getLocationReference('component://pvnotes/Notes.txt')
+            rootOut = [notesRef.getFileName(), notesRef.getText(), JSON.parse(JSON.stringify(notesRef)).fileName].join(',')
+        ]]></script></actions><widgets><label text="ROOT ${rootOut}"/><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    let child = dir.join("Root/Child.xml");
+    let child_text = r#"<screen require-authentication="false"><actions><script><![CDATA[
+            const definition = ec.entity.getEntityDefinition('moqui.basic.Enumeration')
+            childOut = [notesRef.getFileName(), JSON.parse(JSON.stringify({held: notesRef})).held.fileName,
+                definition.entityName, definition.isField('enumId'),
+                JSON.parse(JSON.stringify(definition)).entityName].join(',')
+        ]]></script></actions><widgets><label text="CHILD ${childOut}"/></widgets></screen>"#;
+    std::fs::write(&child, child_text).unwrap();
+    let render = || {
+        make_render(&world.factory)
+            .root_screen(root.clone())
+            .screen_path("Child")
+            .render_mode("html")
+            .render()
+            .map(|output| output.body_text())
+            .unwrap_or_else(|err| err.message().to_string())
+    };
+    let shows = |page: &str, when: &str| {
+        assert!(page.contains("ROOT Notes.txt,a note,Notes.txt"), "{when}: {page}");
+        assert!(
+            page.contains("CHILD Notes.txt,Notes.txt,Enumeration,true,Enumeration"),
+            "{when}: {page}"
+        );
+    };
+    shows(&render(), "as saved");
+    let mut overlay = crate::screen::overlay::Overlay::new();
+    overlay.insert(&child.to_string_lossy(), None, child_text);
+    shows(&crate::screen::overlay::with(overlay, render), "in a preview");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// SEC-AI-102: a preview's proposed text adds nothing to the page's script and stylesheet lists the shell writes as
 /// `<script src>` and `<link>` (`footer_scripts`, `html_scripts`): by name, through `context` or `ec.context`, nor
 /// sets one; the trusted root screen's own entries stay.
