@@ -384,7 +384,7 @@ as it is in the end. It is told as any other change: that the page may have chan
   the member's row comes, goes, or stops meeting its join, the row it is joined to counts as changed. A member's row that the filter hides
   from the user comes and goes untold. In a view within a view such a row is told of only where the values say who may see it.
 - **What a write costs.** A transaction keeps the values of the fields that lists of the entity go by, and none with no list. Judging has a limit of
-  steps for a commit (some milliseconds), whatever is searched for and however many lists there are: a long text counts by its length. Past it, or for
+  steps for a commit (most often far less than a millisecond, a tenth of a second at the worst that was measured), whatever is searched for and however many lists there are: a long text counts by its length. Past it, or for
   more than 8 MB of values, it is as for one of very many rows, below.
 - **What is not told.** A row that was deleted or left the list, where the values do not say that the user could see it: nobody can say it
   any more. A row past the limits for questions. Both are counted (`Silent`). Not counted, as nobody can tell:
@@ -441,15 +441,19 @@ nothing more but that it is to be read again, never why.
 - **Rights:** the user's groups, what groups may do, the entity filters and the user's active organization. A membership that ends by its date is
   noticed when the page is read next.
 - **What the map of a filter read** (`filter-map`): each of its finds is held as a list is. When a write may have changed what one answers, the database is
-  asked for it again, and only another answer ends the page. What there is to tell waits meanwhile, half a second or so. So what a map reads can be
-  felt by all who have its filter: let it read nothing that they must not know of, such as every confidential record of the system. A write that
+  asked for it again, and only another answer ends the page. What there is to tell waits meanwhile, until each find of the page has answered once after the
+  change, and as before: a second or so, however many such writes come after it. The finds that news wait for are asked for first, in turns among the
+  users whose news they are; at least a quarter of each turn is for the others. With many hundred finds in doubt it may be some turns. News that
+  wait longer than five seconds are counted (`Late`). So what a map reads can be felt by all who have its filter: let it read nothing that they must not know of, such as every confidential record of the system. A write that
   does not say what the row was (a delete by its key alone, a value read before the transaction) may be of the finds of every user, and the database
   is asked for each: read a row of such an entity in the transaction that changes it.
 - **Now goes on.** A time that the map was given as now (`ec.user.nowTimestamp`, `conditionDate` with no date) stands for now in its filter and in its
   finds for as long as the page is open: a row of a part that begins later is told, and one of a part that ended is not. That holds for the exact time
   that was given. Any other of the last minute (one reckoned from now, or `new Date()`) may have been now or the end of somebody's right, so it only
   takes away: a comparison with it holds where it does with that time and with now, and a row of a part that begins after the page was read is not told
-  until it is read again. A list's own condition is no right: there a time of the last minute counts as now, at the cost of a needless look.
+  until it is read again. One further back ("ended less than an hour ago") stays as it was given for as long as the page is watched, `expire-minutes` at most. And a
+  map that finds ids by the time and gives those to its filter is asked for again within a minute, so such a right may begin or end that much later
+  here. A list's own condition is no right: there a time of the last minute counts as now, at the cost of a needless look.
 - **A map that cannot be followed** (SQL of its own, an `iterator`, a find by similarity, one of more than 5,000 rows, more than 60 finds for a page):
   the lists with that filter are not watched by their conditions. The records of the page are, as of one with no filter. What a map takes from
   elsewhere than the database (the session, a remote service) is not followed either and ends nothing, so a map should read what a right
@@ -459,7 +463,7 @@ nothing more but that it is to be read again, never why.
   for five minutes reads again only when it is used, and is told of nothing more until then.
 - **In a cluster** a change of rights ends the pages on every member. Of an entity that another member wrote it is not known which rows, so
   the maps that read it are asked for again: when something waits for them, and else within ten seconds. A turn asks for at most `max-turn-asks`
-  of them, so with several hundred such finds and steady writes on other members the news of a page may wait for some turns.
+  of them.
 
 ## What a screen is about
 
@@ -491,4 +495,4 @@ The `entity-watch` element of `entity-facade` in the conf. All take effect on a 
 At the limit the user with the most watches loses their oldest. How many there are is in the system status (`EntityWatch`)
 and in the gauges `moqui.entity.watch.*` ([Monitoring](../tools/Monitoring.md)). The status counts the lists too: how many are held, were
 left out and at which limit ([Limits of lists](#limits-of-lists)) or are judged by one equality, how often the database was asked, for how many rows
-nobody could be told, and how many parts of pages were to be read again for rights or a filter.
+nobody could be told, how many news waited longer than five seconds for the finds of a filter, and how many parts of pages were to be read again for rights or a filter.

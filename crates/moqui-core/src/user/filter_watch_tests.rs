@@ -365,6 +365,9 @@ fn the_now_that_a_filter_map_asked_for_goes_on() {
         later();
         plan("M2", "ORG3", "secret");
         assert_eq!(world.make_product("P4", "ORG3"), Told::Nothing);
+        // the database is asked for that find now when there is news that waits for it, and else some seconds later
+        plan("M3", "ORG1", USER);
+        assert_eq!(world.make_product("P5", "ORG1"), Told::Nothing);
         assert_eq!(world.told(), Told::Lapsed, "once the database was asked again");
     });
 }

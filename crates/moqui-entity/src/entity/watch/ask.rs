@@ -19,8 +19,9 @@
 //! What a turn has no room for waits for the next one, within a bound, and the users take turns, so that the many lists of one
 //! do not keep those of the others waiting. A question reads in a transaction of its own and ends after [`ONE`].
 //!
-//! The finds that filters were made of are asked again here too ([`super::grounds`]), before the rows: a page whose filter is in
-//! doubt waits for them.
+//! The finds that filters were made of are asked again here too ([`super::grounds`]), before the rows, and those first that news
+//! wait for, in turns among the users whose news they are. The rest have a part of each turn as well: they end the pages that
+//! rest on them when they answer otherwise.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
@@ -191,16 +192,6 @@ impl Asks {
     }
 }
 
-/// Whether anybody is to be told when a row of a list is found.
-pub(super) enum Askers {
-    /// No page would be: each was told to read again, or has another filter now.
-    Nobody,
-    /// It is not known yet whether their filter is still the one.
-    Later,
-    /// These tabs; with none a page that is still being made.
-    Tabs(Vec<u32>),
-}
-
 /// What a turn did so far.
 struct Turn {
     began: Instant,
@@ -262,13 +253,8 @@ impl Watches {
                 break;
             };
             let list = one.facet.list.key;
-            let tabs = match self.askers(list) {
-                Askers::Nobody => continue,
-                Askers::Later => {
-                    later.push((number, one));
-                    continue;
-                }
-                Askers::Tabs(tabs) => tabs,
+            let Some(tabs) = self.askers(list) else {
+                continue;
             };
             let has_room = |tab: &&u32| turn.of_tab.get(*tab).is_none_or(|count| *count < settings.max_tab_asks);
             let within: Vec<u32> = tabs.iter().filter(has_room).copied().collect();
@@ -308,7 +294,7 @@ impl Watches {
     }
 
     /// Ask again for the finds that filters were made of and that a write may have changed: with half of the turn when rows
-    /// wait too.
+    /// wait too, and of that with a quarter for those that nobody's news wait for.
     fn settle_doubts(&self, facade: &EntityFacade, turn: &mut Turn) {
         let Some(key) = self.hash_key() else {
             return;
@@ -318,10 +304,14 @@ impl Watches {
         } else {
             (turn.left / 2, TURN / 2)
         };
+        let room = turn.left - least;
+        let for_others = if room > 1 { room.div_ceil(4) } else { 0 };
+        self.lists.begin_turn();
         let mut is_any = false;
         while turn.left > least && turn.began.elapsed() < most {
             let now = now();
-            let Some(list) = self.lists.take_doubt(now) else {
+            let waited = turn.left > least + for_others && turn.began.elapsed() < most * 3 / 4;
+            let Some((list, asked)) = self.lists.take_doubt(now, waited) else {
                 break;
             };
             // one that no page rests on any more is not asked for
@@ -330,9 +320,10 @@ impl Watches {
             };
             turn.left -= 1;
             is_any = true;
-            let moved = apart(facade, &list.name, || ground.settle(facade, key, &list, now)).unwrap_or_else(|_| {
+            let settle = || ground.settle(facade, key, &list, (now, asked));
+            let moved = apart(facade, &list.name, settle).unwrap_or_else(|_| {
                 // no page rests on it any more: each is read again
-                ground.fail(now);
+                ground.fail((now, asked));
                 self.warn_of("ask again for what filters were made of", &list.name);
                 true
             });

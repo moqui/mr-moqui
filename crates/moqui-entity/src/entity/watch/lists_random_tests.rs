@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 //! Transactions made at random, with several kinds of filter: nobody is told of a row that they could not see before the
-//! transaction nor can after it, nor of one that was rolled back. What each may see is worked out here from the rows alone.
+//! transaction nor can after it, nor of one that was rolled back. What each may see is worked out here from the rows alone. Also
+//! while others keep the finds of all maps in doubt, and the questions are few, so that news wait over several transactions.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -163,7 +164,7 @@ fn make_page(facade: &EntityFacade, rng: &mut Rng, user: &'static str) -> Page {
 }
 
 /// The ids of the tasks and of the things that a transaction wrote.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Wrote {
     tasks: BTreeSet<String>,
     things: BTreeSet<String>,
@@ -323,4 +324,111 @@ fn nobody_is_told_of_a_row_they_may_not_see() {
         told > 200 && ended > 50,
         "{told} told and {ended} ended are too few to say anything"
     );
+}
+
+/// A transaction as it was, and what there was before and after it.
+struct Step {
+    wrote: Wrote,
+    before: State,
+    after: State,
+}
+
+/// Whether the user of `page` could see a row that one of `steps` wrote, by the filter they had then: before it was written, or
+/// ever since.
+fn could_hear(page: &Page, steps: &[Step]) -> bool {
+    let sees = |id: &String, state: &State| sees_task(page, &ids_of(page.kind, page.user, state), id, state);
+    steps.iter().enumerate().any(|(at, step)| {
+        let of_task = |id: &String| sees(id, &step.before) || steps[at..].iter().any(|later| sees(id, &later.after));
+        let sees_all = |state: &State| page.kind == Kind::NotSecret && ids_of(page.kind, page.user, state).is_empty();
+        let all = page.kind == Kind::Member || sees_all(&step.before) || sees_all(&step.after);
+        let owns = |id: &String, state: &State| state.things.get(id).is_some_and(|thing| thing.owner == page.user);
+        let of_thing = |id: &String| owns(id, &step.before) || owns(id, &step.after);
+        let hears_of_thing = page.kind == Kind::Member && step.wrote.things.iter().any(of_thing);
+        step.wrote.tasks.iter().any(of_task) || (all && !step.wrote.tasks.is_empty()) || hears_of_thing
+    })
+}
+
+/// Whether the right by which `page` was read was taken away in one of `steps` and given back in a later one: between two
+/// questions that is not seen.
+fn was_given_back(page: &Page, steps: &[Step]) -> bool {
+    let same = |step: &Step| ids_of(page.kind, page.user, &step.after) == page.read;
+    let lost = steps.iter().position(|step| !same(step));
+    lost.is_some_and(|lost| steps[lost..].iter().any(same))
+}
+
+#[test]
+fn nobody_is_told_of_more_while_the_finds_of_maps_are_in_doubt() {
+    let (mut told, mut waited, mut given_back) = (0, 0, 0);
+    for run in 0..12 {
+        let facade = open();
+        let watches = facade.watches();
+        limited(watches, r#"max-user-percent="100" max-turn-asks="2""#);
+        let mut rng = Rng(977 + run);
+        for id in &THINGS[..4] {
+            let (owner, label) = (rng.of(&OWNERS), rng.of(&LABELS));
+            let pairs = [("thingId", text(id)), ("ownerId", text(owner)), ("label", text(label))];
+            create(&facade, THING, &pairs);
+        }
+        for round in 0..25 {
+            // what is left of the round before is of rows that a page read now shows already: it would be told for nothing
+            while watches.asks_wait() {
+                watches.answer_asks(&facade);
+            }
+            drop(watches.take_news());
+            let pages: Vec<Page> = OWNERS.iter().map(|user| make_page(&facade, &mut rng, user)).collect();
+            let mut heard = BTreeSet::new();
+            let mut steps: Vec<Step> = Vec::new();
+            for _ in 0..6 {
+                let before = state(&facade);
+                let mut wrote = Wrote::default();
+                let tx = facade.transactions_for(TASK).unwrap();
+                let done = tx.run(TransactionAttribute::ForceNew, None, || {
+                    write(&facade, &mut rng, &mut Vec::new(), &mut wrote)
+                });
+                done.unwrap();
+                let after = state(&facade);
+                steps.push(Step { wrote, before, after });
+                for _ in 0..rng.below(3) {
+                    if rng.below(2) == 0 {
+                        // by its key alone: it may be of any find
+                        let mut nobodys = facade.make_value(THING).unwrap();
+                        nobodys.set("thingId", text("T99"));
+                        create(&facade, THING, &[("thingId", text("T99")), ("ownerId", text("nobody"))]);
+                        nobodys.delete(&facade).unwrap();
+                    }
+                    if rng.below(2) == 0 {
+                        watches.answer_asks(&facade);
+                    }
+                }
+                let news = watches.take_news();
+                waited += usize::from(news.is_empty());
+                let of = |page: &&Page| {
+                    news.iter()
+                        .any(|news| *news.user == *page.user && news.scopes[0].changed)
+                };
+                for page in pages.iter().filter(of) {
+                    if !heard.insert(page.user) {
+                        continue;
+                    }
+                    told += 1;
+                    if could_hear(page, &steps) {
+                        continue;
+                    }
+                    assert!(
+                        was_given_back(page, &steps),
+                        "run {run}, round {round}: {} ({:?}) was told after {:?}",
+                        page.user,
+                        page.kind,
+                        steps.iter().map(|step| &step.wrote).collect::<Vec<_>>()
+                    );
+                    given_back += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        told > 300 && waited > 300,
+        "{told} told and {waited} turns without news are too few to say anything"
+    );
+    assert!(given_back < 5, "{given_back} times by a right that was given back");
 }

@@ -32,7 +32,12 @@ use crate::entity::{EntityFacade, EntityFind};
 use crate::transaction::TransactionAttribute;
 
 /// A list of the tasks of T1, by a filter whose map reads what `map` does.
-fn by_map(facade: &EntityFacade, map: impl FnOnce()) {
+pub(super) fn by_map(facade: &EntityFacade, map: impl FnOnce()) {
+    by_map_of(facade, "T1", map);
+}
+
+/// So of the tasks of `thing`.
+pub(super) fn by_map_of(facade: &EntityFacade, thing: &str, map: impl FnOnce()) {
     grounds::begin_filter();
     {
         // as the server's filters are made: what they read is not the page's
@@ -41,23 +46,23 @@ fn by_map(facade: &EntityFacade, map: impl FnOnce()) {
         map();
         drop(making.end());
     }
-    filtered(facade, TASK, None, Some(Condition::equals("thingId", text("T1"))));
+    filtered(facade, TASK, None, Some(Condition::equals("thingId", text(thing))));
 }
 
 /// The things of `owner`, as a map finds which projects someone is on.
-fn things_of(facade: &EntityFacade, owner: &str) -> EntityFind {
+pub(super) fn things_of(facade: &EntityFacade, owner: &str) -> EntityFind {
     let find = find(facade, THING).eq("ownerId", text(owner));
     find.use_cache(false).select_field("thingId")
 }
 
 /// The page of `user`, who sees the tasks of the things they own.
-fn own_page(facade: &EntityFacade, user: &'static str) {
+pub(super) fn own_page(facade: &EntityFacade, user: &'static str) {
     page(facade, user, || {
         by_map(facade, || drop(things_of(facade, user).list().unwrap()))
     });
 }
 
-fn thing(facade: &EntityFacade, id: &str, owner: &str) {
+pub(super) fn thing(facade: &EntityFacade, id: &str, owner: &str) {
     create(facade, THING, &[("thingId", text(id)), ("ownerId", text(owner))]);
 }
 
@@ -592,11 +597,11 @@ fn pages_with_different_answers_are_told_apart() {
     ground.doubt();
     assert!(ground.is_doubted());
     assert!(
-        ground.settled_as(5, 1, 10),
+        ground.settled_as(5, 1, (10, 1)),
         "the page that rests on the other one is to be told"
     );
     assert!(!ground.is_doubted() && ground.is(5));
-    assert!(!ground.settled_as(5, 1, 20));
+    assert!(!ground.settled_as(5, 1, (20, 2)));
 }
 
 /// The state of a page being made is not lost with those that show already.

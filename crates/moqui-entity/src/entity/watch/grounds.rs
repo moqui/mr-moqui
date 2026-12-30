@@ -18,7 +18,17 @@
 //!
 //! Each find of a map is held as the lists of pages are ([`super::lists`]), as a [`Ground`]. A commit that wrote a row that may
 //! be of it puts it in doubt, and the database is asked again, not on the writer's thread, whether it answers as it did: the
-//! answers are told apart by a hash. While one is in doubt what is to be told to the pages that rest on it waits.
+//! answers are told apart by a hash.
+//!
+//! Rows of what maps read may be written all the time, so that some find of a page is always in doubt. What is to be told of a
+//! commit therefore waits for no moment at which none is, but until each find of the page has answered as it did to a question
+//! that was begun after that commit ([`super::lists::Lists::validity`]). That tells nobody of what they may not see: the find
+//! answered so when the page was read, before the commit, and it does after it. So it did at the commit, the filter of the user
+//! was then the one the page was judged by, and the page read at that moment would have shown them the row. What a later commit
+//! takes away is no matter for that: news of what that one and those after it wrote wait for questions of their own, which
+//! find the other answer. One thing is not seen, as it was not when all finds were to be free of doubt at one moment: a right
+//! that was taken away and given back between two questions. Its user may be told of what was written meanwhile, having had the
+//! right before and having it again.
 //!
 //! A map may go by the time, and so may what it reads. The times it was given as now are noted ([`gave_now`]): wherever one of
 //! them is in the filter, or in a find of the map, it stands for now, and goes on with the clock. Any other time may have been
@@ -90,6 +100,8 @@ pub(super) struct Ground {
     settled: AtomicU64,
     /// The answer it had then, or as the first page read it, as a hash; 0 before that.
     answer: AtomicU64,
+    /// The number of the last question it answered ([`super::lists::Lists::asked`]); 0 before the first.
+    confirmed: AtomicU64,
     /// When that was, in milliseconds of [`super::now`], or when it was made.
     at: AtomicU64,
     /// Pages rest on more than one answer, so some of them on one that it does not have.
@@ -105,6 +117,7 @@ impl Ground {
             doubts: AtomicU64::new(0),
             settled: AtomicU64::new(0),
             answer: AtomicU64::new(0),
+            confirmed: AtomicU64::new(0),
             at: AtomicU64::new(now),
             is_split: AtomicBool::new(false),
         }
@@ -148,25 +161,40 @@ impl Ground {
         is_it
     }
 
-    /// Make the find of `list` again. True when some page may rest on another answer than the one it has now.
-    pub(super) fn settle(&self, facade: &EntityFacade, key: HashKey, list: &List, now: u64) -> Result<bool, Error> {
+    /// The number of the last question that it answered: the answer it has now is of that one or a later one.
+    pub(super) fn confirmed(&self) -> u64 {
+        self.confirmed.load(Ordering::Acquire)
+    }
+
+    /// Make the find of `list` again, as the question `asked`. True when some page may rest on another answer than the one it
+    /// has now.
+    pub(super) fn settle(
+        &self,
+        facade: &EntityFacade,
+        key: HashKey,
+        list: &List,
+        (now, asked): (u64, u64),
+    ) -> Result<bool, Error> {
         // one that comes while the database is asked is another
         let doubts = self.doubts.load(Ordering::Acquire);
         let answer = self.ask(facade, key, list)?;
-        Ok(self.settled_as(answer, doubts, now))
+        Ok(self.settled_as(answer, doubts, (now, asked)))
     }
 
     /// The database did not say: no page rests on it any more.
-    pub(super) fn fail(&self, now: u64) {
-        self.settled_as(FAILED, self.doubts.load(Ordering::Acquire), now);
+    pub(super) fn fail(&self, when: (u64, u64)) {
+        self.settled_as(FAILED, self.doubts.load(Ordering::Acquire), when);
     }
 
-    /// The answer is `answer`, as asked for when it had come into doubt `doubts` times. See [`Self::settle`].
-    pub(super) fn settled_as(&self, answer: u64, doubts: u64, now: u64) -> bool {
+    /// The answer to the question `asked` is `answer`, as asked for when it had come into doubt `doubts` times. See
+    /// [`Self::settle`].
+    pub(super) fn settled_as(&self, answer: u64, doubts: u64, (now, asked): (u64, u64)) -> bool {
         let is_split = self.is_split.swap(false, Ordering::AcqRel);
+        // before the rest, by which whoever reads it knows that it counts
         let before = self.answer.swap(answer, Ordering::AcqRel);
         self.at.store(now, Ordering::Release);
         self.settled.store(doubts, Ordering::Release);
+        self.confirmed.store(asked, Ordering::Release);
         before != answer || is_split
     }
 
@@ -264,6 +292,26 @@ fn answer_of_numbers(key: HashKey, numbers: &[u64]) -> u64 {
 pub(super) struct Resting {
     pub(super) hold: Arc<Hold>,
     pub(super) answer: u64,
+    /// How many questions were asked when it had answered so ([`super::lists::Lists::asked`]).
+    pub(super) asked: u64,
+}
+
+impl Resting {
+    /// Whether `held` has the find with that answer already; then with when it answered so last.
+    pub(super) fn is_in(&self, held: &mut [Self]) -> bool {
+        let same = |held: &&mut Self| held.hold.list.key == self.hold.list.key && held.answer == self.answer;
+        let held = held.iter_mut().find(same);
+        held.map(|held| held.asked = held.asked.max(self.asked)).is_some()
+    }
+
+    /// Whether the find is known to have answered otherwise since: to a question begun after this. Or before it, when nothing
+    /// was written since that may be of it. What puts it in doubt after that is no matter: the filter was another one already.
+    pub(super) fn is_gone(&self) -> bool {
+        self.hold.list.ground.as_ref().is_some_and(|ground| {
+            let is_known = ground.confirmed() > self.asked || !ground.is_doubted();
+            is_known && !ground.is(self.answer)
+        })
+    }
 }
 
 /// When the maps of a filter were made, and by what time.
@@ -308,8 +356,7 @@ impl Rest {
         self.lost = self.lost.or(other.lost);
         self.made.add(&other.made);
         for resting in &other.grounds {
-            let same = |held: &Resting| held.hold.list.key == resting.hold.list.key && held.answer == resting.answer;
-            if !self.grounds.iter().any(same) {
+            if !resting.is_in(&mut self.grounds) {
                 self.grounds.push(resting.clone());
             }
         }
@@ -499,12 +546,14 @@ impl Asked {
             return;
         };
         self.done = true;
-        // another page rests on another answer: which of them it has now is to be asked for
+        // before the find comes into doubt for that: another page may rest on another answer, and which of them it has now is to be
+        // asked for
+        let asked = hold.asked();
         hold.compare(answer);
         MAKING.with(|slot| {
             if let Some(rest) = slot.borrow_mut().last_mut() {
                 rest.add(&Rest {
-                    grounds: vec![Resting { hold, answer }],
+                    grounds: vec![Resting { hold, answer, asked }],
                     ..Rest::default()
                 });
             }

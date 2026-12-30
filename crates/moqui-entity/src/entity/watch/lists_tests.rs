@@ -38,6 +38,8 @@ mod random;
 mod rows;
 #[path = "lists_times_tests.rs"]
 mod times;
+#[path = "lists_waits_tests.rs"]
+mod waits;
 
 const TASK: &str = "moqui.test.WatchTask";
 const TASK_THING: &str = "moqui.test.WatchTaskThing";

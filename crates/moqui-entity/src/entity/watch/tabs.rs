@@ -70,6 +70,8 @@ pub(super) struct Tab {
     /// When it was last heard of, in milliseconds of [`super::now`].
     pub(super) seen: u64,
     pub(super) news: HashMap<Arc<str>, ScopeNews>,
+    /// What waits for the database to say whether the user may hear of it, by the part it is of.
+    pub(super) waits: HashMap<Arc<str>, Batch>,
     /// The number of the last news taken for it.
     pub(super) sent: u64,
     /// The parts it was told to look at again and has not yet ([`super::Watches::may_check`]).
@@ -78,6 +80,18 @@ pub(super) struct Tab {
     pub(super) people: u64,
     /// When a part of it was last told to be read again for what its filters were made of ([`Tabs::end_later`]); 0 for never.
     pub(super) ended: u64,
+}
+
+/// News of one part of a page that wait. What comes after them is no part of them and waits for its own turn: else a page of
+/// which something changes all the time would never hear of any of it.
+pub(super) struct Batch {
+    pub(super) news: ScopeNews,
+    /// The questions asked before it was closed ([`super::lists::Lists::asked`]).
+    pub(super) asked: u64,
+    /// When that was, in milliseconds of [`super::now`].
+    pub(super) since: u64,
+    /// It is counted as one that waits long.
+    pub(super) is_late: bool,
 }
 
 impl Tab {
@@ -296,6 +310,7 @@ impl Tabs {
             live: None,
             seen: now,
             news: HashMap::new(),
+            waits: HashMap::new(),
             sent: 0,
             told: Vec::new(),
             people: 0,
@@ -470,16 +485,8 @@ impl Tabs {
         };
         if let Some(held) = self.sets.get(set) {
             let (tab, scope, load) = (held.tab, Arc::clone(&held.scope), held.load);
-            let holds = held.ends.is_none();
             if let Some(tab) = self.tabs.get_mut(tab) {
-                let news = tab
-                    .news
-                    .entry(Arc::clone(&scope))
-                    .or_insert_with(|| ScopeNews::of(&scope, load));
-                if !holds {
-                    *news = ScopeNews::of(&scope, load);
-                }
-                news.lapsed = true;
+                tab.news.insert(Arc::clone(&scope), ScopeNews::lapse(&scope, load));
             }
         }
         self.counters.evicted += 1;
@@ -534,9 +541,7 @@ impl Tabs {
             let (scope, load) = (Arc::clone(&held.scope), held.load);
             if let Some(tab) = self.tabs.get_mut(held.tab) {
                 tab.ended = now;
-                let mut news = ScopeNews::of(&scope, load);
-                news.lapsed = true;
-                tab.news.insert(scope, news);
+                tab.news.insert(Arc::clone(&scope), ScopeNews::lapse(&scope, load));
             }
             self.remove_set(*set, index);
         }
@@ -567,6 +572,7 @@ impl Tabs {
         self.watches -= set.size();
         if let Some(tab) = self.tabs.get_mut(set.tab) {
             tab.sets.retain(|held| *held != place);
+            tab.waits.remove(&set.scope);
             if let Some((watches, _)) = self.users.get_mut(&tab.key.user) {
                 *watches -= set.size();
             }
