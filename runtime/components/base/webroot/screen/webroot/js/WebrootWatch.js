@@ -997,10 +997,10 @@
             return views.toString();
         },
 
-        // The time of the load itself, which is another each time: a report's range that ends now, a link as of now, and the keys
-        // made anew for a save. In a page's text and in the data of a server-static screen. When a job last looked at a mirror or a
-        // subscribed calendar (lastFetchDate, lastFetchText) is no change of it either. A transition's JSON has spaces at its colons.
-        CLOCKS: /("|&quot;)(?:from|thru)\1\s*:\s*\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2\s*:\s*\2[^"&]*\2|\basOfDate=\d{12,14}|"lastFetch(?:Date|Text)"\s*:\s*(?:"[^"]*"|\d+|null)/g,
+        // What is another at each load: a report's range that ends now, a link as of now, and the keys made anew for a save, also as a
+        // parameter of a list, a choice or a link. In a page's text and in the data of a server-static screen. When a job last looked at
+        // a mirror or a subscribed calendar (lastFetchDate, lastFetchText) is no change of it either. A transition's JSON has spaces at its colons.
+        CLOCKS: /("|&quot;)(?:from|thru)\1\s*:\s*\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|'|&quot;)\w*[oO]perationKey\w*\2\s*:\s*\2[^"'&]*\2|\b\w*[oO]perationKey\w*=[^&"'#\s<]*|\basOfDate=\d{12,14}|"lastFetch(?:Date|Text)"\s*:\s*(?:"[^"]*"|\d+|null)/g,
         // The text without these, and without the words for how long ago something was, in the viewer's language too.
         timeless(text) {
             if (!watch.ago) {
