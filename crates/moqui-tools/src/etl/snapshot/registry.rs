@@ -191,7 +191,7 @@ pub static SETS: [SetDef; 45] = [
         "java-agents",
         "java-agents-1",
         "the agent skills a person wrote and the lessons, as MR's agent skills and lessons",
-        |i| Ok(agents::prepare(i.target).into()),
+        |i| Ok(agents::prepare(i.source, i.target)?.into()),
     ),
     set(
         "java-grants",

@@ -205,6 +205,9 @@ fn audit_keys_print_and_parse_in_the_servers_zone() {
 struct Catalog(MemorySource, &'static [&'static str]);
 
 impl SnapshotSource for Catalog {
+    fn has_table(&mut self, schema: &str, table: &str) -> Result<bool, Error> {
+        self.0.has_table(schema, table)
+    }
     fn table(&mut self, schema: &str, table: &str, columns: &[String], key: &[String]) -> Result<Table, Error> {
         self.0.table(schema, table, columns, key)
     }

@@ -114,6 +114,13 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), Error> {
             content_index: copies.zip(index.as_deref()),
             key_maps: options.key_maps.as_deref(),
         })?;
+        if set.mappings.is_empty() {
+            println!(
+                "{}: the source has none of its tables, so there is nothing to import",
+                options.set.name
+            );
+            return Ok(());
+        }
         // the zones are part of what a row becomes: a journal of other zones is refused on resume
         set.revision = options::zoned(&set.revision, &database, &server);
         run_set(&options, &facade, &mut reader, &target, &operator, set, mapper)?;

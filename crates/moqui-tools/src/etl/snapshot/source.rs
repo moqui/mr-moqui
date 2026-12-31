@@ -98,6 +98,13 @@ impl Default for Zones {
 }
 
 pub trait SnapshotSource {
+    /// Whether the source has this table at all: one of an optional part of Java may be missing, where one with another
+    /// key or other columns is an error of [`Self::table`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source's catalog cannot be read.
+    fn has_table(&mut self, schema: &str, table: &str) -> Result<bool, Error>;
     /// Resolve a projection (empty means all columns) and prove that the proposed order is a complete
     /// unique key. This preflight must succeed before a mapping starts or resumes.
     fn table(&mut self, schema: &str, table: &str, columns: &[String], key: &[String]) -> Result<Table, Error>;
@@ -302,6 +309,18 @@ impl Drop for Reader {
 }
 
 impl SnapshotSource for Reader {
+    fn has_table(&mut self, schema: &str, table: &str) -> Result<bool, Error> {
+        // PostgreSQL's own catalog also names a table that the source's user may not read
+        let sql = match self.backend {
+            Backend::Postgres => "SELECT 1 AS found FROM pg_catalog.pg_class t
+                JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = ? AND t.relname = ?",
+            Backend::Mysql => "SELECT 1 AS found FROM information_schema.TABLES
+                WHERE CAST(TABLE_SCHEMA AS BINARY) = CAST(? AS BINARY) AND CAST(TABLE_NAME AS BINARY) = CAST(? AS BINARY)",
+        };
+        let args = [Value::string(schema), Value::string(table)];
+        Ok(!self.connection.query(sql, &args)?.is_empty())
+    }
+
     fn table(&mut self, schema: &str, name: &str, columns: &[String], key: &[String]) -> Result<Table, Error> {
         let args = [Value::string(schema), Value::string(name)];
         let keys = match self.backend {
