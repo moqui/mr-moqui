@@ -136,6 +136,24 @@ fn release_notes_sections_end_at_the_next_heading_of_their_level() {
 }
 
 #[test]
+fn the_git_heads_version_is_after_its_candidates_and_before_the_next_release() {
+    let root = fixture_tree("versions-head");
+    let status = |version: &str| against_last_tag(&root, &parse(version).unwrap()).0;
+    sh_git(&root, &["tag", "v0.1.0-rc3"]);
+    assert_eq!(status("0.1.0-head"), Status::Pass);
+    assert_eq!(status("0.1.0-rc2"), Status::Fail);
+    sh_git(&root, &["tag", "v0.1.0"]);
+    assert_eq!(
+        status("0.1.0-head"),
+        Status::Warn,
+        "0.1.0 is released: the head leads up to a later one"
+    );
+    assert_eq!(status("0.1.1-head"), Status::Pass);
+    sh_git(&root, &["tag", "v0.2.0"]);
+    assert_eq!(status("0.1.1-head"), Status::Fail);
+}
+
+#[test]
 fn the_audit_fails_an_empty_addons_version_and_a_wrong_depends_on() {
     let root = fixture_tree("versions-audit");
     let mut report = Report::default();

@@ -105,6 +105,11 @@ fn newer_compares_versions() {
     assert!(!newer(&v("0.2.0"), &v("0.2.0")));
     assert!(!newer(&v("0.3.0"), &v("0.2.0")), "a build ahead of the release");
     assert!(newer(&v("1.0.0-beta.1"), &v("1.0.0")));
+    // a build of the git head is after its version's candidates
+    assert!(!newer(&v("0.1.0-head"), &v("0.1.0-rc3")));
+    assert!(newer(&v("0.1.0-head"), &v("0.1.0")));
+    assert!(newer(&v("0.1.0-head"), &v("0.2.0-rc1")));
+    assert!(newer(&v("0.1.0-rc3"), &v("0.1.0-rc4")));
 }
 
 #[test]

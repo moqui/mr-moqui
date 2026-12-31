@@ -368,6 +368,14 @@ pub fn parse(version: &str) -> Result<semver::Version, String> {
     semver::Version::parse(version).map_err(|e| format!("{version:?} is not a semantic version: {e}"))
 }
 
+/// The prerelease of a version between releases: `0.1.0-head` is the git head leading up to 0.1.0.
+pub const HEAD: &str = "head";
+
+/// Whether a version is one of the git head (`0.1.0-head`), which is never released or tagged.
+pub fn is_head(version: &semver::Version) -> bool {
+    version.pre.as_str() == HEAD
+}
+
 /// The version a component releases at: its own, or the framework's for the placeholder.
 pub fn effective<'a>(version: Option<&'a str>, framework: &'a str) -> Option<&'a str> {
     match version {
@@ -569,12 +577,17 @@ pub fn audit(root: &Path, report: &mut Report) -> String {
 }
 
 /// A version against the greatest `v<semver>` tag of its repository: past it passes; the same is a warning (tagged
-/// already); before it fails.
+/// already); before it fails. The git head's version (`0.1.0-head`) counts as the release it leads up to: semver has
+/// `head` before `rc1`, and the head is after the release's last candidate.
 fn against_last_tag(repo: &Path, version: &semver::Version) -> (Status, String) {
+    let mut version = version.clone();
+    if is_head(&version) {
+        version.pre = semver::Prerelease::EMPTY;
+    }
     match repos::version_tags(repo).pop() {
         None => (Status::Pass, "no earlier v tag".to_string()),
-        Some((last, tag)) if *version > last => (Status::Pass, format!("after {tag}")),
-        Some((last, tag)) if *version == last => (Status::Warn, format!("{tag} exists already")),
+        Some((last, tag)) if version > last => (Status::Pass, format!("after {tag}")),
+        Some((last, tag)) if version == last => (Status::Warn, format!("{tag} exists already")),
         Some((_, tag)) => (Status::Fail, format!("before the last tag, {tag}")),
     }
 }

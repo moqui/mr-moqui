@@ -1437,8 +1437,10 @@ Addendum 2), with the commands for each step:
 3. **The tags**: `./moq git fetch`, then `./moq release-tag --push` tags `v<version>` in each repository at that version,
    with its release notes section as the message, and for a major or minor release makes `release<major>.<minor>`
    there. It refuses unless the version checks pass and each of those repositories is clean, on its default branch
-   and even with its upstream. A prerelease (`0.1.0-rc1`) is tagged the same way, with no branch and no freeze: go back to
-   the plain version in a commit after the tags. Use `rc` from the first one on: the apps' release check orders them as
+   and even with its upstream. A prerelease (`0.1.0-rc1`) is tagged the same way, with no branch and no freeze.
+   After the tags `./moq release-version 0.1.0-head` puts each repository, in a commit, on the version of the git head
+   leading up to the release, which `release-tag` refuses to tag; the release's own version is set from it as in step 2.
+   Use `rc` from the first one on: the apps' release check orders them as
    semantic versions do (`rc1` before `test1`, and `rc10` before `rc2`).
 4. **The builds**: a `v*` tag starts CI's `release` pipeline (`ci.xml`): the source archive, the release build and
    archive with the ML helper's download, the inventory of its third-party components (`./moq sbom`, CycloneDX JSON), and
