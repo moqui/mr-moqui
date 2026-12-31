@@ -187,7 +187,7 @@ fn heard(events: Vec<Event>) -> Heard {
 }
 
 /// A file's bytes, unzipped when its name ends in `.gz`.
-fn read(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let zipped = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gz"));
     let mut bytes = Vec::new();

@@ -92,6 +92,7 @@ use moqui_ml_proto::types::{
 
 use moqui_core::context::ExecutionContextFactory;
 
+use super::live::{Listed, LiveEvent, LiveNote, LiveOptions, LiveSession, Pace};
 use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sources};
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
@@ -317,6 +318,15 @@ impl LocalEngine for Dispatch {
         call: &Call<'_>,
     ) -> Result<Box<dyn TranscribeStream>, LocalError> {
         Self::engine(model)?.open_transcribe(model, options, call)
+    }
+
+    fn open_live(
+        &self,
+        model: &ModelConf,
+        options: &LiveOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn LiveSession>, LocalError> {
+        Self::engine(model)?.open_live(model, options, call)
     }
 
     fn voices(&self, model: &ModelConf, call: &Call<'_>) -> Result<Vec<Voice>, LocalError> {
@@ -2159,6 +2169,38 @@ impl LocalEngine for BuiltIn {
         }
     }
 
+    fn open_live(
+        &self,
+        model: &ModelConf,
+        options: &LiveOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn LiveSession>, LocalError> {
+        // an older helper cannot read a message that names the mode; one not started yet says so once it is
+        let too_old = || {
+            let why = self.engine.hello().as_ref().and_then(holds_no_conversation)?;
+            Some(LocalError::NotBuiltIn(format!("model {}: {why}", model.id)))
+        };
+        if let Some(error) = too_old() {
+            return Err(error);
+        }
+        let own = serde_json::json!({"instructions": options.instructions, "tools": options.tools});
+        let session = match self.session(model, Mode::Live, Json::Null, call) {
+            Ok(session) => session,
+            Err(error) => return Err(too_old().unwrap_or(error)),
+        };
+        let request = Request::OpenStream { options: own };
+        match run(&session, &self.stopping, request, call, &mut |_| true)? {
+            Response::StreamOpened => Ok(Box::new(Conversation {
+                listed: Listed::new(session.model()),
+                session,
+                stopping: Arc::clone(&self.stopping),
+                model: model.id.clone(),
+                pace: Pace::default(),
+            })),
+            other => Err(unexpected(model, &other)),
+        }
+    }
+
     fn voices(&self, model: &ModelConf, call: &Call<'_>) -> Result<Vec<Voice>, LocalError> {
         let session = self.session(model, Mode::Tts, Json::Null, call)?;
         let voices = match run(&session, &self.stopping, Request::Voices, call, &mut |_| true)? {
@@ -2720,6 +2762,18 @@ fn makes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
     })
 }
 
+/// Why the helper that said `hello` holds no live conversation: it is of a build before that mode.
+fn holds_no_conversation(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
+    (!moqui_ml_proto::message::converses(hello.protocol.1)).then(|| {
+        format!(
+            "the ML helper (version {}, revision {}) is of an older build that holds no live conversations: build it again \
+             with this server (./moq build)",
+            hello.version,
+            hello.revision.as_deref().unwrap_or("unknown")
+        )
+    })
+}
+
 /// The directories of the catalog's model scripts (which the helper may read), each once.
 fn script_roots(sources: &Sources, catalog: &Catalog) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
@@ -2777,6 +2831,42 @@ impl TranscribeStream for Stream {
                 other.kind()
             ))),
         }
+    }
+}
+
+/// A live conversation: its session, whose thread is its own until it ends.
+struct Conversation {
+    listed: Listed,
+    session: Session,
+    stopping: Arc<AtomicBool>,
+    model: String,
+    pace: Pace,
+}
+
+impl LiveSession for Conversation {
+    fn hear(&mut self, pcm16k: &[f32], notes: &[LiveNote], call: &Call<'_>) -> Result<Vec<LiveEvent>, LocalError> {
+        call.check()?;
+        deadline_on(&mut self.session, call);
+        let failed = |why: String| LocalError::Failed(format!("model {}'s conversation {why}", self.model));
+        let request = Request::Hear {
+            pcm: Pcm::F32(pcm16k.to_vec()),
+            notes: serde_json::to_value(notes).map_err(|error| failed(error.to_string()))?,
+        };
+        let started = Instant::now();
+        let mut heard = match run(&self.session, &self.stopping, request, call, &mut |_| true)? {
+            Response::Heard(heard) => heard,
+            other => return Err(failed(format!("answered with {}", other.kind()))),
+        };
+        self.pace.count(pcm16k.len(), started.elapsed());
+        let count = |name: &str| heard.get(name).and_then(Json::as_f64).unwrap_or(0.0);
+        self.pace.full = count("used") / count("slots").max(1.0);
+        self.listed.update(self.pace);
+        let events = heard.get_mut("events").map(Json::take).unwrap_or_default();
+        serde_json::from_value(events).map_err(|error| failed(format!("gave events that are none: {error}")))
+    }
+
+    fn pace(&self) -> Pace {
+        self.pace
     }
 }
 
@@ -3316,3 +3406,7 @@ mod real_chat;
 #[cfg(test)]
 #[path = "real_gateway_tests.rs"]
 mod real_gateway;
+
+#[cfg(test)]
+#[path = "real_live_tests.rs"]
+mod real_live;

@@ -26,8 +26,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use candle_core::quantized::k_quants::BlockQ8_0;
+use candle_core::quantized::k_quants::{BlockQ4K, BlockQ8_0};
 use candle_core::quantized::{GgmlType, QStorage, QTensor};
+use rayon::prelude::*;
 
 use crate::tensor::{DType, Device, Tensor};
 
@@ -503,8 +504,9 @@ impl Lazy {
 
     /// The weight quantized, made at the first call a few rows at a time, from the file's bytes (or from a dense copy
     /// already held), and kept; `None` for a tensor that is not a float matrix whose rows are whole blocks. The lock is
-    /// held while it is made, so a second caller waits for it and shares it.
-    pub fn quantized(&self, quantize: Quantize) -> Result<Option<Arc<QTensor>>> {
+    /// held while it is made, so a second caller waits for it and shares it. For a GPU the blocks are made on the CPU and
+    /// copied there.
+    pub fn quantized(&self, quantize: Quantize, device: &Device) -> Result<Option<Arc<QTensor>>> {
         let &[rows, cols] = self.shape.as_slice() else {
             return Ok(None);
         };
@@ -537,9 +539,18 @@ impl Lazy {
                 q
             }
         };
-        let q = Arc::new(q);
+        let q = Arc::new(if device.is_cpu() { q } else { self.onto(&q, device)? });
         kept.quantized = Some(Arc::clone(&q));
         Ok(Some(q))
+    }
+
+    fn onto(&self, q: &QTensor, device: &Device) -> Result<QTensor> {
+        let on = device.as_candle().unwrap_or(&candle_core::Device::Cpu);
+        let on_device = || {
+            let storage = QStorage::from_data(q.data()?, on, q.dtype())?;
+            QTensor::new(storage, q.shape())
+        };
+        on_device().map_err(|e| Error::format(&self.source.path, format!("tensor '{}': {e}", self.name)))
     }
 
     pub fn is_quantized(&self) -> bool {
@@ -575,10 +586,11 @@ pub(super) fn quantize_rows(
 ) -> Result<QTensor> {
     match quantize {
         Quantize::Q8_0 => blocks_of::<BlockQ8_0>(what, rows, cols, chunk),
+        Quantize::Q4K => blocks_of::<BlockQ4K>(what, rows, cols, chunk),
     }
 }
 
-fn blocks_of<T: GgmlType + 'static>(
+fn blocks_of<T: GgmlType + Send + Sync + 'static>(
     what: &str,
     rows: usize,
     cols: usize,
@@ -604,7 +616,10 @@ fn blocks_of<T: GgmlType + 'static>(
                 format!("rows {at}..{} gave {} values", at + n, xs.len()),
             ));
         }
-        T::from_float(&xs, &mut blocks[at * per_row..(at + n) * per_row]);
+        blocks[at * per_row..(at + n) * per_row]
+            .par_chunks_mut(per_row)
+            .zip(xs.par_chunks(cols))
+            .for_each(|(blocks, row)| T::from_float(row, blocks));
         at += n;
     }
     QTensor::new(QStorage::from_blocks(blocks), (rows, cols)).map_err(|e| Error::op(&op, &[], e))

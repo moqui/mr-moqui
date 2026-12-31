@@ -45,7 +45,7 @@ fn model(name: &str, sections: bool) -> (Files, Qwen4) {
         mtp: true,
         ..Placement::cpu()
     };
-    let model = Qwen4::load_on(&dir.join(tiny::FILES[0]), &dir.join(tiny::FILES[1]), &placement).unwrap();
+    let model = Qwen4::load_on(&dir.join(tiny::FILES[0]), Some(&dir.join(tiny::FILES[1])), &placement).unwrap();
     (Files(dir), model)
 }
 

@@ -2037,7 +2037,7 @@
               ]))
             }
         } },
-        "m-assist-composer": { hash: "cd5855fa", make: function (Vue) {
+        "m-assist-composer": { hash: "a236fdfd", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, createVNode: _createVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, createElementVNode: _createElementVNode } = Vue
 
             return function render(_ctx, _cache) {
@@ -2051,6 +2051,7 @@
               const _component_q_list = _resolveComponent("q-list")
               const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_q_icon = _resolveComponent("q-icon")
+              const _component_m_assist_talk = _resolveComponent("m-assist-talk")
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_menu = _resolveComponent("q-menu")
               const _component_m_assist_share = _resolveComponent("m-assist-share")
@@ -2259,9 +2260,12 @@
                       _createTextVNode(_toDisplayString(_ctx.listenText), 1)
                     ], 8, ["data-listen"]))
                   : _createCommentVNode("", true),
+                (_ctx.talkOn && _ctx.s.talk.on)
+                  ? (_openBlock(), _createBlock(_component_m_assist_talk, { key: 7 }))
+                  : _createCommentVNode("", true),
                 (_ctx.mention && _ctx.mentionRows.length)
                   ? (_openBlock(), _createBlock(_component_q_list, {
-                      key: 7,
+                      key: 8,
                       dense: "",
                       bordered: "",
                       class: "m-assist-mentions q-mb-xs",
@@ -2500,6 +2504,31 @@
                         _: 1
                       }, 8, ["icon", "color", "data-listen", "aria-pressed", "aria-label", "onClick"]))
                     : _createCommentVNode("", true),
+                  (_ctx.talkOn)
+                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                        key: 3,
+                        flat: "",
+                        round: "",
+                        dense: "",
+                        icon: _ctx.s.talk.on ? 'sym_o_voice_over_off' : 'sym_o_record_voice_over',
+                        color: _ctx.s.talk.on ? 'negative' : undefined,
+                        id: "m-assist-talk",
+                        "data-talk": _ctx.s.talk.state,
+                        "aria-pressed": _ctx.s.talk.on ? 'true' : 'false',
+                        "aria-label": _ctx.s.talk.on ? _ctx.labels.talkStop : _ctx.labels.talk,
+                        onClick: _ctx.talk
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_tooltip, null, {
+                            default: _withCtx(() => [
+                              _createTextVNode(_toDisplayString(_ctx.s.talk.on ? _ctx.labels.talkStop : _ctx.labels.talk), 1)
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["icon", "color", "data-talk", "aria-pressed", "aria-label", "onClick"]))
+                    : _createCommentVNode("", true),
                   _createVNode(_component_q_input, {
                     modelValue: _ctx.draft,
                     "onUpdate:modelValue": [$event => ((_ctx.draft) = $event), _ctx.onInput],
@@ -2516,7 +2545,7 @@
                   }, null, 8, ["modelValue", "onUpdate:modelValue", "placeholder", "onKeydown"]),
                   (_ctx.running)
                     ? (_openBlock(), _createBlock(_component_q_btn, {
-                        key: 3,
+                        key: 4,
                         unelevated: "",
                         round: "",
                         dense: "",
@@ -2552,7 +2581,7 @@
                 _createVNode(_component_m_assist_grants),
                 (_ctx.modesOn)
                   ? (_openBlock(), _createBlock(_component_m_assist_mode, {
-                      key: 8,
+                      key: 9,
                       class: "q-mt-xs"
                     }))
                   : _createCommentVNode("", true)
@@ -5029,6 +5058,50 @@
                     : _createCommentVNode("", true)
             }
         } },
+        "m-assist-talk": { hash: "59d8d656", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock } = Vue
+
+            return function render(_ctx, _cache) {
+              const _component_q_spinner = _resolveComponent("q-spinner")
+              const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_btn = _resolveComponent("q-btn")
+
+              return (_openBlock(), _createElementBlock("div", {
+                class: _normalizeClass(["text-caption q-mb-xs row items-center no-wrap", _ctx.state.muted || _ctx.state.optedOut ? 'text-negative' : 'text-positive']),
+                id: "m-assist-talking",
+                "data-talk": _ctx.state.state
+              }, [
+                (_ctx.state.state === 'loading')
+                  ? (_openBlock(), _createBlock(_component_q_spinner, {
+                      key: 0,
+                      size: "14px",
+                      class: "q-mr-xs"
+                    }))
+                  : (_openBlock(), _createBlock(_component_q_icon, {
+                      key: 1,
+                      name: _ctx.state.muted || _ctx.state.optedOut ? 'sym_o_mic_off' : 'sym_o_graphic_eq',
+                      class: "q-mr-xs"
+                    }, null, 8, ["name"])),
+                _createElementVNode("span", {
+                  class: "col",
+                  role: "status"
+                }, _toDisplayString(_ctx.said), 1),
+                (_ctx.state.state !== 'loading')
+                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                      key: 2,
+                      flat: "",
+                      dense: "",
+                      "no-caps": "",
+                      size: "sm",
+                      label: _ctx.state.muted ? _ctx.labels.talkUnmute : _ctx.labels.talkMute,
+                      "aria-pressed": _ctx.state.muted ? 'true' : 'false',
+                      "data-assist-action": "talk-mute",
+                      onClick: _ctx.mute
+                    }, null, 8, ["label", "aria-pressed", "onClick"]))
+                  : _createCommentVNode("", true)
+              ], 10, ["data-talk"]))
+            }
+        } },
         "m-assist-tasks": { hash: "5e786ed1", make: function (Vue) {
             const { toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, createElementVNode: _createElementVNode } = Vue
 
@@ -5139,7 +5212,7 @@
               ]))
             }
         } },
-        "m-assist-thread": { hash: "f4abc95e", make: function (Vue) {
+        "m-assist-thread": { hash: "6ff41c8c", make: function (Vue) {
             const { resolveComponent: _resolveComponent, createVNode: _createVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withCtx: _withCtx, createBlock: _createBlock, createElementVNode: _createElementVNode, withModifiers: _withModifiers, withKeys: _withKeys } = Vue
 
             return function render(_ctx, _cache) {
@@ -5719,42 +5792,57 @@
                                             : _createCommentVNode("", true)
                                         ])
                                       ], 8, ["data-input-id"]))
-                                    : (row.kind === 'note' && row.memoryId)
+                                    : (row.kind === 'spoken')
                                       ? (_openBlock(), _createElementBlock("div", {
                                           key: 7,
-                                          class: "m-assist-note text-caption q-mb-sm row items-center no-wrap",
-                                          "data-assist-item": "note",
-                                          "data-assist-remembered": row.memoryId
+                                          class: "m-assist-spoken text-caption m-muted q-mb-sm row no-wrap",
+                                          "data-assist-item": "spoken",
+                                          "data-by": row.by
                                         }, [
-                                          _createElementVNode("span", { class: "col" }, _toDisplayString(row.forgotten ? _ctx.labels.forgotten : _ctx.labels.remembered) + ": " + _toDisplayString(row.remembered), 1),
-                                          (!row.forgotten)
-                                            ? (_openBlock(), _createBlock(_component_q_btn, {
-                                                key: 0,
-                                                flat: "",
-                                                dense: "",
-                                                "no-caps": "",
-                                                size: "sm",
-                                                color: "primary",
-                                                label: _ctx.labels.forget,
-                                                "data-assist-action": "remembered-forget",
-                                                onClick: $event => (_ctx.forgetRemembered(row))
-                                              }, null, 8, ["label", "onClick"]))
-                                            : _createCommentVNode("", true)
-                                        ], 8, ["data-assist-remembered"]))
-                                      : (row.kind === 'note' && row.lessonId)
+                                          _createVNode(_component_q_icon, {
+                                            name: row.by === 'user' ? 'sym_o_mic' : 'sym_o_graphic_eq',
+                                            size: "xs",
+                                            class: "q-mr-xs q-mt-xs",
+                                            "aria-label": row.by === 'user' ? _ctx.labels.saidYou : _ctx.labels.saidVoice
+                                          }, null, 8, ["name", "aria-label"]),
+                                          _createElementVNode("span", { class: "col" }, _toDisplayString(row.text), 1)
+                                        ], 8, ["data-by"]))
+                                      : (row.kind === 'note' && row.memoryId)
                                         ? (_openBlock(), _createElementBlock("div", {
                                             key: 8,
-                                            class: "m-assist-note text-caption q-mb-sm",
+                                            class: "m-assist-note text-caption q-mb-sm row items-center no-wrap",
                                             "data-assist-item": "note",
-                                            "data-assist-lesson": row.lessonId
-                                          }, _toDisplayString(_ctx.labels.lessonKept) + " " + _toDisplayString(row.anchor) + ": " + _toDisplayString(row.lesson), 9, ["data-assist-lesson"]))
-                                        : (row.kind === 'note')
+                                            "data-assist-remembered": row.memoryId
+                                          }, [
+                                            _createElementVNode("span", { class: "col" }, _toDisplayString(row.forgotten ? _ctx.labels.forgotten : _ctx.labels.remembered) + ": " + _toDisplayString(row.remembered), 1),
+                                            (!row.forgotten)
+                                              ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                  key: 0,
+                                                  flat: "",
+                                                  dense: "",
+                                                  "no-caps": "",
+                                                  size: "sm",
+                                                  color: "primary",
+                                                  label: _ctx.labels.forget,
+                                                  "data-assist-action": "remembered-forget",
+                                                  onClick: $event => (_ctx.forgetRemembered(row))
+                                                }, null, 8, ["label", "onClick"]))
+                                              : _createCommentVNode("", true)
+                                          ], 8, ["data-assist-remembered"]))
+                                        : (row.kind === 'note' && row.lessonId)
                                           ? (_openBlock(), _createElementBlock("div", {
                                               key: 9,
-                                              class: "m-assist-note text-caption q-mb-sm m-assist-pre",
-                                              "data-assist-item": "note"
-                                            }, _toDisplayString(row.text), 1))
-                                          : _createCommentVNode("", true)
+                                              class: "m-assist-note text-caption q-mb-sm",
+                                              "data-assist-item": "note",
+                                              "data-assist-lesson": row.lessonId
+                                            }, _toDisplayString(_ctx.labels.lessonKept) + " " + _toDisplayString(row.anchor) + ": " + _toDisplayString(row.lesson), 9, ["data-assist-lesson"]))
+                                          : (row.kind === 'note')
+                                            ? (_openBlock(), _createElementBlock("div", {
+                                                key: 10,
+                                                class: "m-assist-note text-caption q-mb-sm m-assist-pre",
+                                                "data-assist-item": "note"
+                                              }, _toDisplayString(row.text), 1))
+                                            : _createCommentVNode("", true)
                     ], 64))
                   }), 128)),
                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.loose, (card) => {

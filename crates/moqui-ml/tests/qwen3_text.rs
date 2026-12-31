@@ -21,6 +21,7 @@
 //!   hash of each name, the same hash `testdata/gen/qwen3_text.py` used to compute what transformers gives on it
 //!   (`testdata/qwen3_text/tiny.json`, with the tokenizer fixture beside it). They check the vectors and the scores
 //!   against that, batching against one text at a time, and that a script's live tensors do not grow per call.
+//!   A tiny Qwen3.5 likewise (`testdata/gen/qwen3_5_text.py`), for its logits.
 //! - The opt-in tests run the real models in `runtime/models` against `testdata/qwen3_text/real.json` and print their
 //!   speed: `cargo test -p moqui-ml --test qwen3_text -- --ignored --nocapture`, with `--features metal,accelerate`
 //!   for the Metal device as well.
@@ -429,6 +430,76 @@ fn the_transformer_pads_either_side_decodes_over_its_cache_and_chunks_attention_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a tiny Qwen3.5 gives by the transformer library, whole, a token at a time and in two pieces, with fused layers
+/// and with the full attention's separate calls: `[[the logits of each position], ...]`.
+const QWEN3_5_CHECKS: &str = r#"
+const T = ec.ml.require("lib/transformer.js")
+;({
+    load(weights) {
+        const sd = ec.ml.load(weights.files["model.safetensors"])
+        const json = ec.ml.read_json(weights.files["config.json"])
+        return [{}, {fused: false}].map(o => T.load(sd, T.config(json, o)))
+    },
+    embed(models, texts) {
+        const ids = Uint32Array.from(JSON.parse(texts[0]))
+        const out = []
+        for (const tf of models) {
+            for (const pieces of [[ids.length], ids.length, [5, ids.length - 5]]) {
+                const cache = T.new_cache(tf, 64)
+                const parts = []
+                let at = 0
+                for (const n of Array.isArray(pieces) ? pieces : new Array(pieces).fill(1)) {
+                    parts.push(...ec.ml.scope(() => {
+                        const x = ec.ml.tensor(ids.slice(at, at + n)).unsqueeze(0)
+                        return T.logits(tf, T.forward(tf, x, {cache}).hidden).flatten().to_array()
+                    }))
+                    at += n
+                }
+                out.push(Float32Array.from(parts))
+            }
+        }
+        return texts.map((_, i) => out[i] || new Float32Array(0))
+    }
+})
+"#;
+
+/// Its norms held less one, the gate beside each query, the quarter of a head that turns, and the linear layers' heads
+/// of values two to a head of keys.
+#[test]
+fn a_tiny_qwen3_5_gives_transformers_logits_whole_and_a_token_at_a_time() {
+    let tiny = read_json(&testdata("qwen3_5.json"));
+    let dir = scratch("qwen3_5");
+    let model = dir.join("tiny-lm");
+    tiny_model(&model, &tiny["config"], &tiny["tensors"]);
+    let script = dir.join("checks.js");
+    std::fs::write(&script, QWEN3_5_CHECKS).expect("checks.js");
+    let log = Log::default();
+    let engine = engine(&log, common::tiny_device());
+    let session = engine
+        .open(
+            &spec("tiny-lm", Mode::Embed, script, &model, json!({}), 256),
+            "test",
+            json!({}),
+        )
+        .expect("opens");
+    let texts = vec![tiny["ids"].to_string(); 6];
+    let got = embed(&session, &texts, EmbedKind::Document);
+    let want: Vec<f32> = tiny["logits"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .flat_map(floats)
+        .collect();
+    for (way, logits) in got.iter().enumerate() {
+        assert_eq!(logits.len(), want.len(), "way {way}");
+        let off = max_diff(logits, &want);
+        assert!(off < 2e-4, "way {way} is {off} off");
+    }
+    drop(session);
+    engine.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_reranker_on_tiny_weights_scores_labels_and_yes_or_no_as_transformers() {
     let tiny = tiny();
@@ -659,10 +730,11 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
             _ => "",
         };
         for file in &entry.files {
-            // an image or a video model's text encoder and decoder, and Phonon's voices, are other repositories' files, each at
-            // its own pinned revision
+            // an image or a video model's text encoder and decoder, Phonon's voices, and a live model's speech encoder and voice
+            // detector (each where its script looks for it) are other repositories' files, each at its own pinned revision
             let pinned = format!("https://huggingface.co/{repository}/resolve/{revision}/");
-            let from_others = matches!(entry.mode, Mode::Image | Mode::Video) || entry.id == "phonon-31m-en";
+            let from_others =
+                matches!(entry.mode, Mode::Image | Mode::Video | Mode::Live) || entry.id == "phonon-31m-en";
             if from_others && !file.url.starts_with(&pinned) {
                 let (_, rest) = file.url.split_once("/resolve/").expect("a repository's file");
                 let (at, path) = rest.split_once('/').expect("a revision");
@@ -671,7 +743,12 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                     "{}",
                     file.url
                 );
-                assert_eq!(path, file.path, "{}", file.url);
+                if entry.mode == Mode::Live {
+                    let name = |path: &str| path.rsplit('/').next().map(str::to_string);
+                    assert_eq!(name(path), name(&file.path), "{}", file.url);
+                } else {
+                    assert_eq!(path, file.path, "{}", file.url);
+                }
                 continue;
             }
             assert_eq!(
@@ -700,6 +777,7 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
                 }
                 "fastwan2.2-5b-q6_k" | "fastwan2.2-5b-q8_0" | "tinyasr-en-es-it-pt" =>
                     ("Apache-2.0", "Apache-2.0, MIT"),
+                "amphionlive-1.0-4b" | "amphionlive-1.0-9b" => ("Apache-2.0", "Apache-2.0, OpenMDW-1.1, MIT"),
                 "phonon-31m-en" => ("MIT OR Apache-2.0", "Apache-2.0"),
                 id if id.starts_with("pocket-tts-") => ("MIT OR Apache-2.0", "CC-BY-4.0"),
                 _ => ("Apache-2.0", "Apache-2.0"),

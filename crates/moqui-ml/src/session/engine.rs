@@ -60,7 +60,7 @@ use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
 use crate::store::checked::CheckedFile;
-use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need};
+use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need, Quantized};
 use crate::store::{mib, Store, StoreError};
 use crate::tensor::Device;
 use crate::weights::repack::{self, Repacked};
@@ -2285,7 +2285,7 @@ impl Inner {
         }
         // where the session's device holds them; the CPU when it does not open (as a session then fails)
         let on = gpu.unwrap_or_else(|| held_on(self.device_kind(spec)).into());
-        let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
+        let quantize = Quantized::of(&spec.settings);
         need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).ok()
     }
 

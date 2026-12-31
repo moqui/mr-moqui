@@ -6,7 +6,7 @@
 (function (moqui) {
     "use strict";
     moqui.qvtRenders = Object.assign(moqui.qvtRenders || {}, {
-        "m-call": { hash: "9f82640", make: function (Vue) {
+        "m-call": { hash: "4ac00ba7", make: function (Vue) {
             const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle, withModifiers: _withModifiers, resolveDirective: _resolveDirective, withDirectives: _withDirectives } = Vue
 
             return function render(_ctx, _cache) {
@@ -29,13 +29,13 @@
               const _component_m_call_compact = _resolveComponent("m-call-compact")
               const _component_m_call_agent_face = _resolveComponent("m-call-agent-face")
               const _component_q_badge = _resolveComponent("q-badge")
+              const _component_q_item_label = _resolveComponent("q-item-label")
+              const _component_q_item_section = _resolveComponent("q-item-section")
+              const _component_q_item = _resolveComponent("q-item")
+              const _component_q_list = _resolveComponent("q-list")
               const _component_q_menu = _resolveComponent("q-menu")
               const _component_m_call_actions = _resolveComponent("m-call-actions")
               const _component_m_avatar = _resolveComponent("m-avatar")
-              const _component_q_item_section = _resolveComponent("q-item-section")
-              const _component_q_item_label = _resolveComponent("q-item-label")
-              const _component_q_item = _resolveComponent("q-item")
-              const _component_q_list = _resolveComponent("q-list")
               const _directive_close_popup = _resolveDirective("close-popup")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -840,6 +840,18 @@
                             _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
                           ]))
                         : _createCommentVNode("", true),
+                      (_ctx.call.captions.assistWith)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
+                            class: "m-call-assist-with text-caption"
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_graphic_eq",
+                              class: "q-mr-xs"
+                            }),
+                            _createTextVNode(_toDisplayString(_ctx.moquiCall().assistWithText()), 1)
+                          ]))
+                        : _createCommentVNode("", true),
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.call.looks, (one) => {
                         return (_openBlock(), _createElementBlock("div", {
                           key: one.id,
@@ -854,7 +866,7 @@
                       }), 128)),
                       (_ctx.call.captions.unavailable)
                         ? (_openBlock(), _createElementBlock("div", {
-                            key: 1,
+                            key: 2,
                             class: "text-caption text-warning"
                           }, [
                             _createVNode(_component_q_icon, {
@@ -1004,7 +1016,7 @@
                             color: _ctx.call.captions.assist ? 'primary' : 'grey-8',
                             icon: "sym_o_assistant",
                             "aria-label": _ctx.call.captions.assist ? _ctx.t('Stop Assist listening') : _ctx.t('Let Assist listen'),
-                            onClick: $event => (_ctx.moquiCall().toggleAssist())
+                            onClick: $event => (_ctx.call.captions.assist || !_ctx.call.captions.assistLiveAllowed ? _ctx.moquiCall().toggleAssist() : null)
                           }, {
                             default: _withCtx(() => [
                               _createVNode(_component_q_tooltip, null, {
@@ -1012,7 +1024,74 @@
                                   _createTextVNode(_toDisplayString(_ctx.call.captions.assist ? _ctx.t('Stop Assist listening') : _ctx.t('Let Assist listen: you, and the members you choose, ask it by name')), 1)
                                 ]),
                                 _: 1
-                              })
+                              }),
+                              (!_ctx.call.captions.assist && _ctx.call.captions.assistLiveAllowed)
+                                ? (_openBlock(), _createBlock(_component_q_menu, { key: 0 }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_list, { class: "m-call-assist-how" }, {
+                                        default: _withCtx(() => [
+                                          _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            clickable: "",
+                                            onClick: $event => (_ctx.moquiCall().toggleAssist())
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, null, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Answer when called by name')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Each request begins with the name')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ]),
+                                          _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            clickable: "",
+                                            class: "m-call-assist-live",
+                                            onClick: $event => (_ctx.moquiCall().toggleAssist(true))
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, null, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Talk with who calls it')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('After the name it goes on listening to that person until they are quiet')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true)
                             ]),
                             _: 1
                           }, 8, ["color", "aria-label", "onClick"]))
@@ -1861,7 +1940,7 @@
               }, null, 512))
             }
         } },
-        "m-call-compact": { hash: "5d7b4575", make: function (Vue) {
+        "m-call-compact": { hash: "b90e5120", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, normalizeClass: _normalizeClass, normalizeStyle: _normalizeStyle, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers, resolveDirective: _resolveDirective } = Vue
 
             return function render(_ctx, _cache) {
@@ -2134,6 +2213,18 @@
                             _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
                           ]))
                         : _createCommentVNode("", true),
+                      (_ctx.call.captions.assistWith)
+                        ? (_openBlock(), _createElementBlock("div", {
+                            key: 1,
+                            class: "m-call-assist-with text-caption"
+                          }, [
+                            _createVNode(_component_q_icon, {
+                              name: "sym_o_graphic_eq",
+                              class: "q-mr-xs"
+                            }),
+                            _createTextVNode(_toDisplayString(_ctx.moquiCall().assistWithText()), 1)
+                          ]))
+                        : _createCommentVNode("", true),
                       (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.call.looks, (one) => {
                         return (_openBlock(), _createElementBlock("div", {
                           key: one.id,
@@ -2148,7 +2239,7 @@
                       }), 128)),
                       (_ctx.call.captions.unavailable)
                         ? (_openBlock(), _createElementBlock("div", {
-                            key: 1,
+                            key: 2,
                             class: "text-caption text-warning"
                           }, [
                             _createVNode(_component_q_icon, {
@@ -2535,9 +2626,35 @@
                                     [_directive_close_popup]
                                   ])
                                 : _createCommentVNode("", true),
-                              (_ctx.isHost && _ctx.has('setAssistLook') && _ctx.call.captions.assist)
+                              (_ctx.isHost && _ctx.has('startCallAssist') && _ctx.call.captions.assistLiveAllowed && !_ctx.call.captions.assist)
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                     key: 2,
+                                    clickable: "",
+                                    class: "m-call-assist-live",
+                                    onClick: $event => (_ctx.moquiCall().toggleAssist(true))
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_icon, { name: "sym_o_graphic_eq" })
+                                        ]),
+                                        _: 1
+                                      }),
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('Let Assist talk with who calls it')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
+                                : _createCommentVNode("", true),
+                              (_ctx.isHost && _ctx.has('setAssistLook') && _ctx.call.captions.assist)
+                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: 3,
                                     clickable: "",
                                     class: "m-call-assist-look",
                                     onClick: $event => (_ctx.moquiCall().toggleAssistLook())
@@ -2605,7 +2722,7 @@
                               }), 128)),
                               (_ctx.extActions)
                                 ? (_openBlock(), _createBlock(_component_m_ext_actions, {
-                                    key: 3,
+                                    key: 4,
                                     slot: "call-actions",
                                     path: _ctx.extPath,
                                     item: _ctx.extItem
@@ -2613,7 +2730,7 @@
                                 : _createCommentVNode("", true),
                               (!_ctx.panel)
                                 ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                    key: 4,
+                                    key: 5,
                                     clickable: "",
                                     onClick: $event => (_ctx.moquiCall().minimize())
                                   }, {
@@ -3454,7 +3571,7 @@
               ]))
             }
         } },
-        "m-call-guest": { hash: "4083bd96", make: function (Vue) {
+        "m-call-guest": { hash: "eaf25dab", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createBlock: _createBlock, createVNode: _createVNode, createSlots: _createSlots, withKeys: _withKeys, renderList: _renderList, Fragment: _Fragment, normalizeStyle: _normalizeStyle } = Vue
 
             return function render(_ctx, _cache) {
@@ -3732,6 +3849,18 @@
                                   _createTextVNode(_toDisplayString(_ctx.captionNotice), 1)
                                 ]))
                               : _createCommentVNode("", true),
+                            (_ctx.call.captions.assistWith)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 1,
+                                  class: "m-call-assist-with text-caption"
+                                }, [
+                                  _createVNode(_component_q_icon, {
+                                    name: "sym_o_graphic_eq",
+                                    class: "q-mr-xs"
+                                  }),
+                                  _createTextVNode(_toDisplayString(_ctx.moquiCall().assistWithText()), 1)
+                                ]))
+                              : _createCommentVNode("", true),
                             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.call.looks, (one) => {
                               return (_openBlock(), _createElementBlock("div", {
                                 key: one.id,
@@ -3746,7 +3875,7 @@
                             }), 128)),
                             (_ctx.call.captions.unavailable)
                               ? (_openBlock(), _createElementBlock("div", {
-                                  key: 1,
+                                  key: 2,
                                   class: "text-caption text-warning"
                                 }, [
                                   _createVNode(_component_q_icon, {

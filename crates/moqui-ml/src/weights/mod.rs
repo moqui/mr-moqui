@@ -94,8 +94,10 @@ pub struct LoadOptions {
     /// The directory every file must resolve inside (symlinks followed): the files given, an index's shards. `None`
     /// allows any; the model store sets the model's own directory.
     pub root: Option<PathBuf>,
-    /// Linear weights multiplied quantized, and held only so (candle's CPU only; elsewhere the weights stay as loaded).
+    /// Linear weights multiplied quantized, and held only so, on candle's CPU.
     pub quantize: Option<Quantize>,
+    /// The same on a GPU: quantized on the CPU, a weight at a time, and held on the GPU.
+    pub quantize_gpu: Option<Quantize>,
     /// Only the tensors whose names start with this (named in full, as in the file).
     pub only: Option<String>,
     /// A GGUF's CPU tensors mapped from the file rather than copied (on Unix; gguf.rs): its engine's `ml@map-weights`.
@@ -107,6 +109,8 @@ pub struct LoadOptions {
 pub enum Quantize {
     /// 8-bit, blocks of 32 with an f16 scale (GGUF's `Q8_0`).
     Q8_0,
+    /// 4-bit, blocks of 256 (GGUF's `Q4_K`), made without an importance matrix.
+    Q4K,
 }
 
 impl Quantize {
@@ -114,6 +118,7 @@ impl Quantize {
     pub fn as_str(self) -> &'static str {
         match self {
             Quantize::Q8_0 => "q8_0",
+            Quantize::Q4K => "q4_k",
         }
     }
 
@@ -121,6 +126,7 @@ impl Quantize {
     pub fn parse(name: &str) -> Option<Quantize> {
         match name {
             "q8_0" => Some(Quantize::Q8_0),
+            "q4_k" => Some(Quantize::Q4K),
             _ => None,
         }
     }
@@ -128,6 +134,7 @@ impl Quantize {
     fn ggml(self) -> candle_core::quantized::GgmlDType {
         match self {
             Quantize::Q8_0 => candle_core::quantized::GgmlDType::Q8_0,
+            Quantize::Q4K => candle_core::quantized::GgmlDType::Q4K,
         }
     }
 }
@@ -140,6 +147,7 @@ impl Default for LoadOptions {
             verify: Verify::Header,
             root: None,
             quantize: None,
+            quantize_gpu: None,
             only: None,
             map_weights: true,
         }
@@ -190,7 +198,7 @@ pub(crate) struct Loaded {
     asked: Option<DType>,
     device: Device,
     files: Vec<PathBuf>,
-    /// The quantization this load makes (asked for, on candle's CPU, of a safetensors checkpoint).
+    /// The quantization this load makes (asked for of a safetensors checkpoint on this device).
     quantize: Option<Quantize>,
     only: Option<String>,
     /// Each key file's SHA-256 (the files given, then an index's shards), once a load asked to verify them.
@@ -233,13 +241,16 @@ pub fn load(files: &[PathBuf], options: &LoadOptions) -> Result<StateDict> {
     })
 }
 
-/// The quantization a load of `files` makes: the one asked for, of a safetensors checkpoint on candle's CPU (a GGUF's
-/// weights are as its publisher quantized them, and a GPU multiplies them as loaded).
+/// The quantization a load of `files` makes: the one asked for on its device, of a safetensors checkpoint (a GGUF's
+/// weights are as its publisher quantized them).
 fn quantizes(files: &[PathBuf], options: &LoadOptions) -> Option<Quantize> {
     let gguf = files.iter().any(|f| has_ext(f, "gguf"));
-    options
-        .quantize
-        .filter(|_| !gguf && matches!(options.device, Device::Cpu))
+    let asked = if options.device.is_cpu() {
+        options.quantize
+    } else {
+        options.quantize_gpu
+    };
+    asked.filter(|_| !gguf)
 }
 
 /// Refuses a pickle by its extension: loading one runs whatever code it holds.
@@ -396,7 +407,17 @@ impl StateDict {
     /// their first use). Kept by the load as `get`'s is.
     pub fn held(&self, name: &str, hold: Hold) -> Result<Tensor> {
         match (self.held_ref(name)?, hold) {
-            (Held::Lazy(lazy), Hold::File) => lazy.dense(lazy.dtype(), &self.loaded.device),
+            (Held::Lazy(lazy), Hold::File) => {
+                let device = &self.loaded.device;
+                let own = lazy.dtype();
+                // a GPU without the file's dtype (bf16 on NVIDIA's Vulkan) holds it as any other tensor
+                let to = if device.is_cpu() || device.supports_dtype(own) {
+                    own
+                } else {
+                    self.load_dtype(own)
+                };
+                lazy.dense(to, device)
+            }
             _ => self.get(name),
         }
     }
@@ -468,7 +489,7 @@ impl StateDict {
             Held::Ready(Weight::Dense(t)) => return Ok(LinearWeight::Dense(t.clone())),
             Held::Ready(Weight::Quantized(q)) => Arc::clone(q),
             Held::Lazy(lazy) => {
-                let quantized = self.loaded.quantize.map(|q| lazy.quantized(q));
+                let quantized = self.loaded.quantize.map(|q| lazy.quantized(q, &self.loaded.device));
                 match quantized.transpose()?.flatten() {
                     Some(q) => q,
                     None => return self.get(name).map(LinearWeight::Dense),

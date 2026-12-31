@@ -102,8 +102,8 @@ along with this software (see the LICENSE.md file). If not, see
             (the endpoint is on this deployment's own network, or the built-in engine). Else reasonCode and errorText as
             transcribe#Audio.</description>
         <in-parameters>
-            <parameter name="feature" default-value="transcribe"><description>transcribe, transcribe-live (captions) or
-                speak (text to speech)</description></parameter>
+            <parameter name="feature" default-value="transcribe"><description>transcribe, transcribe-live (captions),
+                speak (text to speech) or live (a model that talks)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="available" type="Boolean"/>

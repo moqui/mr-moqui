@@ -599,6 +599,67 @@ fn speech_to_text_batch_and_streaming() {
 }
 
 #[test]
+fn a_live_conversation_hears_with_notes_and_starts_anew_for_the_next_caller() {
+    let scratch = Scratch::new("live");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let live = spec(
+        &scratch,
+        "tiny-live",
+        Mode::Live,
+        "({load() { return {ended: 0} }, reset(model) { model.ended++ },
+           open(model, opts) { return {
+               hear(pcm, notes) { return {events: notes.concat({type: opts.instructions, ended: model.ended}), used: pcm.length} },
+               finish() { return null }
+           } }})",
+        1,
+    );
+    let open = |session: &Session| {
+        let options = serde_json::json!({"instructions": "be brief"});
+        assert_eq!(
+            session.call(Request::OpenStream { options }).expect("opens"),
+            Response::StreamOpened
+        );
+    };
+    let hear = |notes: serde_json::Value| Request::Hear {
+        pcm: Pcm::F32(vec![0.0; 1280]),
+        notes,
+    };
+    let session = engine.open(&live, "a", serde_json::json!({})).expect("live");
+    open(&session);
+    let wrong = session.call(Request::Push {
+        pcm: Pcm::F32(vec![0.0; 1280]),
+    });
+    assert!(wrong
+        .expect_err("not a transcription")
+        .to_string()
+        .contains("not a request of a live model"));
+    let heard = session.call(hear(serde_json::json!([{"heard": 1}]))).expect("hears");
+    let events = serde_json::json!([{"heard": 1}, {"type": "be brief", "ended": 0}]);
+    assert_eq!(
+        heard,
+        Response::Heard(serde_json::json!({"events": events, "used": 1280}))
+    );
+    assert_eq!(
+        session.call(Request::Finish).expect("finishes"),
+        Response::Heard(serde_json::Value::Null)
+    );
+    // one let go in the middle is reset for the next
+    open(&session);
+    drop(session);
+    settled(&engine);
+    let session = engine.open(&live, "b", serde_json::json!({})).expect("live");
+    assert!(
+        session.call(hear(serde_json::json!([]))).is_err(),
+        "no conversation is left open"
+    );
+    open(&session);
+    let Response::Heard(heard) = session.call(hear(serde_json::json!([]))).expect("hears") else {
+        panic!("events");
+    };
+    assert_eq!(heard["events"][0]["ended"], 1);
+}
+
+#[test]
 fn voice_activity_classification_and_chat_contracts() {
     let scratch = Scratch::new("contracts");
     let engine = Engine::new(config(), Log::default().hooks(None));

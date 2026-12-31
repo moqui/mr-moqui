@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::need::{device_class, need_of_files, weight_bytes, weight_bytes_on, weight_bytes_with, HeldOn, LoadOn};
+use super::need::{
+    device_class, need_of_files, weight_bytes, weight_bytes_on, weight_bytes_with, HeldOn, LoadOn, Quantized,
+};
 use super::scratch::Scratch;
 use super::*;
 use crate::catalog::Catalog;
@@ -232,6 +234,31 @@ fn a_quantized_need_counts_what_the_scripts_hold() {
         f32 / 2,
         "a GPU: the file's"
     );
+    // `quantize_gpu` is the GPU's alone, and a row that is not whole blocks of 256 stays dense
+    let path = scratch.path().join("headed.safetensors");
+    let gpu = |blocks: &str| Quantized::of(&serde_json::json!({"quantize_gpu": blocks}));
+    let held = |on: HeldOn, blocks: &str| weight_bytes_with(&path, None, on, gpu(blocks), &all).expect("measures");
+    assert_eq!(held(HeldOn::Gpu, "q8_0"), q8(256) + 512 * 2 + q8(512) + 64 * 2);
+    assert_eq!(held(HeldOn::Cpu, "q8_0"), f32);
+    assert_eq!(held(HeldOn::Gpu, "q4_k"), f32 / 2);
+    let wide: &[(&str, &str, &[u64])] = &[("a.weight", "BF16", &[4, 256])];
+    std::fs::write(&path, safetensors(wide)).expect("writes");
+    assert_eq!(held(HeldOn::Gpu, "q4_k"), 4 * 144);
+    // a GPU without bf16 holds a table at f32, or at the f16 its script loads it at there
+    let table: &[(&str, &str, &[u64])] = &[("model.embed_tokens.weight", "BF16", &[8, 64])];
+    std::fs::write(&path, safetensors(table)).expect("writes");
+    let vulkan = LoadOn {
+        held: HeldOn::Gpu,
+        class: Some("vulkan"),
+        bf16: false,
+    };
+    let half = FileLoad {
+        dtype_on: [("vulkan".to_string(), "f16".to_string())].into(),
+        ..FileLoad::default()
+    };
+    let on_vulkan = |load: &FileLoad| weight_bytes_on(&path, None, vulkan, gpu("q8_0"), load).expect("measures");
+    assert_eq!(on_vulkan(&all), 512 * 4 + q8(512));
+    assert_eq!(on_vulkan(&half), 512 * 2 + q8(512));
     // tied: the table at bf16 and the head made of it at q8_0
     let tied: &[(&str, &str, &[u64])] = &[
         ("thinker.model.embed_tokens.weight", "BF16", &[8, 64]),

@@ -173,6 +173,57 @@ fn cuda_gives_back_what_was_dropped() {
     }
 }
 
+/// A weight quantized at load is made on the CPU and held on the GPU, which multiplies it so.
+#[test]
+#[ignore = "needs --features cuda or vulkan and a GPU"]
+fn a_load_quantizes_for_a_gpu() {
+    use crate::tensor::{DType, Tensor};
+    let kinds = [DeviceKind::Cuda(0), DeviceKind::Vulkan(0)];
+    let Some(gpu) = kinds.into_iter().find_map(|kind| device(kind).ok()) else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("moqui-ml-quantize-gpu-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("model.safetensors");
+    let values: Vec<f32> = (0..64 * 512)
+        .map(|i| ((i * 7919) % 2003) as f32 / 1001.0 - 1.0)
+        .collect();
+    let weight = Tensor::from_vec(values, (64, 512), &Device::Cpu).unwrap();
+    crate::tensor::save_safetensors(&std::collections::HashMap::from([("a", weight.clone())]), &file).unwrap();
+    let x = Tensor::ones((3, 512), DType::F32, &Device::Cpu).unwrap();
+    let wanted: Vec<f32> = x
+        .matmul(&weight.t().unwrap())
+        .unwrap()
+        .flatten_all()
+        .unwrap()
+        .to_vec1()
+        .unwrap();
+    for (quantize, near) in [
+        (crate::weights::Quantize::Q8_0, 0.3),
+        (crate::weights::Quantize::Q4K, 3.0),
+    ] {
+        let options = crate::weights::LoadOptions {
+            device: gpu.clone(),
+            quantize_gpu: Some(quantize),
+            ..Default::default()
+        };
+        let sd = crate::weights::load(std::slice::from_ref(&file), &options).unwrap();
+        let layer = crate::ops::Linear::new(sd.matmul("a").unwrap(), None);
+        assert!(sd.is_quantized("a").unwrap());
+        let y = layer.forward(&x.to_device(&gpu).unwrap()).unwrap();
+        let y: Vec<f32> = y
+            .to_dtype(DType::F32)
+            .unwrap()
+            .flatten_all()
+            .unwrap()
+            .to_vec1()
+            .unwrap();
+        let worst = y.iter().zip(&wanted).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst < near, "{quantize:?}: {worst}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Two sessions asking for Metal get one device, so weights the cache loaded for the first serve the second.
 #[test]
 #[ignore = "needs --features metal and a Metal GPU"]

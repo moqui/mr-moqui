@@ -30,7 +30,7 @@ use moqui_ml::session::EngineHooks;
 use moqui_ml_meta::store::{Fetch, Sink};
 
 /// No downloads here: the files are in the store already.
-struct NoFetch;
+pub(super) struct NoFetch;
 
 impl Fetch for NoFetch {
     fn get(&self, url: &str, _offset: u64, _sink: &mut dyn Sink) -> Result<(), String> {

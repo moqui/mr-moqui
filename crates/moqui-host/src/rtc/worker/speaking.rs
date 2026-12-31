@@ -16,7 +16,8 @@
 //! sentence by sentence ([`sentences`]) through the `speak` model, as 20 ms frames of 24 kHz audio on the worker's out
 //! clock.
 //!
-//! - `say.first_audio {id, from_ms, latency_ms}` follows a say's first frame (`latency_ms` from the say's arrival);
+//! - `say.first_audio {id, from_ms, latency_ms}` follows a say's first frame (`latency_ms` from the say's arrival), with the
+//!   `text` of a say of the worker's own ([`Say::own`]), which the bridge does not know;
 //! - `say.visemes {id, from_ms, cues: [[ms, shape], ...]}` every [`VISEME_FRAMES`] frames and at the say's end: mouth
 //!   shapes from each frame's energy ([`shape`]), since the models give no phoneme timings; a cue is sent only where
 //!   the shape changes (and at each event's start);
@@ -117,6 +118,8 @@ pub(crate) struct Say {
     /// The say's `id`, as given (`null` when none).
     id: Json,
     text: String,
+    /// The worker's own, not one that was sent to it.
+    own: bool,
     voice: Option<String>,
     language: Option<String>,
     speed: Option<f32>,
@@ -143,12 +146,27 @@ impl Say {
                 .and_then(Json::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            own: false,
             voice: text_of("voice"),
             language: text_of("language"),
             speed: opts
                 .and_then(|opts| opts.get("speed"))
                 .and_then(Json::as_f64)
                 .map(|speed| speed as f32),
+            generation,
+            received: Instant::now(),
+        }
+    }
+
+    /// A say of the worker's own, in the session's voice.
+    pub(crate) fn own(id: Json, text: &str, generation: u64) -> Say {
+        Say {
+            id,
+            text: text.to_string(),
+            own: true,
+            voice: None,
+            language: None,
+            speed: None,
             generation,
             received: Instant::now(),
         }
@@ -264,10 +282,11 @@ impl Speaker<'_> {
             progress.frames += 1;
             if progress.frames == 1 {
                 let latency = u64::try_from(say.received.elapsed().as_millis()).unwrap_or(u64::MAX);
-                out.say_event(
-                    generation,
-                    &json!({"type": "say.first_audio", "id": id, "from_ms": at_ms, "latency_ms": latency}),
-                );
+                let mut event = json!({"type": "say.first_audio", "id": id, "from_ms": at_ms, "latency_ms": latency});
+                if say.own {
+                    event["text"] = json!(say.text);
+                }
+                out.say_event(generation, &event);
             }
             if let Some(cues) = progress.visemes.push(at_ms, frame) {
                 out.say_event(generation, &visemes_event(id, &cues));

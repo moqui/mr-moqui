@@ -46,8 +46,11 @@ fn weights() -> Weights {
 
 fn layer(w: &Weights) -> GatedDeltaNet {
     GatedDeltaNet {
-        qkvz: Linear::dense(tensor(&w.qkvz, &[CH + HV * DH, D_MODEL]), None),
-        beta_alpha: Linear::dense(tensor(&w.ba, &[2 * HV, D_MODEL]), None),
+        project: Projections::Joined {
+            qkvz: Linear::dense(tensor(&w.qkvz, &[CH + HV * DH, D_MODEL]), None),
+            beta_alpha: Linear::dense(tensor(&w.ba, &[2 * HV, D_MODEL]), None),
+        },
+        gate_silu: false,
         conv: tensor(&w.conv, &[CH, TAPS]),
         dt_bias: tensor(&w.dt_bias, &[HV]),
         a: tensor(&w.a, &[HV]),

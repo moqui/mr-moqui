@@ -727,6 +727,9 @@ along with this software (see the LICENSE.md file). If not, see
             (hear#CallAssist, call_assist.rs route): taken by the first hearing, and by another member when that one is
             not live; what another member is given is sent there, so one node keeps the call's "Yes?" turns and
             speaking order. Cleared when Assist goes off</description></field>
+        <field name="assistLive" type="text-indicator"><description>Y: Assist talks in the call (start#CallAssist live): a
+            director's name for their assistant opens a live conversation with their leg, in which they need no name.
+            Cleared when Assist goes off</description></field>
         <field name="assistLookOn" type="text-indicator"><description>Y: a host lets Assist look at a shared screen when
             someone who may ask it asks (set#CallAssistLook): one picture a request, from the sharer's own page, who may
             turn it off for their share (the stage's assistLook). Off when Assist goes off</description></field>

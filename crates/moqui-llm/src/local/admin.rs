@@ -58,7 +58,7 @@ pub const ML_MODEL_ADMIN: &str = "ML_MODEL_ADMIN";
 pub const AGENT_ADMIN: &str = "AgentAdmin";
 
 /// The features the framework binds, offered by Bind beside those bound already.
-const FEATURES: [&str; 14] = [
+const FEATURES: [&str; 15] = [
     "embed",
     "classify",
     "transcribe",
@@ -67,6 +67,7 @@ const FEATURES: [&str; 14] = [
     "image",
     "image-edit",
     "video",
+    "live",
     "assist",
     "title",
     "summarize",
@@ -468,6 +469,7 @@ pub fn try_model(
             })
         }
         "video" => try_video(engine, model, input.text.trim(), call),
+        "live" => try_live(engine, model, input, call),
         "chat" => {
             let message = input.text.trim();
             if message.is_empty() {
@@ -615,7 +617,7 @@ fn fake_mode(model: &ModelConf) -> String {
             model
                 .name
                 .strip_prefix("fake:")
-                .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video"].contains(label))
+                .filter(|label| ["embed", "classify", "stt", "tts", "chat", "image", "video", "live"].contains(label))
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "embed".to_string())
@@ -864,6 +866,61 @@ fn glimmer_answer(raw: &str) -> String {
         .to_string()
 }
 
+/// The seconds of quiet after a tried recording, for the reply to its last words.
+const TRY_LIVE_QUIET: usize = 4;
+
+/// A Try of a live model: a recording is heard as a conversation with no tools (the text, when given, is its
+/// instructions), each reply taken as heard once it is written, and what the model said is given back.
+fn try_live(
+    engine: &dyn LocalEngine,
+    model: &ModelConf,
+    input: &TryInput,
+    call: &Call<'_>,
+) -> Result<Tried, LocalError> {
+    use super::live::{LiveEvent, LiveNote, LiveOptions};
+    let Some(audio) = input.audio.as_deref().filter(|audio| !audio.is_empty()) else {
+        return Err(LocalError::Invalid(
+            "Give a recording (WAV or Ogg Opus) to talk to it".to_string(),
+        ));
+    };
+    let mut pcm = super::pcm16k(audio, DEFAULT_AUDIO_SECONDS)?;
+    let rate = super::STT_RATE as usize;
+    pcm.resize(pcm.len() + rate * TRY_LIVE_QUIET, 0.0);
+    let options = LiveOptions {
+        instructions: match input.text.trim() {
+            "" => "You are a helpful voice assistant. Answer in one or two short sentences.".to_string(),
+            text => text.to_string(),
+        },
+        tools: Vec::new(),
+    };
+    let mut session = engine.open_live(model, &options, call)?;
+    let mut said = String::new();
+    let mut notes: Vec<LiveNote> = Vec::new();
+    for block in pcm.chunks(rate * 80 / 1000) {
+        for event in session.hear(block, &std::mem::take(&mut notes), call)? {
+            match event {
+                LiveEvent::Reply { .. } if !said.is_empty() => said.push('\n'),
+                LiveEvent::Text { delta, .. } => said.push_str(&delta),
+                LiveEvent::Written { reply } => notes.push(LiveNote::Heard { heard: reply }),
+                LiveEvent::Stop { .. } => said.push('…'),
+                _ => {}
+            }
+        }
+    }
+    let pace = session.pace();
+    let heard = pace.heard.as_secs_f64();
+    let rate = 1.0 / pace.load().max(1e-6);
+    let answer = if said.is_empty() { "No answer" } else { &said };
+    Ok(Tried {
+        summary: format!("Heard {heard:.1} s at {rate:.2}x real time: {answer}"),
+        rate,
+        unit: "x real time",
+        audio_seconds: Some(heard),
+        reply: Some(said),
+        ..Tried::default()
+    })
+}
+
 /// Application-defined features may use any mode. The framework's own features have a known contract.
 pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
     let wanted = match feature {
@@ -873,6 +930,7 @@ pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
         "speak" => "tts",
         "image" | "image-edit" => "image",
         "video" => "video",
+        "live" => "live",
         "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" | "outside-answer" => "chat",
         _ => return None,
     };

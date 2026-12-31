@@ -57,7 +57,7 @@ use moqui_lib::sync::{lock, wait_timeout};
 use moqui_ml_meta::catalog::{extension, FileLoad};
 use moqui_ml_meta::hardware::{self, Gpu, GpuVendor, Hardware};
 use moqui_ml_meta::store::checked::CheckedFile;
-use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need};
+use moqui_ml_meta::store::need::{device_class, need_of_files_on, HeldOn, LoadOn, Need, Quantized};
 use moqui_ml_proto::message::{
     Body, Configure, DeviceInfo, Envelope, Hello, Status, CHUNKS_AHEAD, CHUNK_BYTES_AHEAD, CUDA_CACHE_ENV, CUDA_KERNELS,
 };
@@ -1140,7 +1140,7 @@ pub fn gpu_need(spec: &ModelSpec, gpu: &DeviceInfo) -> Need {
         class: device_class(kind, gpu.integrated == Some(true)),
         bf16: gpu.bf16.unwrap_or(true),
     };
-    let quantize = spec.settings.get("quantize").is_some_and(Json::is_string);
+    let quantize = Quantized::of(&spec.settings);
     need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).unwrap_or(spec.need)
 }
 

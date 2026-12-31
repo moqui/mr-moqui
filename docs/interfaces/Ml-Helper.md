@@ -78,7 +78,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The versions are 1 to 7** (each side speaks each). A new device or engine name reads (kept as it came, passed
+- **The versions are 1 to 8** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`;
   `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) added a device's
@@ -98,7 +98,8 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   naming the helper's build and `./moq build`, and text goes on as before: the server's scripts ask for what is new before
   they use it. **Version 6** is a helper that makes images and videos, which the server asks of no earlier one.
   **Version 7** is a helper that sends a call's chunks as its caller takes them (`taken`, [Calls](#calls)); to an earlier
-  one the server sends no `taken`.
+  one the server sends no `taken`. **Version 8** is a helper that holds live conversations (the mode `live` and its `hear`,
+  [Built-In-Models, Live conversation](../ai/Built-In-Models.md#live-conversation)); the server opens none on an earlier one.
 
 ## Calls
 

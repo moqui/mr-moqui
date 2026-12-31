@@ -72,7 +72,7 @@ The service always gets `{type: "agent.ended", reason}` at the end. The reason i
 the agent leaves the call, and the media node logs the service.
 
 `roomEventList` names the events that every leg gets as `{rtc: "agent", leg, event}`. The default is `say.visemes`,
-`clear`, `barge`, `vad.start`, `vad.end`. The times `from_ms` and `cues[i][0]` are moved to the leg's played clock.
+`clear`, `barge`, `vad.start`, `vad.end`, `live.began`, `live.ended`. The times `from_ms` and `cues[i][0]` are moved to the leg's played clock.
 
 ## The played clock
 
@@ -103,7 +103,7 @@ the built-in worker alone: the legs of an external `ws://` worker have no bound 
 
 | Option | Use |
 | --- | --- |
-| `hear` | `turns` (the default): voice activity, turns and speech to text. `barge`: voice activity for barge-in only, no speech to text (Assist in calls, which hears through captions). |
+| `hear` | `turns` (the default): voice activity, turns and speech to text. `barge`: voice activity for barge-in only, no speech to text (Assist in calls, which hears through captions). `live`: as `barge`, and [live conversations](#live-conversations) with one person at a time. |
 | `language` | An ISO 639-1 code for speech to text and for speaking; empty lets the models tell. |
 | `voice` | The voice says speak in (the Qwen3 model's speakers: `ryan`, `aiden`, ...); empty is the model's default. |
 | `speed` | The speaking speed, 1.0 the model's own. |
@@ -130,7 +130,7 @@ bridge moves to the leg's played clock for the room's events.
 
 | Event | Fields |
 | --- | --- |
-| `session.ready` | `hear`, `transcribe` and `speak` (the models, as `endpoint (model)`; `transcribe` null with `hear` `barge`) |
+| `session.ready` | `hear`, `transcribe` and `speak` (the models, as `endpoint (model)`; `transcribe` null with `hear` `barge` or `live`) |
 | `session.error` | `error` (`notConfigured`, `invalid`, `busy`, `quotaExceeded`, `failed` when its hearing or speaking broke), `message` |
 | `vad.start` | `start_ms` |
 | `vad.end` | `start_ms`, `end_ms` (the end of the speech, before the pause) |
@@ -138,7 +138,7 @@ bridge moves to the leg's played clock for the room's events.
 | `ignored` | `reason` (`noText`: no words heard; `failed`, with `error` and `message`), `start_ms`, `end_ms` |
 | `barge` | `id` (the say it cut: being spoken, or spoken and still playing; else null), `start_ms` |
 | `clear` | none |
-| `say.first_audio` | `id`, `from_ms`, `latency_ms` (from the say's arrival) |
+| `say.first_audio` | `id`, `from_ms`, `latency_ms` (from the say's arrival), and `text` for words of the worker's own (`live`) |
 | `say.visemes` | `id`, `from_ms`, `cues`: `[[ms, shape], ...]`, every 200 ms of audio and at the say's end. The shapes come from the audio's energy (the models give no phoneme timings): `X` at rest, `B` nearly closed, `C` open, `D` wide open. A cue is given where the shape changes. |
 | `say.done` | `id`, `interrupted` (stopped or dropped by a barge-in or a clear), `audio_ms` (the audio sent) |
 | `say.error` | `id`, `error`, `message`: a sentence was not spoken; the rest of the say is not, and no `say.done` follows |
@@ -150,12 +150,25 @@ estimated length, at most its bound of audio ahead, so a very long say may still
 sentences follow on. `say.first_audio`'s `latency_ms` grows by that lead. A barge or a clear drops what is held. A GPU keeps up with no lead: an RTX 5070 Ti (CUDA, bf16) for two legs, Apple's M1 Pro for about one
 ([Built-in models, Performance](../ai/Built-In-Models.md#performance)).
 
+### Live conversations
+
+With `hear` `live` the built-in worker talks through the model bound to `live`, beside `speak`
+([Assist, Talking in a call](../ai/Assist.md#talking-in-a-call)). An external worker is refused it (`notBuiltIn`): what it asks
+for would be taken as a person's request. A session with no such model answers `notConfigured`.
+
+| Direction | Message |
+| --- | --- |
+| to the worker | `live.open {leg, name, speaker, text}`: talk with the person of `leg`, who said their assistant's name and then `text`. The media node adds `n`, counting them. From then on it sends that leg's voice alone, first what it said just before (one binary message whose first byte is 1). |
+| to the worker | `live.told {leg, text, say, over}`: what came of a request. `text` is for the voice; `say` is said when no conversation with the leg is open. `over` is true for the last of it. |
+| from the worker | `live.began {leg}`, `live.ended {leg, n, reason}`: every leg gets them (`roomEventList`'s default). The media node sends everyone's audio again after an end whose `n` is the last `live.open`'s. |
+| from the worker | `live.ask {leg, kind, text}`: goes to `hear#CallAssist` with `askKind` (`task`, `interrupt` or `cancel`), and to no event service. |
+
 ## Assist in calls
 
 Assist's voice in a call is an agent leg of this kind ([Assist, Assist in calls](../ai/Assist.md#assist-in-calls),
 plans/archive/Machine-Learning.md §2.8). `start#CallAssist` joins Assist's chat user (`_AGENT_ASSIST_`) with
 `sessionOptions` `{hear: "barge"}`, so the worker hears the call only for barge-in while the captions hear each leg,
-no `eventList`, and the host as `principalUserId`. A director's request is answered by their own Assist's run, whose
+no `eventList`, and the host as `principalUserId` (`{hear: "live"}` where a host lets it talk). A director's request is answered by their own Assist's run, whose
 text is sent to the leg as `say`s a sentence or two at a time as the model writes it, plain: Markdown's marks are taken
 off. One run's says go to the leg at a time: a second director's wait until the first run is done or waits on its
 director. The name said alone is answered with a `say` of "Yes?" in the same order: said next when no answer is in the
