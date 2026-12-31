@@ -849,9 +849,10 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 const reviewed = reviewerUserId ? reviewerOf(reviewerUserId, false).concat(['_NA_']) : null
                 const waiting = waitingForUserId ? reviewerOf(waitingForUserId, true).concat(['_NA_']) : null
-                // a find is used once: one for the count, one for the page
+                // a find is used once: one for the count, one for the page. With the caller's own rights, as only such a list is told of a
+                // new row at once on an open page (docs/logic/Entity-Watch.md, Lists)
                 const makeFind = () => {
-                    let find = ec.entity.find('moqui.resource.GitMergeRequest').condition('repositoryId', 'in', visible).disableAuthz()
+                    let find = ec.entity.find('moqui.resource.GitMergeRequest').condition('repositoryId', 'in', visible)
                     if (statuses.length) find = find.condition('statusId', 'in', statuses)
                     if (authorUserId) find = find.condition('authorUserId', authorUserId)
                     if (targetRef) find = find.condition('targetRef', String(targetRef).replace(/^refs\/heads\//, ''))
