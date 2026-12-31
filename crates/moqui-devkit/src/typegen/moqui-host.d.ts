@@ -2894,7 +2894,7 @@ interface MoquiMlGlimmerContext {
     dispose(): void;
 }
 
-/** Qwen4, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
+/** Qwen4, or a Qwen3.5 MoE, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
 interface MoquiMlQwen4 {
     /** What its plan put where. */
     readonly plan: string;
@@ -3334,7 +3334,7 @@ interface MoquiMl {
     Qwen4: {
         new (
             body: string,
-            engram: string,
+            engram: string | null,
             options?: {
                 device?: string;
                 second_device?: string;

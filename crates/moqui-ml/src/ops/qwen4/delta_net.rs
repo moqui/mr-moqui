@@ -17,12 +17,12 @@
 //!
 //! As llama.cpp's `build_layer_attn_linear` and ggml's `gated_delta_net` CPU kernel compute it, for a GGUF's weights:
 //! - one projection gives `q`, `k`, `v` (16 key heads, 32 value heads, all of 128) and the output gate `z`, another
-//!   `beta` and `alpha` per value head;
+//!   `beta` and `alpha` per value head (Qwen3.5 has a matrix each, [`Projections`]);
 //! - `q`, `k` and `v` pass a depthwise causal convolution of 4 taps and SiLU; `q` and `k` are L2-normalized;
 //! - the decay is `g = softplus(alpha + dt_bias) * a` (`a` is `-exp(A_log)`, stored so), `beta = sigmoid(beta)`;
 //! - value head `h` reads key head `h % 16` (the GGUF's order), and for each token its state `S` (`S[i][j]`, key dim by
 //!   value dim) becomes `S * exp(g)`, then `S + k ⊗ (beta * (v - Sᵀk))`, and the output is `Sᵀq / sqrt(128)`;
-//! - each head's output is RMS-normalized, multiplied by `sigmoid(z)` (Qwen3.5 used SiLU here) and projected back.
+//! - each head's output is RMS-normalized, multiplied by `sigmoid(z)` (Qwen3.5: by `silu(z)`) and projected back.
 //!
 //! The projections are the engine's operations, the convolution one call of `candle_nn::fused::causal_conv1d`; the rest (the norms, the decay, the delta rule
 //! over the tokens and the gated output norm) is one call of candle's `gated_delta_net` (our fork's candle-nn), a
@@ -40,10 +40,9 @@ const OP: &str = "qwen4.delta_net";
 /// The layer's weights and sizes.
 #[derive(Debug, Clone)]
 pub struct GatedDeltaNet {
-    /// `(2 * k_heads * head_dim + 2 * v_heads * head_dim, d)`: `q`, `k`, `v`, then `z`.
-    pub qkvz: Linear,
-    /// `(2 * v_heads, d)`: `beta`, then `alpha`.
-    pub beta_alpha: Linear,
+    pub project: Projections,
+    /// Whether the output gate is `silu(z)` (Qwen3.5) in place of `sigmoid(z)`.
+    pub gate_silu: bool,
     /// The depthwise kernel over `q`, `k` and `v`, `(channels, taps)`.
     pub conv: Tensor,
     /// `(v_heads,)` each.
@@ -57,6 +56,42 @@ pub struct GatedDeltaNet {
     pub v_heads: usize,
     pub head_dim: usize,
     pub eps: f64,
+}
+
+/// The layer's projections of its input, whose rows are in this order: `q`, `k` and `v` (`2 * k_heads * head_dim + v_heads *
+/// head_dim`), `z` (`v_heads * head_dim`); and `beta` and `alpha` (`v_heads` each).
+#[derive(Debug, Clone)]
+pub enum Projections {
+    /// Qwen4's, two matrices.
+    Joined { qkvz: Linear, beta_alpha: Linear },
+    /// Qwen3.5's, one each.
+    Apart {
+        qkv: Linear,
+        z: Linear,
+        beta: Linear,
+        alpha: Linear,
+    },
+}
+
+impl Projections {
+    /// `(q k v, z, beta alpha)` of `x` `(T, d)`, whose `q`, `k` and `v` are `qkv` wide together and `z` is `z_width`.
+    fn forward(&self, x: &Tensor, qkv: usize, z_width: usize) -> Result<(Tensor, Tensor, Tensor)> {
+        match self {
+            Projections::Joined { qkvz, beta_alpha } => {
+                let (all, ba) = (qkvz.forward(x)?, beta_alpha.forward(x)?);
+                let (qkv, z) = (|| -> crate::tensor::Result<(Tensor, Tensor)> {
+                    Ok((all.narrow(1, 0, qkv)?, all.narrow(1, qkv, z_width)?))
+                })()
+                .op(OP, &[("x", x), ("qkvz", &all)])?;
+                Ok((qkv, z, ba))
+            }
+            Projections::Apart { qkv, z, beta, alpha } => {
+                let (b, a) = (beta.forward(x)?, alpha.forward(x)?);
+                let ba = Tensor::cat(&[&b, &a], 1).op(OP, &[("beta", &b), ("alpha", &a)])?;
+                Ok((qkv.forward(x)?, z.forward(x)?, ba))
+            }
+        }
+    }
 }
 
 /// What the layer carries between calls: the convolution's last `taps - 1` input rows and each value head's state. A
@@ -124,14 +159,8 @@ impl GatedDeltaNet {
         let (hk, hv, dh) = (self.k_heads, self.v_heads, self.head_dim);
         let key_dim = hk * dh;
         let value_dim = hv * dh;
-        let qkvz = self.qkvz.forward(x)?;
-        let ba = self.beta_alpha.forward(x)?;
-        let operands = [("x", x), ("qkvz", &qkvz), ("beta_alpha", &ba)];
-        let (qkv, z) = (|| -> crate::tensor::Result<(Tensor, Tensor)> {
-            let qkv = qkvz.narrow(1, 0, 2 * key_dim + value_dim)?;
-            Ok((qkv, qkvz.narrow(1, 2 * key_dim + value_dim, value_dim)?))
-        })()
-        .op(OP, &operands)?;
+        let (qkv, z, ba) = self.project.forward(x, 2 * key_dim + value_dim, value_dim)?;
+        let operands = [("x", x), ("qkv", &qkv), ("beta_alpha", &ba)];
         let prev = state.conv.clone();
         let conv = super::causal_conv(OP, &qkv, &mut state.conv, &self.conv, 1, true)?;
         let rows = if record {
@@ -150,7 +179,7 @@ impl GatedDeltaNet {
             head_dim: dh,
             eps: self.eps as f32,
             scale: 1.0 / (dh as f32).sqrt(),
-            gate_silu: false,
+            gate_silu: self.gate_silu,
         };
         if let Some(rows) = rows {
             let s = candle(&state.s)?;

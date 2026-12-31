@@ -371,7 +371,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
   cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
-  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device`
+  engram's GGUF, or a Qwen3.5 MoE (`qwen35moe`, MiniCPM-o 5.5's language model) from its one, with null for the engram and
+  no drafting block, placed by its own plan on `device` (the session's by default), `second_device`
   (`auto` for another CUDA or discrete Vulkan GPU by default, `none`, `cuda:N` or `vulkan:N`) and RAM.
   An automatic Vulkan split respects `cpu_expert_layers` and keeps experts in RAM if the peer lacks room.
   The attention cache is sized for

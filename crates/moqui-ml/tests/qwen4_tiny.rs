@@ -46,7 +46,7 @@ fn model(dir: &Path) -> Qwen4 {
         mtp: true,
         ..Placement::cpu()
     };
-    Qwen4::load_on(&dir.join(tiny::FILES[0]), &dir.join(tiny::FILES[1]), &placement).unwrap()
+    Qwen4::load_on(&dir.join(tiny::FILES[0]), Some(&dir.join(tiny::FILES[1])), &placement).unwrap()
 }
 
 /// An image of made-up embeddings, `name` its identity.

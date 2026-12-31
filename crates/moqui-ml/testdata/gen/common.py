@@ -68,6 +68,8 @@ def fnv1a(text):
 
 def weights(name, shape):
     """A tensor's values from its name, as the Rust test makes them (tests/qwen3_text.rs, `values`)."""
+    import torch
+
     n = int(np.prod(shape))
     i = np.arange(n, dtype=np.uint64)
     m = np.uint64(0xFFFFFFFF)

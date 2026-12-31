@@ -35,6 +35,7 @@ use std::path::Path;
 use candle_core::quantized::gguf_file::Content;
 use candle_core::quantized::GgmlDType;
 
+use super::arch::Arch;
 use crate::error::{Error, Result};
 use crate::tensor::DType;
 
@@ -281,8 +282,9 @@ impl ModelSizes {
             source,
         })?;
         let content = Content::read(&mut file).map_err(|e| Error::format(body, e))?;
+        let arch = Arch::of(&content).map_err(|e| Error::format(body, e))?;
         let meta = |k: &str| -> Result<u64> {
-            let key = format!("qwen4exp.{k}");
+            let key = arch.key(k);
             content
                 .metadata
                 .get(&key)
@@ -385,15 +387,7 @@ impl ModelSizes {
         }
         // Which layers are recurrent: the header's list, else every one but each `full_attention_interval`th.
         let interval = meta("full_attention_interval").unwrap_or(4) as usize;
-        let listed: Option<Vec<bool>> = content
-            .metadata
-            .get("qwen4exp.attention.recurrent_layers")
-            .and_then(|v| v.to_vec().ok())
-            .and_then(|v| v.iter().map(|b| b.to_bool().ok()).collect());
-        let recurrent = |l: usize| match &listed {
-            Some(r) => r.get(l).copied().unwrap_or(false),
-            None => !(l + 1).is_multiple_of(interval),
-        };
+        let recurrent = arch.recurrent(&content, layers, interval);
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
         let channels = product("ssm.group_count", &[2, meta("ssm.group_count")?, state])?
@@ -402,7 +396,7 @@ impl ModelSizes {
         let index_dim = meta("attention.indexer.key_length").unwrap_or(0);
         let compress: Vec<u64> = content
             .metadata
-            .get("qwen4exp.attention.compress_ratios")
+            .get(&arch.key("attention.compress_ratios"))
             .and_then(|v| v.to_vec().ok())
             .map(|v| v.iter().map(|r| r.to_i32().map_or(0, |r| r.max(0) as u64)).collect())
             .unwrap_or_default();
@@ -413,7 +407,7 @@ impl ModelSizes {
         let kv_per_token = product("the attention cache", &[2, kv_heads, head, 4])?;
         let index_per_token = product("the indexer's keys", &[index_dim, 4])?;
         for l in 0..layers {
-            if recurrent(l) {
+            if recurrent[l] {
                 sizes.layer_state[l] = layer_state;
             } else {
                 sizes.layer_kv_per_token[l] = kv_per_token;
@@ -427,7 +421,10 @@ impl ModelSizes {
             .iter()
             .try_fold(0u64, |a, &b| a.checked_add(b))
             .ok_or_else(|| too_big("the attention cache"))?;
-        if meta("nextn_predict_layers").unwrap_or(0) > 0 {
+        if arch == Arch::Qwen35Moe {
+            // its drafting block is not loaded
+            sizes.mtp = 0;
+        } else if meta("nextn_predict_layers").unwrap_or(0) > 0 {
             sizes.mtp_kv_per_token = kv_per_token;
         }
         sizes.state = sizes

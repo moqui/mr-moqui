@@ -206,6 +206,17 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   have that rule: there the captions are optional, and the Stop button is beside it.
 - There are also a 1.7B and a 0.6B of the same make, for a smaller GPU. The script takes them; they are not in the catalog.
 
+**MO1, measured**
+
+- The mixers, the attention and the experts are Qwen4's. What differs: an ordinary residual with a norm, no n-gram table,
+  no sparse attention, no drafting block. So it has Qwen4's placement, contexts, batching and room for other models.
+- The makers' Q4_K_M (21.2 GB) against transformers with the same weights at f32, over 86 tokens: 0.02 off on average with
+  Vulkan, the first choice the same at each. With CUDA 0.11 and on the CPU 0.15, the first choice the same at 81, since
+  those round what goes into a product to 8 bits, as llama.cpp does.
+- Over the two 16 GB cards it is all on GPUs: 6.3 ms a token with CUDA and 6.6 with Vulkan, a prompt of 1024 in 0.2 to 0.3 s.
+  On the 5070 Ti alone, 12 layers' experts in RAM, 8.8 ms and 0.4 s. On the CPU alone 46 ms and 3 s.
+- It loads in 9 s. As a chat model it answered, went on from its kept context and called a tool in Qwen's format.
+
 **Steps**
 
 | | Work | State |
@@ -219,8 +230,8 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | open |
 | VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | open |
 | VI3 | Transcribing a video in HOME's Media, which only Files has now | open |
-| MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | after LC5 |
-| MO2 | Its vision and hearing: pictures, sound and video files | open |
+| MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-31): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
+| MO2 | Its vision and hearing: pictures, sound and video files | next |
 | MO3 | Its voice, and live sessions with pictures, in the drawer first | open |
 | VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | after MO3 |
 

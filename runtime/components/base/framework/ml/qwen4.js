@@ -18,7 +18,8 @@
 // The contract is chat.js's (its header), with these differences:
 //
 // - **load(weights, conf)**: the weights are the body's GGUF (`-00001-of-00002.gguf`, or the `body` setting) and the
-//   engram's (`-00002-of-00002.gguf`, or `engram`). The tokenizer and the chat template are the body's (`chat_template`
+//   engram's (`-00002-of-00002.gguf`, or `engram`), or the one GGUF of a Qwen3.5 MoE (`qwen35moe`: MiniCPM-o 5.5's language
+//   model), which has neither an engram nor a block that drafts. The tokenizer and the chat template are the body's (`chat_template`
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
 //   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto` for another CUDA or discrete Vulkan GPU,
@@ -110,8 +111,11 @@ function file_of(weights, setting, pattern, what) {
 
 function load(weights, conf) {
     const c = conf || {}
-    const body = file_of(weights, c.body, /-00001-of-00002\.gguf$/, "body")
-    const engram = file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
+    const names = Object.keys(weights.files || {}).filter(n => n.endsWith(".gguf") && !MMPROJ.test(n))
+    // Qwen3.5's MoE is one file, with no engram
+    const one = names.length === 1 && !c.body && !c.engram
+    const body = one ? weights.files[names[0]] : file_of(weights, c.body, /-00001-of-00002\.gguf$/, "body")
+    const engram = one ? null : file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
     const context = pick("max_tokens", {}, c, 8192)
     const drafts = pick("mtp_drafts", {}, c, 3)
     const asked = pick("contexts", {}, c, null)
