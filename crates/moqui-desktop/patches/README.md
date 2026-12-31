@@ -28,11 +28,16 @@ has an AppArmor exception. On Windows the runtime lacks a sandbox broker.
 
 On Linux under X11 (seen with KDE's KWin), GTK can leave the keyboard focus on its one-pixel focus proxy when a window
 opens or is activated again, so what the person types reaches no page (the installed AppImage on KDE X11,
-plans/Mobile-Desktop-Exit-Checks.md). A window's one browser view, when it is mapped, takes the focus from that proxy or
-from the toplevel; any other focus (another window, a GTK control, one view of several) is left alone.
+plans/Mobile-Desktop-Exit-Checks.md). The mapped browser view of the window that had the keyboard last takes the focus
+from that proxy or from the toplevel; any other focus (another window, a GTK control, a view that has it) is left alone.
+Between two views of a window, Chromium activates its own by asking the window manager, which leaves a child window
+alone: the page believed it had the keyboard, and what the person typed went to the tab they had left.
 
 - `src/platform/linux/window.rs`: `AppWindow::focus_browser_from_proxy`.
 - `src/runtime.rs` (a window's `Focused(true)`) and `src/webview.rs` (a browser added to a window): its calls.
+- `src/cef_impl/client/focus.rs` (new), `src/webview.rs`: `AppWebview::focus_turn`, when a view last had the keyboard.
+- `src/platform/linux/webview.rs`: `AppWebview::take_keyboard`, called by the webview's `set_focus`, moves X11's focus
+  to the view, only from within the same toplevel, so never from another application.
 
 On Linux the event loop never slept and took a whole CPU (CEF 156, 2026-12-19). With CEF's external message pump nothing
 runs Chromium's own GLib pump, whose work source then asks GLib for a wait of 0 at every pass and has nothing to dispatch.
@@ -133,6 +138,21 @@ answer at once, and no HTTP authentication callback.
   application takes them back with `reset_permissions` when the user forgets the answer.
 - `src/cef_impl/request_handler.rs`: `auth_credentials` hands the auth hook the ask; with none it cancels, as
   published.
+
+The application's own pages are tabs and windows too. The published runtime swallows Chromium's commands for them without
+a word to the application, Chromium takes Ctrl+N, Ctrl+T and Ctrl+W before the page (so a terminal in it lost its
+Ctrl+W), and Tauri forgets a webview at `close()` even when its page has the person stay.
+
+- `src/web_hooks.rs`, `src/tauri_ext.rs`: `web_hooks` for a window's own webview as well, and two hooks more, of the
+  webview alone: `key_left` (a key the page left alone, `true` takes it) and `closed` (its browser has really closed).
+- `src/cef_impl/client/keyboard.rs`: with a `key_left` hook the three keys go to the page first; `on_key_event` asks the
+  hook.
+- `src/cef_impl/client/command.rs`: Chromium's own close of a tab or window is blocked as its other tab commands are.
+- `src/cef_impl/request_handler.rs`: `on_open_urlfrom_tab` asks the handler of new windows about a link opened with
+  Ctrl, Shift or the middle button; unhandled, Chromium put the new page in the browser's own place.
+- `src/cef_impl/client/life_span.rs`: the `closed` hook. `src/webview.rs`: `Webview::try_close()`, which asks the page,
+  and `close_now()`, which does not (an account signed out): `src/cef_impl/client/unload.rs` (new) answers the dialog that
+  a forced close still showed on Linux.
 
 A web tab opens a new window, or hands a `mailto:` or `tel:` link to the app, by what the person did in the page. CEF says
 whether a navigation or a new window comes of a gesture; Tauri's handlers of both are told the address alone.

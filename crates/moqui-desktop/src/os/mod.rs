@@ -169,7 +169,7 @@ pub(crate) fn opened(app: &AppHandle, links: Vec<Url>) {
             crate::client::open_page(app, &page);
             return;
         }
-        // the app's own webview, which with web tabs open is one of the main window's several
+        crate::browser::show_app_page(app);
         if let Some(main) = app.get_webview("main") {
             if let Err(err) = main.eval(shell_script(&page, &comms_root())) {
                 tracing::warn!("A {}: link did not open: {err}", link.scheme());

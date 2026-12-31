@@ -21,6 +21,7 @@
 
 use std::str::FromStr;
 
+use crate::browser::store::Settings;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -83,21 +84,25 @@ pub(crate) fn register(app: &AppHandle) {
         tracing::warn!("The app has no global keys here: {err}");
         return;
     }
-    let keys = crate::browser::root(app)
-        .map(|root| crate::browser::store::settings(&root).keys)
+    let settings = crate::browser::root(app)
+        .map(|root| {
+            crate::browser::store::migrate(&root);
+            crate::browser::store::settings(&root)
+        })
         .unwrap_or_default();
-    register_keys(app, &keys);
+    register_keys(app, &settings);
 }
 
-/// Register `keys`, after the app's keys registered before are let go: the user chose others.
-pub(crate) fn reregister(app: &AppHandle, keys: &crate::browser::store::Keys) {
+/// Register the keys of `settings`, after the app's keys registered before are let go: the user chose others.
+pub(crate) fn reregister(app: &AppHandle, settings: &Settings) {
     if let Err(err) = app.global_shortcut().unregister_all() {
         tracing::warn!("The app's keys were not let go: {err}");
     }
-    register_keys(app, keys);
+    register_keys(app, settings);
 }
 
-fn register_keys(app: &AppHandle, keys: &crate::browser::store::Keys) {
+fn register_keys(app: &AppHandle, settings: &Settings) {
+    let keys = &settings.keys;
     let registered = app
         .global_shortcut()
         .on_shortcut(keys.quick_access.as_str(), |app, _key, event| {
@@ -118,6 +123,10 @@ fn register_keys(app: &AppHandle, keys: &crate::browser::store::Keys) {
         });
     if let Err(err) = registered {
         tracing::warn!("The call key {} is not the app's here: {err}", keys.call);
+    }
+    // the fill is a website's: with none in tabs its key stays the other applications'
+    if !settings.websites {
+        return;
     }
     let registered = app
         .global_shortcut()

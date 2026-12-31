@@ -947,7 +947,7 @@ AppArmor hook (`fix-namespaces-apparmor.hook`) and with one that names the syste
 rewrites `/usr/share` in the binaries to the AppImage's own), and signs it again when updates are configured: where AppArmor restricts
 user namespaces (Ubuntu 23.10 and later) the hook asks for the root password before the app starts. The app needs none:
 when an AppImage cannot use a user namespace or a sandbox helper, Chromium starts without its process sandbox, the app
-disables web tabs and says so once. The `.deb` installs a setuid `chrome-sandbox`.
+opens no website in its tabs and says so once. The `.deb` installs a setuid `chrome-sandbox`.
 
 #### The Flatpak
 

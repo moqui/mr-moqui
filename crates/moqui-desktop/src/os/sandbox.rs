@@ -47,12 +47,12 @@ pub(crate) fn first_time_of(dir: &Path, file: &str) -> bool {
 /// What the user is told.
 #[cfg(target_os = "linux")]
 pub(crate) const NOTE: &str = "MR Moqui is running without Chromium's process sandbox. A flaw in a page could let it \
-    access your files. Web tabs are off and external links open in the system browser. The Flatpak of MR \
+    access your files. Websites do not open in its tabs and external links open in the system browser. The Flatpak of MR \
     Moqui has Chromium's sandbox. This note shows once.";
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) const NOTE: &str = "MR Moqui is running without Chromium's process sandbox. A flaw in a page could let it \
-    access your files. Web tabs are off and external links open in the system browser. This note shows once.";
+    access your files. Websites do not open in its tabs and external links open in the system browser. This note shows once.";
 
 /// Tell the user once, when this run's Chromium has no sandbox, in a dialog of the OS; logged every run.
 pub(crate) fn warn_once(app: &AppHandle) {
@@ -85,10 +85,10 @@ mod tests {
         assert!(!super::web_tabs_allowed());
     }
 
-    /// §3.2 rule 5: the note says the web tabs are off and where links go.
+    /// §3.2 rule 5: the note says that there are no websites in tabs, and where links go.
     #[test]
     fn the_note_says_web_tabs_are_off() {
-        assert!(super::NOTE.contains("Web tabs are off") && super::NOTE.contains("system browser"));
+        assert!(super::NOTE.contains("Websites do not open in its tabs") && super::NOTE.contains("system browser"));
     }
 
     /// The note shows once a config directory.

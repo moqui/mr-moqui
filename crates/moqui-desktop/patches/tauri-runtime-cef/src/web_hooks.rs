@@ -5,8 +5,9 @@
 //! MR Moqui patch: the application's hooks into a browser of web content (a web tab, plans/archive/Autofill-Tools.md §3.1 and
 //! §3.6): a key before the page sees it, the results of a find in the page, a page's permission requests with the
 //! origin that asks, answered now or later, and a server's request for HTTP authentication, answered from the
-//! application's own UI. Each is set with `WebviewBuilderCefExt::web_hooks` and reaches only that webview and its
-//! popups.
+//! application's own UI; and, for the application's own pages too, a key the page left alone and the browser's end.
+//! Each is set with `WebviewBuilderCefExt::web_hooks` and reaches only that webview and its popups (those last two, the
+//! webview alone).
 //!
 //! An ask the application drops without answering is refused (a permission) or cancelled (an authentication), so CEF
 //! is always answered.
@@ -47,6 +48,33 @@ mod gesture_tests {
   }
 }
 
+#[cfg(test)]
+mod key_tests {
+  use super::WebKey;
+
+  /// The keys Chromium takes before the page are Ctrl+N, T and W, with Shift or not; AltGr (Ctrl+Alt) types a letter.
+  #[cfg(not(target_os = "macos"))]
+  #[test]
+  fn the_reserved_keys_are_the_window_and_tab_ones() {
+    let key = |key_code: i32, control: bool, alt: bool, down: bool| WebKey {
+      key_code,
+      shift: false,
+      control,
+      alt,
+      command: false,
+      down,
+    };
+    for code in [78, 84, 87] {
+      assert!(key(code, true, false, true).is_reserved());
+      assert!(WebKey { shift: true, ..key(code, true, false, true) }.is_reserved());
+      assert!(!key(code, false, false, true).is_reserved());
+      assert!(!key(code, true, true, true).is_reserved());
+      assert!(!key(code, true, false, false).is_reserved());
+    }
+    assert!(!key(70, true, false, true).is_reserved());
+  }
+}
+
 /// A key of a web content browser, before its page sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WebKey {
@@ -72,6 +100,12 @@ impl WebKey {
     } else {
       self.control
     }
+  }
+
+  /// Whether Chromium takes this key before the page: Ctrl+N, Ctrl+T, Ctrl+W, and with Shift (macOS's Alloy style has
+  /// no such keys).
+  pub(crate) fn is_reserved(&self) -> bool {
+    cfg!(not(target_os = "macos")) && self.down && self.control && !self.alt && matches!(self.key_code, 78 | 84 | 87)
   }
 
   pub(crate) fn from_cef(event: &KeyEvent) -> WebKey {
@@ -279,10 +313,19 @@ impl Drop for WebAuthAsk {
 /// An authentication request's hook. The ask is the application's to keep and answer later.
 pub type WebAuthHook = dyn Fn(Arc<WebAuthAsk>) + Send + Sync + 'static;
 
-/// The application's hooks of a web content browser; each is optional.
+/// The hook of a key that the page left alone: `true` when the application takes it, before Chromium's accelerators.
+pub type WebKeyLeftHook = dyn Fn(&WebKey) -> bool + Send + Sync + 'static;
+
+/// The hook of a browser that has really closed, on CEF's UI thread: after `Webview::try_close` only once its page let
+/// it go (`beforeunload`).
+pub type WebClosedHook = dyn Fn() + Send + Sync + 'static;
+
+/// The application's hooks of a browser; each is optional.
 #[derive(Clone, Default)]
 pub struct WebContentHooks {
   pub key: Option<Arc<WebKeyHook>>,
+  pub key_left: Option<Arc<WebKeyLeftHook>>,
+  pub closed: Option<Arc<WebClosedHook>>,
   pub find_result: Option<Arc<WebFindHook>>,
   pub permission: Option<Arc<WebPermissionHook>>,
   pub auth: Option<Arc<WebAuthHook>>,
@@ -293,6 +336,8 @@ impl std::fmt::Debug for WebContentHooks {
     formatter
       .debug_struct("WebContentHooks")
       .field("key", &self.key.is_some())
+      .field("key_left", &self.key_left.is_some())
+      .field("closed", &self.closed.is_some())
       .field("find_result", &self.find_result.is_some())
       .field("permission", &self.permission.is_some())
       .field("auth", &self.auth.is_some())

@@ -151,6 +151,23 @@ impl Webview {
     }
   }
 
+  /// MR Moqui patch: ask the page to close, as a browser's tab does: a page with a `beforeunload` may have the person
+  /// stay. `WebContentHooks::closed` says when it has closed; until then the webview is as it was (`tauri::Webview::close`
+  /// forgets it at once, whatever the page says).
+  pub fn try_close(&self) {
+    if let Some(host) = self.browser.host() {
+      host.close_browser(0);
+    }
+  }
+
+  /// MR Moqui patch: close without asking the page, whose account has gone; `WebContentHooks::closed` follows.
+  pub fn close_now(&self) {
+    crate::cef_impl::client::unload::closing(self.browser.identifier());
+    if let Some(host) = self.browser.host() {
+      host.close_browser(1);
+    }
+  }
+
   /// MR Moqui patch: the find ended, its selection cleared.
   pub fn stop_finding(&self) {
     if let Some(host) = self.browser.host() {
@@ -520,6 +537,9 @@ pub(crate) struct AppWebview {
   pub(crate) bounds_rate: Option<BoundsRate>,
   pub(crate) offscreen: Option<crate::OffscreenView>,
   pub(crate) page_fullscreen: PageFullscreen,
+  /// MR Moqui patch: the turn at which the view last took the keyboard, 0 for never (`cef_impl::client::focus`).
+  #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+  pub(crate) focus_turn: Arc<std::sync::atomic::AtomicU64>,
   /// MR Moqui patch: the physical bounds last asked for, which the X11 window's own may be a
   /// pixel short of (`platform::linux::scale::chromium_window_length`).
   #[cfg(any(
@@ -823,6 +843,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       web_content_process_terminate_handler,
     };
 
+    let focus_turn = Arc::<std::sync::atomic::AtomicU64>::default();
     let mut client =
       browser_client::TauriCefBrowserClient::build(browser_client::TauriCefBrowserClientArgs {
         context: context.clone(),
@@ -842,6 +863,7 @@ impl<T: UserEvent> WinitCefApp<T> {
         frame_navigation_state: frame_navigation_state.clone(),
         popup_family: Arc::downgrade(&popup_family),
         opener: None,
+        focus_turn: focus_turn.clone(),
         render_handler: offscreen
           .as_ref()
           .zip(pending.runtime_specific_attributes.offscreen.as_ref())
@@ -1009,6 +1031,7 @@ impl<T: UserEvent> WinitCefApp<T> {
             bounds_rate,
             offscreen,
             page_fullscreen: Default::default(),
+            focus_turn,
             #[cfg(any(
               target_os = "linux",
               target_os = "dragonfly",
@@ -1761,7 +1784,11 @@ impl<T: UserEvent> WebviewDispatch<T> for CefWebviewDispatcher<T> {
   }
 
   fn set_focus(&self) -> Result<()> {
-    self.run_on_main_thread_with_webview(|child| child.host.set_focus(1))
+    self.run_on_main_thread_with_webview(|child| {
+      #[cfg(target_os = "linux")]
+      child.take_keyboard();
+      child.host.set_focus(1);
+    })
   }
 
   fn hide(&self) -> Result<()> {

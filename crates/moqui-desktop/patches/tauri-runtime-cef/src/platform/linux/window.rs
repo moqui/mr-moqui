@@ -186,13 +186,24 @@ impl AppWindow {
 
   /// MR Moqui patch (patches/README.md): on X11 GTK can leave the keyboard on
   /// its one-pixel focus proxy after the window manager activates the window.
-  /// The window's one mapped browser takes it from that proxy, or from the
-  /// toplevel; another window, a GTK control or one view of several keep it.
+  /// The mapped browser view that had it last takes it from that proxy, or from
+  /// the toplevel (of views that never had it, the largest); another window, a
+  /// GTK control or a view that has it keep it.
   pub(crate) fn focus_browser_from_proxy(&self) {
-    let [child] = self.children.as_slice() else { return };
-    if child.offscreen.is_some() {
+    let Some(child) = self
+      .children
+      .iter()
+      .filter(|child| child.offscreen.is_none() && child.native_visible() == Some(true))
+      .max_by_key(|child| {
+        let (_, _, width, height) = child.requested_bounds.get().unwrap_or_default();
+        (
+          child.focus_turn.load(std::sync::atomic::Ordering::Relaxed),
+          i64::from(width) * i64::from(height),
+        )
+      })
+    else {
       return;
-    }
+    };
     let top = self.xid();
     use cef::ImplBrowserHost;
     let browser = child.host.window_handle() as c_ulong;

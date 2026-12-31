@@ -1,9 +1,9 @@
 <!doctype html>
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
-<!-- The web tabs' chrome (src/browser/chrome.rs, plans/archive/Autofill-Tools.md §3.1, D2): the app's own page above the tabs
-     of the main window, with the tab strip (the app first), the address line, the page's actions, the side panel's
-     button, the shell's counts and the call chip. Its menu (a new tab, history, bookmarks, settings) opens over the
-     window. It calls only its own browser_ commands, which only this page in its webview may call. Text is set as
+<!-- The chrome of a window's tabs (src/browser/chrome.rs, plans/archive/Autofill-Tools.md §3.1, D2): the app's own page above
+     them, with the tab strip (Home first, in the main window) and, over a website, the address line, the page's actions
+     and the side panel's button. Under a tab of the main window the strip has what Home shows itself: the shell's counts
+     and the call chip. Its menu (a new tab, history, bookmarks, settings) opens over the window. It calls only its own browser_ commands, which only this page in its webview may call. Text is set as
      text, never as HTML: a site's title and address are the site's. -->
 <html lang="en">
 <head>
@@ -29,6 +29,8 @@
     .tab.front { background: var(--tab); }
     .tab .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .x { padding: 0 5px; line-height: 18px; }
+    .tab .out { display: none; }
+    .tab.front .out, .tab:hover .out { display: inline-block; }
     .tab.app { font-weight: 600; min-width: 0; }
     .tab.private .name::before { content: "🕶 "; }
     .right { display: flex; align-items: center; gap: 4px; height: 36px; margin-left: auto; }
@@ -69,9 +71,10 @@
 <div class="strip">
     <div class="tabs" id="tabs"></div>
     <button id="new" type="button" title="New tab">＋</button>
-    <div class="right" id="right"></div>
+    <button id="newSite" type="button" title="New website tab" style="display:none">🌐</button>
+    <div class="right"><div class="right" id="right"></div><button id="more" type="button" title="Menu">⋯</button></div>
 </div>
-<div class="bar">
+<div class="bar" id="bar" style="display:none">
     <button id="back" type="button" title="Back">◀</button>
     <button id="forward" type="button" title="Forward">▶</button>
     <button id="reload" type="button" title="Reload">⟳</button>
@@ -92,10 +95,9 @@
     <button id="key" type="button" title="Fill a sign-in (Ctrl+Alt+Shift+F, ⌘⌥⇧F on a Mac)">🔑</button>
     <button id="star" type="button" title="Bookmark this page">☆</button>
     <button id="panel" type="button" title="Show the app beside the page">◧</button>
-    <button id="more" type="button" title="Menu">⋯</button>
 </div>
 <div class="menu" id="menu">
-    <div class="row"><strong style="flex:1" id="menuTitle">Web tabs</strong><button id="menuClose" type="button">Close</button></div>
+    <div class="row"><strong style="flex:1" id="menuTitle">Tabs</strong><button id="menuClose" type="button">Close</button></div>
     <!-- what the tab's site asks of the user (src/browser/site.rs): a permission, or a server's sign-in (HTTP
          authentication), answered here, never in the page -->
     <div id="asks" style="display:none"></div>
@@ -135,7 +137,7 @@
         </div>
     </div>
     <div id="menuMain">
-    <div class="row">
+    <div class="row" data-websites>
         <input id="newAddress" type="text" spellcheck="false" autocomplete="off" placeholder="A web address, as example.com">
         <button id="openNew" type="button">Open</button>
         <button id="openPrivate" type="button" title="A tab that keeps nothing: no history, cookies or storage after it closes">Private tab</button>
@@ -178,28 +180,33 @@
         </div>
         <p class="about" id="keepNote"></p>
     </div>
+    <div data-websites>
     <h2>Bookmarks</h2>
     <ul id="bookmarks"></ul>
     <h2>History</h2>
     <div class="row"><input id="historyQuery" type="text" placeholder="Search the history"><button id="clearHistory" type="button">Clear history</button></div>
     <ul id="history"></ul>
-    <h2>Settings</h2>
-    <label class="row"><input id="linksInTabs" type="checkbox"> Open links to other sites in a tab (else in the system browser)</label>
+    </div>
+    <!-- websites are a choice of their own: the tabs of MR Moqui's pages are always there -->
+    <h2 id="websitesTitle">Websites</h2>
+    <label class="row"><input id="websites" type="checkbox"> Open websites in tabs</label>
+    <label class="row" style="margin-left:24px"><input id="linksInTabs" type="checkbox"> Open the app's links to websites there too (else in the system browser)</label>
+    <p class="about" id="websitesWhy"></p>
     <p class="about" id="linksWarning"></p>
-    <label class="row"><input id="tabsOff" type="checkbox"> Turn web tabs off</label>
-    <p class="about" id="tabsWhy"></p>
     <h2>The app's keys</h2>
     <p class="about">They work whichever application is in front. Click a field and press the key you want: two modifiers at
         least (one of them not Shift), or a function key.</p>
     <div class="row keys"><span style="flex:1">Quick access</span><input id="keyQuickAccess" type="text" readonly aria-label="Quick access key"></div>
     <div class="row keys"><span style="flex:1">Mute, or talk while held</span><input id="keyCall" type="text" readonly aria-label="Call key"></div>
-    <div class="row keys"><span style="flex:1">Fill a sign-in</span><input id="keyFill" type="text" readonly aria-label="Fill key"></div>
+    <div class="row keys" data-websites><span style="flex:1">Fill a sign-in</span><input id="keyFill" type="text" readonly aria-label="Fill key"></div>
     <div class="row"><button id="keysDefault" type="button">Use the default keys</button><span class="error" id="keysError"></span></div>
+    <div data-websites>
     <h2>Site permissions</h2>
     <p class="about">What you allowed or blocked for a site. Forget one, and the site asks again.</p>
     <ul id="sitePermissions"></ul>
     <h2>About</h2>
     <p class="about" id="about"></p>
+    </div>
     </div>
 </div>
 <script>
@@ -210,7 +217,7 @@
     const ask = (cmd, args) => ipc.invoke(cmd, args || {});
     const quiet = (cmd, args) => ask(cmd, args).catch((err) => console.info(cmd + " failed", err));
     const message = (err) => String(err && err.message ? err.message : err);
-    let state = { tabs: [], front: null, counts: {}, call: null, settings: {} };
+    let state = { home: false, tabs: [], front: null, counts: {}, call: null, settings: {} };
     let editing = false;
 
     function el(tag, text, cls) {
@@ -219,7 +226,9 @@
         if (cls) node.className = cls;
         return node;
     }
-    function front() { return state.tabs.find((tab) => tab.id === state.front) || null; }
+    // the tab in front, none for Home; and the website in front, which the address line and the page's actions are about
+    function current() { return state.tabs.find((tab) => tab.id === state.front) || null; }
+    function front() { const tab = current(); return tab && tab.kind === "web" ? tab : null; }
     function clock(ms) {
         const s = Math.max(0, Math.floor(ms / 1000));
         const two = (n) => String(n).padStart(2, "0");
@@ -229,21 +238,31 @@
     function renderTabs() {
         const box = $("tabs");
         box.replaceChildren();
-        const app = el("div", null, "tab app" + (state.front == null ? " front" : ""));
-        app.appendChild(el("span", "MR Moqui", "name"));
-        app.title = "The app";
-        app.addEventListener("click", () => quiet("browser_select", { id: null }));
-        box.appendChild(app);
+        if (state.home) {
+            const app = el("div", null, "tab app" + (state.front == null ? " front" : ""));
+            app.appendChild(el("span", "MR Moqui", "name"));
+            app.title = "Home";
+            app.addEventListener("click", () => quiet("browser_select", { id: null }));
+            box.appendChild(app);
+        }
         for (const tab of state.tabs) {
             const node = el("div", null, "tab" + (tab.id === state.front ? " front" : "") + (tab.private ? " private" : ""));
-            const name = el("span", (tab.loading ? "… " : "") + (tab.title || tab.url), "name");
-            node.title = tab.url;
+            const failed = tab.kind === "page" && tab.failed;
+            const name = el("span", (failed ? "⚠ " : tab.loading ? "… " : "") + (tab.title || tab.url), "name");
+            node.title = failed || (tab.kind === "page" ? tab.title : tab.url);
             const close = el("button", "×", "x");
             close.title = "Close the tab";
             close.addEventListener("click", (event) => { event.stopPropagation(); quiet("browser_close", { id: tab.id }); });
             node.addEventListener("click", () => quiet("browser_select", { id: tab.id }));
             node.addEventListener("auxclick", (event) => { if (event.button === 1) quiet("browser_close", { id: tab.id }); });
-            node.append(name, close);
+            node.append(name);
+            if (state.movable) {
+                const out = el("button", "⧉", "x out");
+                out.title = "Move to a new window";
+                out.addEventListener("click", (event) => { event.stopPropagation(); quiet("browser_move", { id: tab.id }); });
+                node.append(out);
+            }
+            node.append(close);
             box.appendChild(node);
         }
     }
@@ -251,6 +270,8 @@
     function renderRight() {
         const box = $("right");
         box.replaceChildren();
+        // Home shows its counts and its call itself
+        if (state.front == null) return;
         const call = state.call;
         if (call) {
             const chip = el("div", null, "call");
@@ -289,8 +310,8 @@
             badge.append(el("span", key + " "), el("span", count > 99 ? "99+" : String(count), "badge"));
             badge.title = "Show " + (key === "mail" && both ? "mail: " + added("email") + ", messages: " + added("messages") : key) + " beside the page";
             badge.addEventListener("click", () => {
-                if (state.front == null) quiet("browser_select", { id: null });
-                else quiet("browser_panel", { on: true, tab: key });
+                if (front()) quiet("browser_panel", { on: true, tab: key });
+                else quiet("browser_select", { id: null });
             });
             box.appendChild(badge);
         }
@@ -298,8 +319,8 @@
 
     function renderBar() {
         const tab = front();
-        for (const id of ["back", "forward", "reload", "star", "panel"]) $(id).disabled = !tab;
-        $("address").disabled = !tab;
+        $("bar").style.display = tab ? "" : "none";
+        $("panel").style.display = state.home ? "" : "none";
         $("reload").textContent = tab && tab.loading ? "✕" : "⟳";
         $("reload").title = tab && tab.loading ? "Stop" : "Reload";
         $("panel").classList.toggle("on", !!state.panel);
@@ -325,25 +346,30 @@
     }
 
     function renderMenu() {
+        $("new").disabled = !state.ready;
         $("menu").classList.toggle("open", !!state.expanded);
+        for (const part of document.querySelectorAll("[data-websites]")) part.style.display = state.websites ? "" : "none";
+        $("newSite").style.display = state.websites ? "" : "none";
+        $("websites").checked = state.websites === true;
+        $("websites").disabled = state.sandboxed === false;
         $("linksInTabs").checked = state.settings.linksInTabs === true;
-        $("tabsOff").checked = state.settings.tabsOff === true;
+        $("linksInTabs").disabled = !state.websites;
         const keys = state.settings.keys || {};
         for (const [id, name] of [["keyQuickAccess", "quickAccess"], ["keyCall", "call"], ["keyFill", "fill"]]) {
             if (document.activeElement !== $(id)) $(id).value = keys[name] || "";
         }
         $("key").title = "Fill a sign-in (" + (keys.fill || "") + ")";
         // why links go to the system browser: the user's setting, or Chromium without its sandbox here (§3.2 rule 5)
-        $("tabsWhy").textContent = state.sandboxed === false
-            ? "Web tabs are off: Chromium runs without its sandbox here, and a browser without one is not offered. Links open in the system browser."
-            : state.settings.tabsOff ? "Web tabs are off: links open in the system browser." : "";
+        $("websitesWhy").textContent = state.sandboxed === false
+            ? "Websites do not open in tabs here: Chromium runs without its sandbox, and a browser without one is not offered. Links open in the system browser."
+            : state.websites ? "" : "Links to websites open in the system browser.";
         $("pageActions").style.display = front() ? "" : "none";
         $("keepBox").style.display = front() ? "" : "none";
-        // the warning beside the switch that sends links to tabs, which is off by default
+        // the warning beside the switches, which are off by default
         $("linksWarning").textContent = "The built-in browser runs on Chromium " + (state.chromium || "") +
             ", the version this app was built with, and can fall behind Chromium's security releases. Use it for your " +
             "MR Moqui servers and sites you trust; use your regular browser for the public internet.";
-        $("about").textContent = "Web tabs are a companion browser on Chromium " + (state.chromium || "") +
+        $("about").textContent = "Websites in tabs are a companion browser on Chromium " + (state.chromium || "") +
             ", the version this app was built with: update the app to update it. A site that does not work here opens in " +
             "the system browser from ⋯, This page. What you browse stays on this computer.";
     }
@@ -392,8 +418,6 @@
         if (action === "find") openFind();
         else if (action === "find-close") closeFind();
         else if (action === "address") { $("address").focus(); $("address").select(); }
-        else if (action === "new-tab") $("new").click();
-        else if (action === "close-tab" && front()) quiet("browser_close", { id: front().id });
     };
 
     // ---- what the site asks of the user: a permission, a server's sign-in ----
@@ -536,7 +560,7 @@
         const on = !!(picking && state.expanded);
         $("picker").style.display = on ? "" : "none";
         $("menuMain").style.display = on ? "none" : "";
-        $("menuTitle").textContent = on ? "Sign in" + (picking.site ? " to " + picking.site : "") : "Web tabs";
+        $("menuTitle").textContent = on ? "Sign in" + (picking.site ? " to " + picking.site : "") : "Tabs";
         $("key").disabled = !front();
         if (!on) return;
         const p = picking;
@@ -768,7 +792,8 @@
 
     // the menu over the window
     const expand = (on) => quiet("browser_expand", { on });
-    $("new").addEventListener("click", () => { expand(true); setTimeout(() => $("newAddress").focus(), 50); });
+    $("new").addEventListener("click", () => quiet("browser_new_tab"));
+    $("newSite").addEventListener("click", () => { picking = null; expand(true); setTimeout(() => $("newAddress").focus(), 50); });
     $("more").addEventListener("click", () => { picking = null; expand(!state.expanded); renderPicker(); });
     $("menuClose").addEventListener("click", () => { picking = null; expand(false); });
     for (const button of document.querySelectorAll("[data-keep]")) {
@@ -823,9 +848,7 @@
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && state.expanded) { picking = null; expand(false); }
         const mod = event.metaKey || event.ctrlKey;
-        if (mod && event.key === "l") { event.preventDefault(); $("address").focus(); }
-        if (mod && event.key === "t") { event.preventDefault(); $("new").click(); }
-        if (mod && event.key === "w" && front()) { event.preventDefault(); quiet("browser_close", { id: front().id }); }
+        if (mod && event.key === "l" && front()) { event.preventDefault(); $("address").focus(); }
         if (mod && event.key === "f" && front()) { event.preventDefault(); openFind(); }
     });
     function openNew(isPrivate) {
@@ -858,11 +881,13 @@
     const keysOf = () => ({ quickAccess: $("keyQuickAccess").value, call: $("keyCall").value, fill: $("keyFill").value });
     const saveSettings = (keys) => {
         $("keysError").textContent = "";
-        ask("browser_settings", { settings: { linksInTabs: $("linksInTabs").checked, tabsOff: $("tabsOff").checked, keys: keys || keysOf() } })
+        ask("browser_settings", { settings: { websites: $("websites").checked, linksInTabs: $("linksInTabs").checked, keys: keys || keysOf() } })
             .then(() => null, (err) => { $("keysError").textContent = message(err); renderMenu(); });
     };
     $("linksInTabs").addEventListener("change", () => saveSettings());
-    $("tabsOff").addEventListener("change", () => saveSettings());
+    $("websites").addEventListener("change", () => saveSettings());
+    // the tray's "Websites in tabs…" (mod.rs show_menu)
+    window.browserWebsites = () => { picking = null; renderPicker(); setTimeout(() => { $("websitesTitle").scrollIntoView(); $("websites").focus(); }, 80); };
     // a key chosen by pressing it: its modifiers and the key, as the global-shortcut plugin reads them
     function accelerator(event) {
         const named = { " ": "Space", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
