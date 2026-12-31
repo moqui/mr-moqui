@@ -141,11 +141,11 @@ const UNSEEN: [&str; 6] = [
     "moquiSessionToken",
 ];
 
-/// "3 min ago", and the instants and keys in a url made anew. The words in another language come with the document
-/// ([`ago_words`]).
+/// "3 min ago", and the instants and keys in a url made anew: those of one save (`operationKey`, `createFormKey`), whatever the
+/// parameter with one is called. The words in another language come with the document ([`ago_words`]).
 static LOOSE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b\d+\s*(?:s|min|h|d|seconds?|minutes?|hours?|days?) ago\b|\bjust now\b|\b(?:operationKey|moquiSessionToken)=[^&\s]*|\basOfDate=\d{12,14}",
+        r"(?i)\b\d+\s*(?:s|min|h|d|seconds?|minutes?|hours?|days?) ago\b|\bjust now\b|\b(?:\w*operationKey|moquiSessionToken)=[^&\s\x22\\]*|[?&]\w*key=[\w%-]{20,}|\b\w*Date=\d{12,14}",
     )
     .expect("a fixed pattern")
 });
@@ -333,6 +333,32 @@ mod tests {
         assert!(one.alike_beside_numbers(&rows(r#"["Fence","1,001.6"]"#)));
         assert!(!one.alike_beside_numbers(&rows(r#"["Fence","1.53"],["Wall","2"]"#)));
         assert!(!one.alike_beside_numbers(&rows(r#"["Wall","1.53"]"#)));
+    }
+
+    /// The key of a save, and the present time in a link, are others each time a screen is made. What stands beside them counts.
+    #[test]
+    fn the_key_of_a_save_is_no_change() {
+        let sourcing = |key: &str, now: u64, text: &str| {
+            look(
+                &format!(
+                    r#"{{"c":[{{"t":"link","id":"l","text":"Convert","url":"/convert?requestIds=R1&operationKey=sourcing-{key}","method":"post"}},{{"t":"text","text":"{text}"}},
+                    {{"t":"link","id":"m","text":"New","url":"/new?createFormKey={key}&thruDate={now}&a={text}"}},
+                    {{"t":"list","rows":[{{"key":"R1","hidden":[{{"name":"operationKey","value":"{key}"}}],"cells":[{{"kind":"dropDown","optionsParameters":{{"operationKey":"{key}"}}}}]}}]}}]}}"#
+                ),
+                4,
+            )
+        };
+        let one = sourcing("aB3_dE6-hI9jK2mN5pQ8", 1_798_679_788_610, "Fence");
+        assert!(one.alike_beside_forms(&sourcing("zY8xW5-vU2tS9rQ6_oN3", 1_798_679_788_755, "Fence")));
+        assert!(!one.alike_beside_forms(&sourcing("aB3_dE6-hI9jK2mN5pQ8", 1_798_679_788_610, "Wall")));
+        let short = |key: &str, text: &str| {
+            look(
+                &format!(r#"{{"c":[{{"url":"/a?operationKey={key}"}},{{"text":"{text}"}}]}}"#),
+                4,
+            )
+        };
+        assert!(short("k1", "Fence").alike(&short("k2", "Fence")));
+        assert!(!short("k1", "Fence").alike(&short("k1", "Wall")), "right after the key");
     }
 
     /// The time a screen was made at is another each time; a time in it that is no such one is not.

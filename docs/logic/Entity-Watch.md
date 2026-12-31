@@ -222,7 +222,8 @@ notice), but for the text of a Knowledge page or a note.
 
 - A list that the server can tell nothing of is [looked at by the clock](#looks-by-the-clock) here too: what came into it is told
   as "Changed" up to two minutes later, without by whom. What is another in a form alone is left to its own news. Numbers alone are looked at
-  again after 40 seconds: where they went on, as the hours of a timer that runs, they are no change from then on, and a row that comes is.
+  again after 40 seconds: where they went on, as the hours of a timer that runs, they are no change until they stand still, and a row that comes is.
+  A screen that is another at each of two looks, three times in a row, is looked at by the clock no more until it is read again; news of it count as before.
 - F5 reads the dialog that is open too, also a quick create and the tray.
 - **The cursor of a list** goes with its record when rows come, go or move, as does the highlight of a board, a calendar, a tree and lanes. When
   the record is gone it stays at the place. Selected rows stay selected, and one that is gone from the list is selected no more. Another
@@ -519,8 +520,9 @@ begins with those who had none in the turn before. A row past these limits is to
 
 ### Looks by the clock
 
-A page with a list that is not held (read without the user's own authorization, not followed, or past a limit) looks at it by itself, so
-what comes into such a list is told **up to two minutes** later (`unheld-look-seconds`), and not at once. The look is the user's own
+A page with a list that is not held (read without the user's own authorization, not followed, or past a limit) looks at it by itself. So does
+one with a list of a view that reads a member with a sum of its own, when the user has an entity filter: a row of that sum is told to nobody, as the database cannot be asked whether
+the user may see it. What comes into such a list is told **up to two minutes** later (`unheld-look-seconds`), and not at once. The look is the user's own
 request for the page: it finds what they may see and nothing else.
 
 It does not go by the write, though that would be sooner. Nobody but the service knows whether the user may see the row, so a look a

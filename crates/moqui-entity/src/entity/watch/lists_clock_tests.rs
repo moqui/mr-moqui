@@ -17,12 +17,16 @@
 
 use std::sync::Arc;
 
+use moqui_db::sql::Condition;
+
 use super::super::super::now;
-use super::super::super::read::{self, pause_lists};
-use super::super::{limited, live, part, session, tab, text, THING};
-use super::grounds::{by_map, things_of};
+use super::super::super::read::{self, pause_lists, Listed};
+use super::super::{create, limited, live, part, session, tab, text, LINE, THING};
+use super::grounds::{by_map, thing, things_of};
+use super::groups::TASK_SUM;
 use super::waits::strike;
-use super::{change_task, ended, filtered, find, nobody, open, open_tasks, page, read_page, show, task, told, TASK};
+use super::{change_task, ended, filtered, find, nobody, open, open_tasks, page, read_page, show, task};
+use super::{through_thing, told, TASK};
 use crate::entity::EntityFacade;
 use crate::hooks::viewer::without_authz;
 
@@ -99,6 +103,57 @@ fn a_part_with_a_list_that_is_not_held_is_looked_at_by_the_clock() {
     assert_eq!(unheld(&facade, "bob"), none);
     let key = tab("bob", "bob");
     assert!(!watches.may_check_at(&key, "main", now() + 2 * SOONEST));
+}
+
+/// A list with a sum in it is held, and a user with a filter is told of its other rows alone: nothing says whether they may see
+/// a row of the sum. So their page looks by the clock, also where another page held the list first.
+#[test]
+fn a_list_of_a_sum_is_looked_at_too_for_a_user_with_a_filter() {
+    let facade = open();
+    thing(&facade, "T1", "ann");
+    task(&facade, "K1", "Open");
+    let shows = |members: &[&str], filter: Option<Condition>| {
+        let listed = Listed {
+            name: TASK_SUM,
+            own: None,
+            filter,
+            order: Vec::new(),
+            distinct: None,
+            members: Some(members.iter().map(ToString::to_string).collect()),
+            behind: false,
+        };
+        page(&facade, "ann", || read::show_list(read::list(&facade, listed)));
+    };
+    let answered = || {
+        while facade.watches().asks_wait() {
+            facade.watches().answer_asks(&facade);
+        }
+        told(&facade)
+    };
+    let line = |id: &str| {
+        let row = [("thingId", text("T1")), ("lineId", text(id)), ("note", text("one"))];
+        create(&facade, LINE, &row);
+        answered()
+    };
+    let hers = || Some(through_thing(&facade, "ann"));
+    let main = [Arc::from("main")];
+    let none: [Arc<str>; 0] = [];
+
+    let with_sum = ["TSK", "THG", "CNT"];
+    for _ in 0..2 {
+        shows(&with_sum, hers());
+        assert_eq!(facade.watches().stats().lists, 1);
+        assert_eq!(unheld(&facade, "ann"), main);
+    }
+    assert_eq!(line("L1"), nobody());
+    task(&facade, "K2", "Open");
+    assert_eq!(answered(), ["ann"], "a row that names itself");
+
+    shows(&with_sum, None);
+    assert_eq!(unheld(&facade, "ann"), none, "no filter");
+    assert_eq!(line("L2"), ["ann"]);
+    shows(&["TSK", "THG"], hers());
+    assert_eq!(unheld(&facade, "ann"), none, "the sum is not read");
 }
 
 /// The member that has the tab's socket hears that a list of the part is not held.

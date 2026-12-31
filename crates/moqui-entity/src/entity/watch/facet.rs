@@ -58,6 +58,8 @@ pub(super) struct List {
     pub(super) ground: Option<Ground>,
     /// The entities of a list with no filter: told when some records of one of them changed, which ones is not known.
     pub(super) wide: Box<[u32]>,
+    /// The rows of one of its entities are told to nobody ([`Made::is_untold`]), so its pages look by the clock too.
+    pub(super) untold: bool,
     /// About how much memory it takes, its facets with it but not its filter.
     pub(super) bytes: usize,
 }
@@ -765,6 +767,12 @@ pub(super) struct Made {
 }
 
 impl Made {
+    /// Whether its rows are never told: whether the user may see one is the filter's to say, and the database cannot be asked,
+    /// as nothing of the find names a row of a sum.
+    pub(super) fn is_untold(&self) -> bool {
+        self.filter.is_some() && self.keys.is_none()
+    }
+
     /// About how much memory its facet takes, without the filter.
     pub(super) fn bytes(&self) -> usize {
         let nodes = [&self.own, &self.join].into_iter().flatten().map(Node::bytes);

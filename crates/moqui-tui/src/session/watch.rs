@@ -76,6 +76,8 @@ const EARLY: u32 = 25;
 /// Where a look by the clock finds other numbers and nothing else, they may be of a clock that runs, as the hours that someone
 /// works now: they are looked at again after this long, in which hours with two decimals are others.
 const RUNS: Duration = Duration::from_secs(40);
+/// How often in a row a list may be another at each of two looks before the clock lets the part be.
+const ROUNDS: u8 = 3;
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -159,13 +161,16 @@ struct Part {
     own_until: Option<(Instant, u64)>,
     /// Another look than the one shown, to be seen a second time before it counts: some screens are another each time.
     doubt: Option<Look>,
-    restless: bool,
+    /// How often in a row it was another at each look after news that name no record. From [`ROUNDS`] on such news say nothing.
+    restless: u8,
+    /// So by the clock, which lets it be from then on: news of it count as before.
+    rounds: u8,
     /// The most time between two looks by the clock, of a part with a list that is not held, and the part of it in percent that
     /// the next comes early ([`EARLY`]).
     every: Option<Duration>,
     early: u32,
-    /// Its numbers run on by themselves: a look by the clock goes by the rest.
-    runs: bool,
+    /// Its numbers run on by themselves, as far as is known: how it was at the last look by the clock, which goes by the rest.
+    runs: Option<Look>,
     /// It writes as it is made, so it cannot be looked at, nor registered again.
     refuses: bool,
     /// The look that is on its way is to register it again before its time is up.
@@ -199,10 +204,11 @@ impl Part {
             failed: 0,
             own_until: None,
             doubt: None,
-            restless: false,
+            restless: 0,
+            rounds: 0,
             every: None,
             early: some_percent(),
-            runs: false,
+            runs: None,
             refuses: false,
             renews: false,
             changed: None,
@@ -211,7 +217,7 @@ impl Part {
 
     /// When it is looked at by the clock.
     fn by_clock(&self) -> Option<Instant> {
-        let every = self.every.filter(|_| !self.restless && !self.refuses)?;
+        let every = self.every.filter(|_| self.rounds < ROUNDS && !self.refuses)?;
         Some(self.at + every * (100 - self.early) / 100)
     }
 
@@ -222,7 +228,18 @@ impl Part {
             return Found::Nothing;
         };
         let is_numbers = shown.alike_beside_numbers(&look);
-        if shown.alike_beside_forms(&look) || (self.runs && is_numbers) {
+        if shown.alike_beside_forms(&look) {
+            self.rounds = 0;
+            return Found::Nothing;
+        }
+        if let Some(last) = self.runs.as_mut().filter(|_| is_numbers) {
+            // a clock that runs does not stand still from one look to the next: they were changes, of which this is the last
+            let is_long = self.every.is_some_and(|every| every * (100 - EARLY) / 100 >= RUNS);
+            if is_long && last.alike_beside_forms(&look) {
+                self.runs = None;
+                return Found::Another;
+            }
+            *last = look;
             return Found::Nothing;
         }
         let Some(before) = before else {
@@ -230,10 +247,12 @@ impl Part {
             return Found::Again(if is_numbers { RUNS } else { Duration::ZERO });
         };
         if before.alike_beside_forms(&look) {
+            self.rounds = 0;
             return Found::Another;
         }
         if before.alike_beside_numbers(&look) {
-            self.runs = true;
+            self.rounds = 0;
+            self.runs = Some(look);
             return if is_numbers { Found::Nothing } else { Found::Another };
         }
         if shown.alike_beside_numbers(&before) {
@@ -241,7 +260,8 @@ impl Part {
             self.doubt = Some(look);
             return Found::Again(Duration::ZERO);
         }
-        self.restless = true;
+        // two that came within a moment, or a screen that is another each time: the next look says which
+        self.rounds = self.rounds.saturating_add(1);
         Found::Nothing
     }
 
@@ -1132,6 +1152,7 @@ impl Session {
         if is_same {
             part.look = Some(look);
             (part.doubt, part.own_until) = (None, None);
+            part.restless = 0;
             // someone took it back
             part.changed = None;
             self.watch_name_changer();
@@ -1169,23 +1190,19 @@ impl Session {
         }
         part.own_until = None;
         if told.records.is_empty() {
-            if part.restless {
+            if part.restless >= ROUNDS {
                 return;
             }
             // of something it shows, or of nothing (the server was started again): seen twice before it counts
-            match part.doubt.take() {
-                None => {
-                    part.doubt = Some(look);
-                    part.told = Some(told);
-                    part.due = Some(now);
-                    return;
+            let before = part.doubt.take();
+            if !before.as_ref().is_some_and(|before| before.alike(&look)) {
+                part.restless += u8::from(before.is_some());
+                if part.restless < ROUNDS {
+                    (part.doubt, part.told, part.due) = (Some(look), Some(told), Some(now));
                 }
-                Some(before) if !before.alike(&look) => {
-                    part.restless = true;
-                    return;
-                }
-                Some(_) => {}
+                return;
             }
+            part.restless = 0;
         }
         part.doubt = None;
         self.watch_changed(&flown.key, Some(told));

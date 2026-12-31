@@ -413,8 +413,8 @@ fn a_list_that_nobody_tells_of_is_looked_at_by_the_clock() {
     assert!(shown(&session).contains("Wall") && changed(&session).is_empty());
 }
 
-/// Who does not use the terminal, or does not see it, asks for nothing; nor is a screen asked for that is another each time, or
-/// that writes as it is made.
+/// Who does not use the terminal, or does not see it, asks for nothing; nor is a screen asked for that is another at each of
+/// three looks and the ones right after them, or that writes as it is made.
 #[test]
 fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
     let server = lists();
@@ -432,11 +432,21 @@ fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
     let restless = lists();
     let mut session = open(&restless);
     hold(&mut session, &restless);
-    for (name, seconds) in [("Wall", 121), ("Gate", 1), ("Hedge", 121), ("Moat", 121)] {
-        *restless.name.lock().unwrap() = name.to_string();
-        at(&mut session, &restless, seconds);
+    for name in ["Wall", "Gate", "Hedge", "Moat"] {
+        for (more, seconds) in [("", 121), (" and more", 1)] {
+            *restless.name.lock().unwrap() = format!("{name}{more}");
+            at(&mut session, &restless, seconds);
+        }
     }
-    assert_eq!((restless.looks(), changed(&session)), (2, String::new()));
+    assert_eq!((restless.looks(), changed(&session)), (6, String::new()));
+    // news of it count as before
+    let (_, _, load) = part(&restless);
+    hears(&mut session, &restless, load, json!({ "changed": true }), 1_750);
+    at(&mut session, &restless, 1);
+    assert_eq!(
+        (restless.looks(), changed(&session).as_str()),
+        (8, "Changed, F5 reads it")
+    );
 
     let refuses = lists();
     let mut session = open(&refuses);
@@ -446,6 +456,74 @@ fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
         at(&mut session, &refuses, 121);
     }
     assert_eq!((refuses.looks(), changed(&session)), (1, String::new()));
+}
+
+/// Two rows that come within a moment, one before a look and one before the one right after it, are no screen that is another
+/// each time: they are told with the next look by the clock, and with the third one after news.
+#[test]
+fn two_rows_within_a_moment_are_told() {
+    let two = |by_news: bool| {
+        let server = lists();
+        let mut session = open(&server);
+        hold(&mut session, &server);
+        *server.name.lock().unwrap() = "Wall".to_string();
+        if by_news {
+            let (_, _, load) = part(&server);
+            hears(&mut session, &server, load, json!({ "changed": true }), 1_750);
+        } else {
+            at(&mut session, &server, 121);
+        }
+        *server.name.lock().unwrap() = "Wall, Gate".to_string();
+        at(&mut session, &server, 1);
+        assert_eq!((server.looks(), changed(&session)), (2, String::new()));
+        (server, session)
+    };
+    let (server, mut session) = two(false);
+    at(&mut session, &server, 121);
+    at(&mut session, &server, 1);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (4, "Changed, F5 reads it")
+    );
+    let (server, mut session) = two(true);
+    at(&mut session, &server, 1);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (3, "Changed, F5 reads it")
+    );
+}
+
+/// Two changes of numbers within the 40 seconds look like a clock that runs. News are told all the same, and without any the
+/// next look finds that the numbers stand still.
+#[test]
+fn numbers_that_changed_twice_are_told() {
+    let twice = || {
+        let server = lists();
+        *server.name.lock().unwrap() = "Fence 5".to_string();
+        let mut session = open(&server);
+        hold(&mut session, &server);
+        for (name, seconds) in [("Fence 6", 121), ("Fence 7", 41)] {
+            *server.name.lock().unwrap() = name.to_string();
+            at(&mut session, &server, seconds);
+        }
+        assert_eq!((server.looks(), changed(&session)), (2, String::new()));
+        (server, session)
+    };
+    let (server, mut session) = twice();
+    *server.name.lock().unwrap() = "Fence 8".to_string();
+    let (_, _, load) = part(&server);
+    hears(&mut session, &server, load, json!({ "changed": true }), 1_750);
+    at(&mut session, &server, 1);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (4, "Changed, F5 reads it")
+    );
+    let (server, mut session) = twice();
+    at(&mut session, &server, 121);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (3, "Changed, F5 reads it")
+    );
 }
 
 /// The hours of a clock that runs are others at each look and say nothing: numbers alone are looked at again after a while, and

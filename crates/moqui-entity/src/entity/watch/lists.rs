@@ -443,6 +443,11 @@ impl Hold {
         self.list.key == other.list.key && self.behind == other.behind
     }
 
+    /// Some of its rows are told to nobody.
+    pub(super) fn is_untold(&self) -> bool {
+        self.list.untold
+    }
+
     pub(super) fn is_of(&self, list: u64) -> bool {
         self.list.key == list
     }
@@ -944,6 +949,7 @@ impl Lists {
                 .clone()
                 .map(|again| Ground::new(again, find.readings.clone(), conditions().any(has_mark), super::now())),
             wide: wide.into_boxed_slice(),
+            untold: !is_ground && facets.iter().any(|(_, made)| made.is_untold()),
             bytes,
         });
         let mut facets: Vec<(u32, Arc<Facet>)> = facets

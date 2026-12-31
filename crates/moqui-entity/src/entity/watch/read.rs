@@ -80,8 +80,8 @@ pub struct Seen {
     pub(super) lag: Option<u64>,
     /// The lists, each by its condition. They go with this when no tab takes it.
     pub(super) lists: Vec<Hold>,
-    /// It has a list that is not held, for whatever reason: nobody will say what comes into it, so its page looks by the clock
-    /// ([`super::Watches::unheld`]).
+    /// It has a list that is not held, for whatever reason, or one with rows that are told to nobody ([`Hold::is_untold`]): nobody
+    /// will say what comes into it, so its page looks by the clock ([`super::Watches::unheld`]).
     pub(super) unheld: bool,
     /// What it was read by; none for what no render here read.
     pub(super) basis: Option<Basis>,
@@ -613,6 +613,7 @@ pub(crate) fn show_list(list: Option<HeldList>) {
         return;
     };
     with_reading(|reading| {
+        reading.unheld |= hold.is_untold();
         if !reading.lists.iter().any(|held| held.same_as(&hold)) {
             reading.lists.push(hold);
         }
