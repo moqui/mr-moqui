@@ -254,6 +254,13 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 - Not tried: a film of somebody's own, and an outside model.
 - VI3: 39 s of speech in the sound of a film were written down by TinyASR in 3 s with the start of the model, each sentence
   right and with its time.
+- The sound of a film (`ModelRequest.sounds`): how it is laid out decides what MiniCPM-o hears. With a system prompt of 20,000
+  characters and its usual sampling, the two sentences spoken in a film of 48 seconds were given word for word in 5 of 5 answers
+  with the sound alone, in 1 of 5 with all sounds after the pictures, in 12 of 13 with both in the order of time, and in 8 of 8
+  with a line after them that asks for what is heard and not what the pictures suggest. With that line a sound read after the
+  pictures was right in 8 of 8, without it in 2 of 5. Pieces of 30, 15, 10 and 6 seconds were heard alike; 10 was taken for its
+  times. In the drawer, 4 of 6 answers were wholly right, about that film and the end of one of 6 minutes. One gave a sentence of
+  the two, and one said that it could not listen, and did not try.
 
 **Steps**
 
@@ -266,7 +273,7 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | done (2026-12-30): `crates/moqui-ml/src/ops/delta_layer.rs`, the catalog's `amphionlive-1.0-9b` |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | done (2026-12-30): command `frames`, a part of a sound by `pcm`, and `MediaServices.get#VideoFrames`; how it works is in [Media-Helper](../docs/interfaces/Media-Helper.md#frames-for-a-model) |
-| VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | done (2026-12-30) but for sound: a video of Files or HOME's Media is read by `document_read` as pictures and what is said, for any model that sees ([Assist](../docs/ai/Assist.md#reading-documents)). Open: its sound to a model that hears, which takes sound in the server's own requests to models |
+| VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | done (2026-12-30, its sound 2026-12-31): a video of Files or HOME's Media is read by `document_read` as pictures and what is said, for any model that sees ([Assist](../docs/ai/Assist.md#reading-documents)). A built-in model that hears (the setting `hears`) has the sound of a part of up to 5 minutes too, by `MediaServices.get#SoundPart` and the view `sound` |
 | VI3 | Transcribing a video in HOME's Media, as Files does | done (2026-12-31): **Write down what is said** on a video's page, the same job with `mediaItemId`; Assist reads its words with the pictures |
 | MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-30): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
 | MO2 | Its vision and hearing: pictures, sound, and a video's frames with its sound | done (2026-12-30): `ml/minicpm_o.js` and `ml/lib/minicpm_o.js`, the catalog's `minicpm-o-5.5-q4_k_m`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#a-model-that-hears-too). Pictures reach it from the whole server, sound only through a helper's own API: a sound or a video in a message of the server is VI2 |

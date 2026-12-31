@@ -46,6 +46,11 @@ impl Target {
         self.model.behavior.vision.unwrap_or_else(|| self.is_claude())
     }
 
+    /// Whether the model takes sound in its messages: one on the built-in engine alone, so that no sound leaves this server.
+    pub fn hears(&self) -> bool {
+        self.endpoint.protocol == ProtocolId::Local && crate::local::hears(self)
+    }
+
     pub(super) fn is_claude(&self) -> bool {
         self.model.name.to_ascii_lowercase().contains("claude")
     }

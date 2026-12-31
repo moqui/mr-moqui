@@ -830,6 +830,26 @@ fn the_frames_of_a_film_are_told_apart() {
     assert!(ask(FramesAt::Times(vec![5])).is_err(), "no file");
 }
 
+/// The sound of a part comes as samples, and one longer than what was asked is refused.
+#[test]
+fn the_sound_of_a_part_is_held_to_its_length() {
+    let scratch = Scratch::new("sound");
+    let fake = fake(|config| config.write_outputs = true);
+    let pool = start(&fake, config());
+    ready(&pool);
+    let base = base(&scratch);
+    let source = scratch.source("clip.webm");
+    let samples = jobs(&pool, &base).sound(input_of(&source), 1000, 2000).unwrap();
+    assert!(!samples.is_empty() && samples.len().is_multiple_of(2));
+    assert_eq!(
+        std::fs::read_dir(&base).unwrap().count(),
+        0,
+        "nothing is left of the job"
+    );
+    fake.configure(|config| config.write_outputs = false);
+    assert!(jobs(&pool, &base).sound(input_of(&source), 0, 1000).is_err(), "no file");
+}
+
 #[test]
 fn an_output_outside_the_work_directory_is_refused() {
     let scratch = Scratch::new("output");

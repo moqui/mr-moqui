@@ -111,9 +111,10 @@ impl ImageRule {
         patches.min(self.cap)
     }
 
-    /// The tokens of a request's images.
+    /// The tokens of a request's images, and of its sounds.
     pub fn of_request(&self, request: &ModelRequest) -> u64 {
         self.tokens(request.history.iter().flat_map(|message| &message.images))
+            + request.sounds.iter().map(|sound| sound.tokens()).sum::<u64>()
     }
 
     /// Whether `images` are more than a request to the model takes.

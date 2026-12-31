@@ -476,6 +476,10 @@ file, so that a job has one output, and the server takes them apart by their len
 An agent's read tool writes nothing, so under the read fence a probe is answered and not kept, and nothing is begun
 (`prepare#Subtitles`). `DocumentSourceServices.prepare#Film` does both as the user sends the film.
 
+A model that hears is given the sound of a part too (`get#SoundPart`): the job `pcm` with `start_ms` and `end_ms`, five minutes at
+most, cut by the server into WAV files of 10 seconds, so that each has its time: a model tells which piece it heard a thing in,
+and no closer. A helper older than version 6 would give the sound of the whole film, so it is not asked. Nothing is kept of it either.
+
 ## Subtitles
 
 `read#Subtitles` (`crates/moqui-core/src/service/subtitle.rs`), in every package and with no helper, makes a file of SubRip or WebVTT, or a

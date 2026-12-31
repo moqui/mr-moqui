@@ -1006,6 +1006,11 @@ way, by **Ask Assist** on its page, from a library of the user's own or of their
 reads a transcript as long as its job is kept: until the user saves or discards it, or
 `calls/transcript@file-job-days` have passed.
 
+A model that hears ([a built-in one](Built-In-Models.md#a-model-that-hears-too)) is given the sound of a video as well, up to
+5 minutes at once, in pieces of 10 seconds with their times. It comes by itself where what is said is not in writing, and with
+`view:"sound"` in any case. So such a model needs no transcript, and hears what is no speech. No sound goes to a model
+outside this server. It is part of the one request after the read and is kept nowhere.
+
 See [the service reference](../dev/JS-Framework-Services.md#documentservices)
 for selectors, formats and limits. A saved workbook and a live sheet preview can differ. Identify which provided a price.
 

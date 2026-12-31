@@ -3077,6 +3077,7 @@
         "second_device": "auto",
         "top_k": 20,
         "batches": true,
+        "hears": true,
         "live": {"speaks": true, "sees": true}
       },
       "repository": "openbmb/MiniCPM-o-5_5-gguf",
