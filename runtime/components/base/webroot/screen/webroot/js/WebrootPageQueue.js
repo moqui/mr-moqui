@@ -465,7 +465,10 @@
     // The words of a button, without its icon's name
     const buttonWords = (button) => {
         if (!button) return "";
-        const text = button.getAttribute("aria-label") || (button.querySelector(".block") || button).textContent || button.value || "";
+        // an icon is text of its font: that of q-btn's own is beside the .block, and a link's (ScreenQvt.js) in it
+        const block = (button.querySelector(".block") || button).cloneNode(true);
+        block.querySelectorAll(".q-icon").forEach((icon) => icon.remove());
+        const text = button.getAttribute("aria-label") || block.textContent || button.value || "";
         return text.replace(/\s+/g, " ").trim();
     };
     /**

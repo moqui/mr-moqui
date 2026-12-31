@@ -18,7 +18,7 @@ const PAGE = `<!doctype html><html><head><link rel="stylesheet" href="/libs/quas
     window.asked = []; window.next = []; window.drawn = 0; window.isOnline = true;
     Object.defineProperty(navigator, 'onLine', { get: () => window.isOnline, configurable: true });
     window.chores = [{ id: 'C1', name: 'Bathroom', state: 'open' }, { id: 'C2', name: 'Kitchen', state: 'open' }];
-    const act = (chore, name, path, more) => '<m-form action="/apps/Chores/' + path + '" class="m-link-form"><input type="hidden" name="choreId" value="' + chore.id + '"><input type="hidden" name="operationKey" value="k' + drawn + '">' + (more || '') + '<q-btn type="submit" label="' + name + '"></q-btn></m-form>';
+    const act = (chore, name, path, more) => '<m-form action="/apps/Chores/' + path + '" class="m-link-form"><input type="hidden" name="choreId" value="' + chore.id + '"><input type="hidden" name="operationKey" value="k' + drawn + '">' + (more || '') + '<q-btn type="submit"><q-icon left name="check"></q-icon>' + name + '</q-btn></m-form>';
     const page = () => { drawn++; return '<h1 id="Drawn">' + drawn + '</h1><m-form id="Note" action="/apps/Chores/note" :fields-initial="{note:\\'\\'}" v-slot="f"><m-text-line name="note" label="Note" v-model="f.fields.note"></m-text-line></m-form>' +
         chores.filter((chore) => chore.state !== 'done').map((chore) => '<div class="tr" data-row="' + chore.id + '"><b>' + chore.name + ' ' + chore.state + '</b><m-queued record="Chore:' + chore.id + '" label="' + chore.name + '">' + act(chore, 'Done', 'done') +
             act(chore, 'Start', 'start') + '<m-container-dialog id="Skip_' + chore.id + '" button-text="Skip">' + act(chore, 'Skip it', 'skip', '<input name="why" value="Rain">') + '</m-container-dialog></m-queued></div>').join(''); };
@@ -41,7 +41,7 @@ const PAGE = `<!doctype html><html><head><link rel="stylesheet" href="/libs/quas
     ['m-form', 'm-text-line', 'm-dialog', 'm-container-dialog', 'm-queued', 'm-subscreens-active'].forEach((name) => app.component(name, moqui.qvt.components[name]));
     window.vm = moqui.webrootVue = app.mount('#app');
     window.row = (id) => document.querySelector('[data-row="' + id + '"]');
-    window.button = (within, text) => Array.from((within || document).querySelectorAll('button')).find((el) => (el.querySelector('.block') || el).textContent.trim() === text);
+    window.button = (within, text) => Array.from((within || document).querySelectorAll('button')).find((el) => (el.querySelector('.block') || el).textContent.trim().replace(/^check(?=.)/, '') === text);
     window.said = (id) => { const at = row(id); return at ? Array.from(at.querySelectorAll('[data-queued]')).map((el) => el.dataset.queued + ': ' + Array.from(el.children).find((one) => one.tagName === 'SPAN' && !one.className).textContent).join() : 'gone'; };
     window.online = (is) => { isOnline = is; dispatchEvent(new Event(is ? 'online' : 'offline')); };
     window.shows = () => Number(document.getElementById('Drawn').textContent);
