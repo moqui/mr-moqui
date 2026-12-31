@@ -18,13 +18,15 @@
 //! the `PATH`; and the user's own (the `TERMINAL_PROFILES` preference), which grant nothing a user who may open a shell
 //! could not type. The program gets the server's environment less every variable that names a property of the Moqui
 //! conf, with the terminal's own set (§7.3), and starts in the profile's directory, else `host-directory`, else the
-//! checkout above the runtime.
+//! checkout above the runtime. In a Flatpak that may start programs outside its sandbox (the desktop app's with Developer
+//! tools on, [`moqui_lib::flatpak`]) they run there: the person's shell and the programs found on their `PATH`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_lib::flatpak;
 use moqui_lib::node::MNode;
 use rustix::process::Signal;
 
@@ -171,8 +173,12 @@ pub(crate) fn own_profiles(json: &str) -> Vec<Profile> {
         .collect()
 }
 
-/// The server user's shell: `SHELL`, else `/bin/bash`, else `/bin/sh`.
+/// The server user's shell: `SHELL`, else `/bin/bash`, else `/bin/sh`. Outside a Flatpak's sandbox it is the person's there;
+/// the one in it is the runtime's.
 fn server_shell() -> String {
+    if flatpak::host_commands() {
+        return flatpak::host_output("printenv", &["SHELL"]).unwrap_or_else(|| "/bin/sh".to_string());
+    }
     std::env::var("SHELL")
         .ok()
         .filter(|shell| !shell.is_empty() && Path::new(shell).is_file())
@@ -182,6 +188,11 @@ fn server_shell() -> String {
 
 /// `command` as a file to run: a path that is a file, or a name found on the `PATH`.
 pub(crate) fn resolve(command: &str) -> Option<PathBuf> {
+    if flatpak::host_commands() {
+        return flatpak::host_output("sh", &["-c", "command -v -- \"$0\"", command])
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+    }
     if command.contains('/') {
         let path = PathBuf::from(command);
         return path.is_file().then_some(path);
@@ -526,6 +537,11 @@ impl Launch {
             // another account's program gets nothing of the server's own environment (§4.6)
             server: if run_as.is_some() {
                 Vec::new()
+            } else if flatpak::host_commands() {
+                // the sandbox's paths are nothing outside it, where the program has the person's environment; the language is
+                std::env::vars()
+                    .filter(|(name, _)| name == "LANG" || name == "LANGUAGE" || name.starts_with("LC_"))
+                    .collect()
             } else {
                 std::env::vars().collect()
             },

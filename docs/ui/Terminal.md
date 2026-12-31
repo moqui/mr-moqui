@@ -363,7 +363,9 @@ typo never turns it on (and `true` on a production instance is a warning in the 
 ## The Desktop and Mobile apps, and phones
 
 - The Desktop app's node in process carries the terminal as a browser does, and is local. The command line and shells
-  need its tray's Developer tools on, which makes the node a dev instance.
+  need its tray's Developer tools on, which makes the node a dev instance. In the Linux app's Flatpak they run on the
+  computer, outside its sandbox, once you have allowed it as the tray's Developer tools asks; without that they are the
+  sandbox's own `sh`.
 - As a client of a remote server, the Desktop and Android apps' host carries `/termws` with binary frames, signed in by
   the device's login key. A key is never a recent sign-in, so a command line or a shell from another machine first asks
   for your password (and code) in the app: Confirm it is you, which answers a ticket for a few minutes.

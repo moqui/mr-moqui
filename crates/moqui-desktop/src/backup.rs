@@ -101,6 +101,9 @@ impl Default for Settings {
     }
 }
 
+/// The place the note names where the app has no folder of the person's to write to (a Flatpak, [`default_folder`]).
+const OWN_FOLDER: &str = "The app's own data, which goes with the app: choose a folder in the tray's Backups";
+
 /// What the user is told once, at the first start with the nightly backup on: what a dump holds, where it goes, that
 /// it is sealed to the backup key and to save the key, and how to stop it (SEC-CLI-114).
 pub(crate) const NOTICE: &str = "Each night MR Moqui backs up all its data (every record, with the accounts' password \
@@ -189,9 +192,10 @@ pub(crate) fn save(config_dir: &Path, settings: &Settings) -> std::io::Result<()
 }
 
 /// The folder when the user chose none: [`DEFAULT_FOLDER`] in `documents`, except in a development run (`dev`),
-/// which keeps the framework's `runtime/db/backup` (none here).
-pub(crate) fn default_folder(dev: bool, documents: Option<&Path>) -> Option<PathBuf> {
-    if dev {
+/// which keeps the framework's `runtime/db/backup` (none here), and in a Flatpak (`flatpak`): the documents it sees are
+/// none of the person's, and what is written there is gone when the app quits.
+pub(crate) fn default_folder(dev: bool, flatpak: bool, documents: Option<&Path>) -> Option<PathBuf> {
+    if dev || flatpak {
         return None;
     }
     documents.map(|documents| documents.join(DEFAULT_FOLDER))
@@ -343,8 +347,7 @@ pub(crate) fn node_properties(app: &AppHandle) -> Vec<(&'static str, String)> {
             .folder
             .clone()
             .or_else(|| default_folder_of(app))
-            .map(|folder| folder.display().to_string())
-            .unwrap_or_default();
+            .map_or_else(|| OWN_FOLDER.to_string(), |folder| folder.display().to_string());
         notify(app, "Nightly backups go to", Some(&format!("{place}\n{NOTICE}")));
         settings.told = true;
         settings.key_told = true;
@@ -379,7 +382,11 @@ pub(crate) fn node_properties(app: &AppHandle) -> Vec<(&'static str, String)> {
 }
 
 fn default_folder_of(app: &AppHandle) -> Option<PathBuf> {
-    default_folder(tauri::is_dev(), app.path().document_dir().ok().as_deref())
+    default_folder(
+        tauri::is_dev(),
+        crate::os::flatpak::here(),
+        app.path().document_dir().ok().as_deref(),
+    )
 }
 
 /// Add the Backups submenu before the menu's last item (Quit).
@@ -936,7 +943,7 @@ fn restore(app: &AppHandle, dump: &Path, key: Option<&str>) {
             state.restarting.store(false, Ordering::SeqCst);
         }
         // the framework boots once per process: the app starts again
-        Mode::InProcess => app.request_restart(),
+        Mode::InProcess => crate::os::flatpak::request_restart(app),
         Mode::Client => state.restarting.store(false, Ordering::SeqCst),
     }
 }

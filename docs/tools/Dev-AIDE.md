@@ -1292,6 +1292,9 @@ What an agent's specs and commands run in (`run_specs`, `container`), where Podm
 - **Settings** shows whether it is on, whether Rust is built there, or what to do; **Check the image** starts the server's `moqui` in it, as the first run
   does.
 
+- **In the desktop app's Flatpak** the engine, `git` and `cargo` are the computer's, once you have allowed the app's
+  Developer tools outside its sandbox ([Downloads](../Downloads.md#the-desktop-app-on-linux)).
+
 ### Builds of Rust
 
 With the image of `podman/build.sh --agent-image --chromium --rust` an agent builds and tests the Rust of its tree with
