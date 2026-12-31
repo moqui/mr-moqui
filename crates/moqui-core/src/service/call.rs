@@ -2006,6 +2006,21 @@ fn execute(
     if matches!(def.kind, ServiceKind::Rust | ServiceKind::Native) {
         crate::context::proposed::refuse_service(&def.name, &def.location)?;
     }
+    // the page of a tab rests on what it reads
+    let setup = def.sets_up().then(crate::entity::watch::read::begin_setup).flatten();
+    let out = run_kind(def, parameters, facade, call)?;
+    if let Some(setup) = setup {
+        setup.end();
+    }
+    Ok(out)
+}
+
+fn run_kind(
+    def: &ServiceDef,
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+    call: AutoCall,
+) -> Result<BTreeMap<String, Value>, LibError> {
     match def.kind {
         ServiceKind::Rust => match def.rust_fn {
             Some(run) => run(parameters, facade),

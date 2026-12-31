@@ -193,6 +193,24 @@ impl AppWebview {
     });
   }
 
+  /// MR Moqui patch: move X11's keyboard focus to this view. Chromium activates its window by asking the window
+  /// manager, which leaves a child window alone, so between two views of a window the keyboard stayed with the first.
+  /// Only from the same toplevel: a view focused while another application has the keyboard does not take it.
+  pub(crate) fn take_keyboard(&self) {
+    let xid = self.host.window_handle() as xlib::Window;
+    if xid == 0 || self.offscreen.is_some() || self.native_visible() != Some(true) {
+      return;
+    }
+    with_cef_display((), |xlib, display| unsafe {
+      let (mut focus, mut revert) = (0, 0);
+      (xlib.XGetInputFocus)(display, &mut focus, &mut revert);
+      // none and the pointer's root are no window (None and PointerRoot)
+      if focus > 1 && focus != xid && toplevel_of(xlib, display, focus) == toplevel_of(xlib, display, xid) {
+        (xlib.XSetInputFocus)(display, xid, xlib::RevertToParent, xlib::CurrentTime);
+      }
+    });
+  }
+
   /// MR Moqui patch: the bounds last asked for applied again, which sizes the window for its
   /// root position now (`apply_physical_bounds`).
   pub(crate) fn reapply_physical_bounds(&self, scale: f64) {
@@ -204,6 +222,31 @@ impl AppWebview {
       self.apply_physical_bounds(scale, x, y, width, height);
       self.host.was_resized();
     }
+  }
+}
+
+/// MR Moqui patch: the ancestor of `xid` that is the root window's child (the toplevel, or its frame under a window
+/// manager that makes one), `None` for a window that has gone.
+unsafe fn toplevel_of(xlib: &xlib::Xlib, display: *mut xlib::Display, xid: xlib::Window) -> Option<xlib::Window> {
+  let mut window = xid;
+  loop {
+    let (mut root, mut parent, mut count) = (0, 0, 0);
+    let mut children = std::ptr::null_mut();
+    // SAFETY: as the caller's: CEF's open display, and the child list is freed once.
+    let found = unsafe {
+      let found = (xlib.XQueryTree)(display, window, &mut root, &mut parent, &mut children, &mut count);
+      if !children.is_null() {
+        (xlib.XFree)(children.cast());
+      }
+      found
+    };
+    if found == 0 || parent == 0 {
+      return None;
+    }
+    if parent == root {
+      return Some(window);
+    }
+    window = parent;
   }
 }
 

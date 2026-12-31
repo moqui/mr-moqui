@@ -29,6 +29,7 @@ mod client;
 mod download;
 mod node;
 mod os;
+mod pages;
 mod pdf;
 mod printing;
 mod runtime_dir;
@@ -45,8 +46,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use node::{Event, Node};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_runtime_cef::WebviewWindowBuilderCefExt;
 
 /// The node of this app, until it quits, and what it was started with, for a restart.
 #[derive(Default)]
@@ -144,30 +145,47 @@ pub fn run() {
             bridge::tell_focus(app, false);
             tools::call::main_focus(app, false);
         }
+        // another window of the app: its tabs close first, each page asked, and it goes with the last
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if pages::is_other_window(&label) && browser::has_tabs(app, &label) => {
+            api.prevent_close();
+            browser::close_window(app, &label);
+        }
         RunEvent::WindowEvent {
             label,
             event: WindowEvent::Destroyed,
             ..
-        } if label.starts_with("remote-") => client::window_closed(app, &label),
+        } if pages::is_other_window(&label) => browser::window_gone(app, &label),
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Focused(true),
+            ..
+        } if pages::is_other_window(&label) => browser::focused(app, &label),
         // the main window's page knows whether the user sees it (a call ringing notifies when not: WebrootCall.js)
         RunEvent::WindowEvent {
             label,
             event: WindowEvent::Focused(focused),
             ..
         } if label == "main" => {
+            if focused {
+                browser::focused(app, &label);
+            }
             bridge::tell_focus(app, focused);
             // the call's mini window while the main window is not in front (plans/archive/Autofill-Tools.md §3.9)
             tools::call::main_focus(app, focused);
         }
-        // the web tabs, the chrome and the side panel follow the window's size
+        // the tabs, the chrome and the side panel follow the window's size
         RunEvent::WindowEvent {
             label,
             event: WindowEvent::Resized(_),
             ..
-        } if label == "main" => {
+        } if label == "main" || pages::is_other_window(&label) => {
             // off the main thread: the window's size is asked of it
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { browser::relayout(&app) });
+            tauri::async_runtime::spawn(async move { browser::relayout(&app, &label) });
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
@@ -208,7 +226,7 @@ pub fn run() {
 /// Chromium's own requests to Google (plans/archive/Security-Review.md SEC-CLI-123): Safe Browsing is off, as its list updates
 /// are a standing request for the app's own windows, which show its servers' pages and send other links to the system
 /// browser. The web tabs and their downloads are so not checked against it, which the guide says (docs/ui/Desktop-Client.md
-/// "Web tabs"), and links open in the system browser unless the user chooses otherwise. The component updater stays on:
+/// "Websites in tabs"), and links open in the system browser unless the user chooses otherwise. The component updater stays on:
 /// it keeps the certificate revocation set and the Certificate Transparency log list current. Spell checking stays on,
 /// which fetches a language's dictionary the first time.
 fn cef() -> tauri_runtime_cef::Cef {
@@ -238,7 +256,6 @@ fn cef() -> tauri_runtime_cef::Cef {
 /// The window, on the splash page until the node answers. Links off the node go to the system browser.
 fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<WebviewWindow> {
     let navigation = Arc::clone(origin);
-    let popup = Arc::clone(origin);
     let linking = app.clone();
     let popping = app.clone();
     // Where the window opens, known before it does: its first navigation is checked against it.
@@ -251,21 +268,15 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
         .on_download(bridge::on_download)
         .on_permission_request(bridge::on_permission)
         .on_page_load(|window, payload| {
-            // a page of the node in process loses its sockets when it loads again
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                if let Some(sockets) = window.app_handle().try_state::<moqui_client::bridge::Sockets>() {
-                    sockets.close_for(window.label());
-                }
+                bridge::page_left(window.app_handle(), window.label());
             }
         })
         .on_navigation(move |url| stays_in_app(&linking, url, navigation.get()))
-        .on_new_window(move |url, _features| {
-            if stays_in_app(&popping, &url, popup.get()) {
-                NewWindowResponse::Allow
-            } else {
-                NewWindowResponse::Deny
-            }
+        .on_new_window(move |url, features| {
+            pages::new_window(&popping, browser::MAIN, &url, features.size())
         })
+        .web_hooks(pages::hooks(app, browser::MAIN))
         .build()?;
     if let Ok(opened) = window.url() {
         if matches!(opened.scheme(), "http" | "https") && opened.origin() != splash::base().origin() {
@@ -275,6 +286,7 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
             );
         }
     }
+    browser::chrome::begin(app, browser::MAIN);
     Ok(window)
 }
 
@@ -347,7 +359,67 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// The tray's Developer tools, kept to show again what is when the person changes their mind ([`ask_host_access`]).
 struct DevToolsItem(tauri::menu::CheckMenuItem<tauri::DynRuntime>);
 
-/// The tray icon: Show, or a left click on the icon, brings the window back, Restart node stops and starts the node, the
+/// The tray's New window and New tab, off until the node answers.
+struct PageItems([MenuItem<tauri::DynRuntime>; 2]);
+
+/// The menu bar on macOS: Tauri's own, with New Window, New Tab and Close Tab in File. Its Close Window items go, whose
+/// ⌘W would close a window under its tabs. Elsewhere there is no menu bar, and the pages' keys are the hooks'
+/// (`browser::keys`). The items' events come to the tray's handler ([`on_menu`]), which hears every menu's.
+fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<tauri::DynRuntime>> {
+    use tauri::menu::MenuItemKind;
+    let menu = Menu::default(app)?;
+    for item in menu.items()? {
+        let MenuItemKind::Submenu(submenu) = item else { continue };
+        for inner in submenu.items()? {
+            if let MenuItemKind::Predefined(close) = &inner {
+                if close.text()?.starts_with("Close") {
+                    submenu.remove(close)?;
+                }
+            }
+        }
+        if submenu.text()? == "File" {
+            for (at, (id, text, key)) in [
+                ("new-window", "New Window", "CmdOrCtrl+N"),
+                ("new-tab", "New Tab", "CmdOrCtrl+T"),
+                ("close-tab", "Close Tab", "CmdOrCtrl+W"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                submenu.insert(&MenuItem::with_id(app, id, text, true, Some(key))?, at)?;
+            }
+        }
+    }
+    Ok(menu)
+}
+
+/// A choice in the tray's menu, or in macOS's menu bar.
+fn on_menu(app: &AppHandle, id: &str) {
+    let in_last = |action: browser::keys::Action| {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { browser::keys::run(&app, &browser::last_window(&app), action) });
+    };
+    match id {
+        "show" => show_main(app),
+        "new-window" => in_last(browser::keys::Action::NewWindow),
+        "new-tab" => pages::new_tab(app),
+        "close-tab" => in_last(browser::keys::Action::CloseTab),
+        "quick-access" => tools::viewer::show(app),
+        "websites" => browser::show_menu(app),
+        "restart-node" => restart(app),
+        "node-mode" => switch_node_mode(app),
+        "node-ports" => os::open_node_page(app, "/qapps/system/Conf/ServicesPorts"),
+        "node-devtools" => switch_dev_tools(app),
+        "client-mode" => switch_client_mode(app),
+        "quit" => app.exit(0),
+        id => {
+            let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id) || updates::on_menu_event(app, id);
+        }
+    }
+}
+
+/// The tray icon: Show, or a left click on the icon, brings the window back, New window and New tab open a page of the
+/// app, Restart node stops and starts the node, the
 /// node item switches its mode, Services and ports opens the page that turns the node's listeners on, Developer tools
 /// makes the node a dev instance with the Dev AIDE (a build with `devtools`), the client item makes the app a client of a
 /// server (or a node again), Quit stops the node and quits. A client has no node items and no backups.
@@ -393,8 +465,16 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
         }
         menu
     };
-    let web_tabs = MenuItem::with_id(app, "web-tabs", "Web tabs…", true, None::<&str>)?;
-    menu.insert(&web_tabs, 2)?;
+    let websites = MenuItem::with_id(app, "websites", "Websites in tabs…", true, None::<&str>)?;
+    menu.insert(&websites, 2)?;
+    let page_item = |id: &str, text: &str| MenuItem::with_id(app, id, text, mode == node::Mode::Client, None::<&str>);
+    let pages = [page_item("new-window", "New window")?, page_item("new-tab", "New tab")?];
+    menu.insert(&pages[0], 1)?;
+    menu.insert(&pages[1], 2)?;
+    app.manage(PageItems(pages));
+    if cfg!(target_os = "macos") {
+        app.set_menu(menu_bar(app)?)?;
+    }
     os::add_tray_items(app, &menu)?;
     updates::add_tray_item(app, &menu)?;
     if mode != node::Mode::Client {
@@ -403,20 +483,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("MR Moqui")
         .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => show_main(app),
-            "quick-access" => tools::viewer::show(app),
-            "web-tabs" => browser::show_menu(app),
-            "restart-node" => restart(app),
-            "node-mode" => switch_node_mode(app),
-            "node-ports" => os::open_node_page(app, "/qapps/system/Conf/ServicesPorts"),
-            "node-devtools" => switch_dev_tools(app),
-            "client-mode" => switch_client_mode(app),
-            "quit" => app.exit(0),
-            id => {
-                let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id) || updates::on_menu_event(app, id);
-            }
-        });
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
     // a left click shows the window, as the menu's first item does; on macOS it opens the menu, as menu bar icons do
     if cfg!(not(target_os = "macos")) {
         tray = tray.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
@@ -717,6 +784,13 @@ fn node_listens(app: &AppHandle, origin: &OnceLock<Url>, qapps: &str) {
             if let Some(window) = app.get_webview("main") {
                 if let Err(err) = window.navigate(url) {
                     start_failed(app, &format!("could not open {qapps}: {err}"));
+                }
+            }
+            pages::reload(app);
+            browser::chrome::tell(app);
+            if let Some(items) = app.try_state::<PageItems>() {
+                for item in &items.0 {
+                    let _ = item.set_enabled(true);
                 }
             }
         }

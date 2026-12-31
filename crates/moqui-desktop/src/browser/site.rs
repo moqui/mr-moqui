@@ -164,6 +164,7 @@ pub(crate) fn hooks(app: &AppHandle, label: &str) -> WebContentHooks {
             permission_asked(&permissions, &permission_label, ask)
         })),
         auth: Some(Arc::new(move |ask| auth_asked(&auths, &auth_label, ask))),
+        ..WebContentHooks::default()
     }
 }
 
@@ -273,7 +274,7 @@ pub(crate) fn answer_link(app: &AppHandle, id: u64, open: bool) -> Result<(), St
     };
     if open {
         crate::os::opened(app, vec![pending.url]);
-        super::select(app, None);
+        super::show_home(app);
     } else {
         chrome::tell(app);
     }
@@ -584,10 +585,9 @@ pub(crate) fn forget(app: &AppHandle, profile: &str, origin: &str, name: &str) -
     let mut entries = store::permissions(&root, profile);
     store::forget(&mut entries, origin, name);
     let open = moqui_lib::sync::lock(&super::browser(app).tabs)
-        .tabs
-        .iter()
-        .find(|tab| tab.profile == profile && !tab.private)
-        .map(|tab| tab.label.clone());
+        .all()
+        .find(|(_, tab)| tab.kind == super::Kind::Web && tab.profile == profile && !tab.private)
+        .map(|(_, tab)| tab.label.clone());
     if let (Some(label), Some(kind)) = (open, kind_of(name)) {
         if let Some(webview) = app.get_webview(&label) {
             store::take_resets(&mut entries);
@@ -599,8 +599,8 @@ pub(crate) fn forget(app: &AppHandle, profile: &str, origin: &str, name: &str) -
     Ok(())
 }
 
-/// What a key of a tab does in the chrome, before the page sees it: `find` (⌘F or Ctrl+F), `address` (⌘L), `new-tab`
-/// (⌘T), `close-tab` (⌘W); any other key is the page's.
+/// What a key of a website does in the chrome, before the page sees it: `find` (⌘F or Ctrl+F), `address` (⌘L); any other
+/// key is the tabs' (`keys::action`) or the page's.
 pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
     if !key.down || !key.primary() || key.alt {
         return None;
@@ -608,8 +608,6 @@ pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
     match (key.key_code, key.shift) {
         (70, false) => Some("find"),
         (76, false) => Some("address"),
-        (84, false) => Some("new-tab"),
-        (87, false) => Some("close-tab"),
         _ => None,
     }
 }
@@ -617,20 +615,25 @@ pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
 /// A key of tab `label`: the chrome's when it names one of its actions (or Escape while a find is open), else the
 /// page's.
 fn tab_key(app: &AppHandle, label: &str, key: &WebKey) -> bool {
-    let finding = super::tab_of(app, label).is_some_and(|tab| tab.find.is_some());
+    if super::keys::pressed(app, label, key) {
+        return true;
+    }
+    let Some(tab) = super::tab_of(app, label) else {
+        return false;
+    };
+    let finding = tab.find.is_some();
     let action = match key_action(key) {
         Some(action) => action,
         None if finding && key.down && key.key_code == 27 => "find-close",
         None => return false,
     };
     // the chrome runs it and takes the keyboard, off this thread (CEF's UI thread)
-    let handle = app.clone();
+    let (handle, tab) = (app.clone(), tab.id);
     tauri::async_runtime::spawn(async move {
-        if let Some(chrome) = handle.get_webview(chrome::CHROME) {
+        let window = super::window_of(&handle, tab);
+        if let Some(chrome) = handle.get_webview(&chrome::label_in(&window)) {
             let _ = chrome.eval(format!("window.browserKey && window.browserKey({})", json!(action)));
-            if action != "close-tab" {
-                let _ = chrome.set_focus();
-            }
+            let _ = chrome.set_focus();
         }
     });
     true

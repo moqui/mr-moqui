@@ -231,8 +231,7 @@ feature("a deleted record's values are in the log, one change, and read as delet
 
 feature("an administrative action on an account leaves a row with the actor, the session and the reason", {
     when() {
-        const confirmed = invoke("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: "moqui"})
-        assert(!confirmed.error, confirmed.error)
+        signedInAgo()
         const revoked = invoke("org.moqui.admin.IdentityServices.revoke#AccountAccess", {
             userId: users.none,
             kindList: ["loginKeys", "appPasswords"],

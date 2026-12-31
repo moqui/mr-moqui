@@ -24,7 +24,8 @@ feature("the focus in a field, on a link or on the button of a save, and a dialo
             const all = (css) => Array.from(document.querySelectorAll(css))
             const labelled = (name) => all("[id^=Own_] button, .m-link-form button, [data-dialog-id^=Keep_] button").filter((el) => el.textContent.trim().endsWith(name))
             const shown = () => all("form.m-link-form").map((el) => Array.from(el.querySelectorAll("input:not([name=isPaused])"), (one) => one.value).join(" ")).join()
-            moqui.focusBack.LOOK = 10
+            // it is looked for some times in each wait below
+            moqui.focusBack.LOOK = 4
             // whose entry an element is in
             const of = (el) => {
                 const form = el && moqui.watch.forms().find((one) => one.$el && one.$el.contains && one.$el.contains(el))
@@ -38,7 +39,7 @@ feature("the focus in a field, on a link or on the button of a save, and a dialo
                 asked.length = 0
                 moqui.inPlace.reload(vm.activeContainers.Panel)
                 await until(() => asked.some((one) => one.startsWith("Order")) && idle() && shown() === names)
-                await wait(80)
+                await wait(25)
             }
             const [a, b, c] = [["A", ["1", "2"]], ["B", ["1", "2"]], ["C", ["1"]]]
             const out = {}
@@ -88,7 +89,7 @@ feature("the focus in a field, on a link or on the button of a save, and a dialo
                 window.groups = [b, c]
                 save.click()
                 await until(() => shown() === "B 1,B 2,C 1" && idle())
-                await wait(150)
+                await wait(60)
                 out["save" + (anew ? " anew" : "")] = of(document.activeElement)
                 window.anew = false
                 await read([a, b, c])
@@ -98,7 +99,7 @@ feature("the focus in a field, on a link or on the button of a save, and a dialo
                 const { loads } = window
                 moqui.watch.forms().find((one) => one.$el && one.$el.contains(document.querySelector(".q-dialog input[name=note]"))).submitForm()
                 await until(() => idle() && (!anew || window.loads > loads))
-                await wait(150)
+                await wait(60)
                 out["keep" + (anew ? " anew" : "")] = of(document.querySelector(".q-dialog input[name=note]"))
                 Object.values(vm.activeContainers).concat(Array.from(moqui.watch.dialogs)).forEach((one) => { if (one.isShown === true) one.isShown = false })
                 await until(() => !document.querySelector(".q-dialog"))
@@ -141,8 +142,8 @@ feature("in a list with a form in each row the focus stays in a field, on a save
             const all = (css) => Array.from(document.querySelectorAll(css))
             const labelled = (name) => all(".tbody button").filter((el) => el.textContent.trim().endsWith(name))
             const seqs = () => moqui.watch.forms().filter((one) => one.$attrs.name && one.$attrs.name.startsWith("Item_")).map((one) => one.fields.seq + one.fields.price).join()
-            moqui.focusBack.LOOK = 10
-            moqui.focusBack.LATE = 60
+            moqui.focusBack.LOOK = 4
+            moqui.focusBack.LATE = 25
             // what has the focus: a field, a button or a row, and of which row
             const at = () => {
                 const el = document.activeElement
@@ -151,13 +152,15 @@ feature("in a list with a form in each row the focus stays in a field, on a save
                 const entry = el.closest(".m-link-form")
                 return (el === row ? "row" : el.name || el.textContent.trim()) + " " + moqui.watch.forms().find((one) => one.$el.parentElement === row).fields.seq + (entry ? " " + entry.querySelector("[name=entry]").value : "")
             }
+            // looked for some times, and longer where the row that is there now takes it only after a while
+            const settled = async () => { await wait(15); for (let left = 10; left && at() === "none"; left--) await wait(10) }
             const drawn = async (now, quiet) => {
                 rows = now
                 asked.length = 0
                 if (quiet) moqui.inPlace.reload(vm.activeContainers.Panel)
                 else moqui.inPlace.again(vm, null, false, false)
                 await until(() => asked.some((one) => one.startsWith("Order")) && idle() && seqs() === now.map(([seq, price]) => seq + price).join())
-                await wait(60)
+                await settled()
             }
             const [a, b, c] = [["A", "5"], ["B", "7"], ["C", "9"]]
             const finds = { field: () => all(".tbody input[name=note]"), save: () => labelled("Save"), take: () => labelled("Take") }
@@ -182,7 +185,8 @@ feature("in a list with a form in each row the focus stays in a field, on a save
                 window.meanwhile = now
                 el().click()
                 await until(() => rows === now && idle() && seqs() === now.map(([seq, price]) => seq + price).join())
-                await wait(200)
+                await wait(40)
+                await settled()
                 return at()
             }
             const own = []

@@ -230,6 +230,67 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
     assert!(resolved.denied_commands.is_empty());
 }
 
+/// A page of the node in a tab has the commands about itself, and none of what there is one of (the notifications, the
+/// counts, the presence, the calls) nor the setup secret, which are Home's; the sockets come with the node in process.
+#[test]
+fn a_page_in_a_tab_resolves_to_the_commands_about_itself() {
+    use std::collections::BTreeMap;
+    use tauri::utils::acl::manifest::Manifest;
+    use tauri::utils::acl::resolved::Resolved;
+    use tauri::utils::platform::Target;
+    use tauri::{ipc::RuntimeCapability, utils::acl::capability::CapabilityFile};
+
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/gen/schemas/acl-manifests.json");
+    let acl: BTreeMap<String, Manifest> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let own = [
+        "capture_choose",
+        "capture_ink",
+        "capture_overlay",
+        "capture_overlay_close",
+        "capture_page",
+        "capture_sources",
+        "desktop_print",
+        "open_external",
+        "open_in_shell",
+        "plugin:notification|is_permission_granted",
+        "secure_screen",
+    ];
+    for (origin, sockets) in [
+        ("http://127.0.0.1:18080", &[][..]),
+        (
+            crate::node::scheme::NODE_ORIGIN,
+            &["socket_close", "socket_open", "socket_send"][..],
+        ),
+    ] {
+        let CapabilityFile::Capability(capability) = crate::pages::capability(origin).build() else {
+            panic!("one capability");
+        };
+        let resolved = Resolved::resolve(
+            &acl,
+            [(capability.identifier.clone(), capability)].into(),
+            Target::current(),
+        )
+        .unwrap();
+        let mut commands: Vec<&str> = resolved.allowed_commands.keys().map(String::as_str).collect();
+        commands.sort_unstable();
+        let mut wanted = [&own[..], sockets].concat();
+        wanted.sort_unstable();
+        assert_eq!(commands, wanted, "{origin}");
+    }
+}
+
+/// Two pages of a window may each ask for its screen protection: it stays while either does.
+#[test]
+fn a_window_is_protected_while_one_of_its_pages_asks() {
+    let mut secured = HashMap::new();
+    hold(secured.entry("main".to_string()).or_default(), "viewOnce", true);
+    hold(secured.entry("page-1".to_string()).or_default(), "viewOnce", true);
+    hold(secured.entry("main".to_string()).or_default(), "viewOnce", false);
+    assert!(!holds(&secured, "main"));
+    assert!(holds(&secured, "page-1"), "one page's release is not another's");
+    assert!(!holds(&secured, "page-2"));
+}
+
 /// The app's capabilities name webviews, not windows: Tauri grants a command when either label matches, so a child
 /// webview in the main window or an app window (a web tab, `web-<n>`) gets none of their commands
 /// (plans/archive/Autofill-Tools.md §3.2 rule 2).
@@ -256,6 +317,14 @@ fn a_child_webview_of_an_app_window_resolves_to_no_command() {
         ("main", one(capability("http://127.0.0.1:18080").build())),
         ("main", one(capability(crate::node::scheme::NODE_ORIGIN).build())),
         ("main", splash),
+        (
+            "page-3",
+            one(crate::pages::capability("http://127.0.0.1:18080").build()),
+        ),
+        (
+            "page-3",
+            one(crate::pages::capability(crate::node::scheme::NODE_ORIGIN).build()),
+        ),
     ];
     for (_, builder) in crate::client::windows::capabilities() {
         let capability = one(builder.build());

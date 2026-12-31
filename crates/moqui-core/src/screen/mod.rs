@@ -449,9 +449,17 @@ fn handle(
         }
     };
     // What the last response saved for this request sits under the request's own parameters.
-    let saved = user::session::take_saved_parameters();
-    let error_parameters = user::session::take_error_parameters();
-    let once = !saved.is_empty() || !error_parameters.is_empty();
+    // A look of a page is not the request they are for: it is to answer what the page was answered.
+    let (saved, error_parameters) = if crate::watch::check::checking() {
+        Default::default()
+    } else {
+        (
+            user::session::take_saved_parameters(),
+            user::session::take_error_parameters(),
+        )
+    };
+    // the inputs of a refused form make an answer another one only where it asks for them (`web::saved_for_page`)
+    let once = !saved.is_empty();
     let own = parameters;
     let mut saved_names: std::collections::BTreeSet<String> =
         saved.keys().filter(|name| !own.contains_key(*name)).cloned().collect();

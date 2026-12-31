@@ -110,6 +110,32 @@ fn open_members<const COUNT: usize>(more: &str) -> [EntityFacade; COUNT] {
             <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
             <alias name="statusId" entity-alias="TSK"/><alias name="tasks" entity-alias="TSK" field="taskId" function="count"/>
         </view-entity>
+        <view-entity entity-name="WatchLineCount" package="moqui.test">
+            <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine"/>
+            <alias name="thingId" entity-alias="LIN"/><alias name="lineCount" entity-alias="LIN" field="lineId" function="count"/>
+        </view-entity>
+        <view-entity entity-name="WatchTaskSum" package="moqui.test">
+            <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
+            <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing" join-from-alias="TSK" join-optional="true">
+                <key-map field-name="thingId"/></member-entity>
+            <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine" join-from-alias="TSK" join-optional="true">
+                <key-map field-name="thingId"/></member-entity>
+            <member-entity entity-alias="CNT" entity-name="moqui.test.WatchLineCount" join-from-alias="THG" join-optional="true"
+                    sub-select="true"><key-map field-name="thingId"/></member-entity>
+            <alias name="taskId" entity-alias="TSK"/><alias name="statusId" entity-alias="TSK"/>
+            <alias name="thingId" entity-alias="TSK"/><alias name="taskLabel" entity-alias="TSK" field="label"/>
+            <alias name="ownerId" entity-alias="THG"/><alias name="thingLabel" entity-alias="THG" field="label"/>
+            <alias name="note" entity-alias="LIN"/><alias name="lineCount" entity-alias="CNT"/>
+            <alias name="tasks" entity-alias="TSK" field="taskId" function="count"/>
+            <alias name="lastLabel" entity-alias="TSK" field="label" function="max"/>
+            <alias name="notes" entity-alias="LIN" field="note" function="count"/>
+        </view-entity>
+        <view-entity entity-name="WatchBusyThing" package="moqui.test">
+            <member-entity entity-alias="TSK" entity-name="moqui.test.WatchTask"/>
+            <alias name="thingId" entity-alias="TSK"/><alias name="tasks" entity-alias="TSK" field="taskId" function="count"/>
+            <entity-condition><having-econditions><econdition field-name="tasks" operator="greater" value="1"/></having-econditions>
+            </entity-condition>
+        </view-entity>
         <view-entity entity-name="WatchThingLine" package="moqui.test">
             <member-entity entity-alias="THG" entity-name="moqui.test.WatchThing"/>
             <member-entity entity-alias="LIN" entity-name="moqui.test.WatchLine" join-from-alias="THG">

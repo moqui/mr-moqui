@@ -32,20 +32,23 @@ Two origins, each an app scheme of the host:
   answered with its own policy (`moqui_client::assets`). It forwards the server's data to the current account's server:
   its JSON, images, media and downloads, never its pages, frames or scripts. Its query parameters are read only on a
   load the host started.
-- **App windows**, `moqui-app` (`http://moqui-app.localhost`, windows `remote-<n>`), show the server's own `/qapps`;
-  the scheme forwards everything.
+- **App windows**, `moqui-app` (`http://moqui-app.localhost`, webviews `remote-<n>`), show the server's own `/qapps`;
+  the scheme forwards everything. Each is a tab, in the main window or another ([Windows and tabs](#windows-and-tabs));
+  "app window" below is such a page.
 
 Each request carries the key in the `login_key` header; the pages hold no credential and send no cookie. The host's own
 502, when the server is not reached, is marked `X-Moqui-Offline: unreachable`; an answer from the store is marked
 `X-Moqui-Offline: 1`. How the schemes work around Chromium's handling of their HTML is in
 [Mobile-Desktop](../../plans/archive/Mobile-Desktop.md#one-transport-seam).
 
-**Commands.** The main window has the shell's commands, the page bridge's, the sockets, the outbox and the drafts; an
+**Commands.** The main window's Home has the shell's commands, the page bridge's, the sockets, the outbox and the drafts; an
 app window has the sockets, the outbox and the drafts of its own account, its vault, the picker of a call's screen
 share, `open_in_shell`, and `client_require_sign_in` for its own account's sign-in. Tauri counts the app's
 scheme pages as local, so the capabilities name the windows' own webviews (by webview label, so a child webview of a
-window, a web tab, has none of its commands). Each window's navigation stays on its origin: the web
-opens in the system browser, a server page from the shell in an app window.
+window, a website's tab, has none of its commands). In the node modes Home is `main` and another tab `page-<n>`, which has
+only what is its page's own (`src/pages.rs`): the sockets, printing, screen protection, a picture of itself, a screen
+share and `open_in_shell`. Each page's navigation stays on its origin: the web opens in the system browser, a server page
+from the shell in an app window.
 
 **Sockets.** A page's `/notws`, `/callws` or the terminal's `/termws` (`moquiDesktop.socket`, which `moqui.openSocket`
 uses) is held by the host with the key, and its frames are handed to the page. The terminal's are binary (in base64
@@ -641,7 +644,7 @@ a **conflict copy** for the later save. Later queued edits follow that copy. A s
 
 Open **Desktop printers…** in an application window's account menu. Select Main and Label printers, verify
 each with a test page and enable automatic printing only for the intended workstation. Enable ZPL II only
-on a compatible raw queue. The bundled home and ordinary web tabs have no printer access.
+on a compatible raw queue. The bundled home and websites in tabs have no printer access.
 
 Choose a usual destination for label purchases. A different selection on one purchase leaves the default
 unchanged. A queue receipt confirms submission. If the outcome is uncertain, check the printer before using
@@ -663,17 +666,44 @@ My devices (BasicComms `Settings/Devices`) is bundled in the shell and opened th
 (encryption)") and from a link to it (`SHELL_SCREENS` in `client/windows.rs`, Root's route): the shell's device backs up,
 verifies and is set up there.
 
-## Web tabs
+## Windows and tabs
 
-Choose **Web tabs…** from the tray (the menu bar icon on macOS) to enter an address for a first tab or to
-open the settings. With tabs open, ＋ opens another and ⋯ opens the same settings.
+Every window has a strip of tabs at its top, in all three modes, for MR Moqui's own pages. The first tab of the main
+window, **MR Moqui**, is Home: it has the calls and their ring, the notifications, the tray's counts, the chat crypto
+device and, in the client, the shell. It never closes; closing the main window hides it to the tray.
 
-A link from the app to another site opens in the system browser. A setting in the tabs' menu, ⋯, opens links in a tab of
-the app's window instead, beside the app's own first tab; it is off by default, and the warning beside it says why: the
+| To | Do |
+|---|---|
+| Open a window | Ctrl+N (⌘N), or New window in the tray |
+| Open a tab | ＋, Ctrl+T (⌘T), or New tab in the tray |
+| Open a link in a tab beside this one | Ctrl+click (⌘ click), a middle click, or a link that asks for a new window; one that asks for a size (the terminal's Pop out) gets a window |
+| Change tabs | Ctrl+Tab and Ctrl+Shift+Tab, Ctrl+1 to Ctrl+8 (⌘1 to ⌘8), Ctrl+9 (⌘9) for the last |
+| Move a tab to a window of its own | ⧉ on the tab; its page does not load again |
+| Close a tab | × or a middle click on it, Ctrl+W (⌘W); on Home Ctrl+W does nothing, and ⌘W hides the window |
+
+- A page gets these keys first: in a terminal, Ctrl+W, Ctrl+N and Ctrl+T go to the shell in it.
+- A window closes with its last tab. A tab or a window with unsaved work asks first, as in a browser.
+- A call shows in every window and rings once, in Home. Answered in another tab, it opens in Home.
+- "Seen" is Home in front in a window with the keyboard: behind another tab, a message or a call notifies.
+- A node that restarts loads its pages again in their tabs. Signing out, or changing the account, closes the account's
+  tabs in every window at once, with no question. Tabs and windows are not opened again when the app starts.
+
+Each tab is a page of its own, with its own connection and memory; the strip is one more small page per window.
+
+## Websites in tabs
+
+MR Moqui's tabs do not need this, and it is off until you turn it on: **Websites in tabs…** in the tray (the menu bar
+icon on macOS), or ⋯ at the end of the strip, then "Open websites in tabs". Then 🌐 in the strip opens a website in a tab
+of any window, with an address line over it, and ⋯ has the address for a new or private tab, the bookmarks, the history
+and the site permissions. Turned off, the websites' tabs close and MR Moqui's stay. Whoever used the app's web tabs before
+this setting was there still has them.
+
+A link from the app to another site opens in the system browser. A second setting, "Open the app's links to websites there
+too", opens them in a tab instead; it is off by default, and the warning beside it says why: the
 tabs' Chromium is the one the app was built with and can fall behind Chromium's security releases, so the built-in
 browser is for your MR Moqui servers and sites you trust, and your regular browser for the public internet. The strip
-over the tabs is the app's own: the tabs, ＋ for a new one, the address line (an address, never a search), back, forward,
-reload, a bookmark, ◧ to show the app beside the page as a column, the counts of the app (each opens the column on its
+is the app's own. Over a website it has the address line (an address, never a search), back, forward,
+reload, a bookmark and, in the main window, ◧ to show the app beside the page as a column, the counts of the app (each opens the column on its
 tray tab; mail and messages are one count where the app has both, which opens the inbox; in a window under 880 px, with
 no room for the column, a count brings the app in front) and the call you are in, with its microphone and Leave. When
 the column closes, the app goes back to the screen a count took it from. The menu has a new or private tab (one that
@@ -692,8 +722,8 @@ scripts or IPC (a patched runtime, `patches/README.md`), none of the app's addre
 this computer every TCP port the node in process listens on, or a sidecar's web address; the app does not know a
 sidecar's other listeners or the port of the node's database), and its label in no capability ([Autofill-Tools
 §3.2](../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab), `src/browser/`). Where Chromium runs without its
-sandbox (Windows and some Linux AppImages), or the user turned them off, there are no tabs and links open in the system
-browser.
+sandbox (Windows and some Linux AppImages), or the user has not turned them on, no website opens in a tab and links open
+in the system browser.
 
 ### Filling a sign-in
 

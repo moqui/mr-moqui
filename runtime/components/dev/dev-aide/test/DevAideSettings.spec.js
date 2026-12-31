@@ -2,7 +2,7 @@
 // preferences (plans/archive/Data-Model-Review.md M4, #23): the InstancePreference row devaide.<name>, registered by
 // data/DevAideSettingsData.xml, with who changed it and when, and read back over the conf by get#Roots; a name that is not
 // a Dev AIDE setting is refused, and the instance settings' generic store refuses both (registered disabled), so
-// set#Setting's tier and admin checks are the only way in.
+// set#Setting's tier and admin checks are the only way in. Settings' page is GroupServers.spec.js's, its one render.
 // Run: ./moq test dev-aide --spec DevAideSettings
 const PREFERENCE = "moqui.server.InstancePreference"
 const KEY = "devaide.siteComponents"
@@ -77,32 +77,5 @@ feature("set#Setting stores the site components as an instance preference that g
         unknown.errors.includes("is not a Dev AIDE setting")
         generic.every(out => out.reasonCode == "NOT_REGISTERED")
         after == "spec-site, spec-other"
-    }
-})
-
-feature("Settings names, for a root whose AGENTS.md is followed, the branch whose text that is", {
-    when() {
-        signedInAgo(1)
-        const {out} = call("get#Roots", {instructions: true})
-        const page = ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml").render("Settings", {}, null)
-        return {
-            git: out.gitAvailable,
-            labels: out.roots.map(root => root.label),
-            followed: out.roots.map(root => root.followed).filter(Boolean),
-            information: out.roots.filter(root => root.instructionsTrusted === false).every(root => !root.followed),
-            without: call("get#Roots").out.roots.some(root => root.followed),
-            page: page.getOutput(),
-            errors: page.getErrorMessages()
-        }
-    },
-    then({git, labels, followed, information, without, page, errors}) {
-        !git || followed.length > 0
-        followed.every(({branch, there, review}) => (branch || review) && typeof there == "boolean")
-        information
-        !without
-        errors.length == 0
-        page.includes("Followed now")
-        labels.every(label => page.includes(label))
-        followed.every(({branch}) => !branch || page.includes(branch))
     }
 })

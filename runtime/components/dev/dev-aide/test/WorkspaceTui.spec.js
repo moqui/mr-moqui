@@ -213,25 +213,26 @@ feature("check#File finds a story's HEMP problems in the text, as its save would
 // Repositories' one render: a root's row opens the Workspace at the root, with no path, where the row's own absolute directory
 // once filled Workspace's path ("... is absolute; paths are relative to their root"); and a row's upstream is the root's
 // ownership, as get#Roots has it, never the branch it tracks (DEVW-UI-005: the spec's git root, upstream and tracking no
-// branch, was marked "(site)")
+// branch, was marked "(site)"), read from the mark each root's row has
 feature("Repositories' row of a root opens the Workspace at that root with no path", {
     when() {
         const rootId = rootOf().id
+        // not developed here, so upstream: no site component is in it
+        ws("store#Root", {location: fixture(), developed: false})
         const page = devAide().render("Repositories", {}, null)
+        const roots = Array.from(ws("get#Roots").roots || [])
+        ws("store#Root", {location: fixture(), developed: true})
         const out = String(page.output)
         const anchor = out.match(new RegExp('<a href="([^"]*)"[^>]*>(Workspace spec[^<]*)</a>')) || []
         const link = anchor[1] || ""
         const label = anchor[2] || ""
-        const owned = Object.fromEntries(Array.from(ws("get#Roots").roots || []).map(one => [one.id, one.upstream]))
-        const rows = Array.from(
-            ec.service.sync().name("org.moqui.devaide.VcsServices.list#Repositories").call().repositories || []
-        )
-        return {rootId, page, out, link, label, owned, rows}
+        return {rootId, page, out, link, label, roots}
     },
-    then({rootId, page, out, link, label, owned, rows}) {
-        label == "Workspace spec (developed here)"
-        rows.length > 0
-        rows.every(row => typeof row.upstream == "boolean" && row.upstream === owned[row.rootId])
+    then({rootId, page, out, link, label, roots}) {
+        label == "Workspace spec"
+        roots.find(root => root.id == rootId).upstream === true
+        roots.length > 1
+        roots.every(root => out.includes(`>${root.label}${root.developed ? " (developed here)" : root.upstream ? "" : " (site)"}</a>`))
         !out.includes("→ true")
         page.status == 200
         page.errorMessages.length == 0
@@ -306,6 +307,8 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
             answer.hemp.cards.find(card => card.name == "Requirement Statement").coverageText
         answer.stateColors.gap == "warning" && answer.stateColors.accepted == "positive"
         typeof answer.restart.needed == "boolean"
+        // a full-tier user may publish; a reader of the view tier may not (WorkspaceReader.spec.js)
+        answer.canPublish === true
         // the list
         page.status == 200
         page.errorMessages.length == 0

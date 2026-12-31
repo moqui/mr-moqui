@@ -2573,10 +2573,12 @@
             max-entity-lists: the different conditions of one entity judged whole, any more by one equality alone.
             max-turn-asks, max-tab-asks: how many times each half second the database is asked whether a user may see a row
             that came into their list, in all and for one tab; what is left waits for the next, as much again for each user.
+            unheld-look-seconds: how often a page in use looks by itself at a part with a list that is not watched by its
+            condition (read without the user's own authorization, not followed, or past a limit); 0 for never, 30 at least.
             co-edit false turns off editing one form together; pages, boards and sheets go on being edited together -->
         <entity-watch enabled="true" expire-minutes="15" max-records="" max-user-percent="10" max-tab-records="2000"
                 max-user-tabs="50" max-find-rows="250" max-tab-lists="100" max-entity-lists="1000" max-turn-asks="100"
-                max-tab-asks="10" co-edit="true"/>
+                max-tab-asks="10" unheld-look-seconds="120" co-edit="true"/>
 
         <!-- How the vectors of the entities' type="vector" fields are made and stored (docs/data/Vector-Search.md). A
             field names a profile with embed-profile. With no profile named default, the default is 1024 dimensions as

@@ -564,7 +564,7 @@ with no reason (its transition out of the user's reach) is left out, as before.
 
 **Changes made elsewhere.** When others change what the screen shows, the title line says so and by whom ("Changed by Ana, F5
 reads it"), and it says who else has the record open ("Also here: Ben (editing)"). F5, or a click on the notice, reads the
-changes and keeps what was typed; a field typed in that others changed too is asked about. What is typed in a row of a list or
+changes and keeps what was typed. What came into a list that the server cannot tell of is said up to two minutes later, only as "Changed". A field typed in that others changed too is asked about. What is typed in a row of a list or
 in an entry of a `section-iterate`, its open dialog and the focus go with its record. A list's row is known by the list's key
 fields; an entry, a list in it and a dialog that is one of several in a row are known by all that they send without the user:
 hidden fields, the parameters of links, not a version nor the record's status. When the record is gone, one of these values is

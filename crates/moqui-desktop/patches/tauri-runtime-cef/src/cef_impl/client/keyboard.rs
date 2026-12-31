@@ -16,9 +16,24 @@ wrap_keyboard_handler! {
     devtools_enabled: bool,
     // MR Moqui patch: the application's key hook of a web content browser
     key_hook: Option<std::sync::Arc<crate::WebKeyHook>>,
+    // MR Moqui patch: the application's hook of a key the page left alone
+    key_left_hook: Option<std::sync::Arc<crate::WebKeyLeftHook>>,
   }
 
   impl KeyboardHandler {
+    // MR Moqui patch: a key the page left alone goes to the application, before Chromium's accelerators
+    fn on_key_event(
+      &self,
+      _browser: Option<&mut Browser>,
+      event: Option<&KeyEvent>,
+      _os_event: CefOsEvent<'_>,
+    ) -> ::std::os::raw::c_int {
+      match (&self.key_left_hook, event) {
+        (Some(hook), Some(event)) => i32::from(hook(&crate::WebKey::from_cef(event))),
+        _ => 0,
+      }
+    }
+
     fn on_pre_key_event(
       &self,
       _browser: Option<&mut Browser>,
@@ -34,6 +49,17 @@ wrap_keyboard_handler! {
           }
           return 1;
         }
+      }
+      // MR Moqui patch: Chromium reserves Ctrl+N, Ctrl+T and Ctrl+W, taking them before the page. Marked as a shortcut
+      // and not taken here, such a key goes to the page first (a terminal's Ctrl+W deletes a word), and to
+      // `on_key_event` only when the page leaves it.
+      if self.key_left_hook.is_some()
+        && let Some(event) = event
+        && crate::WebKey::from_cef(event).is_reserved()
+        && let Some(is_keyboard_shortcut) = _is_keyboard_shortcut
+      {
+        *is_keyboard_shortcut = 1;
+        return 0;
       }
       // If devtools is disabled, block devtools keyboard shortcuts.
       if !self.devtools_enabled {

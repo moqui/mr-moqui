@@ -567,12 +567,10 @@ fn scan_devtools(app: &AppHandle, scan: &Scan) -> Result<Devtools, String> {
     Ok(tab_devtools(app, scan.tab)?.in_session(scan.session.clone()))
 }
 
-/// Scan the tab in front: its frames of the page's own site, for sign-in fields; then what the host session has for
+/// Scan the website in front in `window`: its frames of the page's own site, for sign-in fields; then what the host has for
 /// the frame chosen. Answers the picker's state.
-pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
-    let tab = moqui_lib::sync::lock(&super::browser(app).tabs)
-        .front
-        .ok_or("No web tab is in front")?;
+pub(crate) fn scan(app: &AppHandle, window: &str) -> Result<Value, String> {
+    let tab = super::front_site(app, window).ok_or("No website is in front")?.id;
     let devtools = tab_devtools(app, tab)?;
     let mut frames = devtools.frames()?;
     let top = frames.first().cloned().ok_or("The page has no frame")?;

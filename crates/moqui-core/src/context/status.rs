@@ -132,6 +132,7 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
             ("SilentBy", map(silent_by(&watch.of_lists))),
             ("Late", count(watch.of_lists.late)),
             ("Ended", count(watch.of_lists.ended)),
+            ("ClockLooks", count(watch.of_lists.clock_looks)),
         ];
         if include_sensitive {
             let by_entity = without_authz.iter().map(|(entity, of)| (&**entity, count(*of)));

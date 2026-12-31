@@ -586,8 +586,9 @@ pub(crate) fn saved_for_page() -> crate::user::session::SavedForPage {
         return saved;
     }
     let mut taken = crate::user::session::take_saved_for_page();
-    if !taken.is_empty() {
-        crate::watch::note_once();
+    if crate::watch::check::checking() {
+        // what was typed into a form that was refused is for the page after it, not for a look of another
+        taken.error_parameters.clear();
     }
     WEB.with(|slot| {
         if let Some(web) = slot.borrow_mut().as_mut() {
@@ -597,10 +598,13 @@ pub(crate) fn saved_for_page() -> crate::user::session::SavedForPage {
             web.saved = Some(taken.clone());
         }
     });
+    if !taken.is_empty() {
+        crate::watch::note_once();
+    }
     taken
 }
 
-/// Note that the last response saved parameters or failed-submit inputs for this request.
+/// Note that the last response saved parameters for this request.
 pub(crate) fn set_once(once: bool) {
     WEB.with(|slot| {
         if let Some(web) = slot.borrow_mut().as_mut() {

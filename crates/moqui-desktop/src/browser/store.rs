@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! What the web tabs keep on this computer (plans/archive/Autofill-Tools.md §3.1, D8): the settings (the app's keys among
+//! What the tabs keep on this computer (plans/archive/Autofill-Tools.md §3.1, D8): the settings (the app's keys among
 //! them), and each profile's history, bookmarks and the answers to sites' permission requests, as JSON files under
 //! the app's config folder (`browser/`). Nothing of it goes to a server. A private tab keeps nothing.
 
@@ -28,12 +28,13 @@ const TEXT_MAX: usize = 2048;
 /// The browser's settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
-    /// Links from the app's pages to the web open in a tab (else in the system browser, the default: the tabs' Chromium
-    /// can fall behind its security releases, so the public internet goes to the user's own browser unless they choose).
+    /// Websites open in tabs of the app: the user's choice, off by default, apart from the tabs of the app's own pages,
+    /// which are always there. The app's Chromium can fall behind its security releases (Release-Checks D3), so the
+    /// public internet goes to the user's own browser unless they choose.
+    pub(crate) websites: bool,
+    /// With [`websites`](Self::websites), the links of the app's pages to websites open in a tab as well, else in the
+    /// system browser.
     pub(crate) links_in_tabs: bool,
-    /// The user turned web tabs off (Release-Checks D3: an app behind a security release warns, and this is the
-    /// user's choice, off by default).
-    pub(crate) tabs_off: bool,
     /// The app's global keys, as the user chose them (open point 8).
     pub(crate) keys: Keys,
 }
@@ -80,14 +81,14 @@ impl Keys {
 
 impl Settings {
     pub(crate) fn to_json(&self) -> Value {
-        json!({ "linksInTabs": self.links_in_tabs, "tabsOff": self.tabs_off, "keys": self.keys.to_json() })
+        json!({ "websites": self.websites, "linksInTabs": self.links_in_tabs, "keys": self.keys.to_json() })
     }
 
     pub(crate) fn from_json(value: &Value) -> Settings {
         let default = Settings::default();
         Settings {
             links_in_tabs: value["linksInTabs"].as_bool().unwrap_or(default.links_in_tabs),
-            tabs_off: value["tabsOff"].as_bool().unwrap_or(default.tabs_off),
+            websites: value["websites"].as_bool().unwrap_or(default.websites),
             keys: Keys::from_json(&value["keys"]),
         }
     }
@@ -117,6 +118,37 @@ fn write(path: &Path, value: &Value) {
 
 pub(crate) fn settings(root: &Path) -> Settings {
     Settings::from_json(&read(&root.join("settings.json")))
+}
+
+/// Settings kept before websites were a choice of their own (`tabsOff`, a website tab for whoever opened one) get theirs,
+/// once, as the app starts: on for a person who used website tabs (a link or a page of theirs opened in one, by the
+/// settings, a history or a bookmark) and had not turned them off.
+pub(crate) fn migrate(root: &Path) {
+    let kept = read(&root.join("settings.json"));
+    if kept["websites"].is_boolean() {
+        return;
+    }
+    let used = kept["linksInTabs"] == json!(true) || browsed(root);
+    let settings = Settings {
+        websites: used && kept["tabsOff"] != json!(true),
+        ..Settings::from_json(&kept)
+    };
+    // a new user has nothing to keep yet
+    if used || !kept.is_null() {
+        save_settings(root, &settings);
+    }
+}
+
+/// Whether a profile has a history or a bookmark.
+fn browsed(root: &Path) -> bool {
+    let profiles = std::fs::read_dir(root).into_iter().flatten().flatten();
+    profiles
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .any(|profile| {
+            ["history.json", "bookmarks.json"]
+                .iter()
+                .any(|name| !list(root, &profile, name).is_empty())
+        })
 }
 
 pub(crate) fn save_settings(root: &Path, settings: &Settings) {
