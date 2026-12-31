@@ -218,32 +218,33 @@ fn has_lost_tag(html: &str) -> bool {
 }
 
 /// How far html5ever's serializer may search in one text, in bytes: about a third of a second.
-const MAX_SEARCHED: usize = 20_000_000_000;
+const MAX_SEARCHED: u64 = 20_000_000_000;
 
 /// Whether cleaned `html` is written in good time. For each `&`, and each character that may be a no-break space, the
 /// serializer looks for the next `<` or `>` of the same text, to its end when it has none: seconds for a megabyte of `&`.
 fn writes(html: &str) -> bool {
     let bytes = html.as_bytes();
     // of the text since the last `<` or `>`: how many of those characters, and the sum of where they are
-    let (mut searched, mut count, mut places) = (0usize, 0usize, 0usize);
+    let (mut searched, mut count, mut places) = (0u64, 0u64, 0u64);
     for (at, byte) in bytes.iter().enumerate() {
+        let place = at as u64; // 64 bits on a 32-bit phone too, where the products would not fit
         match byte {
             b'&' if !bytes[at..].starts_with(b"&lt;") && !bytes[at..].starts_with(b"&gt;") => {
                 count += 1;
-                places += at;
+                places += place;
             }
             0xC2 => {
                 count += 1;
-                places += at;
+                places += place;
             }
             b'<' | b'>' | b'&' => {
-                searched = searched.saturating_add(count * at - places);
+                searched = searched.saturating_add(count * place - places);
                 (count, places) = (0, 0);
             }
             _ => {}
         }
     }
-    searched.saturating_add(count * bytes.len() - places) <= MAX_SEARCHED
+    searched.saturating_add(count * bytes.len() as u64 - places) <= MAX_SEARCHED
 }
 
 /// `html` through a cleaner that keeps every tag of it, every attribute and every URL scheme it names (also through

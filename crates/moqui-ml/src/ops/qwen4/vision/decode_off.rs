@@ -21,3 +21,7 @@ use crate::error::{Error, Result};
 pub(super) fn decode(_: &[u8], _: &ImageLimits) -> Result<(Pixels, ())> {
     Err(Error::invalid(OP, "this build reads no images"))
 }
+
+pub(super) fn upright_size(_: &[u8], _: &ImageLimits) -> Result<(usize, usize)> {
+    Err(Error::invalid(OP, "this build reads no images"))
+}
