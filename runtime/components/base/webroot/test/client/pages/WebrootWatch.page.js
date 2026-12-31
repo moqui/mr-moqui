@@ -1148,6 +1148,11 @@ test("the clock's looks raise no wait, and are of a page that is used and seen, 
     watch.visible = () => false;
     await quiet("nobody sees it");
     watch.visible = visible;
+    // a card that is dragged, or dropped and waiting to be saved
+    const { underWay } = moqui.inPlace;
+    moqui.inPlace.underWay = () => true;
+    await quiet("a row is moved");
+    moqui.inPlace.underWay = underWay;
     // a save on its way, which the answer may lack
     const answer = globalThis.fetch;
     let done;
