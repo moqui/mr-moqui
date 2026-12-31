@@ -330,6 +330,14 @@ pub(crate) fn page_labels(app: &AppHandle) -> Vec<String> {
         .collect()
 }
 
+/// The label of the webview of tab `id`.
+pub(crate) fn label_of_tab(app: &AppHandle, id: u32) -> Option<String> {
+    moqui_lib::sync::lock(&browser(app).tabs)
+        .all()
+        .find(|(_, tab)| tab.id == id)
+        .map(|(_, tab)| tab.label.clone())
+}
+
 /// The website in front in `window`; none when that is a page of the app.
 pub(crate) fn front_site(app: &AppHandle, window: &str) -> Option<Tab> {
     moqui_lib::sync::lock(&browser(app).tabs)

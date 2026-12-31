@@ -150,7 +150,9 @@ Ctrl+W), and Tauri forgets a webview at `close()` even when its page has the per
 - `src/cef_impl/client/command.rs`: Chromium's own close of a tab or window is blocked as its other tab commands are.
 - `src/cef_impl/request_handler.rs`: `on_open_urlfrom_tab` asks the handler of new windows about a link opened with
   Ctrl, Shift or the middle button; unhandled, Chromium put the new page in the browser's own place.
-- `src/cef_impl/client/life_span.rs`: the `closed` hook. `src/webview.rs`: `Webview::try_close()`, which asks the page.
+- `src/cef_impl/client/life_span.rs`: the `closed` hook. `src/webview.rs`: `Webview::try_close()`, which asks the page,
+  and `close_now()`, which does not (an account signed out): `src/cef_impl/client/unload.rs` (new) answers the dialog that
+  a forced close still showed on Linux.
 
 A web tab opens a new window, or hands a `mailto:` or `tel:` link to the app, by what the person did in the page. CEF says
 whether a navigation or a new window comes of a gesture; Tauri's handlers of both are told the address alone.

@@ -49,7 +49,6 @@ pub(crate) mod vault_confirm;
 pub(crate) mod windows;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use moqui_client::account::Account;
@@ -77,9 +76,8 @@ pub(crate) struct Client {
     pub(crate) core: Arc<moqui_client::app::Client>,
     /// This app as the core's host.
     pub(crate) host: Arc<dyn ClientHost>,
-    /// The app windows (`remote-<n>`) and the account each shows.
+    /// The server's pages in tabs (`remote-<n>`) and the account each shows.
     windows: Mutex<Vec<(String, String)>>,
-    next_window: AtomicU64,
     /// The main window's load, and the nonce of the shell's, which the shell's commands carry (SEC-CLI-07).
     pub(crate) shell_load: Arc<ShellLoad>,
 }
@@ -113,7 +111,6 @@ impl Client {
             core,
             host,
             windows: Mutex::new(Vec::new()),
-            next_window: AtomicU64::new(1),
             shell_load,
         };
         Ok((client, state))
@@ -262,13 +259,13 @@ pub(crate) fn open_link(app: &AppHandle, url: &Url) {
     if url.origin().ascii_serialization() != APP_ORIGIN {
         return;
     }
-    let path = match url.query() {
-        Some(query) => format!("{}?{query}", url.path()),
-        None => url.path().to_string(),
-    };
-    if let Err(err) = windows::open_remote(app, &path) {
-        tracing::warn!("Could not open {path}: {err}");
-    }
+    let (app, path) = (app.clone(), crate::pages::path_of(url));
+    tauri::async_runtime::spawn(async move {
+        let window = crate::browser::last_window(&app);
+        if let Err(err) = windows::open_remote(&app, &window, &path) {
+            tracing::warn!("Could not open {path}: {err}");
+        }
+    });
 }
 
 /// The server's hand-back of an SSO sign-in (the `org.moqui.desktop:` link), for the sign-in this app started.
@@ -276,7 +273,7 @@ pub(crate) fn sso_returned(app: &AppHandle, link: &Url) {
     moqui_client_tauri::commands::sso_returned(app, link);
 }
 
-/// An app window closed: its sockets go with it.
+/// A server's page in a tab closed: its sockets go with it.
 pub(crate) fn window_closed(app: &AppHandle, label: &str) {
     windows::closed(app, label);
 }

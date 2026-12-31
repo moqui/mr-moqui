@@ -261,7 +261,10 @@ fn on_notification_click(app: &AppHandle) {
             return;
         }
         crate::show_main(&handle);
-        crate::browser::show_app_page(&handle);
+        // a client's link goes to the shell or to a tab, which comes in front then
+        if !crate::client::active(&handle) {
+            crate::browser::show_app_page(&handle);
+        }
         let link = performed
             .notification()
             .and_then(|notification| notification.extra().get("link"));
@@ -535,6 +538,9 @@ pub(crate) fn holds(secured: &HashMap<String, BTreeSet<String>>, label: &str) ->
 pub(crate) fn page_left(app: &AppHandle, label: &str) {
     if let Some(sockets) = app.try_state::<moqui_client::bridge::Sockets>() {
         sockets.close_for(label);
+    }
+    if let Some(client) = app.try_state::<crate::client::Client>() {
+        client.core.sockets().close_for(label);
     }
     let held = moqui_lib::sync::lock(&app.state::<Bridge>().secured).remove(label);
     if held.is_some_and(|reasons| !reasons.is_empty()) {

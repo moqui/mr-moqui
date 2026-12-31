@@ -160,6 +160,14 @@ impl Webview {
     }
   }
 
+  /// MR Moqui patch: close without asking the page, whose account has gone; `WebContentHooks::closed` follows.
+  pub fn close_now(&self) {
+    crate::cef_impl::client::unload::closing(self.browser.identifier());
+    if let Some(host) = self.browser.host() {
+      host.close_browser(1);
+    }
+  }
+
   /// MR Moqui patch: the find ended, its selection cleared.
   pub fn stop_finding(&self) {
     if let Some(host) = self.browser.host() {

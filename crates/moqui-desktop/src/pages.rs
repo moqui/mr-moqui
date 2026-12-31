@@ -14,7 +14,8 @@
 
 //! Pages of the app in tabs (docs/ui/Desktop-Client.md "Windows and tabs"). Beside Home, the main window's own webview, a
 //! page of the node opens in a child webview of a window, `page-<n>`: with the same profile as Home, so the same
-//! sign-in, storage and chat crypto device, which its pages share as a browser's tabs do.
+//! sign-in, storage and chat crypto device, which its pages share as a browser's tabs do. A page of a client's server is a
+//! tab as well, `remote-<n>`, in its account's profile and with commands of its own (`client::windows::open_remote`).
 //!
 //! Home owns what there is one of: the calls, the notifications, the tray's counts and presence. A page in a tab has no
 //! command for them ([`capability`]); a call it starts or answers opens in Home (`open_in_shell`, [`open_in_home`]).
@@ -74,11 +75,6 @@ pub(crate) fn capability(origin: &str) -> CapabilityBuilder {
         .fold(capability, |capability, permission| capability.permission(*permission))
 }
 
-/// The label of the page tab `id`.
-pub(crate) fn label_of(id: u32) -> String {
-    format!("page-{id}")
-}
-
 /// Whether `label` is a webview the node's pages show in: Home, or a tab.
 pub(crate) fn is_node_page(label: &str) -> bool {
     label == browser::MAIN || label.starts_with("page-")
@@ -96,23 +92,43 @@ pub(crate) fn ready(app: &AppHandle) -> bool {
 /// the main thread: making the webview waits for it.
 pub(crate) fn open(app: &AppHandle, window: &str, url: Option<&Url>) -> Result<(), String> {
     if crate::client::active(app) {
-        let path = url.map_or("/qapps", Url::path);
-        return crate::client::windows::open_remote(app, path);
+        let path = url.map_or_else(|| "/qapps".to_string(), path_of);
+        return crate::client::windows::open_remote(app, window, &path);
     }
     let node = crate::node_origin(app).ok_or("The node is starting")?;
     let url = url.unwrap_or(&node);
     if url.origin() != node.origin() {
         return Err("Not a page of the node".to_string());
     }
-    let at = app.get_window(window).ok_or("The window has closed")?;
     let id = browser::new_id(app)?;
-    let label = label_of(id);
+    let label = format!("page-{id}");
+    add(app, window, id, "node", node_page(app, &label, url))
+}
+
+/// The path of `url`, with its query.
+pub(crate) fn path_of(url: &Url) -> String {
+    match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    }
+}
+
+/// Put the webview of `builder` in front in `window` as the tab `id`, a page of `profile` (the node, or a client's
+/// account).
+pub(crate) fn add(
+    app: &AppHandle,
+    window: &str,
+    id: u32,
+    profile: &str,
+    builder: WebviewBuilder<tauri::DynRuntime>,
+) -> Result<(), String> {
+    let at = app.get_window(window).ok_or("The window has closed")?;
     browser::chrome::ensure(app, &at)?;
     let size = at
         .inner_size()
         .map_err(|err| err.to_string())?
         .to_logical::<f64>(at.scale_factor().unwrap_or(1.0));
-    let builder = builder(app, &label, url)
+    let builder = builder
         .position(LogicalPosition::new(0.0, browser::STRIP_HEIGHT))
         .size(LogicalSize::new(
             size.width,
@@ -123,11 +139,11 @@ pub(crate) fn open(app: &AppHandle, window: &str, url: Option<&Url>) -> Result<(
     let tab = Tab {
         id,
         kind: Kind::Page,
-        label,
+        label: webview.label().to_string(),
         url: String::new(),
         title: "MR Moqui".to_string(),
         private: false,
-        profile: "node".to_string(),
+        profile: profile.to_string(),
         loading: true,
         failed: None,
         zoom: 1.0,
@@ -150,9 +166,6 @@ pub(crate) fn open_window(app: &AppHandle, url: Option<&Url>, size: Option<Logic
         // the node starts, or a client's sign-in is there
         crate::show_main(app);
         return Err("No page to open yet".to_string());
-    }
-    if crate::client::active(app) {
-        return open(app, browser::MAIN, url);
     }
     let number = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let label = format!("win-{number}");
@@ -193,11 +206,19 @@ pub(crate) fn new_tab(app: &AppHandle) {
 }
 
 /// The builder of a node page's webview: Home's bridge, told that it is a tab (`bridge.js`).
-fn builder(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::DynRuntime> {
-    let (navigating, opening, titles, frames) = (app.clone(), app.clone(), app.clone(), app.clone());
-    let (opening_label, frame_label) = (label.to_string(), label.to_string());
-    WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
+fn node_page(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::DynRuntime> {
+    let (navigating, opening, opening_label) = (app.clone(), app.clone(), label.to_string());
+    page(app, label, url)
         .initialization_script(format!("window.__moquiPageTab = true;\n{}", crate::bridge::SCRIPT))
+        .on_navigation(move |url| crate::stays_in_app(&navigating, url, crate::node_origin(&navigating).as_ref()))
+        .on_new_window(move |url, features| new_window(&opening, &opening_label, &url, features.size()))
+}
+
+/// What every page of the app in a tab has, a node's or a client's server's: its downloads, its permissions, its keys,
+/// its title and state in the strip, and its end.
+pub(crate) fn page(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::DynRuntime> {
+    let (titles, frames, frame_label) = (app.clone(), app.clone(), label.to_string());
+    WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
         .on_download(on_download)
         .on_permission_request(crate::bridge::on_permission)
         .on_page_load(|webview, payload| {
@@ -205,8 +226,6 @@ fn builder(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::Dyn
                 crate::bridge::page_left(webview.app_handle(), webview.label());
             }
         })
-        .on_navigation(move |url| crate::stays_in_app(&navigating, url, crate::node_origin(&navigating).as_ref()))
-        .on_new_window(move |url, features| new_window(&opening, &opening_label, &url, features.size()))
         .web_hooks(hooks(app, label))
         .on_document_title_changed(move |webview, title| {
             browser::changed(&titles, webview.label(), |tab| {
@@ -282,6 +301,28 @@ pub(crate) fn opens(url: &Url, node: Option<&Url>, sized: bool) -> Opens {
     }
 }
 
+/// Open `url` in a tab of the window that the page `label` is in, off this thread.
+pub(crate) fn open_beside(app: &AppHandle, label: &str, url: &Url) {
+    let (app, label, url) = (app.clone(), label.to_string(), url.clone());
+    tauri::async_runtime::spawn(async move {
+        let window = browser::tab_of(&app, &label)
+            .map_or_else(|| browser::MAIN.to_string(), |tab| browser::window_of(&app, tab.id));
+        if let Err(err) = open(&app, &window, Some(&url)) {
+            tracing::warn!("A page's link did not open in a tab: {err}");
+        }
+    });
+}
+
+/// Open `url` in a window of its own, of the `size` its page asked for, off this thread.
+pub(crate) fn open_sized(app: &AppHandle, url: &Url, size: Option<LogicalSize<f64>>) {
+    let (app, url) = (app.clone(), url.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = open_window(&app, Some(&url), size) {
+            tracing::warn!("A page's window did not open: {err}");
+        }
+    });
+}
+
 /// The answer to a new window that the node's page in `label` asks for.
 pub(crate) fn new_window(
     app: &AppHandle,
@@ -292,24 +333,8 @@ pub(crate) fn new_window(
     let node = crate::node_origin(app);
     match opens(url, node.as_ref(), size.is_some()) {
         Opens::Popup => return NewWindowResponse::Allow,
-        Opens::Window => {
-            let (app, url) = (app.clone(), url.clone());
-            tauri::async_runtime::spawn(async move {
-                if let Err(err) = open_window(&app, Some(&url), size) {
-                    tracing::warn!("A page's window did not open: {err}");
-                }
-            });
-        }
-        Opens::Tab => {
-            let (app, label, url) = (app.clone(), label.to_string(), url.clone());
-            tauri::async_runtime::spawn(async move {
-                let window = browser::tab_of(&app, &label)
-                    .map_or_else(|| browser::MAIN.to_string(), |tab| browser::window_of(&app, tab.id));
-                if let Err(err) = open(&app, &window, Some(&url)) {
-                    tracing::warn!("A page's link did not open in a tab: {err}");
-                }
-            });
-        }
+        Opens::Window => open_sized(app, url, size),
+        Opens::Tab => open_beside(app, label, url),
         // the web opens in the system browser or a web tab; the app's own bundled pages in none
         Opens::Elsewhere => {
             let _ = crate::stays_in_app(app, url, node.as_ref());
@@ -343,8 +368,7 @@ pub(crate) fn ask_close(app: &AppHandle, id: u32) {
 
 /// [`ask_close`] where the tab is.
 pub(crate) fn try_close(app: &AppHandle, id: u32) {
-    let label = label_of(id);
-    let Some(webview) = app.get_webview(&label) else {
+    let Some(webview) = browser::label_of_tab(app, id).and_then(|label| app.get_webview(&label)) else {
         return;
     };
     let asked = webview.with_webview(|platform| {
@@ -353,7 +377,7 @@ pub(crate) fn try_close(app: &AppHandle, id: u32) {
         }
     });
     if let Err(err) = asked {
-        tracing::warn!("The tab {label} was not asked to close: {err}");
+        tracing::warn!("The tab {} was not asked to close: {err}", webview.label());
     }
 }
 
@@ -362,6 +386,7 @@ fn closed(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_string());
     tauri::async_runtime::spawn(async move {
         crate::bridge::page_left(&app, &label);
+        crate::client::window_closed(&app, &label);
         let Some(tab) = browser::tab_of(&app, &label) else {
             return;
         };

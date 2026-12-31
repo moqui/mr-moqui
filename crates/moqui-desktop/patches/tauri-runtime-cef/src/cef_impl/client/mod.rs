@@ -29,6 +29,8 @@ mod load;
 #[cfg(target_os = "macos")]
 mod media_access;
 mod permission;
+// MR Moqui patch: closing without asking the page
+pub(crate) mod unload;
 // MR Moqui patch
 pub use permission::{grant_next_desktop_capture, requesting_origin};
 pub(crate) use permission::{allow_media_settings, grant_media};
@@ -155,6 +157,11 @@ wrap_with_args! {
           new_window_handler: self.handlers.new_window_handler.clone(),
         },
       ))
+    }
+
+    // MR Moqui patch: a page is not asked when its browser closes now
+    fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+      Some(unload::TauriCefUnloadHandler::new())
     }
 
     // MR Moqui patch: when the view took the keyboard

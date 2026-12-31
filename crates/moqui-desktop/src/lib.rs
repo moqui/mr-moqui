@@ -145,11 +145,6 @@ pub fn run() {
             bridge::tell_focus(app, false);
             tools::call::main_focus(app, false);
         }
-        RunEvent::WindowEvent {
-            label,
-            event: WindowEvent::Destroyed,
-            ..
-        } if label.starts_with("remote-") => client::window_closed(app, &label),
         // another window of the app: its tabs close first, each page asked, and it goes with the last
         RunEvent::WindowEvent {
             label,
