@@ -85,13 +85,14 @@ pub use wanted::Wanted;
 
 use answer::Judging;
 use ask::Asks;
+pub(crate) use facet::groups;
 use facet::List;
 use index::Index;
 use lists::{Basis, Lists, Validity, Waited};
 use ring::{Record, Ring};
 use share::{ForOthers, Outgoing};
 use standing::Standing;
-use tabs::{Batch, Limits, NewSet, Tabs, Why};
+use tabs::{Batch, Check, Limits, NewSet, Tabs, Why};
 use written::ListNews;
 
 /// For each user the grounds that their news wait for, with the questions asked before those news were closed.
@@ -393,6 +394,7 @@ impl Watches {
             mark: self.mark(),
             lag: None,
             lists: Vec::new(),
+            unheld: false,
             basis: None,
             _interest: None,
         }
@@ -478,8 +480,11 @@ impl Watches {
             // what waited to be said of the page as it was, by what may hold no more: this one was read since
             let before = tabs.find(&part.key).and_then(|place| {
                 let set = tabs.sets.get(tabs.set_of(place, &part.scope)?)?;
-                let validity = self.lists.validity(&set.basis, now, self.lists.asked());
-                (validity != Validity::Holds).then(|| (place, Arc::clone(&set.scope)))
+                let holds = self.lists.validity(&set.basis, now, self.lists.asked()) == Validity::Holds;
+                let (scope, is_unheld) = (Arc::clone(&set.scope), set.unheld);
+                // This may be a look by the clock, which leaves what is another in a record to the news of it: those are not to go.
+                let is_lost = is_unheld && tabs.keep_news(place, &scope, holds);
+                (!holds).then_some((place, scope, is_lost))
             });
             let set = tabs.register(
                 NewSet {
@@ -492,6 +497,7 @@ impl Watches {
                     forms: seen.forms,
                     made: seen.mark.at,
                     lists: seen.lists,
+                    unheld: seen.unheld,
                     basis,
                     home,
                     renderer,
@@ -500,9 +506,13 @@ impl Watches {
                 &in_force.limits,
                 &self.index,
             );
-            if let Some((place, scope)) = before.filter(|_| set.is_some()) {
+            if let Some((set, (place, scope, is_lost))) = set.zip(before) {
                 if let Some(tab) = tabs.tabs.get_mut(place) {
                     tab.news.remove(&scope);
+                }
+                if is_lost {
+                    // whether its user may hear of that is not known: only that the page is to be read again
+                    tabs.end_later(&[(set, Why::Grounds)], now);
                 }
             }
             set
@@ -916,23 +926,26 @@ impl Watches {
     /// Whether the tab `key` was told to read `scope` again and has not since: the check it then makes is the server's
     /// doing, and is not counted as the user's own requests are. True once for each time it was told, and for no more than
     /// [`CHECKS_PER_MINUTE`] of a user's: a tab is told to read each part it says it shows and nothing is held for, and
-    /// what it says is its own word.
+    /// what it says is its own word. So is the look by the clock at a part with a list that is not held ([`Self::unheld`]), when
+    /// most of its period is over, and one more after that: what is another is looked at twice.
     #[must_use]
     pub fn may_check(&self, key: &TabKey, scope: &str) -> bool {
         self.may_check_at(key, scope, now())
     }
 
     fn may_check_at(&self, key: &TabKey, scope: &str, now: u64) -> bool {
-        let told = {
+        let period = self.settings().unheld_look_seconds * 1_000;
+        // a client looks between three quarters of the period and all of it
+        let least = (period > 0).then_some(period / 4 * 3);
+        let why = {
             let mut tabs = lock(&self.tabs);
-            let tab = tabs.find(key).and_then(|place| tabs.tabs.get_mut(place));
-            tab.is_some_and(|tab| {
-                let told = tab.told.iter().position(|held| &**held == scope);
-                told.map(|at| tab.told.swap_remove(at)).is_some()
-            })
+            tabs.find(key)
+                .and_then(|place| tabs.may_check(place, scope, now, least))
         };
-        if !told {
-            return false;
+        match why {
+            None => return false,
+            Some(Check::Clock) => self.lists.count_clock_look(),
+            Some(Check::Told | Check::Again) => {}
         }
         let mut checks = lock(&self.checks);
         let (began, count) = checks.entry(Arc::clone(&key.user)).or_insert((now, 0));
@@ -956,6 +969,26 @@ impl Watches {
             let place = tabs.tab(key, credential, None, now, &in_force.limits, &self.index);
             tabs.show(place, socket, live, now, &self.index)
         })
+    }
+
+    /// The parts of the tab `key` with a list that is not held: its user could be told nothing of what comes into that, as
+    /// nobody can say whether they may see it, or a limit left it out. So a tab in use looks at them by itself, and when it does
+    /// goes by nothing but the time it looked last and the setting `unheld-look-seconds`: no write, no condition and no count of
+    /// rows is in it, as that would say what the user is not told. Empty when that is 0.
+    #[must_use]
+    pub fn unheld(&self, key: &TabKey) -> Vec<Arc<str>> {
+        if self.settings().unheld_look_seconds == 0 {
+            return Vec::new();
+        }
+        let tabs = lock(&self.tabs);
+        let sets = tabs
+            .find(key)
+            .and_then(|place| tabs.tabs.get(place))
+            .map(|tab| &tab.sets);
+        let sets = sets.into_iter().flatten().filter_map(|set| tabs.sets.get(*set));
+        sets.filter(|set| set.unheld)
+            .map(|set| Arc::clone(&set.scope))
+            .collect()
     }
 
     /// The parts of `scopes` the tab `key` has no watches for.

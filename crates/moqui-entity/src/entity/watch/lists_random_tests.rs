@@ -25,14 +25,15 @@ use moqui_lib::object::{to_plain_string, Value};
 use super::super::super::tabs::LAST_END;
 use super::super::super::{grounds, now, read, NewsOf, TabNews};
 use super::super::{create, limited, open, text, THING};
+use super::groups::{self, TASK_SUM};
 use super::{away, elsewhere, filtered, find, read_page, show, through_thing, TASK, TASK_THING};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::transaction::TransactionAttribute;
 
-const OWNERS: [&str; 4] = ["ann", "bob", "cid", "dan"];
+pub(super) const OWNERS: [&str; 4] = ["ann", "bob", "cid", "dan"];
 const THINGS: [&str; 6] = ["T1", "T2", "T3", "T4", "T5", "T6"];
-const STATUS: [&str; 3] = ["Open", "Done", "New"];
-const LABELS: [&str; 4] = ["one", "two", "secret", "four"];
+pub(super) const STATUS: [&str; 3] = ["Open", "Done", "New"];
+pub(super) const LABELS: [&str; 4] = ["one", "two", "secret", "four"];
 
 struct Thing {
     owner: String,
@@ -46,16 +47,16 @@ struct State {
 }
 
 /// The same numbers in each run.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn below(&mut self, most: usize) -> usize {
+    pub(super) fn below(&mut self, most: usize) -> usize {
         let next = self.0.wrapping_mul(6_364_136_223_846_793_005);
         self.0 = next.wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 33) as usize) % most
     }
 
-    fn of<'a>(&mut self, all: &[&'a str]) -> &'a str {
+    pub(super) fn of<'a>(&mut self, all: &[&'a str]) -> &'a str {
         all[self.below(all.len())]
     }
 }
@@ -71,9 +72,11 @@ enum Kind {
     NotSecret,
     /// All, in a view with the thing, which they see when they own it.
     Member,
+    /// How many there are of each status in all, of the things they own.
+    Groups,
 }
 
-const KINDS: [Kind; 4] = [Kind::Ids, Kind::Through, Kind::NotSecret, Kind::Member];
+const KINDS: [Kind; 5] = [Kind::Ids, Kind::Through, Kind::NotSecret, Kind::Member, Kind::Groups];
 
 struct Page {
     user: &'static str,
@@ -102,7 +105,7 @@ fn ids_of(kind: Kind, user: &str, state: &State) -> BTreeSet<String> {
     let wanted = |thing: &Thing| match kind {
         Kind::Ids => thing.owner == user,
         Kind::NotSecret => thing.label == "secret",
-        Kind::Through | Kind::Member => false,
+        Kind::Through | Kind::Member | Kind::Groups => false,
     };
     let of = state.things.iter().filter(|(_, thing)| wanted(thing));
     of.map(|(id, _)| id.clone()).collect()
@@ -116,7 +119,7 @@ fn sees_task(page: &Page, read: &BTreeSet<String>, id: &str, state: &State) -> b
     match page.kind {
         Kind::Ids => thing.as_ref().is_some_and(|thing| read.contains(thing)),
         Kind::NotSecret => thing.as_ref().is_none_or(|thing| !read.contains(thing)),
-        Kind::Through => thing.as_ref().is_some_and(owns),
+        Kind::Through | Kind::Groups => thing.as_ref().is_some_and(owns),
         Kind::Member => true,
     }
 }
@@ -224,6 +227,7 @@ fn make_page(setting: &Setting, rng: &mut Rng, user: &'static str) -> Page {
             (TASK, Condition::Or(vec![Condition::is_null("thingId"), not_in]))
         }
         Kind::Through => (TASK, through_thing(facade, user)),
+        Kind::Groups => (TASK_SUM, through_thing(facade, user)),
         Kind::Member => {
             let own = Condition::equals("ownerId", text(user));
             (TASK_THING, Condition::OfMember("THG".to_string(), Box::new(own)))
@@ -246,7 +250,11 @@ fn make_page(setting: &Setting, rng: &mut Rng, user: &'static str) -> Page {
                 assert_eq!(rows.select_field("thingId").list().unwrap().len(), read.len());
                 drop(making.end());
             }
-            filtered(facade, name, own.clone(), Some(filter.clone()));
+            if kind == Kind::Groups {
+                groups::filtered(facade, own.clone(), &filter);
+            } else {
+                filtered(facade, name, own.clone(), Some(filter.clone()));
+            }
         })
     };
     setting.show(user, look());
@@ -356,7 +364,7 @@ fn may_hear(page: &Page, wrote: &Wrote, before: &State, after: &State) -> bool {
         let of = |state: &State| state.things.get(id).is_some_and(|thing| thing.owner == page.user);
         of(before) || of(after)
     };
-    let hears_of_thing = page.kind == Kind::Member && wrote.things.iter().any(owns);
+    let hears_of_thing = matches!(page.kind, Kind::Member | Kind::Groups) && wrote.things.iter().any(owns);
     wrote.tasks.iter().any(sees) || (sees_all && !wrote.tasks.is_empty()) || hears_of_thing
 }
 
@@ -477,7 +485,7 @@ fn could_hear(page: &Page, steps: &[Step]) -> bool {
         let all = page.kind == Kind::Member || sees_all(&step.before) || sees_all(&step.after);
         let owns = |id: &String, state: &State| state.things.get(id).is_some_and(|thing| thing.owner == page.user);
         let of_thing = |id: &String| owns(id, &step.before) || owns(id, &step.after);
-        let hears_of_thing = page.kind == Kind::Member && step.wrote.things.iter().any(of_thing);
+        let hears_of_thing = matches!(page.kind, Kind::Member | Kind::Groups) && step.wrote.things.iter().any(of_thing);
         step.wrote.tasks.iter().any(of_task) || (all && !step.wrote.tasks.is_empty()) || hears_of_thing
     })
 }

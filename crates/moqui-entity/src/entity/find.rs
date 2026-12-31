@@ -14,6 +14,7 @@
 
 //! Entity find. The condition tree is `moqui_db`. A view uses `select_view`.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use moqui_db::sql::{
@@ -1103,10 +1104,10 @@ impl EntityFind {
     }
 
     /// Whether this find's list is one to hold for the page of a tab (docs/logic/Entity-Watch.md), asked before the user's
-    /// entity filter is made. Not one of groups, whose rows are not records.
+    /// entity filter is made.
     fn wants_list(&self, operation: &str) -> Option<()> {
-        let of_records = operation == "list" && self.having.is_empty() && self.nearest.is_none();
-        let is_real = of_records && watch::read::on() && !watch::note::in_sim(&self.entity_name);
+        let is_list = operation == "list" && self.nearest.is_none();
+        let is_real = is_list && watch::read::on() && !watch::note::in_sim(&self.entity_name);
         let wanted = is_real && watch::read::wants_lists(&self.facade, &self.entity_name);
         wanted.then(watch::grounds::begin_filter)
     }
@@ -1120,17 +1121,56 @@ impl EntityFind {
         let (own, filter) = split_filter(self.unfiltered(), condition);
         let named = self.order.iter().map(|order| &order.field);
         let order = named.filter(|field| field.expr.is_none() && field.entity_alias.is_none());
+        let (is_of_groups, members) = self.of_view(condition).unwrap_or_default();
+        let is_distinct = self.distinct || !self.having.is_empty() || is_of_groups;
         watch::read::Listed {
             name: &self.entity_name,
             own,
             filter,
             order: order.map(|field| field.name.as_str()).collect(),
-            distinct: self
-                .distinct
-                .then(|| self.select_fields.iter().map(String::as_str).collect()),
+            distinct: is_distinct.then(|| self.shown_fields()),
+            members,
             // the snapshot of a transaction is behind too
             behind: self.reads_replica() || self.facade.snapshot_frame(&self.entity_name),
         }
+    }
+
+    /// The fields that the rows go by when equal ones are one: those selected, with none all, and those that groups are left out
+    /// by.
+    fn shown_fields(&self) -> Vec<String> {
+        let mut names = self.select_fields.clone();
+        if !names.is_empty() {
+            for having in &self.having {
+                having.visit_fields(&mut |field| names.push(field.name.clone()));
+            }
+        }
+        names
+    }
+
+    /// Whether the rows of the find's view stand for groups, and the members it joins with `condition` as its whole one. None for
+    /// what is no view, and for a find that fails.
+    fn of_view(&self, condition: Option<&Condition>) -> Option<(bool, Option<BTreeSet<String>>)> {
+        let of_view = self.facade.with_entity(&self.entity_name, |entity, dialect, model| {
+            if !entity.is_view {
+                return Ok(None);
+            }
+            let options = SelectOptions {
+                distinct: self.distinct,
+                having: (!self.having.is_empty()).then(|| Condition::And(self.having.clone())),
+                fields: self
+                    .select_fields
+                    .iter()
+                    .filter(|name| entity.can_read(name))
+                    .cloned()
+                    .collect(),
+                ..SelectOptions::default()
+            };
+            let is_there = |entry: &&OrderBy| entry.field.entity_alias.is_some() || entity.can_read(&entry.field.name);
+            let order: Vec<OrderBy> = self.order.iter().filter(is_there).cloned().collect();
+            let members = view_members_read(entity, model, dialect, &FindValues, condition, &order, &options)?;
+            Ok(Some((watch::groups(entity), Some(members.into_iter().collect()))))
+        });
+        of_view.ok().flatten()
     }
 
     fn reads_replica(&self) -> bool {
@@ -1228,6 +1268,7 @@ impl EntityFind {
         // The view frame is what authorizes the read, and the filters come from its record.
         let _authz = self.authz_guard();
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
+        watch::read::not_followed(&self.facade, &self.entity_name);
         cache::sim_check_find(&self.facade, &self.entity_name)?;
         if self.facade.sim_active() {
             return Err(Error::new(format!(

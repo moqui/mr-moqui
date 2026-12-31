@@ -434,6 +434,8 @@ impl Reading {
         // its lists stay here, as a condition and the filter of a user leave no server
         let lists = seen.split_lists();
         let holds = watches.register_for(&self.member, self.part.clone(), lists);
+        // one may have been left out here for the lists that the tab has already
+        let seen = seen.or_unheld(holds && watches.unheld(&self.part.key).contains(&self.part.scope));
         if !cluster::send_part(&self.facade, &self.member, &self.part, &seen, holds) && holds {
             watches.let_go(&self.member, &[AwayPart::of(&self.part)]);
         }

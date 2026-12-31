@@ -386,9 +386,9 @@ fn a_tab_is_told_of_a_change_of_what_it_shows() {
     let missing = live(&mut socket, serde_json::json!([["row", 2], ["other", 1]]));
     assert_eq!(missing, serde_json::json!(["other"]));
 
-    // another user opens the record the tab's screen is about: the tab is told that, not who
     let facade = factory.entity().unwrap();
     let watches = facade.watches();
+    // another user opens the record the tab's screen is about: the tab is told that, not who
     let about = |user: &str, tab: &str| {
         let key = TabKey {
             user: Arc::from(user),
@@ -430,6 +430,29 @@ fn a_tab_is_told_of_a_change_of_what_it_shows() {
     watches.clear_tab(&other);
     let people = read_until(&mut socket, "\"people\"", Duration::from_secs(5));
     assert!(people.contains("\"records\":[]"), "{people}");
+
+    // a part with a list that is not held is named with the seconds of its looks by the clock, and no other is
+    let listed = Part {
+        key: TabKey {
+            user: Arc::from(&*user_id_of(&factory)),
+            tab: Arc::from("tab1"),
+        },
+        credential: Credential::Session(Arc::from("tab1")),
+        scope: Arc::from("listed"),
+        load: 9,
+    };
+    let holds = |socket: &mut Ws, scopes: serde_json::Value, up_to: u64| {
+        let message =
+            serde_json::json!({ "watch": "live", "tab": "tab1", "visible": true, "scopes": scopes, "upTo": up_to });
+        socket.send(Message::Text(message.to_string().into())).unwrap();
+        let hold = read_until(socket, "\"hold\"", Duration::from_secs(5));
+        serde_json::from_str::<serde_json::Value>(&hold).unwrap()
+    };
+    assert_eq!(holds(&mut socket, serde_json::json!([["row", 2]]), 8).get("look"), None);
+    let unheld = watches.seen_now(vec![(6, 1)], Vec::new()).or_unheld(true);
+    assert!(watches.register(listed, unheld));
+    let hold = holds(&mut socket, serde_json::json!([["row", 2], ["listed", 9]]), 9);
+    assert_eq!(hold["look"], serde_json::json!({ "listed": 120 }), "{hold}");
 }
 
 /// The presence the userStatus pushes to `user_id` carry, kept while the subscription lives.
