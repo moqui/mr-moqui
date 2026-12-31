@@ -3,7 +3,6 @@
 // ADMIN_IDENTITY_MANAGE after a recent sign-in, also when the account is disabled; the account's shares with people stay.
 // Run: ./moq test framework --spec AdminFileLinks
 const S = "org.moqui.admin.IdentityServices."
-const password = "Spec-file-links-9!"
 const operatorId = "SPEC_AFL_OPERATOR"
 const makerId = "SPEC_AFL_MAKER"
 const otherId = "SPEC_AFL_OTHER"
@@ -45,8 +44,7 @@ spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
-        make("moqui.security.UserAccount", {userId: operatorId, username: "spec.links.operator", userFullName: "Spec links operator",
-            currentPassword: ec.user.hashPassword(password), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"})
+        make("moqui.security.UserAccount", {userId: operatorId, username: "spec.links.operator", userFullName: "Spec links operator"})
         make("moqui.security.UserAccount", {userId: makerId, username: "spec.links.maker", userFullName: "Spec links maker", disabled: "Y"})
         make("moqui.security.UserAccount", {userId: otherId, username: "spec.links.other", userFullName: "Spec links other"})
         make("moqui.security.UserGroup", {userGroupId: "SPEC_AFL_OPERATORS", description: "Spec links operators"})
@@ -96,7 +94,7 @@ feature("an administrator ends one of the links, then all of them, after a recen
         const refused = as("spec.links.other", () => invoke("end#AccountFileLinks", {userId: makerId, allLinks: true}))
         return as("spec.links.operator", () => {
             const stale = invoke("end#AccountFileLinks", {userId: makerId, allLinks: true})
-            ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User").parameters({password}).disableAuthz().call()
+            signedInAgo()
             const unnamed = invoke("end#AccountFileLinks", {userId: makerId})
             const single = invoke("end#AccountFileLinks", {userId: makerId, shareIdList: ["SPEC_AFL_2", "SPEC_AFL_6"]})
             const left = invoke("find#AccountFileLinks", {userId: makerId}).fileLinkCount

@@ -19,7 +19,6 @@ const C = "org.moqui.admin.ConfigurationServices."
 const http = ec.factory.getTool("HttpFixtures")
 const users = {user: "MAPS_CFG_USER", other: "MAPS_CFG_OTHER", manager: "MAPS_CFG_MANAGER", plain: "MAPS_CFG_PLAIN"}
 const managerGroup = "MAPS_CFG_MANAGERS"
-const managerPassword = "Maps-cfg-manage-5!"
 const apiKey = "maps-cfg-key-8w3p"
 const ADAPTER = "MAPS_CFG_ADAPTER"
 const UNGRANTED = "MAPS_CFG_UNGRANTED"
@@ -55,13 +54,7 @@ const make = (entity, fields) => ec.entity.makeValue(entity).setAll(fields).crea
 const one = (entity, fields) => ec.entity.find(entity).condition(fields).disableAuthz().one()
 function as(userId, action, recent = false) {
     ec.user.internalLoginUser(userId ? username(userId) : "john.doe")
-    if (recent)
-        ec.service
-            .sync()
-            .name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-            .parameters({password: managerPassword})
-            .disableAuthz()
-            .call()
+    if (recent) signedInAgo()
     ec.message.clearErrors()
     ec.artifactExecution.enableAuthz()
     try {
@@ -118,21 +111,6 @@ spec({
         for (const userPermissionId of ["ADMIN_CONNECTION_VIEW", "ADMIN_CONNECTION_MANAGE"])
             make("moqui.security.UserGroupPermission", {userGroupId: managerGroup, userPermissionId, fromDate: 0})
         make("moqui.security.UserGroupMember", {userGroupId: managerGroup, userId: users.manager, fromDate: 0})
-        const account = ec.entity.find("moqui.security.UserAccount").condition("userId", users.manager).one()
-        account.setFields(
-            {
-                currentPassword: ec.user.hashPassword(managerPassword),
-                passwordHashType: "argon2",
-                passwordSalt: "",
-                passwordBase64: "N",
-                disabled: "N",
-                requirePasswordChange: "N"
-            },
-            true,
-            null,
-            null
-        )
-        account.update()
         make("moqui.security.UserPermission", {userPermissionId: "MAPS_CFG_PERMISSION", description: "Maps config spec"})
 
         const provider = (providerId, fields) =>

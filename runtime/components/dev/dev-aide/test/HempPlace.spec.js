@@ -25,7 +25,8 @@ const service = (name, parameters) => {
     return Object.assign({}, out, {error})
 }
 const story = () => service("get#HempStory", {story: STORY})
-const outlineHash = () => service("get#HempOutline", {outline: OUTLINE}).hash
+// the hash a read answers: of the file's bytes
+const outlineHash = () => ec.resource.digestText(read(OUTLINE))
 const ids = answer => answer.rows.filter(row => row.kind == "activity").map(row => row.id)
 
 spec({
@@ -147,12 +148,13 @@ feature("a sentence typed as a new activity or as a detailed story's title says 
         const called = typed.rows.find(row => row.action == "calls Contributor")
         called.actors == "GroupManager" && called.condition == "If a task is late"
         post("/splitRows", {hash: typed.hash, keys: "afw62", detailTitle: "If a task is late, Contributor and Group Manager review the plan", detailName: "ReviewThePlan"}) == ""
-        const parent = story().rows.find(row => row.detail && String(row.detail).includes("ReviewThePlan"))
+        const split = story()
+        const parent = split.rows.find(row => row.detail && String(row.detail).includes("ReviewThePlan"))
         parent.condition == "If a task is late"
         parent.actors == "Contributor GroupManager"
         parent.action == "review the plan"
         // a title that begins with the name of an actor who does none of the activities is no such sentence
-        post("/splitRows", {hash: story().hash, keys: called.id, detailTitle: "Contributor Returns", detailName: "ContributorReturns"}) == ""
+        post("/splitRows", {hash: split.hash, keys: called.id, detailTitle: "Contributor Returns", detailName: "ContributorReturns"}) == ""
         const returns = story().rows.find(row => row.action == "Contributor Returns")
         returns.actors == "GroupManager" && returns.detail.includes("ContributorReturns")
     },

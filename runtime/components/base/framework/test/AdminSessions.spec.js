@@ -10,18 +10,10 @@
 const S = "org.moqui.admin.IdentityServices."
 const operator = "spec.sessions.operator"
 const operatorId = "SPEC_SES_OPERATOR"
-const operatorPassword = "Spec-sessions-9!"
 // the signed-in user confirms who they are (the browser's ReAuth transition calls it with authorization disabled)
-const confirm = () =>
-    ec.service
-        .sync()
-        .name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-        .parameters({password: operatorPassword})
-        .disableAuthz()
-        .call()
+const confirm = () => signedInAgo()
 const self = "spec.sessions.self"
 const selfId = "SPEC_SES_SELF"
-const selfPassword = "Spec-sessions-self-9!"
 const viewerId = "SPEC_SES_VIEWER"
 const targetId = "SPEC_SES_TARGET"
 const sealedId = "SPEC_SES_SEALED"
@@ -73,9 +65,7 @@ spec({
     setupSpec() {
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
-        // the operator's password, to confirm who they are before ending another account's credentials
-        make("moqui.security.UserAccount", {userId: operatorId, username: operator, userFullName: "Spec identity operator",
-            currentPassword: ec.user.hashPassword(operatorPassword), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"})
+        make("moqui.security.UserAccount", {userId: operatorId, username: operator, userFullName: "Spec identity operator"})
         make("moqui.security.UserAccount", {
             userId: viewerId,
             username: "spec.sessions.viewer",
@@ -121,8 +111,7 @@ spec({
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_SES_SEALED", userId: sealedId, fromDate: 0})
         browser(6, sealedId, "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
         // an account that signs itself out everywhere: two browsers, a key, an app password and an SSH key
-        make("moqui.security.UserAccount", {userId: selfId, username: self, userFullName: "Spec self service",
-            currentPassword: ec.user.hashPassword(selfPassword), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"})
+        make("moqui.security.UserAccount", {userId: selfId, username: self, userFullName: "Spec self service"})
         browser(7, selfId, "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
         browser(8, selfId, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/604.1")
         make("moqui.security.UserLoginKey", {loginKey: "SPEC_SES_SELF_KEY", userId: selfId, fromDate: ec.user.nowTimestamp,
@@ -449,8 +438,7 @@ feature("revoke#OwnAccess signs the account out everywhere and ends its keys and
         const staleKept = one("moqui.security.UserLoginKey", {loginKey: "SPEC_SES_SELF_KEY"}).thruDate == null &&
             one("moqui.server.HttpSession", {sessionId: "SPEC_SES_SESSION_7"}) != null
         const done = as(self, () => {
-            ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-                .parameters({password: selfPassword}).disableAuthz().call()
+            signedInAgo()
             return invoke(S + "revoke#OwnAccess")
         })
         return {stale, staleKept, done}

@@ -13,15 +13,18 @@ const withoutComments = text =>
         .replace(/<description>[\s\S]*?<\/description>/g, "")
         .replace(/(^|\s)\/\/.*$/gm, "$1")
 
-// what read gives for each file, one file at a time: the sources of every component at once are more than a script's memory
-function eachFile(directories, wanted, read) {
+// what read gives for each file, of its text without the comments (unless `strip` is false) and as it is, one file at a time: the sources of every component at once are more than a script's memory
+function eachFile(directories, wanted, read, strip = true) {
     const results = []
     const walk = (directory, path) => {
         for (const child of Array.from(directory.getDirectoryEntries())) {
             const location = path + "/" + child.getFileName()
             if (child.isDirectory()) {
                 if (!/\/(?:css|js|libs|node_modules)$/.test(location)) walk(child, location)
-            } else if (wanted.test(location)) results.push(...read(location, withoutComments(child.getText())))
+            } else if (wanted.test(location)) {
+                const whole = child.getText()
+                results.push(...read(location, strip ? withoutComments(whole) : whole, whole))
+            }
         }
     }
     for (const component of Object.keys(ec.factory.getComponentBaseLocations()))
@@ -94,10 +97,31 @@ function silent(location, text, asks) {
     })
 }
 
-// the services and functions that ask, and the pages that send one and do not say so
-const unitsOf = () => eachFile(["service", "template"], /\.(xml|js)$/, (location, text) =>
-    (location.endsWith(".js") ? functionsOf : servicesOf)(location, text))
-const asksOf = () => asking(unitsOf())
-const silentPages = asks => eachFile(["screen", "template"], /\.xml$/, (location, text) => silent(location, text, asks))
+// The services and functions that ask. The files that ask by themselves are taken apart, then those that name what asks, until no
+// other does: what a piece calls is named in its file, so the rest cannot ask, and most files are only looked through for names.
+function asksOf() {
+    const files = eachFile(["service", "template"], /\.(xml|js)$/, (location, text, whole) => {
+        const names = new Set(Array.from(whole.matchAll(quoted), found => found[1]))
+        for (const [, module_] of whole.matchAll(module)) names.add(module_)
+        return [{location, names, asks: ASK.test(whole)}]
+    }, false)
+    const units = []
+    let asks = new Set()
+    for (let next = files.filter(file => file.asks); next.length; ) {
+        for (const file of next) {
+            const text = withoutComments(ec.resource.getLocationText(file.location, false))
+            units.push(...(file.location.endsWith(".js") ? functionsOf : servicesOf)(file.location, text))
+            file.taken = true
+        }
+        asks = asking(units)
+        // a service's name, or the location of a function's module
+        const asked = Array.from(new Set(Array.from(asks, key => key.split(" ")[0])))
+        next = files.filter(file => !file.taken && asked.some(name => file.names.has(name)))
+    }
+    return asks
+}
+// the pages of every component, each file read once: what silent says of it, and what `also(location, text)` says of a screen's file
+const pageProblems = (asks, also) => eachFile(["screen", "template"], /\.xml$/, (location, text, whole) =>
+    silent(location, text, asks).concat(/^component:\/\/[^/]+\/screen\//.test(location) ? also(location, whole) : []))
 
-;({asksOf, silentPages, servicesOf, asking, silent})
+;({asksOf, pageProblems, servicesOf, asking, silent})

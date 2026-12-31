@@ -1,7 +1,6 @@
 // The HEMP services' operations (plans/archive/Dev-HEMP.md P2, §3.2, §5) on a throw-away root (test/GuidedFixture.js)
 // holding two unloaded components' hemp/ sets, hops-site and hops-base, and an implementation file with tags: an
-// activity inserted and moved touches only its story; a detailed story that would loop is refused; a story renamed
-// rewrites the links and tags that name it in both components, renames its analysis with it and leaves an alias; an
+// activity inserted and moved touches only its story; a detailed story that would loop is refused; an
 // activity moved to another component's story keeps its id and links and records where it was; a pasted copy has a new
 // id and no links; a delete leaves a tombstone with its content and Restore drops the mark; a write given the hash the
 // story was read at is refused once the story changed; each activity row carries its derived state (P3, §3.6) and
@@ -18,7 +17,8 @@
 // acceptance changing the derived state, and a High Level Test Scenario saved as a spec with its link and tags. The
 // features run in order on the same files. The story editor's feature renders it once, and each Technical Design
 // screen, the Screen Outline, the Screen Flow Diagram, Implementation's screens of the component, the two Review screens
-// and the Changed since dialog are rendered once, in the terminal's mode.
+// and the Changed since dialog are rendered once, in the terminal's mode. The renames, of a story with all that names it and
+// of an actor, are test/acceptance/HempRename.spec.js's.
 // Run: ./moq test dev-aide --spec HempOps
 const fixture = () => ec.resource.script("component://dev-aide/test/GuidedFixture.js")
 const ROOT = "dev-aide-hemp-ops"
@@ -37,10 +37,10 @@ const FILES = {
 </actors>
 `,
     [SITE + "story/Summary.xml"]: `${XML}<process-story title="Summary">
-    <activity id="as0mm" actors="Customer" detail="story/Fulfil"><action>buys and receives goods</action></activity>
+    <activity id="as0mm" actors="Customer" detail="story/Fulfilment"><action>buys and receives goods</action></activity>
 </process-story>
 `,
-    [SITE + "story/Fulfil.xml"]: `${XML}<process-story title="Fulfil Order">
+    [SITE + "story/Fulfilment.xml"]: `${XML}<process-story title="Fulfil Order">
     <activity id="a1ord" actors="Customer"><action>places an order</action></activity>
     <activity id="a2pck" actors="Packer"><action>packs the shipment</action></activity>
     <break/>
@@ -49,13 +49,13 @@ const FILES = {
 `,
     [SITE + "requirements.xml"]: `${XML}<requirements>
     <requirement id="r1chk"><text>Every shipment is checked before it is collected.</text>
-        <link type="requires" ref="story/Fulfil#a2pck"/>
-        <link type="requires" ref="story/Fulfil#a3col"/>
+        <link type="requires" ref="story/Fulfilment#a2pck"/>
+        <link type="requires" ref="story/Fulfilment#a3col"/>
     </requirement>
 </requirements>
 `,
-    [SITE + "analysis/Fulfil.xml"]: `${XML}<analysis story="story/Fulfil">
-    <gap id="n1gap"><text>Nothing packs today.</text><link type="analysed" ref="story/Fulfil#a2pck"/></gap>
+    [SITE + "analysis/Fulfilment.xml"]: `${XML}<analysis story="story/Fulfilment">
+    <gap id="n1gap"><text>Nothing packs today.</text><link type="analysed" ref="story/Fulfilment#a2pck"/></gap>
 </analysis>
 `,
     "hops-site/screen/Pack.xml": `${XML}<!-- ${TAG} hops-site:story/Fulfilment -->
@@ -90,7 +90,7 @@ const FILES = {
 `,
     [BASE + "outline/Refund.xml"]: `${XML}<screen-outline title="Refund">
     <section id="s1ref"><element id="e1ref">
-        <link type="designs" ref="hops-site:story/Fulfil#a2pck"/>
+        <link type="designs" ref="hops-site:story/Fulfilment#a2pck"/>
         <link type="designs" ref="story/Returns#a7k2x"/>
     </element></section>
 </screen-outline>
@@ -98,8 +98,6 @@ const FILES = {
 }
 // what the operations make, taken away with the fixture
 const MADE = [
-    SITE + "story/Fulfilment.xml",
-    SITE + "analysis/Fulfilment.xml",
     SITE + "data-statement/Shipment.xml",
     SITE + "process/ReserveInventory.xml",
     SITE + "interface/ShipNotice.xml",
@@ -132,7 +130,13 @@ const pinOf = (text, type, ref) =>
     (new RegExp(`<link type="${type}" ref="${ref}" pin="([0-9a-f]{8})"/>`).exec(text) || [])[1] || ""
 const site = (noun, parameters) => call(S + noun, Object.assign({component: "hops-site", rootId: ROOT}, parameters))
 const base = (noun, parameters) => call(S + noun, Object.assign({component: "hops-base", rootId: ROOT}, parameters))
-const ids = story => site("get#HempStory", {story}).rows.map(row => row.id || row.kind)
+// the live rows of a story's file, in its order; get#HempStory's own rows are checked where a feature reads them
+const idsIn = path =>
+    [...read(path).matchAll(/<(?:activity id="([^"]+)"([^>]*)|(break)\/)>/g)]
+        .filter(row => !(row[2] || "").includes('removed="true"'))
+        .map(row => row[1] || row[3])
+// the hash a read of the file answers, for a write that is given one: the hash of its bytes
+const hashOf = path => ec.resource.digestText(read(path))
 // a refused call: its error, taken off the messages
 function refusal(noun, parameters) {
     ec.service
@@ -158,29 +162,30 @@ spec({
 
 feature("an activity is inserted below a row and moved down, touching only its story", {
     expect() {
-        const read0 = site("get#HempStory", {story: "Fulfil"}).hash
+        const read0 = site("get#HempStory", {story: "Fulfilment"}).hash
         const added = site("add#HempActivity", {
             hash: read0,
-            story: "Fulfil",
+            story: "Fulfilment",
             after: "a1ord",
             actors: "Customer",
             action: "pays for the order"
         })
-        ids("Fulfil") == ["a1ord", added.id, "a2pck", "break", "a3col"]
+        const read1 = site("get#HempStory", {story: "Fulfilment"})
+        read1.rows.map(row => row.id || row.kind) == ["a1ord", added.id, "a2pck", "break", "a3col"]
+        read1.hash == hashOf(SITE + "story/Fulfilment.xml") && read1.hash != read0
         added.saved.length == 1
         // the story changed since read0: a write given it is refused, and nothing is written
         const stale = refusal("move#HempRow", {
             component: "hops-site",
             rootId: ROOT,
             hash: read0,
-            story: "Fulfil",
+            story: "Fulfilment",
             key: added.id,
             direction: "down"
         })
-        stale.includes("hops-site:story/Fulfil changed since it was read; reload")
-        const read1 = site("get#HempStory", {story: "Fulfil"}).hash
-        site("move#HempRow", {hash: read1, story: "Fulfil", key: added.id, direction: "down"}).saved.length == 1
-        ids("Fulfil") == ["a1ord", "a2pck", added.id, "break", "a3col"]
+        stale.includes("hops-site:story/Fulfilment changed since it was read; reload")
+        site("move#HempRow", {hash: read1.hash, story: "Fulfilment", key: added.id, direction: "down"}).saved.length == 1
+        idsIn(SITE + "story/Fulfilment.xml") == ["a1ord", "a2pck", added.id, "break", "a3col"]
         read(SITE + "requirements.xml") == FILES[SITE + "requirements.xml"]
         read(SITE + "story/Summary.xml") == FILES[SITE + "story/Summary.xml"]
     }
@@ -188,9 +193,9 @@ feature("an activity is inserted below a row and moved down, touching only its s
 
 feature("a detailed story in another component is set, and one that would loop is refused", {
     expect() {
-        site("set#HempActivityDetail", {story: "Fulfil", activityId: "a3col", detail: "hops-base:story/Returns"})
-        read(SITE + "story/Fulfil.xml").includes('detail="hops-base:story/Returns"')
-        // Summary → Fulfil → Returns → Summary
+        site("set#HempActivityDetail", {story: "Fulfilment", activityId: "a3col", detail: "hops-base:story/Returns"})
+        read(SITE + "story/Fulfilment.xml").includes('detail="hops-base:story/Returns"')
+        // Summary → Fulfilment → Returns → Summary
         const refused = refusal("set#HempActivityDetail", {
             component: "hops-base",
             rootId: ROOT,
@@ -198,28 +203,8 @@ feature("a detailed story in another component is set, and one that would loop i
             activityId: "a7k2x",
             detail: "hops-site:story/Summary"
         })
-        refused.includes("would loop: hops-base:story/Returns → hops-site:story/Summary → hops-site:story/Fulfil")
+        refused.includes("would loop: hops-base:story/Returns → hops-site:story/Summary → hops-site:story/Fulfilment")
         read(BASE + "story/Returns.xml") == FILES[BASE + "story/Returns.xml"]
-    }
-})
-
-feature("a story renamed rewrites what names it in both components, renames its analysis and leaves an alias", {
-    expect() {
-        const out = site("move#HempFile", {path: "story/Fulfil", name: "Fulfilment"})
-        out.reference == "hops-site:story/Fulfilment"
-        out.rootPath == "hops-site/hemp/story/Fulfilment.xml"
-        read(SITE + "story/Fulfil.xml") == null
-        read(SITE + "analysis/Fulfil.xml") == null
-        read(SITE + "story/Fulfilment.xml").includes('<process-story title="Fulfil Order" was="story/Fulfil">')
-        const analysis = read(SITE + "analysis/Fulfilment.xml")
-        analysis.includes('story="story/Fulfilment" was="analysis/Fulfil"')
-        analysis.includes('ref="story/Fulfilment#a2pck"')
-        read(SITE + "story/Summary.xml").includes('detail="story/Fulfilment"')
-        read(SITE + "requirements.xml").includes('ref="story/Fulfilment#a3col"')
-        read(BASE + "outline/Refund.xml").includes('ref="hops-site:story/Fulfilment#a2pck"')
-        read("hops-site/screen/Pack.xml") ==
-            FILES["hops-site/screen/Pack.xml"].replace(/hops-site:story\/Fulfil\b/g, "hops-site:story/Fulfilment")
-        out.skipped.length == 0
         site("get#HempStoryTree", {})
             .stories.map(story => story.reference)
             .includes("hops-base:story/Returns")
@@ -236,7 +221,7 @@ feature("an activity moved to another component's story keeps its id and links a
             toStory: "Returns"
         })
         out.ids == ["a2pck"]
-        !ids("Fulfilment").includes("a2pck")
+        !idsIn(SITE + "story/Fulfilment.xml").includes("a2pck")
         const returns = read(BASE + "story/Returns.xml")
         returns.includes('<activity id="a2pck" actors="Packer" was="hops-site:story/Fulfilment#a2pck">')
         read(SITE + "requirements.xml").includes('ref="hops-base:story/Returns#a2pck"')
@@ -254,12 +239,12 @@ feature("a pasted copy has a new id and no links", {
         const out = base("paste#HempActivities", {story: "Returns", after: "a7k2x"})
         const pasted = out.ids[0]
         pasted != "a3col"
-        base("get#HempStory", {story: "Returns"}).rows.map(row => row.id) == ["a7k2x", pasted, "a2pck"]
+        idsIn(BASE + "story/Returns.xml") == ["a7k2x", pasted, "a2pck"]
         const returns = read(BASE + "story/Returns.xml")
         returns.includes(`<activity id="${pasted}" actors="Carrier"><action>collects the shipment</action></activity>`)
         read(SITE + "requirements.xml").includes('ref="story/Fulfilment#a3col"')
         !read(SITE + "requirements.xml").includes(pasted)
-        ids("Fulfilment").includes("a3col")
+        idsIn(SITE + "story/Fulfilment.xml").includes("a3col")
     }
 })
 
@@ -328,7 +313,6 @@ feature("an overlap described for a run of activities is edited, refused at a st
         read1.rows[0].itemIds == [created.id]
         read1.items.find(item => item.id == created.id).activityNumbers == "1, 2"
         site("update#HempAnalysisItem", {hash: read1.hash, story: "Fulfilment", itemId: created.id, kind: "partial"})
-        stateOf(site("get#HempStory", {story: "Fulfilment"}).rows, "a1ord") == "partial-overlap"
         // read1 is stale now; an activity the story does not have is refused
         refusal("update#HempAnalysisItem", {
             component: "hops-site",
@@ -346,6 +330,7 @@ feature("an overlap described for a run of activities is edited, refused at a st
             activityIds: ["azzzz"]
         }).includes("no activity azzzz in story/Fulfilment")
         const read2 = site("get#HempAnalysis", {story: "Fulfilment"})
+        read2.rows[0].id == "a1ord" && read2.rows[0].state == "partial-overlap"
         site("delete#HempItem", {hash: read2.hash, reference: "analysis/Fulfilment#" + created.id}).saved.length == 1
         read(SITE + "analysis/Fulfilment.xml").includes(`<overlap id="${created.id}" extent="partial" removed="true">`)
         const read3 = site("get#HempAnalysis", {story: "Fulfilment"})
@@ -361,7 +346,7 @@ feature("an overlap described for a run of activities is edited, refused at a st
 feature("the story editor shows the rows to edit, the selection, the deleted activities and the hash it read", {
     expect() {
         site("delete#HempRows", {story: "Fulfilment", keys: ["a1ord"]}).saved.length == 1
-        const hash = site("get#HempStory", {story: "Fulfilment"}).hash
+        const hash = hashOf(SITE + "story/Fulfilment.xml")
         const page = ec.screen
             .makeTest()
             .rootScreen("component://dev-aide/screen/DevAide.xml")
@@ -399,7 +384,7 @@ feature("each picker answers a selected value, and Copy to and Move to stay in t
             ["hops-base:story/Returns"]
         lib.activityChoices("hops-site", ROOT, "hops-site:story/Fulfilment#a3col").map(choice => choice.value) ==
             ["hops-site:story/Fulfilment#a3col"]
-        const hash = site("get#HempStory", {story: "Fulfilment"}).hash
+        const hash = hashOf(SITE + "story/Fulfilment.xml")
         lib.rowChoices("hops-site", ROOT, "Fulfilment").some(choice => choice.value == "a3col|" + hash)
         lib.target("hops-site", ROOT, "", "a3col|" + hash) ==
             {toComponent: "hops-site", toRootId: ROOT, after: "a3col", toHash: hash}
@@ -626,10 +611,8 @@ feature("a story is deleted only while nothing links to it, and an experience st
             [SITE + "board/Talk.excalidraw"]: `{"elements":[{"id":"x","link":"${TAG}hops-site:scenario/Scratch"}]}`,
             "hops-site/test/Scratch.spec.js": `// ${TAG} hops-site:scenario/Scratch#c1aaa\nfeature("scratch", {expect() {}})\n`
         })
-        refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes(
-            "2 links name it or what is in it, from "
-        )
-        refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes("hops-site:board/Talk")
+        const twice = refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"})
+        twice.includes("2 links name it or what is in it, from ") && twice.includes("hops-site:board/Talk")
         fixture().setup(ROOT, {[SITE + "board/Talk.excalidraw"]: `{"elements":[]}`})
         refusal("delete#HempStory", {component: "hops-site", rootId: ROOT, story: "Scratch"}).includes("test/Scratch.spec.js:1")
         fixture().setup(ROOT, {"hops-site/test/Scratch.spec.js": `feature("scratch", {expect() {}})\n`})
@@ -714,23 +697,23 @@ feature("an outline is built, its screen created, finished and linked, and the s
         site("create#HempOutline", {title: "Ship"}).name == "Ship"
         const created = site("create#HempOutline", {title: "Pack"})
         created.reference == "hops-site:outline/Pack"
-        const section = site("create#HempOutlineSection", {outline: "Pack", hash: outlineOf("Pack").hash, title: "Shipment"}).id
+        const section = site("create#HempOutlineSection", {outline: "Pack", hash: hashOf(SITE + "outline/Pack.xml"), title: "Shipment"}).id
         const form = site("create#HempOutlineElement", {
             outline: "Pack",
-            hash: outlineOf("Pack").hash,
+            hash: hashOf(SITE + "outline/Pack.xml"),
             sectionId: section,
             kind: "form",
             label: "Packed quantities"
         }).id
         site("create#HempOutlineField", {
             outline: "Pack",
-            hash: outlineOf("Pack").hash,
+            hash: hashOf(SITE + "outline/Pack.xml"),
             elementId: form,
             label: "Quantity"
         }).id.startsWith("f")
         const button = site("create#HempOutlineElement", {
             outline: "Pack",
-            hash: outlineOf("Pack").hash,
+            hash: hashOf(SITE + "outline/Pack.xml"),
             sectionId: section,
             kind: "button",
             label: "Ship it",
@@ -797,7 +780,7 @@ feature("an outline is built, its screen created, finished and linked, and the s
             `<!-- ${TAG} hops-site:outline/Pack#${form} hops-site:outline/Pack#${button} -->`
         )
         // Finish
-        site("finish#HempOutlineScreen", {outline: "Pack", hash: outlineOf("Pack").hash}).saved.length == 1
+        site("finish#HempOutlineScreen", {outline: "Pack", hash: hashOf(SITE + "outline/Pack.xml")}).saved.length == 1
         read(SITE + "outline/Pack.xml").includes(
             '<link type="implements" artifact="screen:component://hops-site/screen/Pack/PackScreen.xml"/>'
         )
@@ -860,7 +843,7 @@ feature("an outline is built, its screen created, finished and linked, and the s
 // file, mounts another screen by is refused with what is there and nothing written, also under the component's own.
 feature("a screen made under another component's is mounted by the extension that is read, and a name that is taken is refused", {
     expect() {
-        const make = {outline: "Ship", hash: outlineOf("Ship").hash, parentPath: "component://example/screen/Gallery.xml", archetype: ""}
+        const make = {outline: "Ship", hash: hashOf(SITE + "outline/Ship.xml"), parentPath: "component://example/screen/Gallery.xml", archetype: ""}
         const extension = "hops-site/screen-extend/Gallery.xml"
         const before = read(extension)
         const refused = name => refusal("create#HempOutlineScreen", Object.assign({component: "hops-site", rootId: ROOT, name}, make))
@@ -925,7 +908,8 @@ feature("a review round's marks change the activities' state, and a scenario sav
             itemId: second,
             accepted: "true"
         }).includes("the Expert User accepts an activity once the Business Analyst marked it")
-        const marked = site("get#HempReview", {story: "Delivery"}).items
+        const read1 = site("get#HempReview", {story: "Delivery"})
+        const marked = read1.items
         marked[0].supportBy == "john.doe" && marked[0].acceptedBy == "john.doe" && marked[0].note == "as written"
         marked[0].supportDate.endsWith("Z")
         const rows = site("get#HempStory", {story: "Delivery"}).rows
@@ -933,10 +917,10 @@ feature("a review round's marks change the activities' state, and a scenario sav
         stateOf(rows, sign) == "not-supported"
         site("get#HempReview", {story: "Delivery", support: "not-supported"}).items.map(item => item.id) == [second]
         // a later round: its items are the ones marked, the earlier round's are below and refused
-        site("start#HempReviewRound", {story: "Delivery", hash: site("get#HempReview", {story: "Delivery"}).hash}).round == 2
+        site("start#HempReviewRound", {story: "Delivery", hash: read1.hash}).round == 2
         const later = site("get#HempReview", {story: "Delivery"})
         later.rounds.length == 2 && later.earlierItems.length == 2 && later.items.every(item => item.support == "")
-        stateOf(site("get#HempStory", {story: "Delivery"}).rows, ship) == "gap"
+        later.items.map(item => item.state) == ["gap", "gap"]
         refusal("mark#HempReviewItem", {
             component: "hops-site",
             rootId: ROOT,
@@ -953,11 +937,12 @@ feature("a review round's marks change the activities' state, and a scenario sav
         const scenario = read(SITE + "scenario/Delivery.xml")
         scenario.includes('<test-scenario story="story/Delivery" title="Delivery"')
         pinOf(scenario, "tests", "story/Delivery#" + sign) != ""
-        const steps = site("get#HempScenarios", {scenario: "Delivery"}).steps
+        const readScenario = site("get#HempScenarios", {scenario: "Delivery"})
+        const steps = readScenario.steps
         steps.map(step => step.text) == ["Carrier delivers the shipment.", "Customer signs for the shipment."]
         const saved = site("save#HempScenarioSpec", {
             scenario: "Delivery",
-            hash: site("get#HempScenarios", {scenario: "Delivery"}).file.hash
+            hash: readScenario.file.hash
         })
         saved.specPath == "hops-site/test/acceptance/Delivery.spec.js" && saved.featureCount == 2 && saved.saved.length == 2
         const spec = read("hops-site/test/acceptance/Delivery.spec.js")
@@ -983,16 +968,17 @@ feature("a review round's marks change the activities' state, and a scenario sav
 
 // A link is changed since when its activity says something else than when it was made or last confirmed
 // (plans/archive/Dev-HEMP.md
-// 3.3): a mark on the lists, never a state, until Still fits. Of the review, only the last round's link; a rename of the
-// actor renews the pins, so it marks nothing. The two Review screens and the Data Statements are rendered here, marked, and the dialog once.
-feature("a link whose activity is reworded is marked until Still fits, and a renamed actor marks nothing", {
+// 3.3): a mark on the lists, never a state, until Still fits. Of the review, only the last round's link. An
+// actor renamed, which marks nothing, is acceptance/HempRename.spec.js's. The two Review screens and the Data Statements are rendered here, marked, and the dialog once.
+feature("a link whose activity is reworded is marked until Still fits", {
     expect() {
-        const rowOf = parameters =>
-            site("get#HempStory", Object.assign({story: "Delivery"}, parameters)).rows.find(row => row.text.includes("delivers"))
-        const before = rowOf({})
+        const rowsNow = () => site("get#HempStory", {story: "Delivery"}).rows
+        const rowOf = rows => rows.find(row => row.text.includes("delivers"))
+        const first = rowsNow()
+        const before = rowOf(first)
         const ship = before.id
         before.changed == 0
-        const signs = site("get#HempStory", {story: "Delivery"}).rows.find(row => row.text.includes("signs for")).id
+        const signs = first.find(row => row.text.includes("signs for")).id
         site("create#HempDataStatement", {
             concept: "Shipment",
             text: "Shipment has a delivered date.",
@@ -1005,7 +991,7 @@ feature("a link whose activity is reworded is marked until Still fits, and a ren
             action: "delivers the shipment to the door"
         })
         const answer = site("get#HempStory", {story: "Delivery", changedOnly: true})
-        const marked = answer.rows.find(row => row.text.includes("delivers"))
+        const marked = rowOf(answer.rows)
         marked.changed == 3 && marked.state == before.state
         // a step's badge in the lanes
         ec.resource
@@ -1049,14 +1035,8 @@ feature("a link whose activity is reworded is marked until Still fits, and a ren
             "was changed since it was shown"
         )
         site("confirm#HempLinks", shown).confirmed == 3
-        rowOf({}).changed == 0
-        const pin = pinOf(read(SITE + "scenario/Delivery.xml"), "tests", "story/Delivery#" + ship)
-        pin == links[0].seen
-        site("rename#HempActor", {actorId: "Carrier", name: "Courier"})
-        const renamed = rowOf({})
-        renamed.sentence.includes("Courier") && renamed.changed == 0
-        const renewed = pinOf(read(SITE + "scenario/Delivery.xml"), "tests", "story/Delivery#" + ship)
-        renewed != "" && renewed != pin
+        rowOf(rowsNow()).changed == 0
+        pinOf(read(SITE + "scenario/Delivery.xml"), "tests", "story/Delivery#" + ship) == links[0].seen
     }
 })
 

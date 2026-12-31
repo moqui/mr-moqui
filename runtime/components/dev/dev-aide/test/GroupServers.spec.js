@@ -77,8 +77,15 @@ feature("the app a server offers for its tasks opens them at the server, by its 
     }
 })
 
-feature("Settings shows the group servers and the plan of one", {
+feature("Settings shows the group servers and the plan of one, and the branch whose AGENTS.md is followed of a root", {
     expect() {
+        const roots = parameters => ec.service.sync().name("org.moqui.devaide.WorkspaceServices.get#Roots").parameters(parameters).call()
+        const read = roots({instructions: true})
+        const followed = read.roots.map(root => root.followed).filter(Boolean)
+        !read.gitAvailable || followed.length > 0
+        followed.every(({branch, there, review}) => (branch || review) && typeof there == "boolean")
+        read.roots.filter(root => root.instructionsTrusted === false).every(root => !root.followed)
+        !roots({}).roots.some(root => root.followed)
         const page = dev().render("Settings", {serverId: "SPEC_SERVER", chooseSignIn: "true"}, null)
         page.status == 200 && page.errorMessages.length == 0
         !page.output.includes("Error rendering") && !page.output.includes("Exception in render")
@@ -103,6 +110,10 @@ feature("Settings shows the group servers and the plan of one", {
         page.output.includes("Task apps") && page.output.includes("Spec Render Tracker")
         page.output.includes("Remove the task app Spec Render Tracker?")
         page.output.includes("Add task app")
+        // and the roots, each with the branch whose AGENTS.md is followed, for a root whose AGENTS.md is
+        page.output.includes("Followed now")
+        read.roots.every(({label}) => page.output.includes(label))
+        followed.every(({branch}) => !branch || page.output.includes(branch))
         // and whether agents' runs have a container here
         page.output.includes("Container for agents") && page.output.includes("Check the image")
     }
