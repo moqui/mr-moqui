@@ -8402,13 +8402,16 @@
             takes(form, going) {
                 if (form.recentAuth || form.coEdit || form.mWizard || going.method !== "POST" || moqui.actLoad || Array.from(going.formData.values()).some((value) => !moqui.isString(value))) return false;
                 // as it was pressed: the row may be of another record by the time the file is here
-                const { record, by, second, label } = this;
+                const { record, by, second, label } = this, { button } = going;
+                // as m-form does it: a second tap is none. One that arrived is on again as the page is drawn, or after a moment
+                if (button) disableButton(button);
+                const again = (kind) => { if (kind === "arrived") form.placeSave(null); else if (button) enableButton(button); };
                 queue.ready().then(() => {
-                    const made = queue.press({ record, by, second, label }, going);
+                    const made = queue.press({ record, by, second, label }, going, again);
                     if (Object.keys(going.sent).length) form.settle(going.sent);
                     inPlace.closeAround(form, this);
                     return made;
-                }, () => form.send(going)).catch((err) => { console.error("a change was not taken", err); moqui.notifyMessages(null, locText("This was not saved. Try it again.")); });
+                }, () => form.send(going)).catch((err) => { again("failed"); console.error("a change was not taken", err); moqui.notifyMessages(null, locText("This was not saved. Try it again.")); });
                 return true;
             }
         },
@@ -17928,8 +17931,6 @@
                 this.moquiSessionToken = token;
                 moqui.sessionToken = token;
                 if (share) this.shareSessionToken();
-                // it may be that the person signed in again, in another tab
-                if (token && moqui.pageQueue.signedIn) moqui.pageQueue.signedIn(true);
             },
             // the token with whose session it is, to the browser's other tabs
             shareSessionToken() {
@@ -17939,7 +17940,11 @@
                 const { token, userId } = event.data || {};
                 if (!token || !userId) return;
                 if (this.userId && this.userId !== userId) this.leaveToUser();
-                else if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
+                else {
+                    if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
+                    // it may be that the person signed in again there
+                    if (moqui.pageQueue.signedIn) moqui.pageQueue.signedIn(true);
+                }
             },
             // Another user has signed in in this browser: this page has no session token from now on, so the server refuses what it
             // would write. It says so at its top edge, what is behind to be read and copied, and loads as the user of now: by

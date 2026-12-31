@@ -15,7 +15,7 @@ const until = async (check, what) => {
     assert.fail("waited for " + what);
 };
 // The server: next has what happens to the posts that come, by their order: "lost" (done, its answer lost), "never" (it says nothing), "offline" (never came), a
-// status, or an answer. What has a clientRef that it did is answered as before and not done again
+// status, or an answer ({status, json}, or {text, type, file} for one that is not JSON). What has a clientRef that it did is answered as before and not done again
 const server = { posts: [], done: new Map(), next: [], waitMs: 0, now: 0, most: 0 };
 const answer = (status, json) => new Response(json === null ? "" : JSON.stringify(json), { status, headers: { "Content-Type": "application/json" } });
 const serve = async (url, init) => {
@@ -26,7 +26,8 @@ const serve = async (url, init) => {
         await pause(server.waitMs);
         if (way === "offline") throw new TypeError("no network");
         if (way === "never") return await new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(Object.assign(new Error("stopped"), { name: "AbortError" }))));
-        if (typeof way === "number") return answer(way, null);
+        if (typeof way === "number") return way === 204 ? new Response(null, { status: way }) : answer(way, null);
+        if (way && way.text !== undefined) return new Response(way.text, { status: 200, headers: Object.assign(way.type ? { "Content-Type": way.type } : {}, way.file ? { "Content-Disposition": way.file } : {}) });
         if (way && way !== "lost") return answer(way.status || 200, way.json);
         if (!server.done.has(body.clientRef)) server.done.set(body.clientRef, body.what);
         if (way === "lost") throw new TypeError("broke off");
@@ -126,6 +127,121 @@ test("tried again: no connection, 408, 425, 429 and 5xx. Trouble of one record h
         assert.equal(sent(), order);
     }
     pageQueue.TIMES.retryMs = retryMs;
+});
+
+test("a good status that is not of the transition is no answer: what the sign-in of a wifi says, or half an answer. Nothing, a text, a file and any JSON are answers", async () => {
+    const { retryMs } = pageQueue.TIMES;
+    pageQueue.TIMES.retryMs = [200];
+    for (const way of [{ text: "<html>Sign in to the wifi</html>", type: "text/html" }, { text: "Welcome", type: "text/plain" }, { text: '{"ok":', type: "application/json" }]) {
+        reset();
+        server.next.push(way);
+        await make("Done");
+        await until(() => server.posts.length === 1 && says()[0] === "Done waiting", "it to wait");
+        assert.deepEqual([moqui.unsentCount(), pageQueue.waiting("Chore:1")[0].isAnswered], [1, false]);
+        await isQuiet();
+        assert.equal(server.posts.length + " " + does(), "2 Done");
+    }
+    for (const way of [200, 204, { text: "" }, { text: "done", type: "text/plain;charset=UTF-8", file: "inline" }, { text: "a,b", type: "text/csv", file: 'attachment; filename="a.csv"' }, { text: "true", type: "application/json" },
+        { json: { screenUrl: "/apps/home/Chores" } }]) {
+        reset();
+        server.next.push(way);
+        await make("Done");
+        await isQuiet();
+        assert.equal(server.posts.length, 1, JSON.stringify(way));
+    }
+    pageQueue.TIMES.retryMs = retryMs;
+});
+
+test("a clock that is set back keeps nothing waiting", async () => {
+    const { now } = Date, { setTimeout: later } = window, waits = [];
+    try {
+        for (const days of [1, 40]) {
+            reset();
+            Date.now = () => now() + days * 86400000;
+            server.next.push("offline");
+            const made = await make("Done");
+            await until(() => says()[0] === "Done waiting", "the first try");
+            Date.now = now;
+            window.setTimeout = (fn, ms) => { waits.push(ms || 0); return later(fn, ms); };
+            await pageQueue.start();
+            await isQuiet();
+            window.setTimeout = later;
+            assert.deepEqual([server.posts.length, does(), server.posts[1].body.clientRef], [2, "Done", made.clientRef]);
+        }
+    } finally { Date.now = now; window.setTimeout = later; }
+    assert.ok(Math.max(...waits) <= 2000, "no timer waits for the old clock: " + Math.max(...waits));
+});
+
+test("a storage that is full as a change is sent has no older state of it: the page has it, and asks before it is left", async () => {
+    reset();
+    online(false);
+    await make("Done");
+    assert.equal(kept().length + " " + pageQueue.unkept().length, "1 0");
+    const { setItem } = Storage.prototype;
+    Storage.prototype.setItem = function (name, value) { if (name.startsWith("moqui.pageQueue.")) throw new DOMException("full", "QuotaExceededError"); return setItem.call(this, name, value); };
+    try {
+        server.next.push("lost", "lost", "lost");
+        server.waitMs = 20;
+        online(true);
+        await until(() => server.posts.length, "the first try");
+        assert.deepEqual([kept().length, pageQueue.unkept().length, moqui.unsentCount()], [0, 1, 1]);
+        const leaves = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(leaves);
+        assert.equal(leaves.defaultPrevented, true);
+        await isQuiet();
+    } finally { Storage.prototype.setItem = setItem; }
+    assert.equal(does() + " " + server.done.size, "Done 1");
+});
+
+test("what is done for another household is another change, not the same again nor in the first one's place", async () => {
+    reset();
+    online(false);
+    for (const home of ["H1", "H2"]) await make(home, { second: "replace", parameters: { householdPartyId: home } });
+    assert.deepEqual(says(), ["H1 waiting", "H2 waiting"]);
+    await make("H2 again", { second: "replace", parameters: { householdPartyId: "H2" } });
+    assert.deepEqual(says(), ["H1 waiting", "H2 again waiting"]);
+    const formData = new FormData();
+    formData.set("what", "pressed");
+    for (const home of ["H1", "H2", "H2"]) {
+        moqui.pageParameters = { householdPartyId: home };
+        await pageQueue.press({ record: "Chore:2", by: "", second: "replace", label: "" }, { target: "/apps/home/Chores/done", formData });
+    }
+    moqui.pageParameters = {};
+    assert.equal(says("Chore:2").length, 2);
+    online(true);
+    await isQuiet();
+    assert.deepEqual(server.posts.filter(({ body }) => body.what === "pressed").map((one) => one.household), ["householdPartyId=H1", "householdPartyId=H2"]);
+});
+
+test("one that the server has trouble with for ever is given up, and what waited behind it goes", async () => {
+    reset();
+    const { retryMs } = pageQueue.TIMES;
+    pageQueue.TIMES.retryMs = [150];
+    server.next.push("offline", 500, 500, 500, 500, 500, 500, 500, 500);
+    const { clientRef } = await make("bad");
+    await make("good");
+    await until(() => says()[0] === "bad waiting", "the first try");
+    // it may only be the network
+    await pageQueue.discard(clientRef);
+    assert.deepEqual(says(), ["bad waiting", "good waiting"]);
+    await until(() => server.posts.length === 3 && says()[0] === "bad waiting", "the server's trouble");
+    assert.equal(await pageQueue.take(clientRef), false);
+    server.next = [];
+    await pageQueue.discard(clientRef);
+    await isQuiet();
+    assert.equal(does(), "good");
+    pageQueue.TIMES.retryMs = retryMs;
+});
+
+test("a 401 of before the person signed in again, which comes after it, holds nothing", async () => {
+    reset();
+    server.next.push(401);
+    server.waitMs = 60;
+    await make("Done");
+    await until(() => server.posts.length, "the first try");
+    await pageQueue.signedIn();
+    await isQuiet();
+    assert.equal(sent() + " " + does(), "Done,Done Done");
 });
 
 test("held until the person signed in again: 401, and a 403 without a reason", async () => {

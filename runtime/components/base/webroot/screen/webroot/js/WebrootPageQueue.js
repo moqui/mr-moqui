@@ -54,7 +54,7 @@
     const entries = new Map();
     // pressed and on their way into the storage, and those that were one too many or too large, which are in this page until Retry or Discard
     let coming = [], over = [];
-    let sending = "", isSlow = false, isHeld = false, backAt = 0;
+    let sending = "", isSlow = false, isHeld = false, signIns = 0, backAt = 0;
     // pressed in this page just now, and about to be tried: the person looks at it. Not one that has to wait
     const fresh = new Set();
     // the names and functions of pages (register), and what shows a record now (watch)
@@ -64,18 +64,22 @@
     const isRefused = (item) => !!(item.error || item.parts);
     const inOrder = (items) => items.sort((a, b) => a.at - b.at || (a.clientRef < b.clientRef ? -1 : 1));
     const kept = () => inOrder(Array.from(entries.values(), (one) => one.item));
+    // clientRef to who hears once what became of a press: arrived, refused, or that it waits (later, held)
+    const hearing = new Map();
+    const tried = (clientRef, kind) => { const fn = hearing.get(clientRef); hearing.delete(clientRef); if (fn) fn(kind); };
     // those that had their turn and wait now
-    const settle = () => fresh.forEach((clientRef) => { if (!coming.some((item) => item.clientRef === clientRef)) fresh.delete(clientRef); });
+    const settle = () => fresh.forEach((clientRef) => { if (coming.some((item) => item.clientRef === clientRef)) return; fresh.delete(clientRef); tried(clientRef, "later"); });
     const isGoing = (item) => fresh.has(item.clientRef) && mayGo();
     const stateOf = (item) => (isRefused(item) ? "refused" : item.clientRef === sending || isGoing(item) ? "sending" : isHeld ? "held" : "waiting");
     // what a page is told of a change: one that was refused in parts is one for each part, with the values of the whole
     const viewsOf = (item) => {
         const { clientRef, record, key, by, words, pressedDate, isSent } = item;
         const view = { clientRef, part: "", record, key, by, words, pressedDate, isSent: !!isSent, values: item.params, state: stateOf(item), error: item.error || "",
-            isSlow: item.clientRef === sending ? isSlow : isGoing(item) && Date.now() - pressedDate >= TIMES.slowMs, isAnswered: item.status > 0 };
+            isSlow: item.clientRef === sending ? isSlow : isGoing(item) && Date.now() - pressedDate >= TIMES.slowMs, isAnswered: item.status > 0, // the server had trouble of its own with it, maybe for ever: it may be given up, though it may have arrived
+            mayDiscard: isRefused(item) || (!!item.hadTrouble && item.clientRef !== sending) };
         return item.parts ? item.parts.map((part) => Object.assign({}, view, { part: part.clientRef, error: part.words })) : [view];
     };
-    /** What waits or was refused for a record, in the order it was made: [{clientRef, part, key, words, values, state, error, pressedDate, isSent}]. A template that asks is drawn again as it changes */
+    /** What waits or was refused for a record, in the order it was made: [{clientRef, part, key, words, values, state, error, pressedDate, isSent, mayDiscard}]. A template that asks is drawn again as it changes */
     queue.waiting = (record) => [].concat(...state.items.filter((item) => item.record === String(record)).map(viewsOf));
     const tell = (record) => {
         state.items = kept().concat(coming.filter((item) => !entries.has(item.clientRef)), over);
@@ -102,7 +106,7 @@
         turn = next.catch(() => null);
         return next;
     };
-    const drop = () => { entries.clear(); coming = []; over = []; fresh.clear(); toDraw = null; root.clearTimeout(timer); tell(); };
+    const drop = () => { entries.clear(); coming = []; over = []; fresh.clear(); hearing.clear(); toDraw = null; root.clearTimeout(timer); tell(); };
     const isPath = (path) => typeof path === "string" && /^\/(?![/\\])/.test(path);
     const isItem = (item, clientRef) => moqui.isPlainObject(item) && item.clientRef === clientRef && isPath(item.path) && typeof item.record === "string" && moqui.isPlainObject(item.params) && Number.isFinite(item.at);
     // What the storage has now, also what another tab put there, changed or took out
@@ -137,7 +141,11 @@
             if (!mayKeep()) return;
             root.localStorage.setItem(keyOf(item.clientRef), text);
             one.text = text;
-        } catch (err) { console.info("a change that waits is not kept in the browser's storage", err); }
+        } catch (err) {
+            // what is there says less than is so, as that it was never sent: the page alone has it then, and asks before it is left
+            if (one.text !== null) { one.text = null; root.localStorage.removeItem(keyOf(item.clientRef)); }
+            console.info("a change that waits is not kept in the browser's storage", err);
+        }
     };
     const erase = (clientRef) => {
         entries.delete(clientRef);
@@ -153,22 +161,25 @@
     const tooMuch = (item, error) => {
         over = over.filter((other) => other.record !== item.record || other.key !== item.key).concat(Object.assign({}, item, { error })).slice(-20);
         fresh.delete(item.clientRef);
+        hearing.delete(item.clientRef);
         return { clientRef: item.clientRef, refused: error };
     };
     const TOO_MANY = () => L("Too many changes wait already. Try it again once they are sent.");
+    const SIGNED_OUT = () => L("You are signed out. Sign in again, and then try again here.");
     const TOO_LARGE = () => L("This is too large to wait for a network.");
+    // whether two are of one transition, for the same household
+    const isSamePlace = (one, other) => one.path === other.path && JSON.stringify(Object.entries(one.parameters || {}).sort()) === JSON.stringify(Object.entries(other.parameters || {}).sort());
     const place = async (given, second) => {
         await read();
-        if (isOver()) return { clientRef: given.clientRef, refused: L("You are signed out") };
+        if (isOver()) return { clientRef: given.clientRef, refused: SIGNED_OUT() };
         const others = kept().filter((item) => item.record === given.record && !isRefused(item));
-        const same = others.filter((item) => !item.isSent && item.by === given.by && item.key === given.key);
+        const same = others.filter((item) => !item.isSent && item.by === given.by && item.key === given.key && isSamePlace(item, given));
         let item = given, gone = [];
         if (second === "replace") gone = same;
         // only with the last of its record, as what was made between the two would lose its place
         else if (second === "join" && same.length && same[same.length - 1] === others[others.length - 1]) {
             const first = same[same.length - 1];
-            const isOne = first.path === item.path && moqui.objToSearch(first.parameters) === moqui.objToSearch(item.parameters);
-            const values = isOne ? handled(item, "join", copy(first.params), copy(item.params)) : null;
+            const values = handled(item, "join", copy(first.params), copy(item.params));
             const joined = values ? Object.assign({}, item, { params: copy(values), words: handled(item, "words", values) || item.words }) : null;
             if (joined && fits(joined)) { item = joined; gone = [first]; }
         }
@@ -191,16 +202,17 @@
     const pageLink = () => { const vm = moqui.webrootVue; return vm && vm.currentLinkUrl ? moqui.withPageParameters(vm.currentLinkUrl) : ""; };
     /**
      * A change that goes to the server, now or once it can: {by, record, key, path, parameters, params, second, words}. second: what one does with the
-     * same key while the first was never sent: add (as it is without), replace or join. Answers {clientRef} once it is kept, and refused, in words, where it cannot be.
+     * same key, transition and page parameters while the first was never sent: add (as it is without), replace or join. Answers {clientRef} once it is kept, and refused, in words, where it cannot be.
      */
-    queue.send = ({ by, record, key, path, parameters, params, second, words, link, pressedDate }) => {
+    queue.send = ({ by, record, key, path, parameters, params, second, words, link, pressedDate, onTried }) => {
         if (!record || !key || !isPath(path)) return Promise.reject(new TypeError("A change has a record, a key and the path of its transition"));
         const item = { clientRef: newKey(), by: String(by || ""), record: String(record), key: String(key), path, parameters: Object.assign({}, parameters || moqui.pageParametersFor(path)),
             params: copy(params || {}), words: String(words || ""), link: link === undefined ? pageLink() : link, pressedDate: pressedDate || Date.now(), at: Date.now(), attempts: 0, nextDate: 0 };
         // what an act of Assist's causes only reads (moqui.actLoad): nothing of it is left here to be sent without its mark
-        const refused = moqui.actLoad ? L("Only you can do this") : isOver() ? L("You are signed out") : "";
+        const refused = moqui.actLoad ? L("Only you can do this") : isOver() ? SIGNED_OUT() : "";
         if (refused) return Promise.resolve({ clientRef: item.clientRef, refused });
         if (!fits(item)) { const made = tooMuch(item, TOO_LARGE()); tell(item.record); return Promise.resolve(made); }
+        if (onTried) hearing.set(item.clientRef, onTried);
         return put(item, second);
     };
     /** Takes back one that was never sent: true, or false when it may have arrived */
@@ -231,16 +243,16 @@
             return true;
         }).then((isAgain) => { tell(); run(); return isAgain; });
     };
-    /** One that was refused is given up, or the part of it that was */
+    /** One that was refused is given up, or the part of it that was; also one that the server has trouble with, which may have arrived */
     queue.discard = (clientRef, part) => inTurn(async () => {
         await read();
         over = over.filter((item) => item.clientRef !== clientRef);
         const item = entries.has(clientRef) ? entries.get(clientRef).item : null;
-        if (!item || !isRefused(item)) return;
+        if (!item || !viewsOf(item)[0].mayDiscard) return;
         const parts = part && item.parts ? item.parts.filter((one) => one.clientRef !== part) : [];
         if (parts.length) await write(Object.assign({}, item, { parts, discarded: (item.discarded || []).concat(part) }));
         else erase(clientRef);
-    }).then(() => tell());
+    }).then(() => { tell(); run(); });
 
     // ---- it is sent ----
 
@@ -248,10 +260,18 @@
         const text = (one) => (moqui.isPlainObject(one) ? String(one.message || "") : String(one == null ? "" : one));
         return moqui.isPlainObject(json) ? [].concat(json.errors || [], json.validationErrors || []).map(text).filter(Boolean).join(" ").trim().slice(0, 1000) : "";
     };
+    // Whether a good status is of the transition, and not of what stands between (the sign-in of a wifi, a proxy's page). A transition answers JSON or nothing,
+    // or it sends a text or a file, which always has a Content-Disposition; another text is of no transition
+    const isAnswer = ({ text, json, headers }) => {
+        if (json !== undefined || !String(text || "").trim() || (headers && headers.get("Content-Disposition"))) return true;
+        if (!moqui.isJsonAnswer(headers)) return false;
+        // true, or a number
+        try { JSON.parse(text); return true; } catch (err) { return false; }
+    };
     // later: no answer, too much at once, the server's own trouble. held: until the person signed in again
-    const kindOf = ({ status, json }) => {
-        const code = Number(status) || 0;
-        if (code >= 200 && code < 300 && !wordsOf(json)) return "arrived";
+    const kindOf = (answer) => {
+        const { status, json } = answer, code = Number(status) || 0;
+        if (code >= 200 && code < 300) return !isAnswer(answer) ? "later" : wordsOf(json) ? "refused" : "arrived";
         if (!code || code >= 500 || [408, 425, 429].includes(code)) return "later";
         return code === 401 || (code === 403 && !wordsOf(json)) ? "held" : "refused";
     };
@@ -263,14 +283,14 @@
         const stop = new root.AbortController(), ends = root.setTimeout(() => stop.abort(), TIMES.askMs);
         stopping = stop;
         try {
-            const { status, json } = await moqui.request(item.path, { method: "POST", params: wireOf(item), pageParameters: item.parameters, signal: stop.signal });
-            return { status, json };
+            return await moqui.request(item.path, { method: "POST", params: wireOf(item), pageParameters: item.parameters, signal: stop.signal });
         } catch (err) { return err && err.status !== undefined ? err : { status: 0, error: err }; } finally { root.clearTimeout(ends); stopping = null; }
     };
     let stopping = null;
     const mayGo = () => !isHeld && !isOver() && !(root.navigator && root.navigator.onLine === false);
-    // tried since the connection is back
-    const isWaiting = (item, now) => item.nextDate > now && !(item.triedDate < backAt);
+    const longest = () => Math.max(...TIMES.retryMs);
+    // Not one that was tried before the connection came back, or at a time that is still to come: the clock was set back
+    const isWaiting = (item, now) => item.nextDate > now && item.nextDate - now <= longest() && item.triedDate <= now && !(item.triedDate < backAt);
     // With no connection, or too much at once, all wait for the one that was tried; with trouble of its own only what is behind it in its record
     const due = (now) => {
         const items = kept().filter((item) => !isRefused(item));
@@ -295,15 +315,16 @@
         tell(record);
         const slow = root.setTimeout(() => { isSlow = true; tell(record); }, TIMES.slowMs);
         if (vm) vm.loading++;
-        const answer = await ask(item);
+        const before = signIns, answer = await ask(item);
         if (vm) vm.loading = Math.max(0, vm.loading - 1);
         root.clearTimeout(slow);
         sending = "";
         if (isOver()) { drop(); return; }
-        const kind = kindOf(answer), json = moqui.isPlainObject(answer.json) ? answer.json : {};
+        // one that was asked before the person signed in again says nothing of now
+        const said = kindOf(answer), kind = said === "held" && before !== signIns ? "later" : said, json = moqui.isPlainObject(answer.json) ? answer.json : {};
         const parts = kind === "arrived" && Array.isArray(json.refusedList) ? json.refusedList.filter((part) => moqui.isPlainObject(part) && part.clientRef && !(item.discarded || []).includes(String(part.clientRef)))
-            .map((part) => ({ clientRef: String(part.clientRef), words: String(part.words || L("The server did not take it")).slice(0, 1000) })) : [];
-        const error = kind === "refused" ? wordsOf(answer.json) || L("The server did not take it") : "";
+            .map((part) => ({ clientRef: String(part.clientRef), words: String(part.words || L("The server did not take it.")).slice(0, 1000) })) : [];
+        const error = kind === "refused" ? wordsOf(answer.json) || L("The server did not take it.") : "";
         if (kind === "held") isHeld = true;
         await inTurn(async () => {
             await read();
@@ -314,10 +335,13 @@
             else if (kind === "refused") await write(Object.assign({}, item, { error }));
             else if (kind === "later") {
                 const attempts = item.attempts + 1, { retryMs } = TIMES;
-                await write(Object.assign({}, item, { attempts, status: answer.status, isOff: !(answer.status >= 500) || moqui.unreachable(answer), nextDate: Date.now() + retryMs[Math.min(attempts, retryMs.length) - 1] }));
+                // the server's own answer, or none that is of it
+                const status = moqui.unreachable(answer) || answer.status < 300 ? 0 : answer.status;
+                await write(Object.assign({}, item, { attempts, status, hadTrouble: item.hadTrouble || status >= 500, isOff: !(status >= 500), nextDate: Date.now() + retryMs[Math.min(attempts, retryMs.length) - 1] }));
             }
         });
         tell(record);
+        tried(clientRef, parts.length ? "refused" : kind);
         if (kind === "arrived") { arrived(item, json, isFresh); if (channel) channel.postMessage({ account: account(), arrived: { clientRef, by: item.by, record, key: item.key } }); }
         if (parts.length || error) refused(Object.assign({}, item, parts.length ? { parts } : { error }));
         // the person just pressed it: the shell asks for the password again, as after any other press
@@ -346,7 +370,7 @@
         const isTold = views.map((view) => handled(item, "refused", view) === true).every(Boolean);
         if (isTold || !moqui.notifyMessages || Array.from(shown).some((one) => one.record === item.record)) return;
         const why = Array.from(new Set(views.map((view) => view.error)));
-        moqui.notifyMessages([Object.assign({ type: "warning", message: L("Not sent: {words}", { words: (item.words ? item.words + ". " : "") + why.slice(0, 3).join(" ") + (why.length > 3 ? " …" : "") }) },
+        moqui.notifyMessages([Object.assign({ type: "warning", message: L("Not sent: {reason}", { reason: (item.words ? item.words + ". " : "") + why.slice(0, 3).join(" ") + (why.length > 3 ? " …" : "") }) },
             item.link ? { link: item.link, linkText: L("Open") } : {})]);
     };
 
@@ -385,7 +409,7 @@
         root.clearTimeout(timer);
         if (!mayGo()) return;
         const { at } = due(Date.now());
-        if (Number.isFinite(at)) timer = root.setTimeout(run, Math.max(isFailed ? TIMES.retryMs[1] : 50, at - Date.now()));
+        if (Number.isFinite(at)) timer = root.setTimeout(run, Math.min(longest(), Math.max(isFailed ? TIMES.retryMs[1] : 50, at - Date.now())));
     };
     /** Read what is kept and send what is due. isBack: the connection is there again, so all of it is */
     queue.start = (isBack) => {
@@ -396,6 +420,7 @@
     queue.signedIn = (isTold) => {
         if (!isTold && channel) channel.postMessage({ account: account(), signedIn: true });
         isHeld = false;
+        signIns++;
         return queue.start();
     };
     /** A sign-out: nothing more is sent or kept */
@@ -429,16 +454,21 @@
         const text = button.getAttribute("aria-label") || (button.querySelector(".block") || button).textContent || button.value || "";
         return text.replace(/\s+/g, " ").trim();
     };
-    /** What a form in m-queued was pressed for: its transition is the key. The same again, while the first has no answer, is no second one */
-    queue.press = ({ record, by, second, label }, { by: button, target, formData }) => {
+    /**
+     * What a form in m-queued was pressed for: its transition is the key. The same again, while the first has no answer, is no second one.
+     * onTried(kind) once: arrived, refused, or later or held for one that waits
+     */
+    queue.press = ({ record, by, second, label }, { by: button, target, formData }, onTried = () => null) => {
         const params = {};
         Array.from(formData.entries()).filter(([name]) => !["moquiSessionToken", "moquiFormName"].includes(name)).forEach(([name, value]) => { params[name] = name in params ? [].concat(params[name], value) : value; });
         const key = target.replace(/\?.*$/, "").split("/").pop();
         // a key that the page makes anew each time it is drawn says nothing of what is done
         const isOf = (values) => JSON.stringify(Object.entries(values).filter(([name]) => !moqui.isOneTime(name)));
-        const last = queue.waiting(record).filter((one) => one.state !== "refused").pop();
-        if (last && last.key === key && isOf(last.values) === isOf(params)) return Promise.resolve({ clientRef: last.clientRef });
-        return queue.send({ by, record, key, path: target, params, second, words: [label, buttonWords(button)].filter(Boolean).join(": ") }).then((made) => {
+        const parameters = moqui.pageParametersFor(target);
+        const last = state.items.filter((item) => item.record === record && !isRefused(item)).pop();
+        if (last && last.key === key && isSamePlace(last, { path: target, parameters }) && isOf(last.params) === isOf(params)) { onTried("later"); return Promise.resolve({ clientRef: last.clientRef }); }
+        return queue.send({ by, record, key, path: target, parameters, params, second, words: [label, buttonWords(button)].filter(Boolean).join(": "), onTried }).then((made) => {
+            if (made.refused) onTried("refused");
             // one that no row has
             if (made.refused && !over.some((item) => item.clientRef === made.clientRef)) moqui.notifyMessages(null, made.refused);
             return made;
@@ -450,11 +480,12 @@
         name: "mQueuedRows",
         props: { record: { type: String, required: true }, label: { type: String, default: "" } },
         methods: {
-            textOf({ state, error, isAnswered }) {
-                if (state === "refused") return L("Not sent: {words}", { words: error });
+            textOf({ state, error, isAnswered, mayDiscard }) {
+                if (state === "refused") return L("Not sent: {reason}", { reason: error });
                 if (state === "sending") return L("Sending");
                 if (state === "held") return L("Waiting until you sign in again");
-                return isAnswered ? L("Waiting for the server") : L("Waiting for a network");
+                if (!isAnswered) return L("Waiting for a network");
+                return mayDiscard ? L("Waiting for the server, which may have it already") : L("Waiting for the server");
             },
             // what was done, as the row says of what
             actOf({ words }) { return this.label && words.startsWith(this.label + ": ") ? words.slice(this.label.length + 2) : words; }
@@ -468,8 +499,8 @@
                     h(root.Vue.resolveComponent("q-icon"), { name: isBad ? "sym_o_error" : "sym_o_schedule", size: "16px", "aria-hidden": "true" }),
                     h("span", (act ? act + " · " : "") + this.textOf(one)),
                     isBad ? button(L("Retry"), () => queue.retry(one.clientRef), "retry") : null,
-                    isBad ? button(L("Discard"), () => queue.discard(one.clientRef, one.part), "discard") : null,
-                    one.state !== "sending" && !one.isSent ? button(L("Take back"), () => queue.take(one.clientRef), "take") : null]);
+                    one.mayDiscard ? button(L("Discard"), () => queue.discard(one.clientRef, one.part), "discard") : null,
+                    !isBad && one.state !== "sending" && !one.isSent ? button(L("Take back"), () => queue.take(one.clientRef), "take") : null]);
             });
         }
     };

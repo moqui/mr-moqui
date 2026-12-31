@@ -105,6 +105,78 @@ feature("a refusal is at its row with Retry and Discard, a form in a dialog clos
     }
 })
 
+feature("a button is off until its press has an answer or waits, so that two taps do it once", {
+    when() {
+        const page = open()
+        page.evaluate(() => {
+            // the page is drawn again some time after the answer
+            const { fetch } = window
+            window.refs = new Set()
+            window.fetch = async (url, init) => {
+                if (String(url).includes(".qvt")) await new Promise((resolve) => setTimeout(resolve, 300))
+                if (init && init.body) refs.add(new URLSearchParams(init.body).get("clientRef"))
+                return fetch(url, init)
+            }
+            window.isOff = (id, text) => button(row(id), text).disabled
+            return true
+        })
+        const isOff = page.evaluate(async () => {
+            const el = button(row("C2"), "Start")
+            el.click()
+            await new Promise((resolve) => setTimeout(resolve, 150))
+            const isOff = el.disabled
+            el.click()
+            return isOff
+        })
+        page.waitFor(() => vm.loading === 0 && shows() > 1 && !isOff("C2", "Start"))
+        const twice = page.evaluate(() => ({ asked: asked.join(), refs: refs.size }))
+        // refused, and with no network: on again at once
+        page.evaluate(() => { next.push("Ann does this one"); return true })
+        press(page, "C1", "Start")
+        page.waitFor(() => said("C1").startsWith("refused"))
+        const refused = page.evaluate(() => isOff("C1", "Start"))
+        press(page, "C1", "Discard")
+        page.waitFor(() => !said("C1"))
+        page.evaluate(() => { online(false); return true })
+        press(page, "C1", "Start")
+        page.waitFor(() => said("C1").startsWith("waiting"))
+        return { isOff, twice, refused, waits: page.evaluate(() => isOff("C1", "Start")) }
+    },
+    then({ isOff, twice, refused, waits }) {
+        isOff == true
+        twice == { asked: "start C2 ", refs: 1 }
+        refused == false
+        waits == false
+    }
+})
+
+feature("a row has the buttons that can do something: one that was too large to wait, and one that the server has trouble with", {
+    when() {
+        const page = open()
+        page.evaluate(() => { window.acts = (id) => Array.from(row(id).querySelectorAll("[data-queued] button")).map((el) => el.textContent.trim()).join(); return true })
+        page.evaluate(() => moqui.pageQueue.send({ record: "Chore:C1", key: "note", path: "/apps/Chores/note", params: { note: "x".repeat(70000) }, words: "Note" }))
+        page.waitFor(() => said("C1").startsWith("refused"))
+        const large = page.evaluate(() => acts("C1"))
+        press(page, "C1", "Discard")
+        page.waitFor(() => !said("C1"))
+        // the server's own trouble
+        page.evaluate(() => {
+            const { fetch } = window
+            moqui.pageQueue.TIMES.retryMs = [60000]
+            window.fetch = async (url, init) => (String(url).includes("/start") ? new Response("", { status: 500 }) : fetch(url, init))
+            online(true)
+            return true
+        })
+        press(page, "C1", "Start")
+        page.waitFor(() => said("C1").startsWith("waiting"))
+        return { large, trouble: page.evaluate(() => said("C1") + " " + acts("C1")) }
+    },
+    then({ large, trouble }) {
+        large == "Retry,Discard"
+        trouble == "waiting: Start · Waiting for the server, which may have it already Discard"
+    }
+})
+
 feature("what was kept is sent whatever page is open, once the connection is back, and a refusal there is told with the way to its page", {
     when() {
         const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })

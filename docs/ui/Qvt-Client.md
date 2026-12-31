@@ -1320,7 +1320,7 @@ In a screen's XML it is a component around the buttons, whose links and forms st
 ```
 
 - What a button in it posts goes to the queue, with the transition's name as its key. With a network it goes at once and nothing is said, but "Sending" after a second. Without one the row says "Waiting for a network", with Take back. A refusal is there with its
-  words, Retry and Discard. The same press again, while the first has no answer, is no second one. Dialogs and menus between the button and `m-queued` close as it is pressed.
+  words, Retry and Discard. The button is off until the press has an answer or waits, and the same press again, while the first has no answer, is no second one. Dialogs and menus between the button and `m-queued` close as it is pressed.
 - `record` is what the change is of, `label` the record in words, `by` the name of the page's handlers, `second` what a second one does (`replace` here), and `quiet` is for a second `m-queued` of one record, which shows nothing. A form with a file, with
   `recent-auth`, in a wizard or by GET is posted as without it, and so is one of a screen that is loaded in it.
 - The answer's screen is not gone to: the page is drawn again in place (`moqui.inPlace.reload`), once for all that went at a time.
@@ -1335,25 +1335,28 @@ const off = moqui.pageQueue.register("home.lists", {                  // by a na
     refused: (change) => true })                                      // true: it told the person itself
 const end = moqui.pageQueue.watch(record, (list) => { ... })          // the page shows this record: a refusal is told at its row, and it is drawn again after an answer
 const { clientRef, refused } = await moqui.pageQueue.send({ by: "home.lists", record, key: "ops", path: "/apps/home/Shop/apply", params, second: "join", words: "1 change to Groceries" })
-moqui.pageQueue.waiting(record)                                       // [{clientRef, part, key, words, values, state, error, pressedDate, isSent}], state: sending, waiting, held or refused
+moqui.pageQueue.waiting(record)                                       // [{clientRef, part, key, words, values, state, error, pressedDate, isSent, mayDiscard}], state: sending, waiting, held or refused
 await moqui.pageQueue.take(clientRef)                                 // true: taken back, as it was never sent
 moqui.pageQueue.retry(clientRef); moqui.pageQueue.discard(clientRef, part)
 ```
 
 A template that asks `waiting` is drawn again as it changes. `send` answers once the change is kept, not once it was sent; `refused` has the words for one that cannot wait.
 
-- **What the transition gets**: the `params` (a map, or a list with maps in it, as JSON text), `clientRef` (24 letters and digits) and `pressedDate`, when the person did it, in milliseconds by their clock. It takes the `clientRef` as its operation key, so
-  that what comes twice is done once, and `pressedDate` only within bounds that its service checks. The [page parameters](#page-parameters) are those of the page it was made in, or `parameters`. A change names no revision, unless the screen wants a refusal when the record changed.
+- **What the transition gets**: the `params` (a map, or a list with maps in it, as JSON text), `clientRef` (24 letters and digits) and `pressedDate`, when the person did it, in milliseconds by their clock. It takes the `clientRef` as its operation key
+  (`call#ClientRequest`), so that what comes twice is done once, and `pressedDate` only within bounds that its service checks. The [page parameters](#page-parameters) are those of the page it was made in, or `parameters`. A change names no revision, unless the screen wants a refusal when the record changed.
 - **Order**: the changes of one record go in the order they were made, whatever their keys, and one change is sent at a time, by one tab of the browser (a Web Lock; without locks, over plain http, a turn kept in `localStorage`).
-- **`second`**: `add` (the default), `replace` or `join`, for one with the same `by`, `record` and `key` while the first was never sent. It is joined only with the last change of its record, of the same `path` and page parameters, and within 64 KB. The joined one has the `clientRef` of the
+- **`second`**: `add` (the default), `replace` or `join`, for one with the same `by`, `record` and `key` while the first was never sent. It is joined only with the last change of its record, and within 64 KB. In all of them a change of another `path` or other page parameters (another household) is another change. The joined one has the `clientRef` of the
   second. **One that was sent once is never changed**, as it may have arrived: the later one waits behind it.
 - **Tried again** after 2, 5, 15 and then every 60 seconds: with no connection or no answer in 30 seconds, and on 408, 425, 429 and 5xx. A 5xx holds up only the changes of its own record, the others all that waits. All go at once when the browser is online or the notification socket is back.
-  While the browser says that it is offline nothing is asked. On 401, and on a 403 that gives no reason, all are held until the person signed in again.
-- **Arrived**: a 2xx without errors. An answer with `refusedList`, `[{clientRef, words}]`, refuses parts of a change that has several: each is a refusal of its own in `waiting`, with `part` and the values of the whole. Retry sends the whole again as it was, with `discardedRefs` (JSON text) for the
-  parts that were given up, which the service leaves out.
-- **Any other answer is a refusal**, which stays until Retry or Discard and holds up nothing. Where no page shows the record (`watch`, `m-queued`) it is told by `moqui.notifyMessages`, with Open to the page it was made in.
+  While the browser says that it is offline nothing is asked. On 401, and on a 403 that gives no reason, all are held until the person signed in again; one that was asked before that and is answered after it is tried again.
+- **Arrived**: a 2xx without errors that is a transition's: JSON, an empty body (`default-response type="none"`, a 204), or a text or file, which `ec.web` sends with a `Content-Disposition`; a redirect to a screen is JSON too. **Any other text is no answer**, as it is what the
+  sign-in of a wifi says, or half an answer: it is tried again as with no connection. So the `path` is a transition's, never a screen's: a rendered screen is no answer either, and what a file has is not shown.
+- **Refused in parts**: an answer with `refusedList`, `[{clientRef, words}]`, refuses parts of a change that has several: each is a refusal of its own in `waiting`, with `part` and the values of the whole. Retry sends the whole again as it was, with `discardedRefs` (JSON text) for the
+  parts that were given up: the service leaves those out before anything else, and does not list them as refused. **Such a transition keeps no receipt for the whole**, only one for each part by the part's own `clientRef`: with `call#ClientRequest` for the outer `clientRef` a Retry
+  would only be answered the first `refusedList` again.
+- **Any other answer is a refusal**, which stays until Retry or Discard and holds up nothing. One that still waits has Discard too once the server answered a 5xx, as that may last (`mayDiscard`); it may have arrived, which its row says. Where no page shows the record (`watch`, `m-queued`) it is told by `moqui.notifyMessages`, with Open to the page it was made in.
 - **Kept** in `localStorage` (`moqui.pageQueue.<userId>/<clientRef>`), sealed as drafts are (`moqui.sealUnsent`), so the next page of the account sends it, whatever app is open. At most 200, of 64 KB each; one more is refused at its row. A sign-out asks first and removes them, and another account's
-  sign-in removes them. In the desktop and phone apps, and where the storage is full, a change is in the page alone, and the browser asks before that page is left.
+  sign-in removes them. In the desktop and phone apps, and where the storage is full (also as a change that was kept is sent), a change is in the page alone, and the browser asks before that page is left.
 - **Assist** presses none of it: an act in the page leaves nothing to be sent later.
 
 ## Floats
