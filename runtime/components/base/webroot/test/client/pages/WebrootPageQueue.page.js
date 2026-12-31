@@ -351,7 +351,7 @@ test("an answer that refuses parts: each stays as a refusal with the values of t
     server.next.push({ json: { refusedList: [{ clientRef: "p1", words: "The list is closed" }, { clientRef: "p2", words: "No such line" }] } });
     const { clientRef } = await make("ops", { words: "3 changes", link: "/qapps/home/Shop" });
     await until(() => told.length, "the notice");
-    assert.deepEqual(told, [{ type: "warning", message: "Not sent: 3 changes. The list is closed No such line", link: "/qapps/home/Shop", linkText: "Open" }]);
+    assert.deepEqual(told, [{ type: "warning", message: "Not sent: 3 changes. The list is closed No such line", link: "/qapps/home/Shop" }]);
     assert.deepEqual(pageQueue.waiting("Chore:1").map((one) => [one.part, one.error, one.values.what, one.clientRef === clientRef]), [["p1", "The list is closed", "ops", true], ["p2", "No such line", "ops", true]]);
     await pageQueue.discard(clientRef, "p1");
     const end = pageQueue.watch("Chore:1");

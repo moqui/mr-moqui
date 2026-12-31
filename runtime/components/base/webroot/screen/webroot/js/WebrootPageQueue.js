@@ -385,7 +385,7 @@
         if (isTold || !moqui.notifyMessages || Array.from(shown).some((one) => one.record === item.record)) return;
         const why = Array.from(new Set(views.map((view) => view.error)));
         moqui.notifyMessages([Object.assign({ type: "warning", message: L("Not sent: {reason}", { reason: (item.words ? item.words + ". " : "") + why.slice(0, 3).join(" ") + (why.length > 3 ? " …" : "") }) },
-            item.link ? { link: item.link, linkText: L("Open") } : {})]);
+            item.link ? { link: item.link } : {})]);
     };
 
     // One tab at a time sends. Without the browser's locks the tab whose turn it is says so in the storage, again and again until it is done: a tab
