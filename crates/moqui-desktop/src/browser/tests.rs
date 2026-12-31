@@ -264,10 +264,10 @@ fn what_the_tabs_keep_stays_small_and_on_the_computer() {
         moqui_client::vault::now_ms()
     ));
     assert_eq!(store::settings(&dir), store::Settings::default());
-    assert!(!store::Settings::default().links_in_tabs && !store::Settings::default().tabs_off);
+    assert!(!store::Settings::default().links_in_tabs && !store::Settings::default().websites);
     let off = store::Settings {
         links_in_tabs: true,
-        tabs_off: true,
+        websites: true,
         keys: store::Keys {
             fill: "Ctrl+Alt+P".to_string(),
             ..store::Keys::default()
@@ -306,6 +306,72 @@ fn what_the_tabs_keep_stays_small_and_on_the_computer() {
     store::clear_history(&dir, "web-node");
     assert!(store::history(&dir, "web-node", "", 10).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Websites in tabs are the user's choice, off until then. Settings of before that choice give it to the people who used
+/// website tabs, once, and to no one who had turned them off.
+#[test]
+fn websites_stay_on_for_the_people_who_used_them_only() {
+    let page = json!([{ "url": "https://a.example/", "title": "A" }]);
+    for (name, settings, kept, on) in [
+        ("a new user", Value::Null, None, false),
+        (
+            "one who never opened a site",
+            json!({ "linksInTabs": false, "tabsOff": false }),
+            None,
+            false,
+        ),
+        ("links in tabs", json!({ "linksInTabs": true }), None, true),
+        ("a history", Value::Null, Some("history.json"), true),
+        (
+            "a bookmark",
+            json!({ "linksInTabs": false }),
+            Some("bookmarks.json"),
+            true,
+        ),
+        (
+            "turned off",
+            json!({ "linksInTabs": true, "tabsOff": true }),
+            Some("history.json"),
+            false,
+        ),
+        (
+            "chosen already",
+            json!({ "websites": false, "linksInTabs": true }),
+            Some("history.json"),
+            false,
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "moqui-websites-{}-{}",
+            std::process::id(),
+            name.replace(' ', "-")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("web-node")).unwrap();
+        if !settings.is_null() {
+            std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+        }
+        std::fs::write(dir.join("web-node").join("history.json"), "[]").unwrap();
+        if let Some(file) = kept {
+            std::fs::write(dir.join("web-node").join(file), page.to_string()).unwrap();
+        }
+        store::migrate(&dir);
+        let after = store::settings(&dir);
+        assert_eq!(after.websites, on, "{name}");
+        assert_eq!(after.links_in_tabs, settings["linksInTabs"] == json!(true), "{name}");
+        // once: what they choose later stays, whatever they browsed
+        store::save_settings(
+            &dir,
+            &store::Settings {
+                websites: false,
+                ..after
+            },
+        );
+        store::migrate(&dir);
+        assert!(!store::settings(&dir).websites, "{name}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// §3.2 rule 2 and D2: the chrome's commands are its webview's alone; a web tab's label resolves to none of the app's

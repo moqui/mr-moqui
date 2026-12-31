@@ -187,7 +187,7 @@ pub(crate) fn state(app: &AppHandle, window: &str) -> Value {
     } else {
         Value::Null
     };
-    state["tabsAllowed"] = json!(super::tabs_allowed(app));
+    state["websites"] = json!(super::websites_allowed(app));
     state
 }
 
@@ -408,7 +408,8 @@ pub(crate) async fn browser_clear_history(app: AppHandle, webview: Webview) -> R
     super::clear_history(&app)
 }
 
-/// The browser's settings: links in tabs or the system browser, and web tabs off. Turned off, every tab closes.
+/// The browser's settings: websites in tabs, the app's links to them too, and the app's keys. Turned off, the websites'
+/// tabs close, and the app's own stay.
 #[tauri::command]
 pub(crate) async fn browser_settings(app: AppHandle, webview: Webview, settings: Value) -> Result<Value, String> {
     caller(&webview)?;
@@ -426,15 +427,15 @@ pub(crate) async fn browser_settings(app: AppHandle, webview: Webview, settings:
         return Err("Each of the app's keys is a key of its own".to_string());
     }
     store::save_settings(&root, &settings);
-    if settings.keys != before.keys {
-        let (handle, keys) = (app.clone(), settings.keys.clone());
+    if (&settings.keys, settings.websites) != (&before.keys, before.websites) {
+        let (handle, settings) = (app.clone(), settings.clone());
         waiting(move || {
-            crate::tools::keys::reregister(&handle, &keys);
+            crate::tools::keys::reregister(&handle, &settings);
             Ok(())
         })
         .await?;
     }
-    if settings.tabs_off {
+    if !settings.websites {
         let ids: Vec<u32> = moqui_lib::sync::lock(&super::browser(&app).tabs)
             .all()
             .filter(|(_, tab)| tab.kind == super::Kind::Web)

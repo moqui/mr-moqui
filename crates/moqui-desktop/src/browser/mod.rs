@@ -22,8 +22,8 @@
 //! (no initialization script, no IPC in any frame, none of the app's schemes, no drag-drop bridge, certificate errors
 //! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, none of
 //! the node's ports on this computer); its permissions asked per site in the chrome ([`site`]); its new windows tabs. Its label is in no
-//! capability. Where Chromium runs without its sandbox, or the user turned them off, there are no web tabs and links go
-//! to the system browser.
+//! capability. There are web tabs once the user turns websites on, and never where Chromium runs without its sandbox;
+//! else links go to the system browser. The tabs of the app's own pages are always there.
 //!
 //! While a tab is in front, Home is covered by it, or beside a website shown as a column at the right (the side
 //! panel, D3): the same page, so the same session, call and crypto device. The shell hears it is a column
@@ -387,13 +387,12 @@ pub(crate) fn node_ports(app: &AppHandle) -> Vec<u16> {
     ports
 }
 
-/// Whether this run has web tabs: Chromium's sandbox is on and the user has not turned them off.
-pub(crate) fn tabs_allowed(app: &AppHandle) -> bool {
-    crate::os::sandbox::web_tabs_allowed() && !root(app).is_some_and(|root| store::settings(&root).tabs_off)
+/// Whether websites open in tabs in this run: Chromium's sandbox is on, and the user chose it.
+pub(crate) fn websites_allowed(app: &AppHandle) -> bool {
+    crate::os::sandbox::web_tabs_allowed() && root(app).is_some_and(|root| store::settings(&root).websites)
 }
 
-/// A way into the tab menu before the first tab exists. Links go to the system browser by default,
-/// and the switch to open them here is itself in this menu.
+/// The tray's "Websites in tabs…": the menu of the main window's tabs, at its settings for websites.
 pub(crate) fn show_menu(app: &AppHandle) {
     crate::show_main(app);
     let app = app.clone();
@@ -401,7 +400,7 @@ pub(crate) fn show_menu(app: &AppHandle) {
         let Some(window) = app.get_window("main") else { return };
         if let Some(client) = app.try_state::<crate::client::Client>() {
             if client.core.current().is_none() {
-                crate::backup::notify(&app, "Web tabs", Some("Sign in to an account first."));
+                crate::backup::notify(&app, "Websites in tabs", Some("Sign in to an account first."));
                 return;
             }
         } else if !app
@@ -409,16 +408,17 @@ pub(crate) fn show_menu(app: &AppHandle) {
             .and_then(|view| view.url().ok())
             .is_some_and(|page| crate::node_origin(&app).is_some_and(|node| page.origin() == node.origin()))
         {
-            crate::backup::notify(&app, "Web tabs", Some("Wait for the node to start."));
+            crate::backup::notify(&app, "Websites in tabs", Some("Wait for the node to start."));
             return;
         }
         if let Err(err) = chrome::ensure(&app, &window) {
-            tracing::warn!("Could not open Web tabs: {err}");
+            tracing::warn!("Could not open the tabs' menu: {err}");
             return;
         }
         set_expanded(&app, MAIN, true);
         if let Some(menu) = app.get_webview(chrome::CHROME) {
             let _ = menu.set_focus();
+            let _ = menu.eval("window.browserWebsites && window.browserWebsites()");
         }
     });
 }
@@ -427,8 +427,8 @@ pub(crate) fn show_menu(app: &AppHandle) {
 /// or where there are no tabs. `mailto:`, `tel:` and `sip:` go to their OS handler as before.
 pub(crate) fn open_link(app: &AppHandle, url: &Url) {
     let to_tab = matches!(url.scheme(), "http" | "https")
-        && tabs_allowed(app)
-        && root(app).is_none_or(|root| store::settings(&root).links_in_tabs);
+        && websites_allowed(app)
+        && root(app).is_some_and(|root| store::settings(&root).links_in_tabs);
     if !to_tab {
         crate::open_externally(url);
         return;
@@ -451,8 +451,8 @@ pub(crate) fn open_link(app: &AppHandle, url: &Url) {
 /// Open the website `url` in a new tab in front in the window `at`, private (off the record) or in the current profile.
 /// Never on the main thread: making the webview waits for it.
 pub(crate) fn open(app: &AppHandle, at: &str, url: &Url, private: bool) -> Result<u32, String> {
-    if !tabs_allowed(app) {
-        return Err("Web tabs are off in this app".to_string());
+    if !websites_allowed(app) {
+        return Err("Websites do not open in tabs: turn that on in the tabs' menu".to_string());
     }
     if guard::tab_goes(url, &node_ports(app)) != guard::TabGoes::Here {
         return Err(match url.scheme() {

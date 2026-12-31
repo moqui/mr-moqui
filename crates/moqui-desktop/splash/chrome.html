@@ -69,6 +69,7 @@
 <div class="strip">
     <div class="tabs" id="tabs"></div>
     <button id="new" type="button" title="New tab">＋</button>
+    <button id="newSite" type="button" title="New website tab" style="display:none">🌐</button>
     <div class="right"><div class="right" id="right"></div><button id="more" type="button" title="Menu">⋯</button></div>
 </div>
 <div class="bar" id="bar" style="display:none">
@@ -94,7 +95,7 @@
     <button id="panel" type="button" title="Show the app beside the page">◧</button>
 </div>
 <div class="menu" id="menu">
-    <div class="row"><strong style="flex:1" id="menuTitle">Web tabs</strong><button id="menuClose" type="button">Close</button></div>
+    <div class="row"><strong style="flex:1" id="menuTitle">Tabs</strong><button id="menuClose" type="button">Close</button></div>
     <!-- what the tab's site asks of the user (src/browser/site.rs): a permission, or a server's sign-in (HTTP
          authentication), answered here, never in the page -->
     <div id="asks" style="display:none"></div>
@@ -134,7 +135,7 @@
         </div>
     </div>
     <div id="menuMain">
-    <div class="row">
+    <div class="row" data-websites>
         <input id="newAddress" type="text" spellcheck="false" autocomplete="off" placeholder="A web address, as example.com">
         <button id="openNew" type="button">Open</button>
         <button id="openPrivate" type="button" title="A tab that keeps nothing: no history, cookies or storage after it closes">Private tab</button>
@@ -177,28 +178,33 @@
         </div>
         <p class="about" id="keepNote"></p>
     </div>
+    <div data-websites>
     <h2>Bookmarks</h2>
     <ul id="bookmarks"></ul>
     <h2>History</h2>
     <div class="row"><input id="historyQuery" type="text" placeholder="Search the history"><button id="clearHistory" type="button">Clear history</button></div>
     <ul id="history"></ul>
-    <h2>Settings</h2>
-    <label class="row"><input id="linksInTabs" type="checkbox"> Open links to other sites in a tab (else in the system browser)</label>
+    </div>
+    <!-- websites are a choice of their own: the tabs of MR Moqui's pages are always there -->
+    <h2 id="websitesTitle">Websites</h2>
+    <label class="row"><input id="websites" type="checkbox"> Open websites in tabs</label>
+    <label class="row" style="margin-left:24px"><input id="linksInTabs" type="checkbox"> Open the app's links to websites there too (else in the system browser)</label>
+    <p class="about" id="websitesWhy"></p>
     <p class="about" id="linksWarning"></p>
-    <label class="row"><input id="tabsOff" type="checkbox"> Turn web tabs off</label>
-    <p class="about" id="tabsWhy"></p>
     <h2>The app's keys</h2>
     <p class="about">They work whichever application is in front. Click a field and press the key you want: two modifiers at
         least (one of them not Shift), or a function key.</p>
     <div class="row keys"><span style="flex:1">Quick access</span><input id="keyQuickAccess" type="text" readonly aria-label="Quick access key"></div>
     <div class="row keys"><span style="flex:1">Mute, or talk while held</span><input id="keyCall" type="text" readonly aria-label="Call key"></div>
-    <div class="row keys"><span style="flex:1">Fill a sign-in</span><input id="keyFill" type="text" readonly aria-label="Fill key"></div>
+    <div class="row keys" data-websites><span style="flex:1">Fill a sign-in</span><input id="keyFill" type="text" readonly aria-label="Fill key"></div>
     <div class="row"><button id="keysDefault" type="button">Use the default keys</button><span class="error" id="keysError"></span></div>
+    <div data-websites>
     <h2>Site permissions</h2>
     <p class="about">What you allowed or blocked for a site. Forget one, and the site asks again.</p>
     <ul id="sitePermissions"></ul>
     <h2>About</h2>
     <p class="about" id="about"></p>
+    </div>
     </div>
 </div>
 <script>
@@ -333,24 +339,28 @@
     function renderMenu() {
         $("new").disabled = !state.ready;
         $("menu").classList.toggle("open", !!state.expanded);
+        for (const part of document.querySelectorAll("[data-websites]")) part.style.display = state.websites ? "" : "none";
+        $("newSite").style.display = state.websites ? "" : "none";
+        $("websites").checked = state.websites === true;
+        $("websites").disabled = state.sandboxed === false;
         $("linksInTabs").checked = state.settings.linksInTabs === true;
-        $("tabsOff").checked = state.settings.tabsOff === true;
+        $("linksInTabs").disabled = !state.websites;
         const keys = state.settings.keys || {};
         for (const [id, name] of [["keyQuickAccess", "quickAccess"], ["keyCall", "call"], ["keyFill", "fill"]]) {
             if (document.activeElement !== $(id)) $(id).value = keys[name] || "";
         }
         $("key").title = "Fill a sign-in (" + (keys.fill || "") + ")";
         // why links go to the system browser: the user's setting, or Chromium without its sandbox here (§3.2 rule 5)
-        $("tabsWhy").textContent = state.sandboxed === false
-            ? "Web tabs are off: Chromium runs without its sandbox here, and a browser without one is not offered. Links open in the system browser."
-            : state.settings.tabsOff ? "Web tabs are off: links open in the system browser." : "";
+        $("websitesWhy").textContent = state.sandboxed === false
+            ? "Websites do not open in tabs here: Chromium runs without its sandbox, and a browser without one is not offered. Links open in the system browser."
+            : state.websites ? "" : "Links to websites open in the system browser.";
         $("pageActions").style.display = front() ? "" : "none";
         $("keepBox").style.display = front() ? "" : "none";
-        // the warning beside the switch that sends links to tabs, which is off by default
+        // the warning beside the switches, which are off by default
         $("linksWarning").textContent = "The built-in browser runs on Chromium " + (state.chromium || "") +
             ", the version this app was built with, and can fall behind Chromium's security releases. Use it for your " +
             "MR Moqui servers and sites you trust; use your regular browser for the public internet.";
-        $("about").textContent = "Web tabs are a companion browser on Chromium " + (state.chromium || "") +
+        $("about").textContent = "Websites in tabs are a companion browser on Chromium " + (state.chromium || "") +
             ", the version this app was built with: update the app to update it. A site that does not work here opens in " +
             "the system browser from ⋯, This page. What you browse stays on this computer.";
     }
@@ -541,7 +551,7 @@
         const on = !!(picking && state.expanded);
         $("picker").style.display = on ? "" : "none";
         $("menuMain").style.display = on ? "none" : "";
-        $("menuTitle").textContent = on ? "Sign in" + (picking.site ? " to " + picking.site : "") : "Web tabs";
+        $("menuTitle").textContent = on ? "Sign in" + (picking.site ? " to " + picking.site : "") : "Tabs";
         $("key").disabled = !front();
         if (!on) return;
         const p = picking;
@@ -774,6 +784,7 @@
     // the menu over the window
     const expand = (on) => quiet("browser_expand", { on });
     $("new").addEventListener("click", () => quiet("browser_new_tab"));
+    $("newSite").addEventListener("click", () => { picking = null; expand(true); setTimeout(() => $("newAddress").focus(), 50); });
     $("more").addEventListener("click", () => { picking = null; expand(!state.expanded); renderPicker(); });
     $("menuClose").addEventListener("click", () => { picking = null; expand(false); });
     for (const button of document.querySelectorAll("[data-keep]")) {
@@ -861,11 +872,13 @@
     const keysOf = () => ({ quickAccess: $("keyQuickAccess").value, call: $("keyCall").value, fill: $("keyFill").value });
     const saveSettings = (keys) => {
         $("keysError").textContent = "";
-        ask("browser_settings", { settings: { linksInTabs: $("linksInTabs").checked, tabsOff: $("tabsOff").checked, keys: keys || keysOf() } })
+        ask("browser_settings", { settings: { websites: $("websites").checked, linksInTabs: $("linksInTabs").checked, keys: keys || keysOf() } })
             .then(() => null, (err) => { $("keysError").textContent = message(err); renderMenu(); });
     };
     $("linksInTabs").addEventListener("change", () => saveSettings());
-    $("tabsOff").addEventListener("change", () => saveSettings());
+    $("websites").addEventListener("change", () => saveSettings());
+    // the tray's "Websites in tabs…" (mod.rs show_menu)
+    window.browserWebsites = () => { picking = null; renderPicker(); setTimeout(() => { $("websitesTitle").scrollIntoView(); $("websites").focus(); }, 80); };
     // a key chosen by pressing it: its modifiers and the key, as the global-shortcut plugin reads them
     function accelerator(event) {
         const named = { " ": "Space", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };

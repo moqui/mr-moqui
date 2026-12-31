@@ -226,7 +226,7 @@ pub fn run() {
 /// Chromium's own requests to Google (plans/archive/Security-Review.md SEC-CLI-123): Safe Browsing is off, as its list updates
 /// are a standing request for the app's own windows, which show its servers' pages and send other links to the system
 /// browser. The web tabs and their downloads are so not checked against it, which the guide says (docs/ui/Desktop-Client.md
-/// "Web tabs"), and links open in the system browser unless the user chooses otherwise. The component updater stays on:
+/// "Websites in tabs"), and links open in the system browser unless the user chooses otherwise. The component updater stays on:
 /// it keeps the certificate revocation set and the Certificate Transparency log list current. Spell checking stays on,
 /// which fetches a language's dictionary the first time.
 fn cef() -> tauri_runtime_cef::Cef {
@@ -405,7 +405,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         "new-tab" => pages::new_tab(app),
         "close-tab" => in_last(browser::keys::Action::CloseTab),
         "quick-access" => tools::viewer::show(app),
-        "web-tabs" => browser::show_menu(app),
+        "websites" => browser::show_menu(app),
         "restart-node" => restart(app),
         "node-mode" => switch_node_mode(app),
         "node-ports" => os::open_node_page(app, "/qapps/system/Conf/ServicesPorts"),
@@ -465,8 +465,8 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
         }
         menu
     };
-    let web_tabs = MenuItem::with_id(app, "web-tabs", "Web tabs…", true, None::<&str>)?;
-    menu.insert(&web_tabs, 2)?;
+    let websites = MenuItem::with_id(app, "websites", "Websites in tabs…", true, None::<&str>)?;
+    menu.insert(&websites, 2)?;
     let page_item = |id: &str, text: &str| MenuItem::with_id(app, id, text, mode == node::Mode::Client, None::<&str>);
     let pages = [page_item("new-window", "New window")?, page_item("new-tab", "New tab")?];
     menu.insert(&pages[0], 1)?;

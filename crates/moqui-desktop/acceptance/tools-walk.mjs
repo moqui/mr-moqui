@@ -102,6 +102,8 @@ async function main() {
         page = await node();
     }
     check(!String(await page.ev("location.pathname")).startsWith("/Login"), "signed in on the node's page");
+    // its requests need the session's token, which a page just started has once its app runs
+    for (let i = 0; i < 80 && !(await page.ev(`!!(window.moqui && moqui.sessionToken && moqui.webrootVue)`)); i++) await sleep(250);
 
     // a single-secret vault with one sign-in for site A, made by the page's own vault client
     const vaultPassword = "walk vault password " + Date.now();
@@ -146,17 +148,12 @@ async function main() {
     page.close();
 
     // a web tab on site A, then the fill's scan: locked first
-    let c = await chrome().catch(() => null);
-    if (!c) {
-        // no chrome yet: the first tab, by a link of the node's page
-        const p = await node();
-        await p.ev(`location.href = ${JSON.stringify(A + "/login.html")}; true`);
-        p.close();
-        await sleep(2000);
-        c = await chrome();
-    } else {
-        check((await c.invoke("browser_open", { address: A + "/login.html", private: false })).ok, "a tab on " + A);
-    }
+    const c = await chrome();
+    // websites in tabs are the user's choice, off until then
+    const before = (await c.invoke("browser_state")).ok.settings;
+    const chosen = await c.invoke("browser_settings", { settings: Object.assign({}, before, { websites: true }) });
+    check(chosen.ok && chosen.ok.websites === true, "websites open in tabs once chosen", chosen);
+    check((await c.invoke("browser_open", { address: A + "/login.html", private: false })).ok, "a tab on " + A);
     await sleep(1500);
 
     // the viewer: the app signs in to its node once, and opens the walk's vault
