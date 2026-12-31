@@ -190,7 +190,9 @@ Recordings screens' `transcriptOptions`, `saveTranscript`), for the call's hosts
 owner), during the call or after it (`get#Call`'s `transcriptSavable`, History's Transcript); a recording's
 (`transcribe#Recording`, a job of the transcripts' drain run as its requester; `claim#`, `run#RecordingTranscript`
 internal, `drain#RecordingTranscripts` only with authorization disabled) for whoever may play it; a file's
-(`transcribe#File`) for whoever may view it (`get#DriveAccess`), as a job of the files' transcripts' drain run as its
+(`transcribe#File`) for whoever may view it (`get#DriveAccess`), or a video of HOME's Media (`mediaItemId`) for who may
+give it to a model (mr-mantle's `get#VideoForAssist`: their own library or their household's, never through a share; asked
+at the request and again as the job runs), as a job of the files' transcripts' drain run as its
 requester (`claim#`, `run#FileTranscript` and `note#FileTranscriptProgress` internal, `drain#FileTranscripts` only with
 authorization disabled), one waiting or running for a user (`transcribeRunning`, counted under a lock on their
 account row); anyone else gets `notFound`, and a file job (`get#`, `discard#FileTranscript`, a save from it) is its

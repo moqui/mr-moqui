@@ -251,7 +251,9 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   quoted what was said with its times.
 - An agent's read tool writes nothing, so what the helper says of a film is kept, and the subtitles inside it are taken out,
   as the user sends the film. Such subtitles of a long film may not be there yet at the first question.
-- Not tried: a film of somebody's own, an outside model, and HOME's page in a browser.
+- Not tried: a film of somebody's own, and an outside model.
+- VI3: 39 s of speech in the sound of a film were written down by TinyASR in 3 s with the start of the model, each sentence
+  right and with its time.
 
 **Steps**
 
@@ -265,7 +267,7 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | done (2026-12-30): command `frames`, a part of a sound by `pcm`, and `MediaServices.get#VideoFrames`; how it works is in [Media-Helper](../docs/interfaces/Media-Helper.md#frames-for-a-model) |
 | VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | done (2026-12-30) but for sound: a video of Files or HOME's Media is read by `document_read` as pictures and what is said, for any model that sees ([Assist](../docs/ai/Assist.md#reading-documents)). Open: its sound to a model that hears, which takes sound in the server's own requests to models |
-| VI3 | Transcribing a video in HOME's Media, which only Files has now | open |
+| VI3 | Transcribing a video in HOME's Media, as Files does | done (2026-12-31): **Write down what is said** on a video's page, the same job with `mediaItemId`; Assist reads its words with the pictures |
 | MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-30): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
 | MO2 | Its vision and hearing: pictures, sound, and a video's frames with its sound | done (2026-12-30): `ml/minicpm_o.js` and `ml/lib/minicpm_o.js`, the catalog's `minicpm-o-5.5-q4_k_m`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#a-model-that-hears-too). Pictures reach it from the whole server, sound only through a helper's own API: a sound or a video in a message of the server is VI2 |
 | MO3 | Its voice, and live sessions with pictures, in the drawer first | done (2026-12-30): `ml/lib/minicpm_voice.js` and `minicpm_live.js`; a chat model holds conversations beside its chats ([Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation)); the drawer shows it a camera or the screen ([Assist](../docs/ai/Assist.md#talking)). In calls it talks in the call's voice and sees nothing |

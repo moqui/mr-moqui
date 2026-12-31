@@ -881,7 +881,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== end W6 ========== -->
 
     <entity entity-name="CallFileTranscript" package="moqui.call" use="transactional" cache="never">
-        <description>A transcript of an audio or video file in Files being made, or made and not yet saved
+        <description>A transcript of an audio or video file in Files (driveId, path) or of a video of Media (mediaItemId) being made, or made and not yet saved
             (CallTranscriptServices transcribe#File, plans/archive/Machine-Learning.md §2.9): a job of the files' transcripts' drain,
             run as its requester (userId), at most one waiting or running for a user. statusId uses the recording's
             transcript states: CrxPending (waiting for the drain), CrxRunning (progress 0 to 1, the part of its sound
@@ -895,6 +895,7 @@ along with this software (see the LICENSE.md file). If not, see
             only they see or save it</description></field>
         <field name="driveId" type="id"/>
         <field name="path" type="text-medium"/>
+        <field name="mediaItemId" type="id"><description>The video of Media (mr-mantle) instead of a drive's file</description></field>
         <field name="sourceTag" type="text-medium"><description>Strong content tag of the file when the transcript was made.
             Null for a job without a verifiable source. Assist rechecks it and current access before every read.</description></field>
         <field name="fileName" type="text-medium"/>

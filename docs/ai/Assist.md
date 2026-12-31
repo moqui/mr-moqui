@@ -1002,6 +1002,9 @@ the whole film, and the agent looks closer at a part with `{"timeMs":[60000,9000
 count as pictures of the conversation, so a model that sees none reads only the words, and with an outside model they
 leave the server. The composer says so before a video is sent, with how many. A video of HOME's Media comes the same
 way, by **Ask Assist** on its page, from a library of the user's own or of their household, and never through a share.
+**Write down what is said**, on the same page, makes the transcript for one that has no subtitles. In both places Assist
+reads a transcript as long as its job is kept: until the user saves or discards it, or
+`calls/transcript@file-job-days` have passed.
 
 See [the service reference](../dev/JS-Framework-Services.md#documentservices)
 for selectors, formats and limits. A saved workbook and a live sheet preview can differ. Identify which provided a price.

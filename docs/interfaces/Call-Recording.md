@@ -303,6 +303,10 @@ recording itself is made and played as any.
   or their latest), without the document; anyone else gets `notFound`. The Files screen (mr-boss `Commons/Files`)
   starts it, polls it with its progress, opens the save dialog when it is done, and shows the job again when the page
   is opened later.
+- **Made from a video of HOME's Media.** **Write down what is said**, on the page of a video, is the same job with
+  `mediaItemId` in place of `driveId` and `path`. It is for who may give the video to a model, which mr-mantle's
+  `get#VideoForAssist` answers and the job asks again as it runs: from their own library or their household's, never
+  through a share. `get#FileTranscript` with `mediaItemId` is the user's latest job of that video.
 - **The document** (Markdown): its title, the call (or file), room, date, duration and people, optionally a summary,
   decisions and action items, then the turns as `hh:mm:ss Name: text`, each its own paragraph
   (`get#TranscriptDocument`). The summary is the host's choice in the save dialog, off by default, by the `summarize`

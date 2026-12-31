@@ -121,8 +121,9 @@ function besideInfo(source) {
 function filmWords(source, info, streams, durationMs, isStart = false) {
     const isFile = source.kind === "drive" && !source.versionName
     const tag = ec.resource.getContentAddress(info.location)?.tag
-    const job = !isFile ? null : ec.entity.find("moqui.call.CallFileTranscript")
-        .condition({userId: ec.user.userId, driveId: source.driveId, path: info.path, statusId: "CrxDone", sourceTag: tag})
+    const of = isFile ? {driveId: source.driveId, path: info.path} : source.kind === "media" ? {mediaItemId: source.mediaItemId} : null
+    const job = !of || !tag ? null : ec.entity.find("moqui.call.CallFileTranscript")
+        .condition({userId: ec.user.userId, ...of, statusId: "CrxDone", sourceTag: tag})
         .condition("expireDate", "greater-than", ec.user.nowTimestamp).orderBy("-endedDate").disableAuthz().list()[0]
     if (job) return {wordsKind: "transcript", lineList: turnLines(job.document, durationMs)}
     // a file of the film's name beside it, under its own rights
@@ -320,7 +321,7 @@ function transcript({callSessionId, callRecordingId, fileTranscriptId}) {
         const job = sourceRow("moqui.call.CallFileTranscript", {fileTranscriptId})
         if (!job || job.userId !== ec.user.userId || job.statusId !== "CrxDone" || !job.sourceTag ||
                 !(ec.user.timestampMillis(job.expireDate) > ec.user.timestampMillis(ec.user.nowTimestamp))) return unavailable
-        const info = driveInfo({driveId: job.driveId, path: job.path})
+        const info = job.mediaItemId ? mediaInfo(job) : driveInfo({driveId: job.driveId, path: job.path})
         if (!info || ec.resource.getContentAddress(info.location)?.tag !== job.sourceTag) return unavailable
         return {...named("transcript.md"), text: job.document}
     }
