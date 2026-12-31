@@ -32,6 +32,7 @@ fn key(key_code: i32, shift: bool, alt: bool, down: bool) -> WebKey {
 #[test]
 fn the_keys_of_the_tabs_are_a_browser_s() {
     for (code, shift, wanted) in [
+        (78, false, Some(Action::NewWindow)),
         (84, false, Some(Action::NewTab)),
         (87, false, Some(Action::CloseTab)),
         (9, false, Some(Action::Next)),

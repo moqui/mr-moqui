@@ -202,6 +202,8 @@ pub(crate) struct Tabs {
     pub(crate) expanded: bool,
     /// Whether the app's webview was told it is a column, and which tray tab it was opened on.
     column_told: bool,
+    /// The title the window was last given ([`title`]).
+    titled: String,
 }
 
 impl Tabs {
@@ -427,8 +429,11 @@ pub(crate) fn open_link(app: &AppHandle, url: &Url) {
     let handle = app.clone();
     let url = url.clone();
     tauri::async_runtime::spawn(async move {
-        crate::show_main(&handle);
-        if let Err(err) = open(&handle, MAIN, &url, false) {
+        let at = last_window(&handle);
+        if at == MAIN {
+            crate::show_main(&handle);
+        }
+        if let Err(err) = open(&handle, &at, &url, false) {
             tracing::warn!("The link did not open in a tab ({err}): the system browser");
             crate::open_externally(&url);
         }
@@ -744,12 +749,81 @@ fn close_site(app: &AppHandle, id: u32) {
     gone(app, id);
 }
 
-/// Tab `id` has closed: the tab before it comes in front, or Home when it was the last.
+/// Tab `id` has closed: the tab before it comes in front, or Home when it was the last; a window other than the main one
+/// closes with its last tab.
 pub(crate) fn gone(app: &AppHandle, id: u32) {
     let at = window_of(app, id);
-    moqui_lib::sync::lock(&browser(app).tabs).of_mut(&at).remove(id);
+    let empty = {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        let tabs = tabs.of_mut(&at);
+        tabs.remove(id);
+        tabs.tabs.is_empty()
+    };
+    if empty && at != MAIN {
+        if let Some(window) = app.get_window(&at) {
+            let _ = window.destroy();
+        }
+        return;
+    }
     relayout(app, &at);
     focus_front(app, &at);
+}
+
+/// Whether `window` has tabs still, which close before it does ([`close_window`]).
+pub(crate) fn has_tabs(app: &AppHandle, window: &str) -> bool {
+    moqui_lib::sync::lock(&browser(app).tabs)
+        .of(window)
+        .is_some_and(|tabs| !tabs.tabs.is_empty())
+}
+
+/// The person closes a window other than the main one: each of its pages is asked, and it goes with its last tab
+/// ([`gone`]). A page with unsaved work that the person stays on keeps the window.
+pub(crate) fn close_window(app: &AppHandle, window: &str) {
+    let ids: Vec<(u32, Kind)> = moqui_lib::sync::lock(&browser(app).tabs)
+        .of(window)
+        .map(|tabs| tabs.tabs.iter().map(|tab| (tab.id, tab.kind)).collect())
+        .unwrap_or_default();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for (id, kind) in ids {
+            match kind {
+                Kind::Web => close_site(&app, id),
+                Kind::Page => crate::pages::try_close(&app, id),
+            }
+        }
+    });
+}
+
+/// `window` has gone, with the tabs it still had.
+pub(crate) fn window_gone(app: &AppHandle, window: &str) {
+    let left = moqui_lib::sync::lock(&browser(app).tabs).windows.remove(window);
+    for tab in left.into_iter().flat_map(|tabs| tabs.tabs) {
+        match tab.kind {
+            Kind::Web => passkey::tab_closed(app, tab.id),
+            Kind::Page => crate::bridge::page_left(app, &tab.label),
+        }
+    }
+}
+
+/// Give `window` the title of its tab in front, and the app's name.
+pub(crate) fn title(app: &AppHandle, window: &str) {
+    let title = {
+        let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
+        let tabs = tabs.of_mut(window);
+        let title = tabs
+            .in_front()
+            .map(|tab| tab.title.trim())
+            .filter(|title| !title.is_empty() && *title != "MR Moqui")
+            .map_or_else(|| "MR Moqui".to_string(), |title| format!("{title} — MR Moqui"));
+        if title == tabs.titled {
+            return;
+        }
+        tabs.titled.clone_from(&title);
+        title
+    };
+    if let Some(window) = app.get_window(window) {
+        let _ = window.set_title(&title);
+    }
 }
 
 /// Close the web tabs of `profile` (an account signed out or switched away from), or of every account (`None`); the

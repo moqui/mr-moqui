@@ -194,6 +194,9 @@ pub(crate) fn state(app: &AppHandle, window: &str) -> Value {
 /// Tell the chrome of every window its state changed.
 pub(crate) fn tell(app: &AppHandle) {
     for window in app.windows().keys() {
+        if app.get_webview(&label_in(window)).is_some() {
+            super::title(app, window);
+        }
         if let Some(chrome) = app.get_webview(&label_in(window)) {
             let script = format!("window.browserChanged && window.browserChanged({})", state(app, window));
             let _ = chrome.eval(script);

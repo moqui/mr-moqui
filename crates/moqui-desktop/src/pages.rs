@@ -22,13 +22,20 @@
 //! A tab closes as a browser's does: its page is asked, and one with unsaved work may have the person stay. Tauri forgets
 //! a webview at `close()` whatever its page says, so the runtime asks ([`ask_close`]) and the tab goes when its browser
 //! has ([`closed`]).
+//!
+//! The other windows (`win-<n>`, [`open_window`]) are the main one's equals for tabs, without Home: a window closes with
+//! its last tab, and its tabs with it, each page asked.
 
 use tauri::ipc::CapabilityBuilder;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
+use tauri::window::WindowBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl};
 use tauri_runtime_cef::{FrameEvent, FrameEventKind, WebContentHooks, WebviewBuilderCefExt};
 
 use crate::browser::{self, keys, Kind, Tab};
+
+/// The number of the next window ([`open_window`]).
+static NEXT_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 /// What a page of the node in a tab may call: what is its own (its sockets, printing, its window's screen protection, a
 /// picture of itself, sharing a screen), and a call's screen shown in Home. Never what there is one of, which is Home's.
@@ -131,6 +138,60 @@ pub(crate) fn open(app: &AppHandle, window: &str, url: Option<&Url>) -> Result<(
     Ok(())
 }
 
+/// Whether `label` is a window other than the main one.
+pub(crate) fn is_other_window(label: &str) -> bool {
+    label.starts_with("win-")
+}
+
+/// Open a new window on the page `url`, or the app's first page, at the `size` a page asked for or the main window's
+/// first one. Never on the main thread.
+pub(crate) fn open_window(app: &AppHandle, url: Option<&Url>, size: Option<LogicalSize<f64>>) -> Result<(), String> {
+    if !ready(app) {
+        // the node starts, or a client's sign-in is there
+        crate::show_main(app);
+        return Err("No page to open yet".to_string());
+    }
+    if crate::client::active(app) {
+        return open(app, browser::MAIN, url);
+    }
+    let number = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let label = format!("win-{number}");
+    // the strip is over the page, which gets the size it asked for
+    let (width, height) = size.map_or((1280.0, 860.0), |size| {
+        (size.width.max(400.0), size.height.max(300.0) + browser::STRIP_HEIGHT)
+    });
+    let window = WindowBuilder::new(app, &label)
+        .title("MR Moqui")
+        .inner_size(width, height)
+        .min_inner_size(400.0, 300.0)
+        .build()
+        .map_err(|err| err.to_string())?;
+    if let Err(err) = open(app, &label, url) {
+        let _ = window.destroy();
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// The tray's and the menu's New tab: in the window used last, brought in front; the sign-in or the splash page while
+/// there is no page to open.
+pub(crate) fn new_tab(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let at = browser::last_window(&app);
+        match app.get_window(&at) {
+            Some(window) if at != browser::MAIN => {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            _ => crate::show_main(&app),
+        }
+        if ready(&app) {
+            keys::run(&app, &at, keys::Action::NewTab);
+        }
+    });
+}
+
 /// The builder of a node page's webview: Home's bridge, told that it is a tab (`bridge.js`).
 fn builder(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::DynRuntime> {
     let (navigating, opening, titles, frames) = (app.clone(), app.clone(), app.clone(), app.clone());
@@ -145,7 +206,7 @@ fn builder(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::Dyn
             }
         })
         .on_navigation(move |url| crate::stays_in_app(&navigating, url, crate::node_origin(&navigating).as_ref()))
-        .on_new_window(move |url, features| new_window(&opening, &opening_label, &url, features.size().is_some()))
+        .on_new_window(move |url, features| new_window(&opening, &opening_label, &url, features.size()))
         .web_hooks(hooks(app, label))
         .on_document_title_changed(move |webview, title| {
             browser::changed(&titles, webview.label(), |tab| {
@@ -222,11 +283,24 @@ pub(crate) fn opens(url: &Url, node: Option<&Url>, sized: bool) -> Opens {
 }
 
 /// The answer to a new window that the node's page in `label` asks for.
-pub(crate) fn new_window(app: &AppHandle, label: &str, url: &Url, sized: bool) -> NewWindowResponse<tauri::DynRuntime> {
+pub(crate) fn new_window(
+    app: &AppHandle,
+    label: &str,
+    url: &Url,
+    size: Option<LogicalSize<f64>>,
+) -> NewWindowResponse<tauri::DynRuntime> {
     let node = crate::node_origin(app);
-    match opens(url, node.as_ref(), sized) {
+    match opens(url, node.as_ref(), size.is_some()) {
         Opens::Popup => return NewWindowResponse::Allow,
-        Opens::Tab | Opens::Window => {
+        Opens::Window => {
+            let (app, url) = (app.clone(), url.clone());
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = open_window(&app, Some(&url), size) {
+                    tracing::warn!("A page's window did not open: {err}");
+                }
+            });
+        }
+        Opens::Tab => {
             let (app, label, url) = (app.clone(), label.to_string(), url.clone());
             tauri::async_runtime::spawn(async move {
                 let window = browser::tab_of(&app, &label)
@@ -260,14 +334,19 @@ fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
 
 /// Ask the page in tab `id` to close; it comes in front first, where it can ask the person about unsaved work.
 pub(crate) fn ask_close(app: &AppHandle, id: u32) {
-    let label = label_of(id);
-    let Some(webview) = app.get_webview(&label) else {
-        return;
-    };
     let window = browser::window_of(app, id);
     if !browser::is_front(app, &window, id) {
         browser::select(app, &window, Some(id));
     }
+    try_close(app, id);
+}
+
+/// [`ask_close`] where the tab is.
+pub(crate) fn try_close(app: &AppHandle, id: u32) {
+    let label = label_of(id);
+    let Some(webview) = app.get_webview(&label) else {
+        return;
+    };
     let asked = webview.with_webview(|platform| {
         if let Some(cef) = platform.downcast_ref::<tauri_runtime_cef::Webview>() {
             cef.try_close();

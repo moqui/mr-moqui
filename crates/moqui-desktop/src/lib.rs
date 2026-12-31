@@ -150,6 +150,25 @@ pub fn run() {
             event: WindowEvent::Destroyed,
             ..
         } if label.starts_with("remote-") => client::window_closed(app, &label),
+        // another window of the app: its tabs close first, each page asked, and it goes with the last
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if pages::is_other_window(&label) && browser::has_tabs(app, &label) => {
+            api.prevent_close();
+            browser::close_window(app, &label);
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if pages::is_other_window(&label) => browser::window_gone(app, &label),
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Focused(true),
+            ..
+        } if pages::is_other_window(&label) => browser::focused(app, &label),
         // the main window's page knows whether the user sees it (a call ringing notifies when not: WebrootCall.js)
         RunEvent::WindowEvent {
             label,
@@ -168,10 +187,10 @@ pub fn run() {
             label,
             event: WindowEvent::Resized(_),
             ..
-        } if label == "main" => {
+        } if label == "main" || pages::is_other_window(&label) => {
             // off the main thread: the window's size is asked of it
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { browser::relayout(&app, browser::MAIN) });
+            tauri::async_runtime::spawn(async move { browser::relayout(&app, &label) });
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
@@ -260,7 +279,7 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
         })
         .on_navigation(move |url| stays_in_app(&linking, url, navigation.get()))
         .on_new_window(move |url, features| {
-            pages::new_window(&popping, browser::MAIN, &url, features.size().is_some())
+            pages::new_window(&popping, browser::MAIN, &url, features.size())
         })
         .web_hooks(pages::hooks(app, browser::MAIN))
         .build()?;
@@ -345,7 +364,67 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// The tray's Developer tools, kept to show again what is when the person changes their mind ([`ask_host_access`]).
 struct DevToolsItem(tauri::menu::CheckMenuItem<tauri::DynRuntime>);
 
-/// The tray icon: Show, or a left click on the icon, brings the window back, Restart node stops and starts the node, the
+/// The tray's New window and New tab, off until the node answers.
+struct PageItems([MenuItem<tauri::DynRuntime>; 2]);
+
+/// The menu bar on macOS: Tauri's own, with New Window, New Tab and Close Tab in File. Its Close Window items go, whose
+/// ⌘W would close a window under its tabs. Elsewhere there is no menu bar, and the pages' keys are the hooks'
+/// (`browser::keys`). The items' events come to the tray's handler ([`on_menu`]), which hears every menu's.
+fn menu_bar(app: &AppHandle) -> tauri::Result<Menu<tauri::DynRuntime>> {
+    use tauri::menu::MenuItemKind;
+    let menu = Menu::default(app)?;
+    for item in menu.items()? {
+        let MenuItemKind::Submenu(submenu) = item else { continue };
+        for inner in submenu.items()? {
+            if let MenuItemKind::Predefined(close) = &inner {
+                if close.text()?.starts_with("Close") {
+                    submenu.remove(close)?;
+                }
+            }
+        }
+        if submenu.text()? == "File" {
+            for (at, (id, text, key)) in [
+                ("new-window", "New Window", "CmdOrCtrl+N"),
+                ("new-tab", "New Tab", "CmdOrCtrl+T"),
+                ("close-tab", "Close Tab", "CmdOrCtrl+W"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                submenu.insert(&MenuItem::with_id(app, id, text, true, Some(key))?, at)?;
+            }
+        }
+    }
+    Ok(menu)
+}
+
+/// A choice in the tray's menu, or in macOS's menu bar.
+fn on_menu(app: &AppHandle, id: &str) {
+    let in_last = |action: browser::keys::Action| {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { browser::keys::run(&app, &browser::last_window(&app), action) });
+    };
+    match id {
+        "show" => show_main(app),
+        "new-window" => in_last(browser::keys::Action::NewWindow),
+        "new-tab" => pages::new_tab(app),
+        "close-tab" => in_last(browser::keys::Action::CloseTab),
+        "quick-access" => tools::viewer::show(app),
+        "web-tabs" => browser::show_menu(app),
+        "restart-node" => restart(app),
+        "node-mode" => switch_node_mode(app),
+        "node-ports" => os::open_node_page(app, "/qapps/system/Conf/ServicesPorts"),
+        "node-devtools" => switch_dev_tools(app),
+        "client-mode" => switch_client_mode(app),
+        "quit" => app.exit(0),
+        id => {
+            let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id) || updates::on_menu_event(app, id);
+        }
+    }
+}
+
+/// The tray icon: Show, or a left click on the icon, brings the window back, New window and New tab open a page of the
+/// app, Restart node stops and starts the node, the
 /// node item switches its mode, Services and ports opens the page that turns the node's listeners on, Developer tools
 /// makes the node a dev instance with the Dev AIDE (a build with `devtools`), the client item makes the app a client of a
 /// server (or a node again), Quit stops the node and quits. A client has no node items and no backups.
@@ -393,6 +472,14 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     };
     let web_tabs = MenuItem::with_id(app, "web-tabs", "Web tabs…", true, None::<&str>)?;
     menu.insert(&web_tabs, 2)?;
+    let page_item = |id: &str, text: &str| MenuItem::with_id(app, id, text, mode == node::Mode::Client, None::<&str>);
+    let pages = [page_item("new-window", "New window")?, page_item("new-tab", "New tab")?];
+    menu.insert(&pages[0], 1)?;
+    menu.insert(&pages[1], 2)?;
+    app.manage(PageItems(pages));
+    if cfg!(target_os = "macos") {
+        app.set_menu(menu_bar(app)?)?;
+    }
     os::add_tray_items(app, &menu)?;
     updates::add_tray_item(app, &menu)?;
     if mode != node::Mode::Client {
@@ -401,20 +488,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("MR Moqui")
         .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => show_main(app),
-            "quick-access" => tools::viewer::show(app),
-            "web-tabs" => browser::show_menu(app),
-            "restart-node" => restart(app),
-            "node-mode" => switch_node_mode(app),
-            "node-ports" => os::open_node_page(app, "/qapps/system/Conf/ServicesPorts"),
-            "node-devtools" => switch_dev_tools(app),
-            "client-mode" => switch_client_mode(app),
-            "quit" => app.exit(0),
-            id => {
-                let _ = os::on_menu_event(app, id) || backup::on_menu_event(app, id) || updates::on_menu_event(app, id);
-            }
-        });
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
     // a left click shows the window, as the menu's first item does; on macOS it opens the menu, as menu bar icons do
     if cfg!(not(target_os = "macos")) {
         tray = tray.show_menu_on_left_click(false).on_tray_icon_event(|tray, event| {
@@ -719,6 +793,11 @@ fn node_listens(app: &AppHandle, origin: &OnceLock<Url>, qapps: &str) {
             }
             pages::reload(app);
             browser::chrome::tell(app);
+            if let Some(items) = app.try_state::<PageItems>() {
+                for item in &items.0 {
+                    let _ = item.set_enabled(true);
+                }
+            }
         }
         Err(err) => start_failed(app, &format!("{qapps} is not a URL: {err}")),
     }
