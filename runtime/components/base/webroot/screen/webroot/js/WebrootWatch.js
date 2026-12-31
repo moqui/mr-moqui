@@ -481,6 +481,8 @@
                 refused: false, at: watch.now(), passed: !!part.passed, from: load, doubt: null, restless: 0 });
             watch.lookLater(part);
             part.text = part.live && !part.once ? result.text : null;
+            // what no look would find again is not what the part is drawn by, only what it is compared with
+            part.onceText = part.once ? result.text : null;
             part.textAt = watch.madeAt(result);
             watch.showNotice();
             watch.say();
@@ -734,8 +736,8 @@
             if (part.vm.watchUnseen && part.vm.watchUnseen()) { part.vm.watchTake(); return; }
             // a page of live readings reads itself again (m-page-refresh)
             if (told.changed && !told.lapsed && text && text.includes("<m-page-refresh")) return;
-            // what is shown only once is not in another answer, so all that is asked is whether the user may still see the page
-            if (part.once && !told.lapsed) { if (told.changed) watch.pend(part, { told, reload: true }); return; }
+            // what is shown only once is not in another answer
+            if (part.once && !told.lapsed && !told.changed) return;
             const { saves } = watch;
             const found = await watch.readAgain(part, told);
             if (!found) return;
@@ -755,6 +757,15 @@
             if (told.lapsed && (!isShown || mark === REFUSED)) { watch.pend(part, { told, reload: true, unasked: LAPSED }); watch.say(); return; }
             if (part.once || (mark !== "1" && !told.lapsed)) {
                 watch.isHeld(part, load, mark);
+                if (watch.isSame(part, result)) {
+                    if (part.pending) { part.pending = null; watch.showNotice(); }
+                    // it showed nothing that is shown only once after all
+                    if (part.once && mark === "1") {
+                        if (part.kind === "screen") watch.takeHidden(part, watch.read(part.onceText), watch.read(result.text));
+                        Object.assign(part, { once: false, onceText: null, text: result.text, textAt: watch.madeAt(result) });
+                    }
+                    return;
+                }
                 // a page that cannot be looked at quietly: the user loads it again or not
                 if (told.changed) watch.pend(part, { told, reload: true });
                 return;
@@ -835,6 +846,13 @@
             if (watch.parts.get(part.id) === part && load > part.load) watch.tell(part, told, SECOND);
             watch.say();
             return null;
+        },
+        // Whether the answer is what the part shows.
+        isSame(part, result) {
+            const shown = part.once ? part.onceText : part.text;
+            if (result.status !== 200 || typeof shown !== "string" || typeof result.text !== "string") return false;
+            const seen = (text) => (part.kind === "screen" || /^\s*</.test(result.text) ? watch.read(text).all : watch.timeless(text));
+            return watch.alike(seen(shown), part.textAt, seen(result.text), watch.madeAt(result));
         },
         markOf: (result) => (result.status === 200 ? result.headers.get(WATCHED) : null),
         // The check was refused.

@@ -299,6 +299,11 @@ pub struct ServiceDef {
 }
 
 impl ServiceDef {
+    /// Whether it fills the user's context for the maps of their entity filters: a `setup` service that says it only reads.
+    pub(crate) fn sets_up(&self) -> bool {
+        self.read_only && self.verb == "setup"
+    }
+
     pub(crate) fn implicit(name: &str, verb: &str, noun: &str) -> Self {
         Self {
             name: name.to_string(),

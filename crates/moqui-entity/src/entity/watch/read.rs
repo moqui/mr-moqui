@@ -54,6 +54,8 @@ struct Reading {
     holds_none: bool,
     /// See [`Seen::unheld`].
     unheld: bool,
+    /// While what is read fills the context of the user ([`Setup`]): the entities of its lists.
+    setup: Option<Vec<Arc<str>>>,
     /// What it is read by.
     basis: Basis,
     /// Writes are noted from before the first read on.
@@ -229,6 +231,7 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
         most_lists: 0,
         holds_none: false,
         unheld: false,
+        setup: None,
         interest,
     };
     let before = READING.with(|slot| slot.borrow_mut().replace(reading));
@@ -366,6 +369,16 @@ pub(crate) fn wants_lists(facade: &EntityFacade, name: &str) -> bool {
         }
         return false;
     }
+    if in_setup() {
+        // followed as a ground, and whether the page rests on it is known when the setup is over
+        if let Some(full_name) = listed_name(facade, name) {
+            with_reading(|reading| {
+                reading.setup.get_or_insert_default().push(full_name);
+                true
+            });
+        }
+        return false;
+    }
     let is_own = own();
     if !is_own {
         if let Some(full_name) = listed_name(facade, name) {
@@ -391,6 +404,85 @@ pub(crate) fn not_followed(facade: &EntityFacade, name: &str) {
         if let Some(full_name) = listed_name(facade, name) {
             facade.watches().lists.leave_out(&full_name, LeftOut::NotFollowed);
             note_unheld();
+        }
+    }
+}
+
+/// The context of the user is being filled on this thread for a page of a tab: with the organizations, the facilities and the
+/// projects that the maps of their entity filters name. The page rests on what that reads, as on what such a map reads
+/// ([`super::grounds`]): where one of its finds answers otherwise the filters may be others, and the page is read again. So
+/// those rows are no records of the page but where the user's own authorization gave them, as a row says nothing to the page
+/// that the answers do not. Of a facility of another organization the setup reads the owner alone, and its new name is no
+/// change.
+#[must_use = "what is read is the setup's only while this lives"]
+pub struct Setup {
+    making: Option<grounds::Making>,
+    /// The records noted before it.
+    before: ByKey<(u32, bool)>,
+}
+
+/// Follow what is read on this thread from now on as what fills the user's context. None where no page is made, and within
+/// another setup or a map, which follow it with what they read themselves.
+pub fn begin_setup() -> Option<Setup> {
+    if grounds::making() {
+        return None;
+    }
+    let making = grounds::begin()?;
+    let mut before = ByKey::default();
+    with_reading(|reading| {
+        reading.setup = Some(Vec::new());
+        before = std::mem::take(&mut reading.records);
+        true
+    });
+    Some(Setup {
+        making: Some(making),
+        before,
+    })
+}
+
+fn in_setup() -> bool {
+    READING.with(|slot| slot.borrow().as_ref().is_some_and(|reading| reading.setup.is_some()))
+}
+
+impl Setup {
+    /// The context is filled.
+    pub fn end(mut self) {
+        let rests = self.making.take().is_some_and(grounds::Making::end_setup);
+        self.put_back(rests);
+    }
+
+    /// Where the page does not rest on all that was read, that is records of it as any others, and it looks by the clock for
+    /// the rows that come.
+    fn put_back(&mut self, rests: bool) {
+        let before = std::mem::take(&mut self.before);
+        READING.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let Some(reading) = slot.as_mut() else {
+                return;
+            };
+            let names = reading.setup.take().unwrap_or_default();
+            let read = std::mem::replace(&mut reading.records, before);
+            for (key, (entity, given)) in read {
+                if (given || !rests) && (reading.records.len() < reading.most || reading.records.contains_key(&key)) {
+                    reading.records.entry(key).or_insert((entity, false)).1 |= given;
+                }
+            }
+            if !rests {
+                reading.unheld |= !names.is_empty();
+                for name in names {
+                    reading.watches.lists.count_not_own(name);
+                }
+            }
+        });
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        if let Some(making) = self.making.take() {
+            // it failed
+            drop(making);
+            self.put_back(false);
         }
     }
 }

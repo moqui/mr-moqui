@@ -355,15 +355,26 @@ test("the user's own save in this tab shows nothing, and a check that is refused
     marks["/apps/Order.qvt"] = "1";
     await press("apply");
     await until("the page", () => $("#title").textContent === "Seventh" && part().live);
-    // what a page showed once is never asked for again
+    // of a page that showed something once nothing is said where nothing is another, else it is loaded again by the user alone
     vm.once = true;
     await until("the page", () => $("#once") && vm.activeContainers.oncePage.watchPart_.live);
-    const before = checks();
-    news(vm.activeContainers.oncePage.watchPart_);
-    later(60000);
-    watch.pump();
-    await until("the notice", () => watch.state.notice);
-    assert.deepEqual([watch.state.notice.reload, checks()], [true, before]);
+    const oncePart = vm.activeContainers.oncePage.watchPart_;
+    await checked(() => news(oncePart));
+    assert.deepEqual([watch.state.notice, oncePart.once], [null, true]);
+    order.name = "Eighth";
+    await checked(() => news(oncePart));
+    assert.equal((await until("the notice", () => watch.state.notice)).reload, true);
+    assert.equal($("#once").textContent, "Seventh");
+    order.name = "Seventh";
+    await press("later");
+    marks["/apps/Once.qvt"] = "1";
+    await checked(() => news(oncePart));
+    assert.deepEqual([watch.state.notice, oncePart.once], [null, false], "it showed nothing once after all");
+    marks["/apps/Once.qvt"] = "once";
+    order.name = "Eighth";
+    await checked(() => news(oncePart));
+    assert.equal((await until("the notice", () => watch.state.notice)).reload, true);
+    order.name = "Seventh";
     vm.once = false;
     await settle();
     assert.equal(watch.state.notice, null, "gone with its part");

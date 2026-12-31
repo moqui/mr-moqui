@@ -320,7 +320,8 @@ minutes without one, and after a save, a link or an Apply of the user's own, als
 itself does not count.
 
 An answer that is watched has the header `X-Moqui-Watch: 1`, or `once` when it shows something the session gives only once
-(a saved message, the values of a failed form), which reading it again would lose.
+(a saved message, the values of a failed form), which reading it again would lose. It says so only where the page asked for that. When such a
+page is told of a change it is looked at and compared as it was shown; where that is another its user is asked to load it again.
 
 A request with the header `X-Moqui-Watch-Check: 1` is a **check**: the tab looks whether what it shows is still so. It may
 only read, does not keep the session from going idle, takes nothing the session gives once, is no page in the user's
@@ -554,6 +555,11 @@ nothing more but that it is to be read again, never why.
   wait longer than five seconds are counted (`Late`). So what a map reads can be felt by all who have its filter: let it read nothing that they must not know of, such as every confidential record of the system. A write that
   does not say what the row was (a delete by its key alone, a value read before the transaction) may be of the finds of every user, and the database
   is asked for each: read a row of such an entity in the transaction that changes it.
+- **What a setup service read** (verb `setup` with `read-only="true"`, called in a screen's always-actions): it puts into the user's context what
+  the maps name, such as the organizations they work for and the facilities of those. Its finds are followed as those of a map are, once for the page. So
+  they are no records of the page: of a field that it did not select nothing is told. A row that came by the user's own authorization is a
+  record as well. Select only the fields that it goes by. What a right loses by its date with no write is noticed when something is to be told next.
+  Where such a service cannot be followed (below) its rows are records of the page, and its lists count as not held.
 - **Now goes on.** A time that the map was given as now (`ec.user.nowTimestamp`, `conditionDate` with no date) stands for now in its filter and in its
   finds for as long as the page is open: a row of a part that begins later is told, and one of a part that ended is not. That holds for the exact time
   that was given. Any other of the last minute (one reckoned from now, or `new Date()`) may have been now or the end of somebody's right, so it only

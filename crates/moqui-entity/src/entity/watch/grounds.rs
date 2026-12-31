@@ -30,6 +30,9 @@
 //! that was taken away and given back between two questions. Its user may be told of what was written meanwhile, having had the
 //! right before and having it again.
 //!
+//! A map may name what a service put into the user's context before, as the organizations they work for. What that service read is
+//! followed in the same way ([`read::Setup`]), once for the page.
+//!
 //! A map may go by the time, and so may what it reads. The times it was given as now are noted ([`gave_now`]): wherever one of
 //! them is in the filter, or in a find of the map, it stands for now, and goes on with the clock. Any other time may have been
 //! now and nobody knows, such as one of the last minute: where a right goes by it, it is taken so that it only takes away
@@ -428,6 +431,13 @@ pub fn begin() -> Option<Making> {
 }
 
 impl Making {
+    /// The context of the user is filled ([`read::Setup`]). Whether the page rests on all that was read for it.
+    pub(super) fn end_setup(self) -> bool {
+        let rest = MAKING.with(|slot| slot.borrow_mut().pop()).unwrap_or_default();
+        std::mem::forget(self);
+        rest.lost.is_none() && read::rest_on(&rest.grounds)
+    }
+
     /// The map is made: what it rests on, for one that is kept.
     #[must_use]
     pub fn end(self) -> Arc<Rest> {

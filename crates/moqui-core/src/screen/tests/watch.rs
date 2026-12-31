@@ -89,6 +89,25 @@ fn fixture(name: &str) -> PathBuf {
          </widgets></screen>"
     );
     std::fs::write(dir.join("Root/Notes.xml"), notes).unwrap();
+    // a form that is refused, a page that shows what was typed into it, and one whose service fills the user's context
+    let form = format!(
+        "<screen {anyone}><transition name=\"save\"><actions><script>ec.message.addError(\"no\");</script></actions>\
+         <default-response type=\"none\"/><error-response type=\"none\"/></transition>\
+         <widgets><render-mode><text type=\"qvt\">typed ${{ec.web.errorParameters.jobName}}</text></render-mode></widgets></screen>"
+    );
+    std::fs::write(dir.join("Root/Form.xml"), form).unwrap();
+    let scoped = format!(
+        "<screen {anyone}><always-actions><service-call name=\"setup#Scope\"/></always-actions><actions><script>\
+         context.jobs = ec.entity.find(\"{JOB}\").condition(\"jobName\", \"late\").list();</script></actions>\
+         <widgets><label text=\"x\"/></widgets></screen>"
+    );
+    std::fs::write(dir.join("Root/Scoped.xml"), scoped).unwrap();
+    let services = format!(
+        "<services><service verb=\"setup\" noun=\"Scope\" authenticate=\"false\" read-only=\"true\"><actions><script>\
+         ec.user.context.jobOwners = Array.from(ec.entity.find(\"{JOB}\").selectField(\"printJobId,username\").disableAuthz().list(),\
+         (row) => row.username);</script></actions></service></services>"
+    );
+    std::fs::write(dir.join("scope.xml"), services).unwrap();
     dir
 }
 
@@ -379,6 +398,73 @@ fn a_page_looking_for_changes_leaves_nothing_behind() {
     let after = page.get("/Notes.qvt", "tab1;;notes;6");
     assert!(!after.body_text().contains("saved note"), "{}", after.body_text());
     assert_eq!(watched(&after).as_deref(), Some("1"));
+}
+
+/// What was typed into a form that was refused goes to the session's next request, whichever that is. Only the answer of one that
+/// asks for it is shown once: that of another is what it always is, and is looked at as that. A look takes nothing of it.
+#[test]
+fn a_refused_form_makes_only_the_page_that_shows_it_one_shown_once() {
+    let page = Page::open("refused");
+    let watched = |answer: &WebResponse| header_value(answer, WATCHED_HEADER);
+    let refuse = || {
+        let mut form = request("POST", "/Form/save");
+        form.set_header("content-type", "application/x-www-form-urlencoded");
+        form.body = b"moquiFormName=Edit&jobName=half".to_vec();
+        page.send(form, "tab1");
+    };
+    refuse();
+    let checked = page.check("/Form.qvt", "tab1;;form;1");
+    assert_eq!(watched(&checked).as_deref(), Some("1"));
+    assert!(!checked.body_text().contains("half"), "{}", checked.body_text());
+    let shown = page.get("/Form.qvt", "tab1;;form;2");
+    assert!(shown.body_text().contains("typed half"), "{}", shown.body_text());
+    assert_eq!(watched(&shown).as_deref(), Some("once"));
+
+    refuse();
+    let other = page.get("/PointStatic/actions", "tab1;;static;3");
+    assert_eq!((other.status, watched(&other).as_deref()), (200, Some("1")));
+    let after = page.get("/Form.qvt", "tab1;;form;4");
+    assert!(!after.body_text().contains("half"), "taken by the request before it");
+}
+
+/// What a service reads to fill the user's context, with authorization disabled, is no record of the page: it is told nothing of
+/// what that did not read, and is to be read again when that would find otherwise.
+#[test]
+fn a_page_rests_on_what_a_setup_service_reads() {
+    let page = Page::open("scoped");
+    let facade = &page.world.facade;
+    let ctx = page.world.factory.new_context();
+    {
+        let _entered = ctx.enter();
+        let _authz = ctx.disable_authz();
+        let services = std::path::Path::new(&page.root).with_file_name("scope.xml");
+        let failures = crate::service::lint(&[services]).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let shown = page.get("/Scoped.qvt", "tab1;;page;1");
+    assert_eq!(shown.status, 200, "{}", shown.body_text());
+    assert!(page.news("tab1", "page", 1).is_empty());
+    let watches = facade.watches();
+    let later = || {
+        watches.answer_asks(facade);
+        let mut news = watches.take_news();
+        news.extend(watches.take_news_after(60_001));
+        news.iter()
+            .map(|news| (news.scopes[0].changed, news.scopes[0].lapsed))
+            .collect::<Vec<_>>()
+    };
+    page.save("P2", "tab2");
+    assert_eq!(later(), [], "another name");
+    let mut job = facade
+        .find(JOB)
+        .unwrap()
+        .eq("printJobId", Value::string("P2"))
+        .one()
+        .unwrap()
+        .unwrap();
+    job.set("username", Value::string("bob"));
+    job.update(facade).unwrap();
+    assert_eq!(later(), [(false, true)], "another owner");
 }
 
 /// A terminal client in this process has neither a session nor a login key: its link stands for them, for its own renders
