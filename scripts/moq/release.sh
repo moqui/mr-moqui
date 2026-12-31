@@ -720,6 +720,7 @@ each repository just before tagging. --check lists the changes without writing t
   ./moq release-version 1.0.0 --check
   ./moq release-version 1.0.0
   ./moq release-version 1.0.0-rc1
+  ./moq release-version 1.0.0-head     between releases: the git head leading up to 1.0.0
   ./moq release-version 1.0.1 mr-mantle
 EOF
 }
@@ -729,7 +730,7 @@ help_release_tag() {
 Tags v<version> (the workspace's, or --version) in each repository at that version: the root, the
 helpers and the components addons.xml lists whose component.xml has it (the Governance proposal's
 Addendum 2, step 3). A major or minor release (patch 0) also gets its release<major>.<minor> branch at
-the tag; a prerelease (1.0.0-rc1) gets only the tag. It refuses, tagging nothing, unless the version checks of release-audit pass and each of those
+the tag; a prerelease (1.0.0-rc1) gets only the tag, and the git head's version (1.0.0-head) is refused. It refuses, tagging nothing, unless the version checks of release-audit pass and each of those
 repositories is clean, on its default branch, even with its upstream (as of the last fetch: run
 ./moq git fetch first), and without the tag or branch yet. Each tag's message is the repository's
 name and version and its ReleaseNotes.md section. --sign makes signed tags (git tag -s). Nothing is

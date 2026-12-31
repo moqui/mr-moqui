@@ -254,6 +254,13 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 - Not tried: a film of somebody's own, and an outside model.
 - VI3: 39 s of speech in the sound of a film were written down by TinyASR in 3 s with the start of the model, each sentence
   right and with its time.
+- The sound of a film (`ModelRequest.sounds`): how it is laid out decides what MiniCPM-o hears. With a system prompt of 20,000
+  characters and its usual sampling, the two sentences spoken in a film of 48 seconds were given word for word in 5 of 5 answers
+  with the sound alone, in 1 of 5 with all sounds after the pictures, in 12 of 13 with both in the order of time, and in 8 of 8
+  with a line after them that asks for what is heard and not what the pictures suggest. With that line a sound read after the
+  pictures was right in 8 of 8, without it in 2 of 5. Pieces of 30, 15, 10 and 6 seconds were heard alike; 10 was taken for its
+  times. In the drawer, 4 of 6 answers were wholly right, about that film and the end of one of 6 minutes. One gave a sentence of
+  the two, and one said that it could not listen, and did not try.
 
 **Steps**
 
@@ -266,25 +273,52 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | done (2026-12-30): `crates/moqui-ml/src/ops/delta_layer.rs`, the catalog's `amphionlive-1.0-9b` |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | done (2026-12-30): command `frames`, a part of a sound by `pcm`, and `MediaServices.get#VideoFrames`; how it works is in [Media-Helper](../docs/interfaces/Media-Helper.md#frames-for-a-model) |
-| VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | done (2026-12-30) but for sound: a video of Files or HOME's Media is read by `document_read` as pictures and what is said, for any model that sees ([Assist](../docs/ai/Assist.md#reading-documents)). Open: its sound to a model that hears, which takes sound in the server's own requests to models |
+| VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | done (2026-12-30, its sound 2026-12-31): a video of Files or HOME's Media is read by `document_read` as pictures and what is said, for any model that sees ([Assist](../docs/ai/Assist.md#reading-documents)). A built-in model that hears (the setting `hears`) has the sound of a part of up to 5 minutes too, by `MediaServices.get#SoundPart` and the view `sound` |
 | VI3 | Transcribing a video in HOME's Media, as Files does | done (2026-12-31): **Write down what is said** on a video's page, the same job with `mediaItemId`; Assist reads its words with the pictures |
 | MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-30): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
 | MO2 | Its vision and hearing: pictures, sound, and a video's frames with its sound | done (2026-12-30): `ml/minicpm_o.js` and `ml/lib/minicpm_o.js`, the catalog's `minicpm-o-5.5-q4_k_m`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#a-model-that-hears-too). Pictures reach it from the whole server, sound only through a helper's own API: a sound or a video in a message of the server is VI2 |
 | MO3 | Its voice, and live sessions with pictures, in the drawer first | done (2026-12-30): `ml/lib/minicpm_voice.js` and `minicpm_live.js`; a chat model holds conversations beside its chats ([Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation)); the drawer shows it a camera or the screen ([Assist](../docs/ai/Assist.md#talking)). In calls it talks in the call's voice and sees nothing |
-| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | next, once what is below is settled |
+| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | done 2026-12-31 from the page of who is shown: the switches, the notice, each person's no; tried in calls with MiniCPM-o. A source on the server is open |
 
 VI1 to VI3 do not need MiniCPM-o and can go beside the LC steps. A model that sees pictures gets a video's frames as
 pictures; only MiniCPM-o takes sound with them.
 
 **To settle before the step they are in**
 
-- **VI4 changes a rule.** Assist's look at a shared screen is one picture for one request, "never a watch"
-  ([Assist](../docs/ai/Assist.md#a-shared-screen)). Watching needs a switch of its own, off by default; a notice that
-  everyone in the call sees for as long as it lasts; and a no of each person for their own camera and share, that no
-  host can undo.
-- **VI4, where the pictures come from.** The sender's page, as the look does now, which leaves out guests and phones, or
-  the server, which forwards VP8 and decodes none. No C library may be linked, so a decoder there is a new job of the
-  media helper.
+- **VI4, decided by the user on 2026-12-31.** It changes a rule: Assist's look at a shared screen is one picture for one
+  request, "never a watch" ([Assist](../docs/ai/Assist.md#a-shared-screen)), and that look stays as it is.
+  - Turning it on: a switch of its own in each call, off by default, which a host turns on apart from Assist's listening.
+    Everyone in the call sees a notice for as long as it lasts.
+  - Consent: each person may say no for their own camera and share, and no host can undo that.
+  - What is watched: the shared screen while there is one, else the camera of whoever speaks. About one picture a second in all.
+  - Where the pictures come from: the sender's own page now, which leaves out guests and phones. The interface is made so that the
+    server can be a second source later. No C library may be linked, so a decoder there would be a new job of the media helper.
+- **VI4, how it is built.**
+  - *Switches.* `CallCaptions.assistWatchOn`, a host's (`set#CallAssistWatch`), only while Assist talks in the call with a model that
+    sees, and off with Assist. `CallParticipant.assistWatchOff`, each person's own no for the call, kept over devices and page loads
+    as `assistLookOff` is. The notice is for every leg, guests and later ones too, for as long as the switch is on.
+  - *When pictures flow.* Only while a live conversation is open, from `live.began` to `live.ended`: no other time has a use for
+    them. The model gets the newest picture and none is kept.
+  - *Whose.* The media node chooses: the leg whose screen is on the stage, else the active speaker's camera, and never one that is
+    not on the list the server sent of legs that may be watched (signed in, on a web page, no "no" of theirs). It asks that page
+    alone (`assistWatch` `from`), and tells it when to rest. A picture from any other leg, or past two a second, is dropped.
+  - *The page* holds to its own switch at once. It sends a JPEG of at most 90 KB over the call's socket (`assistPicture`), whose
+    frames are bounded at 128 KB already. The node of a leg that is not on the call's own passes it on to that one.
+  - *What the live tries found (2026-12-31, MiniCPM-o on this machine).* Making the model ready took its one place for a
+    conversation, so who called it by name as it loaded was refused as busy: a conversation now waits for that. The instructions
+    sent every question about a shared screen to the agent, which has no pictures: now it is told of the one way that holds as the
+    conversation opens, to look itself while it may watch, else to ask the agent. Told of both, it did both. The question is
+    spoken before the conversation it opens, and went in before the first picture came, so four of four answers saw nothing: that
+    sound now waits for the picture, at most 1.2 s, and eight of eight read the shared invoice itself. Small print was not read
+    safely: of five answers with the total (92.85), four said 98.85. A picture is put into the conversation again each second, so
+    it was seen whole and small only. Now one of a screen that changed is seen once in slices too, and pages send a screen at up
+    to 1600 pixels: the total was right in the next call, and all 12 numbers on the model alone, after changes of the screen too.
+    The makers keep one layout for a whole session; mixing the two did no harm that was seen. The time of the voice's own answer
+    counted as quiet, which cut long ones off: it counts from the answer's end now. From the opening of a conversation to the
+    first picture: under 0.1 s. It said what was on the camera (a skier on a snowy slope), and after the refusal no more pictures
+    came while it went on talking.
+  - *A second source later.* The bridge takes a picture with its leg and kind, wherever it came from, so a decoder on the server
+    would hand it the same.
 - **VI2 with an outside model.** The frames leave the server and cost tokens. The number is shown before they are sent,
   and the rules for pictures hold. HOME's stays: nothing goes to a model through a share.
 - **What is kept.** The words of a live conversation are kept as an Assist conversation is. The sound is not.

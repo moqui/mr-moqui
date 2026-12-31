@@ -109,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="available" type="Boolean"/>
             <parameter name="providerLabel"/>
             <parameter name="local" type="Boolean"/>
+            <parameter name="sees" type="Boolean"><description>Of live: whether the model takes pictures while it talks</description></parameter>
             <parameter name="reasonCode"/>
             <parameter name="errorText"/>
         </out-parameters>

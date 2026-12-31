@@ -35,9 +35,9 @@
 
     // the conversation that goes on: {socket, mic, out, key, ready, reply, stopped, line (the one being written), last, show}
     let live = null;
-    // what the voice is shown: a picture each PICTURE_EVERY ms, its longer side at most PICTURE_SIDE
+    // what the voice is shown: a picture each PICTURE_EVERY ms, its longer side at most PICTURE_SIDE: a screen's for its small print
     const PICTURE_EVERY = 1000;
-    const PICTURE_SIDE = 672;
+    const PICTURE_SIDE = { camera: 672, screen: 1600 };
     const PICTURE_BYTES = 480 * 1024;
 
     const talk = {
@@ -158,7 +158,7 @@
         picture(mine, shown) {
             if (live !== mine || mine.show !== shown || shown.busy || !shown.video.videoWidth) return;
             if (talk.optedOut()) { talk.unseen(mine, shown); return; }
-            const scale = Math.min(1, PICTURE_SIDE / Math.max(shown.video.videoWidth, shown.video.videoHeight));
+            const scale = Math.min(1, PICTURE_SIDE[shown.what] / Math.max(shown.video.videoWidth, shown.video.videoHeight));
             const canvas = root.document.createElement("canvas");
             canvas.width = Math.max(1, Math.round(shown.video.videoWidth * scale));
             canvas.height = Math.max(1, Math.round(shown.video.videoHeight * scale));

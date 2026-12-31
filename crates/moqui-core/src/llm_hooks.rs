@@ -140,6 +140,8 @@ impl std::fmt::Display for SpeechError {
 pub struct SpeechProvider {
     pub label: String,
     pub local: bool,
+    /// Whether a model that talks takes pictures while it does.
+    pub sees: bool,
     /// What the model's output depends on besides the request: the endpoint, the model's provider name, its default
     /// voice and, on the built-in engine, the model's revision. A cache of spoken audio is kept by it, so a changed
     /// model or voice makes the audio again (plans/archive/Machine-Learning.md §2.6, "Prompts from text").

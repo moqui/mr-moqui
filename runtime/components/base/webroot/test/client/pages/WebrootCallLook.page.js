@@ -87,6 +87,65 @@ test("a frame that does not come is said, not waited for", async () => {
     assert.equal(posted[0].fields.problem, "failed");
 });
 
+// Watching a call: this page is asked for pictures of what it shows, one each `every`
+const watching = (more) => {
+    sharing(undefined);
+    commands.length = 0;
+    moqui.callLook.wait = 3500;
+    moqui.callLook.every = 30;
+    state.localStream = new MediaStream([track]);
+    state.cameraOff = false;
+    Object.assign(state.captions, { assistWatch: true, myWatch: true, watched: null }, more);
+};
+const pictures = () => commands.filter((one) => one.rtc === "assistPicture");
+const until = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 20)); assert.ok(done(), "in time"); };
+const pause = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+test("asked for pictures, the page sends small ones of what was asked until it is told to rest", async () => {
+    watching();
+    await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L2", what: "screen" });
+    assert.equal(state.captions.watched, null, "another page's");
+    await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "screen" });
+    await until(() => pictures().length >= 2);
+    const { jpeg, ...frame } = pictures()[0];
+    assert.deepEqual(frame, { rtc: "assistPicture", callSessionId: "C1", callLegId: "L1", what: "screen" });
+    const bitmap = await createImageBitmap(await (await fetch("data:image/jpeg;base64," + jpeg)).blob());
+    assert.deepEqual([bitmap.width, bitmap.height], [1600, 800]);
+    await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "camera" });
+    await until(() => pictures().at(-1).what === "camera");
+    call.watchFrame({ rtc: "assistWatch", action: "rest", leg: "L1" });
+    const sent = pictures().length;
+    await pause();
+    assert.deepEqual([pictures().length, state.captions.watched], [sent, null]);
+});
+
+test("a no holds on the page at once, and nothing is sent of a camera that is off or when no host lets it watch", async () => {
+    watching();
+    await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "camera" });
+    await until(() => pictures().length >= 1);
+    const asked = call.request;
+    // the server does not answer yet
+    call.request = () => new Promise(() => {});
+    call.allowWatch(false);
+    let sent = pictures().length;
+    await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "camera" });
+    await pause();
+    assert.deepEqual([pictures().length, state.captions.watched], [sent, null]);
+    call.request = asked;
+    for (const [captions, off] of [[{}, true], [{ assistWatch: false }, false]]) {
+        watching(captions);
+        state.cameraOff = off;
+        await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "camera" });
+        await pause();
+        assert.equal(pictures().length, 0);
+    }
+    // the notice of the captions says that no host lets it any more
+    watching();
+    await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "camera" });
+    call.onCaption({ rtc: "captions", state: "on", assist: true, assistLive: true });
+    assert.deepEqual([state.captions.assistWatch, state.captions.watched], [false, null]);
+});
+
 const time = new Date(2026, 11, 16, 14, 5).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const looked = (id, leg) => ({ id, leg, of: "Bob", by: "Ann", at: new Date(2026, 11, 16, 14, 5).getTime() });
 

@@ -70,7 +70,7 @@ const text_of = id => (id >= FIRST ? names[id - FIRST] : String.fromCharCode(id)
 globalThis.next = []
 let ran = []
 const ctx = {
-    max_len: 5000,
+    max_len: globalThis.room || 5000,
     get length() { return ran.length },
     prefill(list) {
         ran.push(...list)
@@ -94,7 +94,13 @@ const rows = n => ml.zeros([n, 4], {dtype: "float32", device: "cpu"})
 const encoders = {
     hears: true, sees: true, token: HELD,
     listen: () => ({hear: () => rows(10), end() {}}),
-    picture: file => ({run() {}, spans: [{rows: rows(4), tokens: 4, hash: String(file[0]), layout: {rows: 1, cols: 2}}]})
+    // the file's first byte is what is on it, and with `slices` it is in one more part
+    glance: file => new Float32Array(12).fill(file[0] / 100),
+    picture: (file, {slices}) => {
+        const tokens = slices > 1 ? 7 : 4
+        const text = "<image><held><held></image>" + (slices > 1 ? "<slice><held></slice>" : "")
+        return {run() {}, text: () => text, spans: [{rows: rows(4), tokens, hash: String(file[0]) + (slices > 1 ? " fine" : ""), layout: {rows: 1, cols: 2}}]}
+    }
 }
 globalThis.seen = []
 const q = {image(made, about) { if (!about.positions) seen.push(about.hash); return about }}
@@ -102,7 +108,8 @@ const voice = {turn: () => ({say: (ids, hidden, last) => new Float32Array(hidden
 const tools = [{type: "function", function: {name: "ask", parameters: {type: "object", required: ["text"],
     properties: {text: {type: "string"}, count: {type: "integer"}}}}}]
 globalThis.given = 0
-globalThis.live = ml.require("lib/minicpm_live.js").open({ctx, tok, q, encoders, voice, back: () => { given++ }}, {instructions: "Be brief.", tools})
+globalThis.slices = globalThis.slices || 1
+globalThis.live = ml.require("lib/minicpm_live.js").open({slices, ctx, tok, q, encoders, voice, back: () => { given++ }}, {instructions: "Be brief.", tools})
 // a second in which it makes `tokens`: [events, samples of speech, what ran]
 globalThis.second = (tokens, notes, loud) => {
     next = tokens
@@ -200,6 +207,40 @@ fn a_unit_has_its_slots_and_a_call_its_result() {
     let full = js.json("const done = live.hear(new Float32Array(16000 * 400), []); return [done.events.pop(), done.used <= done.slots]");
     assert_eq!(full, json!([{"type": "full"}, true]));
     assert_eq!(js.json("live.finish(); return given"), json!(1));
+}
+
+/// A picture is seen finer for one second: the first, and later one that differs once it rests. Each second has it small.
+#[test]
+fn a_picture_that_changed_is_seen_finer_once() {
+    let js = runtime_of(&common::js::framework_ml(), moqui_ml::tensor::Device::Cpu, 256);
+    js.json("globalThis.slices = 9; globalThis.room = 20000; return 1");
+    js.json(STAND_IN);
+    let seconds = |shown: &[u8]| -> String {
+        let ran = |byte: &u8| {
+            let made = js.json(&format!(
+                "live.see(new Uint8Array([{byte}])); return [second(['<|listen|>', '<|no_action|>']), seen.at(-1)]"
+            ));
+            let is_fine = made[0][2]
+                .as_str()
+                .unwrap()
+                .contains("<image><held><held></image><slice><held></slice></user_video_slot>");
+            assert_eq!(is_fine, made[1].as_str().unwrap().ends_with("fine"), "{made}");
+            if is_fine {
+                'F'
+            } else {
+                '.'
+            }
+        };
+        shown.iter().map(ran).collect()
+    };
+    // the same screen, then one it scrolls to: finer once it rests
+    assert_eq!(seconds(&[10, 10, 10, 10, 10, 10]), "F.....");
+    assert_eq!(seconds(&[40, 60, 80, 80, 80]), "...F.");
+    // soon after the last it waits, and what is a little brighter is no other
+    assert_eq!(seconds(&[20, 20, 20, 20, 20, 25, 25]), "...F...");
+    // shown nothing, and then again
+    js.json("second(['<|listen|>', '<|no_action|>'], [{see: false}]); return 1");
+    assert_eq!(seconds(&[25, 25]), "F.");
 }
 
 /// A call as the makers write it, its values by the tool's schema, and why one does not read.

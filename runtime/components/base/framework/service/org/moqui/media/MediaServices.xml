@@ -152,6 +152,22 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="get" noun="SoundPart" type="rust" location="moqui_host::media::services::get_sound_part" allow-remote="false" transaction="ignore">
+        <description>The sound of a part of a film or a sound file, from startMs to endMs and five minutes at most, for a model that hears.
+            soundList has it in pieces of 10 seconds, each {startMs, endMs, content}, a WAV of 16 kHz with one channel. Nothing is kept
+            of it. A file with no sound answers badInput, a helper older than this server notAvailable. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="startMs" type="Long"/>
+            <parameter name="endMs" type="Long" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="soundList" type="List"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <!-- hemp: framework:process/PrintDocument -->
     <service verb="transcode" noun="Media" type="rust" location="moqui_host::media::services::transcode_media" transaction="ignore" outside-effect="resource">
         <description>A file made by a preset and stored at outputLocation (an export to someone's files, a phone prompt),

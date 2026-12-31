@@ -115,7 +115,7 @@ a revision and names the files its script reads.
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `nemochonk-nano-95b-a7b-concise-v2-q3_k` | `chat` | `nemochonk.js` | Mistral 5 Nano Concise v2, a preview: measured on Vulkan only, and it sees no images. `max_tokens` 65536, `contexts` 1, `mtp_drafts` 0, `second_device` (none; a second Vulkan GPU takes more of its experts, the rest run on the CPU), `parked_mb` 2048 and `reasoning_effort` high: `detectivevoke/Mistral-5-Nano-Concise-GGUF`'s Q3_K, two files of 45.7 GB, so it wants 64 GB of memory |
 | `nemochonk-nano-95b-a7b-preview-mxfp4_moe` | `chat` | `nemochonk.js` | the same for the original NemoChonk Nano Preview, `lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF`'s with MXFP4 experts, two files of 55.2 GB |
-| `minicpm-o-5.5-q4_k_m` | `chat` | `minicpm_o.js` | [MiniCPM-o 5.5](#a-model-that-hears-too), which sees, hears and [speaks](#live-conversation): `places_itself`, `max_tokens` (32768), `kv_cache` (auto), `second_device` (auto), `slices` (9), `encoder_device` (auto; cpu) and Qwen4's sampling settings: its makers' Q4_K_M (21.2 GB) audio encoder (0.6 GB) and voice (1.8 GB), and its vision file (1.1 GB) on request |
+| `minicpm-o-5.5-q4_k_m` | `chat` | `minicpm_o.js` | [MiniCPM-o 5.5](#a-model-that-hears-too), which sees, hears and [speaks](#live-conversation): `places_itself`, `max_tokens` (32768), `kv_cache` (auto), `second_device` (auto), `slices` (9), `hears` (sounds in a message; false for none), `encoder_device` (auto; cpu) and Qwen4's sampling settings: its makers' Q4_K_M (21.2 GB) audio encoder (0.6 GB) and voice (1.8 GB), and its vision file (1.1 GB) on request |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (3), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
@@ -476,11 +476,15 @@ images holds, but for these:
   also in up to 9 slices of about that size, so small text is read: 60 tokens for the whole of a 1000 by 620 page and 60 for
   each of its 4 slices. The setting `slices` at 1 sees every image whole only.
 - **Sounds.** WAV or Ogg Opus, up to 10 minutes, 10 tokens a second. The encoder hears in pieces of 30 seconds. A question
-  may be spoken, with no text beside it.
+  may be spoken, with no text beside it. Beside pictures, put them in the order of time, a line that says
+  what a sound is right before it, and after them all a line such as "Say what is heard in the sounds above, not what the pictures
+  suggest". Without that the model often says that there is no speech, or names sounds that fit the pictures and are not there.
 - **Video.** Frames, about 64 tokens each, one a second or slower, each followed by its stretch of the sound. The caller
-  takes the frames from the file: nothing here does that yet.
+  takes the frames from the file.
 - **How to send them.** To a helper's own API, a sound is an `input_audio` part
-  ([Ml-Helper](../interfaces/Ml-Helper.md)). The assistant, `ec.llm` and the gateway send it images and no sound yet.
+  ([Ml-Helper](../interfaces/Ml-Helper.md)). Assist gives it the sound of a video it reads
+  ([Reading documents](Assist.md#reading-documents)), as the model's setting `hears` says that it may. `ec.llm` and the gateway send
+  it images and no sound.
 - **Where it goes.** The two encoders are on the first GPU, 1.6 GiB at half precision, and the model is placed in what they
   leave. On two GPUs of 16 GB all of it is on them; on one, the experts of 18 of its 40 layers are in RAM (8.2 GiB).
   `encoder_device` cpu leaves the GPU to the model: a sliced page then takes about 5 seconds, a frame 1.
@@ -652,7 +656,13 @@ ported from its makers' code and checked against it).
   the answer is there it could still make one up: the instructions tell it not to, and no more than that holds it back.
 - **It ends its own turn** when it is talked over, so there is no `stop`: up to a second of what it had said is still heard.
 - **How long.** A second takes about 20 tokens, and about 90 with a picture, of its 32,768: more than 20 minutes of talk, or
-  about 6 with the camera on.
+  about 6 with the camera on. A screen that changed takes up to 700 once.
+- **Small print.** Each second has the picture whole, at about 448 by 448, which says what is there and not its small print.
+  The first picture, and later one that differs from the last seen so once two in a row are alike, is seen for one second in
+  up to 9 slices too, as in a chat, at most one each 5 seconds. A blinking cursor or a clock is no difference. On two lists
+  of 12 orders in small print (12 pixels on a screen of 1600 by 900) it read none of 4 numbers right without that, and 4 with
+  it. Seeing each second in slices read no better there and took 620 tokens a second. `slices` 1 turns it off, and it is off
+  where the vision tower is on the CPU.
 - **On an RTX 5070 Ti and a 5060 Ti** a silent second takes 40 ms, one with a picture 80 and one in which it speaks up to
   440 on CUDA. On Vulkan it is 70, and 340 when it speaks, after a first few that take 2 seconds.
 - **Its voice** is the one its makers ship. It speaks English and Chinese.

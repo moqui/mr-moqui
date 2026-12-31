@@ -116,7 +116,10 @@ struct Page {
 
 impl Page {
     fn open(bed: &Bed, start: &Json) -> Self {
-        let ready = begin(bed, start).map_err(|error| error.message).unwrap();
+        Self::of(bed, begin(bed, start).map_err(|error| error.message).unwrap())
+    }
+
+    fn of(bed: &Bed, ready: Ready) -> Self {
         let factory = Arc::clone(bed.ctx.factory());
         let (input, hears) = channel();
         let (says, output) = channel();
@@ -268,6 +271,74 @@ fn a_model_that_speaks_and_sees_itself() {
     assert_eq!(pcm, 3 * 1920 * 2);
 }
 
+/// What a conversation in a call is opened with was said before it: one that watches hears it with the first picture, which
+/// comes a moment after it began, and goes on without one that does not come.
+#[test]
+fn a_question_is_heard_with_the_first_picture_of_a_call() {
+    let bed = bed("watches", r#"<bind feature="live" model="talks-itself"/>"#);
+    let _entered = bed.ctx.enter();
+    for (call, watches, comes, ends) in [
+        ("SHOWN", true, true, "of a voice and a picture of 7"),
+        ("NOT_SHOWN", true, false, "of a voice"),
+        ("NOT_WATCHED", false, false, "of a voice"),
+    ] {
+        let who = InCall {
+            call,
+            name: "Pip",
+            speaker: "Ann",
+            watches,
+            quiet: Duration::from_secs(20),
+            ..InCall::default()
+        };
+        let ready = prepare_call(bed.ctx.factory(), &who)
+            .map_err(|error| error.message)
+            .unwrap();
+        let page = Page::of(&bed, ready);
+        page.say(heard(0.8, true).into_iter().chain(heard(1.6, false)));
+        if comes {
+            std::thread::sleep(Duration::from_millis(150));
+            page.say([In::Picture(vec![1; 7])]);
+        }
+        let ask = page.until("ask");
+        assert!(ask["text"].as_str().unwrap().ends_with(ends), "{call}: {ask}");
+    }
+}
+
+/// A conversation in a call ends when it was quiet, and not while its own voice still says an answer.
+#[test]
+fn a_call_is_not_quiet_while_the_voice_speaks() {
+    let bed = bed("speaks", r#"<bind feature="live" model="talks-itself"/>"#);
+    let _entered = bed.ctx.enter();
+    let quiet = Duration::from_millis(400);
+    let who = InCall {
+        call: "SPEAKS",
+        name: "Pip",
+        speaker: "Ann",
+        quiet,
+        ..InCall::default()
+    };
+    let ready = prepare_call(bed.ctx.factory(), &who)
+        .map_err(|error| error.message)
+        .unwrap();
+    let page = Page::of(&bed, ready);
+    page.say([In::Told {
+        text: "result done\nForty orders are open.".to_string(),
+        over: true,
+    }]);
+    let reply = page.until("reply")["reply"].clone();
+    page.until("written");
+    let began = Instant::now();
+    while began.elapsed() < quiet * 3 {
+        page.say(heard(0.08, false));
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(!page.thread.is_finished(), "its answer was cut off");
+    }
+    page.say([In::Message(json!({"type": "heard", "reply": reply}))]);
+    let ended = Instant::now();
+    assert_eq!(page.thread.join().unwrap()["reason"], "quiet");
+    assert!(ended.elapsed() >= quiet, "it goes on listening after its answer");
+}
+
 /// The run of another user is not followed, and what the model asks for with nobody speaking is not done.
 #[test]
 fn only_its_users_runs_and_requests_count() {
@@ -378,6 +449,21 @@ fn who_may_begin() {
 #[test]
 fn a_model_that_sees_is_told_so() {
     let framework = moqui_core::context::framework_dir();
+    let who = InCall {
+        name: "Pip",
+        speaker: "Ann",
+        ..InCall::default()
+    };
+    let [asks, watches] = [false, true].map(|watches| call_instructions(&framework, &who, watches));
+    assert!(!asks.contains('{') && !watches.contains('{'), "{asks}{watches}");
+    assert!(
+        asks.contains("or a shared screen, for") && !asks.contains("picture"),
+        "{asks}"
+    );
+    assert!(
+        !watches.contains("or a shared screen, for") && watches.contains("latest picture"),
+        "{watches}"
+    );
     let [blind, sees] = [false, true].map(|sees| instructions(&framework, "Pip", sees));
     assert!(
         blind.starts_with("You are Pip,") && !blind.contains(['{', '}']),
