@@ -37,6 +37,7 @@ use moqui_lib::sync::{lock, MutexGuard};
 
 use super::conditions::{comparison, condition_in, date_range_condition, now_timestamp, timestamp_of};
 use super::{entity_facade, host_texts, method, Call, HostClass, HostError, Method, Path, Ret};
+use crate::entity::watch::grounds;
 use crate::entity::{Condition, EntityFacade, EntityFind, EntityList, EntityValue, QueryTexts};
 
 /// An entity value a script and the context stack share by reference.
@@ -1528,6 +1529,9 @@ fn list_filter_by_date(call: &mut Call<'_>) -> Result<Ret, HostError> {
         list.list.cells()
     } else {
         let valid = if empty { now_timestamp() } else { timestamp_of(&valid) };
+        if grounds::notes_dates() {
+            note_next_date(&list.list.cells(), [&from_name, &thru_name], &valid);
+        }
         list.list
             .cells()
             .into_iter()
@@ -1547,6 +1551,28 @@ fn list_filter_by_date(call: &mut Call<'_>) -> Result<Ret, HostError> {
     };
     list.list.set_cells(cells);
     Ok(Ret::This)
+}
+
+/// Where the user's rights are made of rows as they are now ([`grounds`]): the next date at which others of `cells` are in effect.
+fn note_next_date(cells: &[Arc<EntityCell>], names: [&str; 2], valid: &Value) {
+    let Value::Timestamp(valid) = valid else {
+        return;
+    };
+    let valid = valid.as_millisecond();
+    // any time of the last minute may have been now
+    if (jiff::Timestamp::now().as_millisecond() - valid).abs() >= 60_000 {
+        return;
+    }
+    let dates = cells.iter().flat_map(|cell| {
+        let row = lock(cell);
+        names.map(|name| match timestamp_of(row.get(name).unwrap_or(&Value::Null)) {
+            Value::Timestamp(date) => Some(date.as_millisecond()),
+            _ => None,
+        })
+    });
+    if let Some(next) = dates.flatten().filter(|date| *date > valid).min() {
+        grounds::goes_by_date(next);
+    }
 }
 
 /// The cells of an array of entity values (rows of this or another list, values a script made); anything else in it

@@ -380,6 +380,33 @@ test("the user's own save in this tab shows nothing, and a check that is refused
     assert.equal(watch.state.notice, null, "gone with its part");
 });
 
+test("a page shown once keeps a hidden value that came once, and is looked at with the view of its list", async () => {
+    const before = pages["/apps/Once.qvt"];
+    let importId = "I7";
+    pages["/apps/Once.qvt"] = () => `<b id="once">Rows</b><m-form name="Kept" id="Kept" action="/kept" :fields-initial="{'importId':'${importId}','say':''}" v-slot="formProps">` + line("say", "Say") +
+        '</m-form><i hidden data-view=\'<m-list-views shown="board" rows-form="Items">\'></i>';
+    try {
+        vm.once = true;
+        await until("the page", () => $("#Kept") && vm.activeContainers.oncePage.watchPart_.live);
+        const once = vm.activeContainers.oncePage.watchPart_;
+        const form = moqui.screenForms.find((one) => one.$attrs.name === "Kept");
+        importId = "";
+        marks["/apps/Once.qvt"] = "1";
+        await checked(() => news(once));
+        assert.deepEqual([form.fields.importId, once.once, watch.state.notice], ["I7", true, null]);
+        assert.equal(asked.filter((one) => one.check).pop().check, "Items=board");
+        // and again
+        await checked(() => news(once));
+        assert.deepEqual([form.fields.importId, watch.state.notice], ["I7", null]);
+    } finally {
+        pages["/apps/Once.qvt"] = before;
+        marks["/apps/Once.qvt"] = "once";
+        vm.once = false;
+        await settle();
+    }
+    assert.equal(watch.state.notice, null);
+});
+
 test("what was read before the user's own save is not shown after it", async () => {
     const save = async (note) => {
         await type("note", note);

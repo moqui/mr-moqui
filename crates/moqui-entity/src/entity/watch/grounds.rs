@@ -38,6 +38,9 @@
 //! now and nobody knows, such as one of the last minute: where a right goes by it, it is taken so that it only takes away
 //! ([`Unsure`]).
 //!
+//! Rows may be sorted out by their dates after the find, as those of a cached one are: their find answers the same when a date comes.
+//! So the next date of them is noted ([`goes_by_date`]), and what a page was read by holds until then.
+//!
 //! A map that reads in a way that is not followed (SQL of its own, an iterator, very many rows) makes a filter whose lists are
 //! not watched by their conditions.
 
@@ -349,14 +352,23 @@ impl Made {
 #[derive(Debug, Default)]
 pub struct Rest {
     pub(super) grounds: Vec<Resting>,
+    /// When it is another one with the same rows ([`goes_by_date`]), in milliseconds of [`super::now`].
+    pub(super) until: Option<u64>,
     made: Made,
     /// Something it read is not followed, and why.
     pub(super) lost: Option<LeftOut>,
 }
 
 impl Rest {
+    /// Whether the date has come at which it is another one.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        self.until.is_some_and(|until| until <= super::now())
+    }
+
     fn add(&mut self, other: &Self) {
         self.lost = self.lost.or(other.lost);
+        self.until = self.until.into_iter().chain(other.until).min();
         self.made.add(&other.made);
         for resting in &other.grounds {
             if !resting.is_in(&mut self.grounds) {
@@ -398,6 +410,24 @@ pub(crate) fn gave_now(millis: i64) {
     });
 }
 
+/// Whether the dates of rows are asked for ([`goes_by_date`]).
+#[must_use]
+pub fn notes_dates() -> bool {
+    making()
+}
+
+/// Rows that a map read were sorted out by their dates as of now, not by its find: with the same rows it is another one at `date`, the
+/// first of them that is still to come, in milliseconds of the clock.
+pub fn goes_by_date(date: i64) {
+    let wait = date.saturating_sub(Timestamp::now().as_millisecond());
+    let until = super::now().saturating_add(u64::try_from(wait).unwrap_or_default());
+    MAKING.with(|slot| {
+        if let Some(rest) = slot.borrow_mut().last_mut() {
+            rest.until = Some(rest.until.map_or(until, |before| before.min(until)));
+        }
+    });
+}
+
 /// Whether what a map on this thread reads is to be followed: for the page of a tab whose lists are watched.
 #[must_use]
 pub fn wanted() -> bool {
@@ -435,7 +465,7 @@ impl Making {
     pub(super) fn end_setup(self) -> bool {
         let rest = MAKING.with(|slot| slot.borrow_mut().pop()).unwrap_or_default();
         std::mem::forget(self);
-        rest.lost.is_none() && read::rest_on(&rest.grounds)
+        rest.lost.is_none() && read::rest_on(&rest)
     }
 
     /// The map is made: what it rests on, for one that is kept.
@@ -468,7 +498,7 @@ pub fn rests_on(rest: &Arc<Rest>) {
     MADE.with(|made| made.borrow_mut().add(&rest.made));
     let lost = rest
         .lost
-        .or_else(|| (!read::rest_on(&rest.grounds)).then_some(LeftOut::PageFinds));
+        .or_else(|| (!read::rest_on(rest)).then_some(LeftOut::PageFinds));
     LOST.with(|slot| slot.set(slot.get().or(lost)));
 }
 

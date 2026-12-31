@@ -474,11 +474,18 @@ pub(super) struct Basis {
     /// [`Lists::rights`] before anything of the user was read.
     pub(super) rights: u64,
     pub(super) grounds: Vec<Resting>,
+    /// The date at which they are another one with the same answers, in milliseconds of [`super::now`].
+    pub(super) until: Option<u64>,
 }
 
 impl Basis {
+    pub(super) fn is_over(&self, now: u64) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
+
     /// False when it is more than is followed.
-    pub(super) fn add(&mut self, grounds: &[Resting]) -> bool {
+    pub(super) fn add(&mut self, grounds: &[Resting], until: Option<u64>) -> bool {
+        self.until = self.until.into_iter().chain(until).min();
         for more in grounds {
             if more.is_in(&mut self.grounds) {
                 continue;
@@ -755,6 +762,10 @@ impl Lists {
         self.moved.store(true, Ordering::Release);
     }
 
+    pub(super) fn has_moved(&self) -> bool {
+        self.moved.load(Ordering::Acquire)
+    }
+
     /// Whether pages are to be looked at for what they rest on. True once.
     pub(super) fn take_moved(&self) -> bool {
         self.moved.swap(false, Ordering::AcqRel)
@@ -777,6 +788,11 @@ impl Lists {
     /// enough is said at [`super::grounds`].
     pub(super) fn validity(&self, basis: &Basis, now: u64, asked: u64) -> Validity {
         if self.has_other_rights(basis) {
+            return Validity::Gone;
+        }
+        if basis.is_over(now) {
+            // nothing else says that its date came
+            self.note_moved();
             return Validity::Gone;
         }
         let mut waits = Vec::new();

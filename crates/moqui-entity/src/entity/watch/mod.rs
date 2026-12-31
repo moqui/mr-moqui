@@ -471,6 +471,7 @@ impl Watches {
             // as of when it was read, if the rights are the same since
             rights: self.lists.rights_at(&part.key.user, seen.mark.at),
             grounds: Vec::new(),
+            until: None,
         });
         let mut entities: Vec<u32> = seen.records.iter().map(|(_, entity)| *entity).collect();
         entities.sort_unstable();
@@ -565,7 +566,7 @@ impl Watches {
     fn is_gone(&self, basis: &Basis) -> Option<Why> {
         if self.lists.has_other_rights(basis) {
             Some(Why::Rights)
-        } else if self.lists.has_other_grounds(basis) {
+        } else if self.lists.has_other_grounds(basis) || basis.is_over(now()) {
             Some(Why::Grounds)
         } else {
             None
@@ -795,8 +796,8 @@ impl Watches {
             self.wait_for(waited);
             (news, tabs.next_end().is_some_and(|next| next < now + ENDS_SOON))
         });
-        if ends_soon || standing_ends || self.lists.has_doubts(now) {
-            // some wait for the database, or for their time
+        if ends_soon || standing_ends || self.lists.has_doubts(now) || self.lists.has_moved() {
+            // some wait for the database, for their time, or to be told that a date came
             self.wake();
         }
         news

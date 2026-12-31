@@ -20,7 +20,7 @@ use moqui_db::sql::Condition;
 use moqui_lib::object::Value;
 
 use super::super::super::tabs::LAST_END;
-use super::super::super::{now, read};
+use super::super::super::{grounds, now, read};
 use super::super::{create, relabel, text, THING};
 use super::grounds::{thing, things_of};
 use super::{ended, filtered, find, news_within_a_minute, open, page, read_page, show, task, told, TASK};
@@ -127,6 +127,59 @@ fn a_record_that_the_page_reads_too_is_told_of() {
     });
     relabel(&facade, "T1", "another name");
     assert_eq!(told(&facade), ["ann", "bob"]);
+}
+
+/// A setup that is called where the reads of the page are left out, as when its app is asked whether a record is shown: what the
+/// page read before that is still a record of it.
+#[test]
+fn a_setup_while_reads_are_left_out_drops_no_record() {
+    let facade = open();
+    thing(&facade, "T1", "ann");
+    thing(&facade, "T2", "ann");
+    let one = |id: &str| drop(find(&facade, THING).eq("thingId", text(id)).one().unwrap());
+    page(&facade, "ann", || {
+        without_authz(|| {
+            one("T1");
+            let _paused = read::pause();
+            let setup = read::begin_setup();
+            one("T2");
+            assert!(setup.is_none());
+        });
+    });
+    relabel(&facade, "T2", "another name");
+    assert!(told(&facade).is_empty(), "it was left out");
+    relabel(&facade, "T1", "another name");
+    assert_eq!(told(&facade), ["ann"]);
+}
+
+/// Rows that are sorted out by their dates after a find, as those of a cached one: the find answers the same when a date comes, and
+/// the page holds until then. Of two dates the first counts, and one page's is not another's.
+#[test]
+fn a_date_that_comes_ends_the_page_whose_find_does_not_go_by_it() {
+    let facade = open();
+    let watches = facade.watches();
+    let after = |millis: i64| jiff::Timestamp::now().as_millisecond() + millis;
+    let page_until = |user: &'static str, dates: &[i64]| {
+        page_after(&facade, user, || {
+            all_things(&facade);
+            dates.iter().for_each(|date| grounds::goes_by_date(*date));
+        });
+    };
+    page_until("ann", &[after(60_000), after(300)]);
+    page_until("bob", &[after(60_000)]);
+    page_until("cid", &[]);
+    task(&facade, "K1", "Open");
+    assert_eq!(told(&facade), ["ann", "bob", "cid"], "no date has come");
+    page_until("ann", &[after(60_000), after(300)]);
+    page_until("bob", &[after(60_000)]);
+    std::thread::sleep(Duration::from_millis(310));
+    task(&facade, "K2", "Open");
+    assert!(!watches.asks_wait(), "nothing is asked for it");
+    let mut news = watches.take_news();
+    news.extend(news_within_a_minute(&facade));
+    let of = |user: &str| news.iter().find(|news| &*news.user == user).map(|news| &news.scopes[0]);
+    assert!(of("ann").unwrap().lapsed && !of("ann").unwrap().changed, "{news:?}");
+    assert!(of("bob").unwrap().changed && !of("bob").unwrap().lapsed, "{news:?}");
 }
 
 /// What cannot be followed is as it was before setups were: the rows are records of the page, it looks by the clock for those that

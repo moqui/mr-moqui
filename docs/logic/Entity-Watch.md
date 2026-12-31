@@ -558,8 +558,11 @@ nothing more but that it is to be read again, never why.
 - **What a setup service read** (verb `setup` with `read-only="true"`, called in a screen's always-actions): it puts into the user's context what
   the maps name, such as the organizations they work for and the facilities of those. Its finds are followed as those of a map are, once for the page. So
   they are no records of the page: of a field that it did not select nothing is told. A row that came by the user's own authorization is a
-  record as well. Select only the fields that it goes by. What a right loses by its date with no write is noticed when something is to be told next.
-  Where such a service cannot be followed (below) its rows are records of the page, and its lists count as not held.
+  record as well. Select only the fields that it goes by, with the one that it is ordered by if the first row counts. A right that begins or ends by
+  its date with no write is noticed when something is to be told next, then the page is told only to read again: where the date is in the find, and
+  where a `date-filter` or `filterByDate` sorts out the rows of a cached one, but not where the script compares dates itself. What it reads can be
+  felt by all who have it, which is everybody for that of an app, as with maps: let it read nothing that they must not know of. Where such
+  a service cannot be followed (below) its rows are records of the page, and its lists count as not held.
 - **Now goes on.** A time that the map was given as now (`ec.user.nowTimestamp`, `conditionDate` with no date) stands for now in its filter and in its
   finds for as long as the page is open: a row of a part that begins later is told, and one of a part that ended is not. That holds for the exact time
   that was given. Any other of the last minute (one reckoned from now, or `new Date()`) may have been now or the end of somebody's right, so it only

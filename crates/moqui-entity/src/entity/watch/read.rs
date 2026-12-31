@@ -25,7 +25,7 @@ use super::super::facade::EntityFacade;
 use super::super::value::FieldMap;
 use super::facet::{listed_name, ListFind};
 use super::forms::Form;
-use super::grounds::{self, Again, Asked, Resting};
+use super::grounds::{self, Again, Asked, Rest};
 use super::index::ByKey;
 use super::key::HashKey;
 use super::lists::{Basis, Hold, Holder, LeftOut, Lists};
@@ -218,6 +218,7 @@ pub fn start(facade: &EntityFacade) -> Option<Reader> {
             user: Arc::from(user.as_deref().unwrap_or_default()),
             rights,
             grounds: Vec::new(),
+            until: None,
         },
         user,
         mark: watches.mark(),
@@ -422,9 +423,10 @@ pub struct Setup {
 }
 
 /// Follow what is read on this thread from now on as what fills the user's context. None where no page is made, and within
-/// another setup or a map, which follow it with what they read themselves.
+/// another setup or a map, which follow it with what they read themselves. Nor where reads are left out ([`pause`]): what the page
+/// read before stays its own.
 pub fn begin_setup() -> Option<Setup> {
-    if grounds::making() {
+    if grounds::making() || !on() {
         return None;
     }
     let making = grounds::begin()?;
@@ -682,11 +684,12 @@ pub(crate) fn ground(facade: &EntityFacade, listed: Listed<'_>, again: Again) ->
     }
 }
 
-/// The page made on this thread rests on `more` too. False when that is more than is followed.
-pub(super) fn rest_on(more: &[Resting]) -> bool {
+/// The page made on this thread rests on `rest` too. False when that is more than is followed.
+pub(super) fn rest_on(rest: &Rest) -> bool {
     READING.with(|slot| {
         let mut slot = slot.borrow_mut();
-        slot.as_mut().is_none_or(|reading| reading.basis.add(more))
+        slot.as_mut()
+            .is_none_or(|reading| reading.basis.add(&rest.grounds, rest.until))
     })
 }
 

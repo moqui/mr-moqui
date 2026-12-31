@@ -760,10 +760,7 @@
                 if (watch.isSame(part, result)) {
                     if (part.pending) { part.pending = null; watch.showNotice(); }
                     // it showed nothing that is shown only once after all
-                    if (part.once && mark === "1") {
-                        if (part.kind === "screen") watch.takeHidden(part, watch.read(part.onceText), watch.read(result.text));
-                        Object.assign(part, { once: false, onceText: null, text: result.text, textAt: watch.madeAt(result) });
-                    }
+                    if (part.once && mark === "1" && !watch.hidesOnce(part, result)) Object.assign(part, { once: false, onceText: null, text: result.text, textAt: watch.madeAt(result) });
                     return;
                 }
                 // a page that cannot be looked at quietly: the user loads it again or not
@@ -838,7 +835,7 @@
             let failed = null;
             try {
                 result = await moqui.request(ask.url, { method: ask.method, params: ask.body, accept: ask.accept, watch: false,
-                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: watch.viewsIn(text) || "1" }) });
+                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: watch.viewsIn(part.once ? part.onceText : text) || "1" }) });
             } catch (err) { failed = err || {}; }
             watch.flying.delete(load);
             if (watch.parts.get(part.id) === part && part.load === shown) return { load, result, failed };
@@ -847,6 +844,8 @@
             watch.say();
             return null;
         },
+        // Whether a value that no control shows is another in the answer: it may have come only once, so it stays in its form.
+        hidesOnce: (part, result) => part.kind === "screen" && JSON.stringify(watch.read(part.onceText).hidden) !== JSON.stringify(watch.read(result.text).hidden),
         // Whether the answer is what the part shows.
         isSame(part, result) {
             const shown = part.once ? part.onceText : part.text;
