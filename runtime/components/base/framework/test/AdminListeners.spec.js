@@ -59,11 +59,8 @@ function call(name, parameters) {
 }
 // signed in by an internal login: a session, not a recent sign-in
 const signIn = userId => ec.user.internalLoginUser(username(userId))
-// the signed-in user's password again: a recent sign-in
-const confirm = () =>
-    sys(() =>
-        ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User").parameters({password: PASSWORD}).call()
-    )
+// a recent sign-in of the signed-in user
+const confirm = () => signedInAgo()
 const set = parameters => call(S + "set#Listener", Object.assign({persist: false}, parameters))
 const conf = selector => String(ec.factory.getConfValue(selector) ?? "")
 

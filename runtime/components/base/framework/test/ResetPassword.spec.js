@@ -279,8 +279,8 @@ feature("each reset password mailed stays good for its own time, three are in da
         const counts = []
         for (let i = 0; i < 4; i++) {
             asked.push(run("reset#Password", {username: username(AGAIN)}))
-            const deadline = Date.now() + (i < 3 ? 10000 : 300)
-            while (mails().length < i + 1 && Date.now() < deadline) sleep(20)
+            // sent by the worker pool once the reset commits: the fourth sends none
+            ec.factory.waitWorkerPoolEmpty(50)
             counts.push(mails().length)
             // the next request comes past the interval between two
             sys(() => {
@@ -353,11 +353,20 @@ feature("a code ends with the account of who made it", {
             row.setFields(fields, true, null, null)
             row.update()
         })
+        // as time passes, with no rule told of it
+        const passEnd = () => {
+            const wasOff = ec.artifactExecution.disableEntityEca()
+            try {
+                setMaker({terminateDate: new Date(Date.now() - 1000)})
+            } finally {
+                if (!wasOff) ec.artifactExecution.enableEntityEca()
+            }
+        }
         // its end date passes, which no update of the account says
         const {signInCode} = byMaker("issue#SignInCode")
-        setMaker({terminateDate: new Date(Date.now() + 300)})
+        setMaker({terminateDate: new Date(Date.now() + 60000)})
         const before = codeRows().length
-        sleep(350)
+        passEnd()
         const late = change(CODE, signInCode, NEWER_PASSWORD)
         setMaker({terminateDate: null})
         const made = byMaker("issue#SignInCode").signInCode
@@ -385,8 +394,7 @@ feature("a code and the mailed reset passwords stand side by side, and the code 
         const asked = []
         for (let i = 0; i < 3; i++) {
             asked.push(run("reset#Password", {username: username(CODE)}))
-            const deadline = Date.now() + 10000
-            while (mails().length < i + 1 && Date.now() < deadline) sleep(20)
+            ec.factory.waitWorkerPoolEmpty(50)
             sys(() => {
                 const row = ec.entity.find("moqui.security.UserAccount").condition("userId", CODE).one()
                 row.set("resetPasswordSetDate", new Date(Date.now() - (60 - i * 10) * 60000))
