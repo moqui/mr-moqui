@@ -216,6 +216,14 @@ other answers read the same (`taken` false). The body is an image of at most `as
 bounded image code. A guest's and a phone's share, and any end-to-end encrypted call, are refused. The sharer's page checks
 its own user's no before and after it draws, so a server that asks anyway gets nothing. Every leg is told of each picture.
 
+**Assist watches a call** ([Assist](../ai/Assist.md#watching-a-call)) only while an admitted host lets it (`set#CallAssistWatch`,
+off by default) and it talks with a director. The server gives the media node the legs that may be watched: of people signed in, on
+a web page, who did not refuse (`allow#CallAssistWatch`, each for themselves alone). The node asks one page at a time, and takes a
+picture (`assistPicture`, `crates/moqui-host/src/rtc/watch.rs`) only from the leg it asked, of what it asked for, a JPEG of at most
+90 KB, two a second at most. The node does not decode it: the engine's helper does, as any picture for a model there. It is kept
+nowhere and leaves the server for no outside model. What the model makes of it is a request like any other in a call, with the
+rights of the one it talks with, checked again.
+
 **Assist in calls** ([Assist](../ai/Assist.md#assist-in-calls)) listens through captions. Only an admitted host turns
 it on or off (`start#CallAssist`, `stop#CallAssist`) and switches members on (`set#CallAssistDirector`: a
 signed-in, admitted member only, never a guest or an agent); turning it on adds Assist's chat user to the call's room as

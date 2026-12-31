@@ -188,12 +188,31 @@ pub fn encode(request: &ModelRequest, target: &Target) -> Json {
     body
 }
 
-/// Message `index`'s content: its text, or with images shown a list of the images and then the text, which names them.
+/// After the sounds of a message.
+const HEARD: &str = "Say what is heard in the sounds above, not what the pictures suggest.";
+
+/// Message `index`'s content: its text, or with images shown or sounds a list of them and then the text, which names them.
 fn content_of(request: &ModelRequest, index: usize, text: &str, images: &mut Vec<String>) -> Json {
     let mut parts: Vec<Json> = Vec::new();
-    for (_, picture) in request.pictures_of(index) {
+    // The files of a request are one list, whatever each is. A film's sounds and pictures are in the order of time, each sound right
+    // under its own line, and `HEARD` after them: any other way MiniCPM-o often says that nobody speaks, or names the sounds that
+    // go with the pictures (plans/ML-Helper-Initial.md has the counts).
+    let mut sounds = request.sounds_of(index).peekable();
+    let mut hear = |parts: &mut Vec<Json>, images: &mut Vec<String>, shown: usize| {
+        while let Some(sound) = sounds.next_if(|sound| sound.after <= shown) {
+            parts.push(json!({"type": "text", "text": sound.line}));
+            parts.push(json!({"type": "audio", "audio": images.len()}));
+            images.push(sound.url.to_string());
+        }
+    };
+    for (shown, (_, picture)) in request.pictures_of(index).into_iter().enumerate() {
+        hear(&mut parts, images, shown);
         parts.push(json!({"type": "image", "image": images.len()}));
         images.push(picture.data_url());
+    }
+    hear(&mut parts, images, usize::MAX);
+    if request.sounds_of(index).next().is_some() {
+        parts.push(json!({"type": "text", "text": HEARD}));
     }
     if parts.is_empty() {
         return json!(text);

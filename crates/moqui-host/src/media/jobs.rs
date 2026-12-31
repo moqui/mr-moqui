@@ -28,8 +28,8 @@ use std::time::Duration;
 
 use moqui_core::resource::source::ByteSource;
 use moqui_media::proto::{
-    Command, Encoded, FrameAt, Frames, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Strip, Subtitles, Thumbnail,
-    Thumbnailed, Transcode, TranscodeParams, Waveform, MAX_SUBTITLES_BYTES, MAX_WINDOW,
+    Command, Encoded, FrameAt, Frames, FromHelper, ImageFormat, MediaInfo, Pcm, Preset, Probe, Strip, Subtitles,
+    Thumbnail, Thumbnailed, Transcode, TranscodeParams, Waveform, MAX_SUBTITLES_BYTES, MAX_WINDOW, PCM_RATE,
 };
 
 use super::jobdir::{too_large, JobDir};
@@ -380,6 +380,42 @@ impl Jobs<'_> {
             });
         }
         Ok((looks, made.duration_ms))
+    }
+
+    /// The sound of the source from `start_ms` to `end_ms`, as 16 kHz mono signed 16-bit little-endian samples.
+    pub(crate) fn sound(&self, input: SourceInput, start_ms: u64, end_ms: u64) -> Result<Vec<u8>, JobError> {
+        let bytes_in = |ms: u64| ms.saturating_mul(u64::from(PCM_RATE) * 2) / 1000;
+        // a second more than is asked, as a codec's last frame may go past the end
+        let most = bytes_in(end_ms.saturating_sub(start_ms).saturating_add(1000));
+        let mut asked = String::new();
+        let (dir, answer) = self.run(
+            input,
+            |_| most,
+            |dir, path| {
+                asked = dir.output("sound", "pcm");
+                Command::Pcm(Pcm {
+                    dirs: dir.dirs(),
+                    input: path,
+                    start_ms: Some(start_ms),
+                    end_ms: Some(end_ms),
+                    output: asked.clone(),
+                })
+            },
+        )?;
+        let FromHelper::Encoded(made) = answer else {
+            return Err(unexpected(&answer));
+        };
+        let file = dir.take_output(&made.output, &asked)?;
+        let refused = |why: &str| JobError::Refused(format!("the media helper's sound {why}"));
+        let size = std::fs::metadata(&file)
+            .map_err(|_| refused("could not be read"))?
+            .len();
+        if size > most {
+            return Err(refused("is longer than what was asked"));
+        }
+        let mut samples = std::fs::read(&file).map_err(|_| refused("could not be read"))?;
+        samples.truncate(samples.len() & !1);
+        Ok(samples)
     }
 
     /// The source made into `preset`'s output, asked for as `extension`, handed to `store` with the extension the

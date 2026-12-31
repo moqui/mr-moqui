@@ -145,9 +145,11 @@ function filmWords(source, info, streams, durationMs, isStart = false) {
     return said.vttText ? {wordsKind: "subtitles", lineList: vttLines(said.vttText)} : {}
 }
 const FILM_LINES = 20000
+// what get#SoundPart gives at once
+const SOUND_MOST_MS = 300000
 // The reading of a film that open() answered filmBytes for: its rights are asked again. count: how many frames of the part from
 // startMs to endMs, none for its words alone.
-function film(source, {count = 0, startMs = 0, endMs = null, withWords = true} = {}) {
+function film(source, {count = 0, startMs = 0, endMs = null, withWords = true, sound = null} = {}) {
     const kind = source && Object.prototype.hasOwnProperty.call(FILMS, source.kind) ? FILMS[source.kind] : null
     if (!eligible() || !kind || !keysOk(source, kind.keys)) return unavailable
     ec.message.pushErrors()
@@ -179,6 +181,12 @@ function film(source, {count = 0, startMs = 0, endMs = null, withWords = true} =
             Object.assign(out, {wordsKind, lineList: within.slice(0, FILM_LINES)})
         }
         if (isBlind && !out.wordsKind) return refused(probed)
+        // for a model that hears: asked for, or where what is said is not in writing
+        if (hasAudio && end - startMs <= SOUND_MOST_MS && (sound === "always" || (sound === "wordless" && !out.wordsKind))) {
+            const made = media("get#SoundPart", {location, startMs, endMs: end})
+            if (made.reasonCode && sound === "always") return refused(made)
+            out.soundList = made.soundList
+        }
         if (ec.resource.getContentAddress(location)?.tag !== version) return {reasonCode: "changed"}
         return out
     } catch (e) {

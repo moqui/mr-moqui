@@ -30,7 +30,9 @@
 //   hear(pcm16k, notes) -> {events, pcm, slots, used}
 //       sound of any length; `notes` as ml/amphionlive.js has them. `pcm` is the 24 kHz speech of the events
 //       {type: "speech", reply, samples}, one after the other.
-//   see(file)     what it sees: each second has it until another comes, or a note {see: false}
+//   see(file)     what it sees: each second has it whole and small until another comes, or a note {see: false}. One that differs
+//                 from the last it saw so is also seen finer, in `slices` as in a chat, for one second: that is what reads
+//                 small print, and each second it would fill the conversation in a few minutes.
 //   finish()
 // Without `voice` it writes its replies and says nothing.
 (() => {
@@ -49,6 +51,18 @@
     const A_BLOCK = 1280
     const A_VOICE = 0.005
     const HEARD = 10
+    // a picture's glance (`encoders.glance`): a cell differs by this much, and a picture by this many cells. On a screen of 1600
+    // by 900 in small print a blinking cursor is 4 cells and a clock's digit none, a number typed 14 and another list 100
+    const A_CHANGE = 0.08
+    const CHANGES = 10
+    // seconds between two finer pictures, and the room left without which there is none
+    const FINE_EVERY = 5
+    const FINE_ROOM = 10 * A_UNIT
+    const differs = (a, b) => {
+        let cells = 0
+        for (let i = 0; i < a.length && cells < CHANGES; i++) if (Math.abs(a[i] - b[i]) > A_CHANGE) cells++
+        return cells >= CHANGES
+    }
 
     const MARKS = {
         begins: "<|im_start|>",
@@ -184,6 +198,7 @@
     function open(model, options) {
         const o = options || {}
         const {ctx, tok, q, encoders, voice} = model
+        const slices = model.slices || 1
         if (!encoders.hears) throw new Error("request refused: the model was loaded with no audio encoder, so it hears no sound")
         const tools = Array.isArray(o.tools) ? o.tools : []
         const ids = {}
@@ -204,6 +219,10 @@
         let units = 0
         // the picture seen now
         let seen = null
+        // the same finer, for one second; the glance and the unit of the last one, and the glance of the last picture
+        let fine = null
+        let finest = null
+        let before = null
         // the events of the next unit, as tokens
         let told = []
         // the calls without their result, in the order they were made
@@ -388,10 +407,11 @@
             const put = (span, rows) => {
                 spans.push({start: list.length, image: q.image(rows, Object.assign({hash: span.hash}, span.layout))})
             }
-            if (seen) {
+            const now = fine || seen
+            if (now) {
                 list.push(ids.video)
-                put(seen, seen.rows)
-                list.push(ids.image, ...Array(seen.tokens - 2).fill(held), ids.image_end, ids.video_end)
+                put(now, now.rows)
+                list.push(...now.marks, ids.video_end)
             }
             const heard = ear.hear(second)
             const positions = Array.from({length: HEARD}, (_, i) => [i, i, i]).flat()
@@ -406,6 +426,10 @@
                 return
             }
             ctx.prefill(list, spans)
+            if (fine) {
+                ml.dispose(fine.rows)
+                fine = null
+            }
             units++
             const speaking = speaks(out)
             closing = [...acts(speaking, out), ids.silent_end, ids.unit_end]
@@ -416,8 +440,40 @@
             seen = span
         }
 
+        // Whether `file` is to be seen finer: the first, and then one that differs from the last seen so once it rests, as two
+        // alike one after the other.
+        function finer(file) {
+            const glance = encoders.glance(file)
+            const rests = before && !differs(glance, before)
+            before = glance
+            if (finest && (!rests || units - finest.unit < FINE_EVERY || !differs(glance, finest.glance))) return
+            if (ctx.length + FINE_ROOM > ctx.max_len) return
+            if (fine) ml.dispose(fine.rows)
+            fine = pictured(file, slices)
+            // no larger than what it is seen in anyway
+            if (fine.tokens === seen.tokens) {
+                ml.dispose(fine.rows)
+                fine = null
+            }
+            finest = {glance, unit: units}
+        }
+
+        // a picture's one span with its tokens: its marks, and a place for each it is embedded in
+        function pictured(file, slices) {
+            const picture = encoders.picture(file, {slices})
+            picture.run()
+            const id = mark => (mark === "\n" ? written(mark)[0] : tok.token_to_id(mark))
+            const known = {}
+            const marks = picture.text().match(/<[^>]+>|\n/g).map(mark => (known[mark] === undefined ? (known[mark] = id(mark)) : known[mark]))
+            return Object.assign({marks}, picture.spans[0])
+        }
+
         function take(note) {
-            if (note.see === false) look(null)
+            if (note.see === false) {
+                look(null)
+                if (fine) ml.dispose(fine.rows)
+                fine = finest = before = null
+            }
             else if (note.tell === "user") told.push({text: `The user typed: ${note.text}`})
             else if (note.tell === "tool") {
                 const [status] = /^[^\n]*/.exec(note.text)
@@ -430,9 +486,8 @@
         return {
             see(file) {
                 if (!encoders.sees) throw new Error("image refused: the model was loaded with no vision tower")
-                const picture = encoders.picture(file, {slices: 1})
-                picture.run()
-                look(picture.spans[0])
+                look(pictured(file, 1))
+                if (slices > 1) finer(file)
                 return {events: [], slots: ctx.max_len, used: ctx.length}
             },
             hear(pcm, notes) {
@@ -458,6 +513,8 @@
                 ear.end()
                 if (speech) speech.end()
                 look(null)
+                if (fine) ml.dispose(fine.rows)
+                fine = null
                 model.back()
                 return {events: []}
             }

@@ -156,6 +156,11 @@ pub fn run(root: &Path, opts: &Options) -> Result<String, String> {
         None => versions::workspace_version(root)?,
     };
     let parsed = versions::parse(&version)?;
+    if versions::is_head(&parsed) {
+        return Err(format!(
+            "{version} is the git head's version, not a release's: set the release's first (./moq release-version)"
+        ));
+    }
     let tag = format!("v{version}");
     let branch = release_branch(&parsed);
     let (targets, others) = targets(root, &version);

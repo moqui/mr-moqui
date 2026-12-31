@@ -45,11 +45,13 @@ const MAX_CHARS: usize = 2_000_000;
 pub const TEXT_VERSION: u32 = 3;
 type Result<T> = std::result::Result<T, &'static str>;
 
-/// An ordered, citeable result, and images to deliver through the caller's vision pipeline.
+/// An ordered, citeable result, images to deliver through the caller's vision pipeline, and sounds (WAV files) for a model that
+/// hears, each with what it is.
 #[derive(Debug, Default)]
 pub struct ResultPage {
     pub result: Json,
     pub images: Vec<(String, Vec<u8>)>,
+    pub sounds: Vec<(String, Vec<u8>)>,
 }
 
 fn setting(key: &str, default: usize) -> usize {
@@ -105,11 +107,14 @@ pub(crate) struct Document {
     parts: Vec<Json>,
     warnings: Vec<String>,
     images: Vec<(String, Vec<u8>)>,
+    sounds: Vec<(String, Vec<u8>)>,
     chars: usize,
     pub(crate) cut: bool,
     query: Option<String>,
     case_sensitive: bool,
     vision: bool,
+    /// Whether the caller hears: a film's sound is for it alone.
+    hearing: bool,
     /// How many rows of a table are enough, for a preview: those of the first table when none is named.
     pub(crate) first_rows: Option<usize>,
     pub(crate) views: Vec<&'static str>,
@@ -189,6 +194,11 @@ fn request_range(request: &Json) -> Result<Json> {
     let mut range = request["range"].clone();
     if range.is_null() {
         range = json!({})
+    }
+    // [start, null]: to the end of the film or the recording, which no such number of milliseconds reaches
+    let part = range.get_mut("timeMs").and_then(Json::as_array_mut);
+    if let Some([start, end @ Json::Null]) = part.map(Vec::as_mut_slice) {
+        *end = json!(start.as_u64().unwrap_or(0).saturating_add(10_000_000_000));
     }
     let mut group = None;
     for (key, value) in range.as_object().ok_or("invalidRange")? {

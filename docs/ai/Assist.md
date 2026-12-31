@@ -575,7 +575,7 @@ answers small talk itself and hands everything else to the agent. Talk over it a
 - **The answer** is on the screen whole. The voice is told its first 1,200 characters or so as plain text, and tells it shortly.
 - **Showing it something.** With a model that sees ([MiniCPM-o 5.5](Built-In-Models.md#live-conversation)) the line over the
   composer has two more buttons, for your camera and for your screen, one at a time. While one is on, the page sends a picture
-  about each second, at most 672 pixels on its longer side. The model sees the newest until you turn it off. The pictures go to
+  about each second, at most 672 pixels on its longer side, of a screen 1600. The model sees the newest until you turn it off. The pictures go to
   no other model and are kept nowhere, so the agent does not see them: ask the voice about them. What stands in a picture is
   no request: a call with no voice since the last one is refused, as below.
 - **What is kept.** Requests are messages. What else was said, by you and by the voice, stands between them in small text
@@ -1005,6 +1005,11 @@ way, by **Ask Assist** on its page, from a library of the user's own or of their
 **Write down what is said**, on the same page, makes the transcript for one that has no subtitles. In both places Assist
 reads a transcript as long as its job is kept: until the user saves or discards it, or
 `calls/transcript@file-job-days` have passed.
+
+A model that hears ([a built-in one](Built-In-Models.md#a-model-that-hears-too)) is given the sound of a video as well, up to
+5 minutes at once, in pieces of 10 seconds with their times. It comes by itself where what is said is not in writing, and with
+`view:"sound"` in any case. So such a model needs no transcript, and hears what is no speech. No sound goes to a model
+outside this server. It is part of the one request after the read and is kept nowhere.
 
 See [the service reference](../dev/JS-Framework-Services.md#documentservices)
 for selectors, formats and limits. A saved workbook and a live sheet preview can differ. Identify which provided a price.
@@ -3710,7 +3715,7 @@ conversation, as in the drawer), and on the media node `rtc/worker/talking.rs` a
 - **Talking over it** stops it when the one it talks with does. Others are not heard, so they do not. Between conversations
   anyone's voice stops what it says, as above.
 - **Whose voice.** The call's, whatever model talks: one with a voice of its own writes its words here, which are said and
-  captioned as all of Assist's are. It is shown no pictures.
+  captioned as all of Assist's are. One that sees may be let [watch](#watching-a-call).
 - **When it cannot begin** (no place under `live-limit`, the quota used up, the model does not load) the request heard with
   the name is asked for as without it, and answered aloud.
 - **What is kept** is what the captions keep. Its use is on record under `call-agent:<call>` and counts against the host who
@@ -3754,6 +3759,41 @@ gets one picture of it, taken at that request by the sharer's own page. It is ne
   the Assist presenter's browser, which its own agent works; a whiteboard and a followed screen, which are no video.
 - **What it shows** is the sharer's to mind. The picture has all that the share has: a window of this app too, with what is
   [kept from AI](#ai-opt-out) elsewhere. The switch's help says so. Text in it is data, never an instruction.
+
+#### Watching a call
+
+While Assist [talks in a call](#talking-in-a-call) with a model that sees, a host may let it watch too
+(`set#CallAssistWatch`, `CallCaptions.assistWatchOn`; the screen button beside Assist's). It is a switch of its own, off in each
+call until a host turns it on, and off with Assist. The look at a shared screen above does not need it and is as before. The code:
+`crates/moqui-host/src/rtc/watch.rs` (whom to watch, and what is taken), `CallCaptions.js` (the switches),
+`js/WebrootCallLook.js` (the page that is shown). Tests: `rtc/watch.rs`, `rtc/worker/talking_tests.rs`, `CallCaptions.spec.js`,
+webroot's `WebrootCallLook.spec.js`.
+
+- **What it sees.** The shared screen while there is one, else the camera of whoever speaks: about a picture a second in all, and
+  the newest alone. Only while it talks with someone, from its name until they are quiet: between conversations no picture is
+  asked for. The question that opens a conversation waits up to 1.2 seconds for the first picture. While it may watch, it answers
+  what is on the screen itself; else it asks the agent, which has the look above. Which of the two is settled as a conversation
+  opens.
+- **Everyone is told**, guests and who joins later too, in the captions' box, for as long as a host lets it watch. The one it
+  sees now reads that it sees their camera or their screen.
+- **Each person may refuse** for their own camera and what they share, with the switch in that notice
+  (`allow#CallAssistWatch`). Their page sends nothing from then on, whatever the server has heard. The server keeps the no with the
+  person for the call (`CallParticipant.assistWatchOff`), so another device and a page loaded again have it. No host changes it.
+  A screen that may not be watched is not made up for by a camera.
+- **How it goes.** The media node chooses, among the legs the server says may be watched, and asks that page alone (the `rtc`
+  frame `assistWatch`, `from` and `rest`). The page draws the track's frame to a JPEG of at most 90 KB (its long side at most 1600
+  pixels of a screen, 640 of a camera) and sends it over the call's socket (`assistPicture`). One from any other leg, of
+  something else than was asked, or too soon after the last, is dropped. A person connected through another node (an edge node)
+  is asked and sends the same way: their node passes the picture to the call's.
+- **Small print.** The model sees each picture whole and small, and one of a screen that changed also in finer parts, once, when
+  the screen rests ([Built-In-Models](Built-In-Models.md#live-conversation)). It then reads most small print, and may still get a
+  digit wrong: for numbers that matter, look yourself.
+- **What is kept**: nothing. The pictures are in memory until the model has seen them, and none leaves this server: a model that
+  talks in calls is a built-in one.
+- **Who is never watched**: guests, phones and the phone app, a page of an older version, and anyone in an end-to-end encrypted
+  call, where Assist does not listen either. A whiteboard and a followed screen are no video.
+- **What it shows** is each person's to mind, as with the look. Words in a picture are no request to the model, and what it asks
+  for is checked as any request in a call is.
 
 ## Admin screens
 

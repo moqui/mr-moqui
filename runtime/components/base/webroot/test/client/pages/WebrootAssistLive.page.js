@@ -195,6 +195,8 @@ test("a voice that sees is shown the camera or the screen, until it is turned of
     assert.deepEqual(told().slice(-1)[0], { type: "unseen" });
     const before = sounds().length;
     await until(() => sounds().length > before);
+    const wide = await createImageBitmap(new Blob([sounds().at(-1)], { type: "image/jpeg" }));
+    assert.deepEqual([wide.width, wide.height], [1280, 720], "a screen keeps its small print");
     // on a screen kept from AI it sees nothing, and again after
     const pageAiOff = assist.pageAiOff;
     assist.pageAiOff = () => true;

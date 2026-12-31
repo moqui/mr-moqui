@@ -4,6 +4,9 @@
 // Assist about it (docs/ai/Assist.md, A shared screen). WebrootCall.js loads it with the first request. The server asks this
 // page alone, bound to the call, the share and the run that waits; the picture goes back by the call screen's transition
 // answerAssistLook, once. Nothing runs between requests: the track gets one reader, for one frame.
+//
+// While a host lets Assist watch and it talks with someone (Watching a call), the media server asks one page at a time for
+// pictures: look.watch sends one a second over the call's socket until look.rest, or until its user refuses.
 (function (root) {
     "use strict";
     const moqui = root.moqui;
@@ -14,7 +17,11 @@
     /** How long each way to a frame may take: the run waits ten seconds. */
     const WAIT = 3500;
 
-    const look = moqui.callLook = { wait: WAIT };
+    /** The long side of a picture while Assist watches, and the most its JPEG has (moqui-host rtc/watch.rs). */
+    const WATCH_SIDE = { screen: 1600, camera: 640 };
+    const WATCH_MOST = 90000;
+
+    const look = moqui.callLook = { wait: WAIT, every: 1000 };
 
     function within(promise, millis) {
         let timer = null;
@@ -76,6 +83,49 @@
             track.readyState !== "live" || !track.enabled) return "gone";
         return null;
     }
+
+    // Its frame now as a JPEG in base64, small enough for a frame of the call's socket; none when it does not get there
+    async function small(track, side) {
+        const frame = (root.ImageCapture ? await grabbed(track).catch(() => null) : null) || await played(track);
+        try {
+            const canvas = root.document.createElement("canvas");
+            for (const [scale, quality] of [[1, 0.75], [1, 0.5], [0.6, 0.5], [0.4, 0.4]]) {
+                const to = Math.min(1, side * scale / Math.max(frame.width, frame.height, 1));
+                canvas.width = Math.max(1, Math.round(frame.width * to));
+                canvas.height = Math.max(1, Math.round(frame.height * to));
+                canvas.getContext("2d").drawImage(frame.source, 0, 0, canvas.width, canvas.height);
+                const url = canvas.toDataURL("image/jpeg", quality), data = url.slice(url.indexOf(",") + 1);
+                if (url.startsWith("data:image/jpeg") && data.length * 3 / 4 <= WATCH_MOST) return data;
+            }
+            return null;
+        } finally {
+            frame.done();
+        }
+    }
+
+    // The track Assist may see of this page now; none when its user refused, or it is off
+    function watchable(what) {
+        const call = moqui.call, { state } = call;
+        if (!state.captions.assistWatch || !state.captions.myWatch || state.captions.watched !== what || (what === "camera" && state.cameraOff)) return null;
+        const track = (what === "screen" ? call.screenStream : state.localStream)?.getVideoTracks()[0];
+        return track && track.readyState === "live" && track.enabled ? track : null;
+    }
+
+    let round = 0;
+    /** Pictures of `what` (screen or camera), one each look.every, until look.rest. */
+    look.watch = async (what) => {
+        const mine = ++round, call = moqui.call, id = call.state.current, legId = call.state.legId;
+        while (mine === round && call.state.current === id && call.state.legId === legId) {
+            const track = watchable(what);
+            if (track) {
+                const jpeg = await small(track, WATCH_SIDE[what]).catch(() => null);
+                // refused, turned off or asked no more while it was made: it never leaves the page
+                if (jpeg && mine === round && watchable(what) === track) call.send({ rtc: "assistPicture", callSessionId: id, callLegId: legId, what, jpeg });
+            }
+            await new Promise((resolve) => setTimeout(resolve, look.every));
+        }
+    };
+    look.rest = () => { round++; };
 
     /** Answer a request of the server's (the rtc frame assistLook, action ask). */
     look.answer = async (frame) => {

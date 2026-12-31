@@ -28,8 +28,9 @@ and the proxy's settings, and names the project's hosts.
 
 ## A new version on the demo server
 
-The demo runs the latest code, shown as `<version>-head`. Needs Docker, the build image (`podman/build.sh --build-image`)
-and the add-ons and GPL helper as clones, all at the commits to run:
+The demo runs the latest code, shown as `<version>-head`, or a release candidate while it is tried out.
+Needs Docker, the build image (`podman/build.sh --build-image`) and the add-ons and GPL helper as clones, all at the
+commits to run:
 
 ```sh
 cd runtime/conf/demo-server

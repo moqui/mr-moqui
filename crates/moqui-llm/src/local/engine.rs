@@ -411,6 +411,10 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok()?.live(model)
     }
 
+    fn hears(&self, model: &ModelConf) -> bool {
+        Self::engine(model).is_ok_and(|engine| engine.hears(model))
+    }
+
     fn mode(&self, model: &ModelConf) -> Option<String> {
         Self::engine(model).ok()?.mode(model)
     }
@@ -2298,6 +2302,21 @@ impl LocalEngine for BuiltIn {
 
     fn blind(&self, model: &ModelConf) -> Option<String> {
         self.blind_to_images(model)
+    }
+
+    /// As its settings say (`hears`), a catalog model's or those of one added by hand.
+    fn hears(&self, model: &ModelConf) -> bool {
+        let settings = match self.named(&model.name) {
+            Some(Named::Catalog(entry, row)) if entry.mode == Mode::Chat => {
+                row.map_or_else(|| entry.settings.clone(), |row| merged_settings(&entry.settings, &row))
+            }
+            Some(Named::Hand(row)) => match self.cached_hand_spec(model, &row, Mode::Chat) {
+                Ok(spec) => spec.settings,
+                Err(_) => return false,
+            },
+            _ => return false,
+        };
+        settings.get("hears").and_then(Json::as_bool) == Some(true)
     }
 
     fn edits_at_once(&self, model: &ModelConf) -> usize {

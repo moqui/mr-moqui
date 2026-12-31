@@ -135,6 +135,17 @@ fn a_conversation_hears_its_person_says_its_words_and_asks() {
         other => panic!("not what was said before it: {other:?}"),
     }
 
+    // a picture of the call goes to it as it is, and is no sound
+    let picture = vec![0xff, 0xd8, 0xff, 9];
+    bridge
+        .send(Msg::Binary([&[PICTURE_BYTE][..], &picture].concat()))
+        .expect("sent");
+    quiet_until_told(
+        &mut bridge,
+        &heard,
+        |input| matches!(input, In::Picture(file) if *file == picture),
+    );
+
     // its words are said with their caption, and it is told when they were heard
     for text in ["Let me look.", "One moment."] {
         let text = text.to_string();
@@ -242,11 +253,13 @@ fn the_node_s_talker_holds_one_on_the_live_model() {
     let talker = NodeTalker {
         factory: Arc::clone(context.factory()),
         leg: Leg {
+            room: String::new(),
             call: "TALKS".to_string(),
             user: None,
             owner: Owner::Own,
         },
         language: None,
+        warming: std::sync::Mutex::default(),
     };
     talker.check().expect("a live model is bound");
     let voices = speech::Bound::new(None, fake_target("fake:tts", json!({}))).with_talker(Arc::new(talker));

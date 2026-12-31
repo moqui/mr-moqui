@@ -92,6 +92,60 @@ fn pictures_alone_say_that_there_are_words() {
     assert!(read.result["warnings"].to_string().contains("Something is said"));
 }
 
+fn sounds(pieces: &[[u64; 2]], mut told: Told) -> Told {
+    let pieces = pieces.iter().map(|[start, end]| {
+        let mut piece = moqui_lib::object::ValueMap::default();
+        piece.insert("startMs".to_string(), from_json(&json!(start)));
+        piece.insert("endMs".to_string(), from_json(&json!(end)));
+        piece.insert("content".to_string(), Value::Bytes(start.to_string().into_bytes()));
+        Value::Map(piece)
+    });
+    told.insert("soundList".to_string(), Value::List(pieces.collect()));
+    told
+}
+
+#[test]
+fn a_model_that_hears_has_the_sound_between_the_pictures() {
+    let film = json!({"hasVideo":true,"hasAudio":true,"durationMs":60_000});
+    let heard = |request, told| page(request, sounds(&[[0, 30_000], [30_000, 60_000]], told));
+    let read = heard(json!({"hearing":true}), told(&[10_000, 50_000], &film)).unwrap();
+    let parts = read.result["parts"].as_array().unwrap();
+    let kinds: Vec<Json> = parts.iter().map(|part| json!([part["sound"], part["image"]])).collect();
+    assert_eq!(
+        kinds,
+        [json!([1, null]), json!([null, 1]), json!([2, null]), json!([null, 2])]
+    );
+    assert_eq!(parts[2]["at"]["timeMs"], json!([30_000, 60_000]));
+    assert_eq!(read.sounds[1], ("From 0:30 to 1:00".to_string(), b"30000".to_vec()));
+    assert!(read.result["views"].to_string().contains("sound"));
+    assert!(!read.result["warnings"].to_string().contains("not in writing"));
+    // a part to the end
+    let read = heard(
+        json!({"hearing":true,"range":{"timeMs":[30_000, null]}}),
+        told(&[50_000], &film),
+    )
+    .unwrap();
+    assert!(!read.sounds.is_empty() && read.images.len() == 1);
+    // its sound alone, also where there are words
+    let read = heard(json!({"hearing":true,"view":"sound"}), told(&[], &words())).unwrap();
+    assert_eq!(read.result["parts"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_sound_that_is_not_given_says_why() {
+    let why = |request, about: &Json| page(request, told(&[], about)).err().unwrap();
+    let long = json!({"hasVideo":true,"hasAudio":true,"durationMs":301_000});
+    let mute = json!({"hasVideo":true,"hasAudio":false,"durationMs":1000});
+    let sound = json!({"hearing":true,"view":"sound"});
+    assert_eq!(why(json!({"view":"sound"}), &long), "needsHearing");
+    assert_eq!(why(sound.clone(), &long), "limit");
+    assert_eq!(why(sound, &mute), "invalidView");
+    let read = page(json!({"hearing":true}), told(&[1000], &long)).unwrap();
+    assert!(read.result["warnings"].to_string().contains("at most 5 minutes"));
+    let read = page(json!({}), told(&[1000], &long)).unwrap();
+    assert!(!read.result["views"].to_string().contains("sound"));
+}
+
 #[test]
 fn a_search_finds_a_line_and_its_time() {
     let found = page(json!({"op":"search","query":"PUMP"}), told(&[], &words())).unwrap();
@@ -112,6 +166,11 @@ fn a_film_that_cannot_be_shown_or_heard_says_why() {
     assert_eq!(why(json!({"view":"rows"}), told(&[], &silent)), "invalidView");
     assert_eq!(
         why(json!({"range":{"lines":[1, 2]}}), told(&[], &silent)),
+        "invalidRange"
+    );
+    assert_eq!(why(json!({"range":"all"}), told(&[], &silent)), "invalidRange");
+    assert_eq!(
+        why(json!({"range":{"timeMs":[null, null]}}), told(&[], &silent)),
         "invalidRange"
     );
     assert_eq!(

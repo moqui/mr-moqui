@@ -43,6 +43,8 @@ pub const BUILT: bool = false;
 pub(crate) const THUMBNAIL_SIDE: u32 = 320;
 /// The box of a frame when a caller names none.
 pub(crate) const FRAME_SIDE: u32 = 672;
+/// The longest part of a sound that is given at once.
+pub(crate) const SOUND_MOST_MS: u64 = 300_000;
 
 fn not_built() -> JobError {
     JobError::NotAvailable("this build has no media processing (the media feature; not in Lite)".to_string())
@@ -113,6 +115,20 @@ pub fn frames(
     _at: &FramesAt,
     _side: u32,
 ) -> Result<(Vec<Look>, Option<u64>), JobError> {
+    Err(not_built())
+}
+
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn sound(
+    _factory: &ExecutionContextFactory,
+    _source: &MediaSource,
+    _start_ms: u64,
+    _end_ms: u64,
+) -> Result<Vec<u8>, JobError> {
     Err(not_built())
 }
 

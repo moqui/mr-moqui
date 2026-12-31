@@ -65,6 +65,8 @@ pub(crate) struct NodeTalker {
     pub factory: Arc<ExecutionContextFactory>,
     pub leg: Leg,
     pub language: Option<String>,
+    /// Held while the model is made ready: that takes the place of a conversation, and a model may have one alone.
+    pub warming: std::sync::Mutex<()>,
 }
 
 impl NodeTalker {
@@ -76,6 +78,7 @@ impl NodeTalker {
             name: &who.name,
             speaker: &who.speaker,
             language: self.language.as_deref(),
+            watches: super::super::watch::is_on(&self.leg.room),
             quiet: Duration::from_secs(quiet.trim().parse().unwrap_or(FOLLOW_SECONDS).max(1)),
         };
         live::prepare_call(&self.factory, &who).map_err(|error| SpeechError::new("notConfigured", error.message))
@@ -101,6 +104,7 @@ impl NodeTalker {
 
 impl Talker for NodeTalker {
     fn warm(&self) {
+        let _warming = moqui_lib::sync::lock(&self.warming);
         self.within(|| {
             if let Ok(ready) = self.ready(&Who::default()) {
                 ready.warm();
@@ -109,6 +113,8 @@ impl Talker for NodeTalker {
     }
 
     fn talk(&self, who: &Who, input: &Receiver<In>, out: &Arc<Page>) -> Json {
+        // one called for as the model still loads begins once that is done
+        drop(moqui_lib::sync::lock(&self.warming));
         self.within(|| match self.ready(who) {
             Ok(ready) => live::talk(&self.factory, ready, input, out),
             Err(error) => json!({"type": "end", "reason": error.code, "text": error.message}),
@@ -167,6 +173,13 @@ impl Talking {
             let _ = window.input.send(In::Sound(sound));
         }
         true
+    }
+
+    /// A picture's file of what the call shows, for the conversation that is open.
+    pub(super) fn see(&self, picture: &[u8]) {
+        if let Some(window) = &self.window {
+            let _ = window.input.send(In::Picture(picture.to_vec()));
+        }
     }
 
     /// A `live.open` message.
@@ -285,7 +298,8 @@ impl Talking {
                 self.end(&reason);
                 if let Some((leg, text)) = fallback {
                     tracing::warn!(
-                        "Assist does not talk with leg {leg} ({reason}), so it answers what was asked by name"
+                        "Assist does not talk with leg {leg} ({reason}: {}), so it answers what was asked by name",
+                        message["text"].as_str().unwrap_or_default()
                     );
                     if text.is_empty() {
                         self.say("name", NAME_REPLY);

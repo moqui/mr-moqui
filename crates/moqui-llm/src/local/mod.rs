@@ -653,6 +653,11 @@ pub trait LocalEngine: Send + Sync {
     /// passes calls on would keep every model from seeing.
     fn blind(&self, model: &ModelConf) -> Option<String>;
 
+    /// Whether chat model `model` takes sound in its messages here. Does not load the model.
+    fn hears(&self, _model: &ModelConf) -> bool {
+        false
+    }
+
     /// What a live conversation with `model` has, `None` when it holds none or the engine does not know it. Does not load it.
     fn live(&self, _model: &ModelConf) -> Option<LiveTraits> {
         None
@@ -712,6 +717,11 @@ pub fn blind(target: &Target) -> Option<String> {
         Ok(engine) => engine.blind(&target.model),
         Err(error) => Some(error.message().to_string()),
     }
+}
+
+/// Whether `target`, a model on the built-in engine, takes sound in its messages ([`LocalEngine::hears`]).
+pub fn hears(target: &Target) -> bool {
+    engine_for(&target.model).is_ok_and(|engine| engine.hears(&target.model))
 }
 
 /// Whether `name` (a model's provider name) is the fake engine's: `fake`, or `fake:` and anything.

@@ -11,7 +11,7 @@ const otherId = P + "OTHER"
 const driveId = P + "DRIVE"
 const root = "dbresource://drive/spec/" + driveId
 const M = "org.moqui.media.MediaServices."
-const SERVICES = ["probe#Media", "make#Thumbnail", "get#VideoFrames", "get#MediaVariant", "get#MediaPeaks", "copy#MediaWithoutMetadata"]
+const SERVICES = ["probe#Media", "make#Thumbnail", "get#VideoFrames", "get#SoundPart", "get#MediaVariant", "get#MediaPeaks", "copy#MediaWithoutMetadata"]
 const GRANTED = [...SERVICES, "transcode#Media"]
 const make = (entityName, fields) => {
     const row = ec.entity.makeValue(entityName)
@@ -48,7 +48,7 @@ function invoke(name, parameters = {}) {
         return {error: String(e.message || e)}
     }
 }
-const each = parameters => SERVICES.map(name => invoke(name, Object.assign({preset: "web-video"}, parameters)))
+const each = parameters => SERVICES.map(name => invoke(name, Object.assign({preset: "web-video", endMs: 1000}, parameters)))
 
 spec({
     setupSpec() {
@@ -143,10 +143,13 @@ feature("with no media helper a job answers notAvailable, with no error; a prese
             ),
             off: withConf("media@enabled", "false", () => as(ownerId, () => each(file))),
             preset: as(ownerId, () => invoke("get#MediaVariant", Object.assign({preset: "-vf movie=/etc/passwd"}, file))),
-            status: withConf("media@enabled", "false", () => invoke("get#MediaStatus").status)
+            status: withConf("media@enabled", "false", () => invoke("get#MediaStatus").status),
+            // more than five minutes of sound at once, or none
+            parts: as(ownerId, () => [{endMs: 300001}, {startMs: 5, endMs: 5}].map(part => invoke("get#SoundPart", {...file, ...part})))
         }
     },
-    then({missing, off, preset, status}) {
+    then({missing, off, preset, status, parts}) {
+        parts.every(out => out.reasonCode == "badRequest" && out.error.includes("300 seconds"))
         missing.every(out => out.reasonCode == "notAvailable" && out.error == "" && out.message.includes("not available"))
         // a fixed message: nothing of the server's paths or the helper's words
         missing.every(out => !out.message.includes("/") && !out.message.includes("moqui-gpl-helper"))

@@ -565,6 +565,54 @@ feature("a host lets Assist look at shared screens, and the one who shares turns
     }
 })
 
+feature("a host lets Assist watch while it talks, and each person refuses it for themselves", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const watch = (userId, on) => captions(userId, "set#CallAssistWatch", {callSessionId: id, watch: on})
+        const allow = (userId, on) => captions(userId, "allow#CallAssistWatch", {callSessionId: id, allow: on})
+        const row = () => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())
+        const person = (userId) => sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: id, userId}).one())
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            const early = watch(A, true)
+            captions(A, "start#CallAssist", theCall)
+            const silent = watch(A, true)
+            // as with a model that talks and sees, which this spec has none of
+            sys(() => { const it = row(); it.setFields({assistLive: "Y", assistWatchOn: "Y"}, true, null, null); it.update() })
+            const shown = captions(C, "get#CaptionState", theCall)
+            const refused = allow(B, false)
+            const kept = [person(B).assistWatchOff, person(A).assistWatchOff]
+            const own = captions(B, "get#CaptionState", theCall).myAssistWatch
+            const byMember = watch(B, false)
+            const outside = allow("john.doe", false)
+            const again = allow(B, true)
+            const stopped = watch(A, false)
+            sys(() => { const it = row(); it.set("assistWatchOn", "Y"); it.update() })
+            captions(A, "stop#CallAssist", theCall)
+            ec.factory.waitWorkerPoolEmpty()
+            const after = row().assistWatchOn
+            captions(A, "stop#Captions", theCall)
+            return {early, silent, shown, refused, kept, own, byMember, outside, again, back: person(B).assistWatchOff, stopped, after}
+        }))
+    },
+    then({early, silent, shown, refused, kept, own, byMember, outside, again, back, stopped, after}) {
+        early.reasonCode == "notListening"
+        silent.reasonCode == "noSight"
+        shown.captions.assistWatch == true
+        shown.myAssistWatch == true
+        refused.allowed == false
+        kept == ["Y", null]
+        own == false
+        byMember.reasonCode == "notAllowed"
+        outside.reasonCode == "notFound"
+        again.allowed == true
+        back == null
+        stopped.captions.assistWatch == false
+        after == "N"
+    }
+})
+
 // Assist's leg is its life in the call: when the leg leaves (its worker gone, a host's removal) Assist is off and the
 // membership it added is taken back; a row left saying it is on with a leg gone is joined again, not "repeated". Assist
 // coming on while captions are on tells every leg again (a notice logged with assist Y), and Assist's own participant

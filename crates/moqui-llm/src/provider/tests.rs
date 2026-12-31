@@ -534,6 +534,28 @@ fn the_local_wire_carries_images_beside_its_messages() {
         .filter_map(|m| Some((m["role"].as_str()?, m["content"][0]["image"].as_u64()?)))
         .collect();
     assert_eq!(seen, [("user", 0), ("tool", 1), ("tool", 2)]);
+    // a sound goes with its call's result, right under its own line, among that one's images by its place
+    let mut heard = image_request(&local, true);
+    let sound = |call: &str, line: &str, after| Sound::new(call, line.to_string(), after, line.as_bytes());
+    heard.sounds = vec![
+        sound("call_2", "one", 0),
+        sound("call_2", "two", 1),
+        sound("call_9", "gone", 0),
+    ];
+    let heard = crate::local::chat::encode(&heard, &local);
+    let result = heard["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_array()
+        .unwrap();
+    let (line, file) = (
+        |text| json!({"type": "text", "text": text}),
+        |at| json!({"type": "audio", "audio": at}),
+    );
+    let image = json!({"type": "image", "image": 3});
+    assert_eq!(result[..5], [line("one"), file(2), image, line("two"), file(4)]);
+    let last = result[5]["text"].as_str().unwrap();
+    assert!(last.starts_with("Say what is heard") && result.len() == 7, "{result:?}");
+    assert_eq!(heard["images"][2], "data:audio/wav;base64,b25l");
+    assert_eq!(heard["images"].as_array().unwrap().len(), 5);
     let blind = crate::local::chat::encode(&image_request(&local, false), &local);
     assert!(blind.get("images").is_none());
     assert!(blind["messages"]

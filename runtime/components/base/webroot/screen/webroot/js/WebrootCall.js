@@ -132,7 +132,9 @@
         // transcript (plans/archive/Machine-Learning.md §2.9): its notice {keptBy, ackRequired, state, pauseReason}, whether this
         // user may keep one (a host), and this leg's answer {acknowledged, withdrawn}
         captions: { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
-            transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false, assistLive: false, assistLiveAllowed: false, assistWith: null },
+            transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false, assistLive: false, assistLiveAllowed: false, assistWith: null,
+                // Assist watches (docs/ai/Assist.md, Watching a call): a host lets it, may let it, this user does, and what of theirs it sees now
+                assistWatch: false, assistWatchAllowed: false, myWatch: true, watched: null },
         // Assist's pictures of shared screens in this call ({id, leg, of, by, at}, the last few), and that this user just
         // turned them off here, until the server has it (docs/ai/Assist.md, A shared screen)
         looks: [], lookOff: false,
@@ -1763,6 +1765,9 @@
                 case "assistLook":
                     call.lookFrame(frame);
                     break;
+                case "assistWatch":
+                    call.watchFrame(frame);
+                    break;
                 case "caption":
                 case "captions":
                     call.onCaption(frame);
@@ -3067,7 +3072,9 @@
             Object.assign(state, { current: null, legId: null, phase: "idle", localStream: null, remotes: {}, agents: {}, muted: false, listenOnly: false, talking: false, talkHint: false, cameraOff: false,
                 quality: null, startedAt: 0, speaker: null, sharing: false, hand: false, handOrder: 0, myReaction: null, path: null, network: null });
             state.captions = { allowed: false, on: false, provider: "", local: false, unavailable: null, lines: [], assist: false, assistAllowed: false,
-                transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false, assistLive: false, assistLiveAllowed: false, assistWith: null };
+                transcript: null, transcriptAllowed: false, myTranscript: null, assistLook: false, assistLive: false, assistLiveAllowed: false, assistWith: null,
+                // Assist watches (docs/ai/Assist.md, Watching a call): a host lets it, may let it, this user does, and what of theirs it sees now
+                assistWatch: false, assistWatchAllowed: false, myWatch: true, watched: null };
             state.looks = [];
             state.lookOff = false;
             clearTimeout(call.lowerTimer);
@@ -3177,7 +3184,8 @@
                 const c = json.captions || {};
                 if (state.captions.on && !c.on && json.reasonCode === "guardedInCall") call.captionsGuarded();
                 Object.assign(state.captions, { allowed: !!c.allowed, on: !!c.on, provider: c.providerLabel || state.captions.provider, local: !!c.local,
-                    assist: !!c.assist, assistAllowed: !!c.assistAllowed, assistLook: !!c.assistLook, assistLive: !!c.assistLive, assistLiveAllowed: !!c.assistLiveAllowed, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
+                    assist: !!c.assist, assistAllowed: !!c.assistAllowed, assistLook: !!c.assistLook, assistLive: !!c.assistLive, assistLiveAllowed: !!c.assistLiveAllowed, assistWatch: !!c.assistWatch,
+                    assistWatchAllowed: !!c.assistWatchAllowed, myWatch: json.myAssistWatch !== false, transcript: c.transcript || null, transcriptAllowed: !!c.transcriptAllowed,
                     myTranscript: json.myTranscriptConsent || null });
                 if (!c.on) Object.assign(state.captions, { unavailable: null, lines: [] });
                 (json.assistLooks || []).forEach((one) => call.noteLook(one));
@@ -3206,7 +3214,8 @@
             if (!id) return Promise.resolve({});
             return call.request(state.captions.assist ? "stopCallAssist" : "startCallAssist", { callSessionId: id, live: live === true }).then((json) => {
                 if (json.captions && state.current === id) {
-                    Object.assign(state.captions, { on: !!json.captions.on, assist: !!json.captions.assist, assistLook: !!json.captions.assistLook, assistLive: !!json.captions.assistLive });
+                    Object.assign(state.captions, { on: !!json.captions.on, assist: !!json.captions.assist, assistLook: !!json.captions.assistLook, assistLive: !!json.captions.assistLive,
+                        assistWatch: !!json.captions.assistWatch });
                     if (!json.captions.assist) state.captions.assistWith = null;
                     if (json.captions.providerLabel) state.captions.provider = json.captions.providerLabel;
                 }
@@ -3222,6 +3231,43 @@
                 if (json.captions && state.current === id) state.captions.assistLook = !!json.captions.assistLook;
                 return json;
             });
+        },
+        // ---- Assist watches while it talks (docs/ai/Assist.md, Watching a call): a host lets it, each person may refuse for
+        // their own camera and shares, and the media server asks one page at a time for a picture a second ----
+        toggleAssistWatch() {
+            const id = state.current;
+            if (!id) return Promise.resolve({});
+            return call.request("setAssistWatch", { callSessionId: id, watch: !state.captions.assistWatch }).then((json) => {
+                if (json.captions && state.current === id) state.captions.assistWatch = !!json.captions.assistWatch;
+                return json;
+            });
+        },
+        // a no holds here at once, whatever the server has heard; when the server did not take it, it stays a no here
+        allowWatch(on) {
+            const id = state.current;
+            if (!id || call.guest) return Promise.resolve({});
+            if (!on) {
+                state.captions.myWatch = false;
+                call.watchRest();
+            }
+            return call.request("allowAssistWatch", { callSessionId: id, allow: !!on }).then((json) => {
+                if (on && json.allowed && state.current === id) state.captions.myWatch = true;
+                return json;
+            });
+        },
+        watchRest() {
+            state.captions.watched = null;
+            moqui.callLook?.rest();
+        },
+        watchFrame(frame) {
+            if (frame.leg !== state.legId || call.guest) return null;
+            if (frame.action !== "from") return call.watchRest();
+            if (!state.captions.myWatch) return null;
+            state.captions.watched = frame.what;
+            return moqui.loadScript("/js/WebrootCallLook.js", null, () => !!moqui.callLook).then(() => {
+                // told to rest, or asked for the other, while it loaded
+                if (state.captions.watched === frame.what) moqui.callLook.watch(frame.what);
+            }).catch((err) => console.warn("call: Assist is shown no pictures", err));
         },
         // this user's own switch, which the server keeps for all they share in the call; a no holds here at once
         setLook(on) {
@@ -3358,11 +3404,13 @@
                     // a transcript turned on anew: this leg's notice is new too
                     if (kept && (!c.transcript || !c.myTranscript) && !call.guest && state.current) call.loadCaptions(state.current);
                     Object.assign(c, { on: true, unavailable: null, provider: frame.provider || c.provider, local: frame.local != null ? !!frame.local : c.local,
-                        stored: !!frame.stored, retentionDays: frame.retentionDays ?? null, assist: !!frame.assist, assistLive: !!frame.assistLive, transcript: kept });
+                        stored: !!frame.stored, retentionDays: frame.retentionDays ?? null, assist: !!frame.assist, assistLive: !!frame.assistLive,
+                        assistWatch: !!frame.assistWatch, transcript: kept });
+                    if (!frame.assistWatch) call.watchRest();
                     if (!frame.assist) c.assistWith = null;
                     if (!kept) c.myTranscript = null;
                 }
-                else if (frame.state === "off") Object.assign(c, { on: false, unavailable: null, lines: [], assist: false, assistWith: null, transcript: null, myTranscript: null });
+                else if (frame.state === "off") Object.assign(c, { on: false, assistWatch: false, watched: null, unavailable: null, lines: [], assist: false, assistWith: null, transcript: null, myTranscript: null });
                 else if (frame.state === "unavailable") c.unavailable = frame.message || frame.reason || t("Captions are unavailable");
                 return;
             }
@@ -5172,6 +5220,7 @@
             '<q-menu v-if="!call.captions.assist && call.captions.assistLiveAllowed"><q-list class="m-call-assist-how"><q-item clickable v-close-popup @click="moquiCall().toggleAssist()"><q-item-section><q-item-label>{{t(\'Answer when called by name\')}}</q-item-label><q-item-label caption>{{t(\'Each request begins with the name\')}}</q-item-label></q-item-section></q-item>' +
             '<q-item clickable v-close-popup class="m-call-assist-live" @click="moquiCall().toggleAssist(true)"><q-item-section><q-item-label>{{t(\'Talk with who calls it\')}}</q-item-label><q-item-label caption>{{t(\'After the name it goes on listening to that person until they are quiet\')}}</q-item-label></q-item-section></q-item></q-list></q-menu></q-btn>' +
             '<q-btn v-if="isHost && has(\'setAssistLook\') && call.captions.assist" round unelevated :color="call.captions.assistLook ? \'primary\' : \'grey-8\'" :icon="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" class="m-call-assist-look" :aria-label="t(\'Let Assist look at shared screens\')" :aria-pressed="call.captions.assistLook ? \'true\' : \'false\'" @click="moquiCall().toggleAssistLook()"><q-tooltip max-width="20rem">{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at a shared screen when someone asks it about what is shown: one picture each time, never a watch. Who shares can turn it off.\')}}</q-tooltip></q-btn>' +
+            '<q-btn v-if="isHost && has(\'setAssistWatch\') && call.captions.assist && call.captions.assistLive && (call.captions.assistWatchAllowed || call.captions.assistWatch)" round unelevated :color="call.captions.assistWatch ? \'primary\' : \'grey-8\'" icon="sym_o_smart_display" class="m-call-assist-watch" :aria-label="t(\'Let Assist watch\')" :aria-pressed="call.captions.assistWatch ? \'true\' : \'false\'" @click="moquiCall().toggleAssistWatch()"><q-tooltip max-width="20rem">{{call.captions.assistWatch ? t(\'Stop Assist watching\') : t(\'Let Assist watch while it talks with someone: the shared screen, else the camera of who speaks. Everyone is told, and each person can refuse.\')}}</q-tooltip></q-btn>' +
             // a kept transcript (plans/archive/Machine-Learning.md §2.9): a host keeps one, and saves it where they
             // pick
             '<q-btn v-if="isHost && has(\'startCallTranscript\') && (call.captions.transcriptAllowed || call.captions.transcript)" round unelevated :color="call.captions.transcript ? \'primary\' : \'grey-8\'" icon="sym_o_description" class="m-call-transcript" :aria-label="t(\'Transcript\')"><q-tooltip>{{t(\'Transcript\')}}</q-tooltip><q-menu><div class="column q-pa-sm" style="min-width:240px">' +
@@ -5334,6 +5383,7 @@
             '<q-item v-if="isHost && has(\'startCallAssist\') && (call.captions.assistAllowed || call.captions.assist)" clickable v-close-popup class="m-call-assist" @click="moquiCall().toggleAssist()"><q-item-section avatar><q-icon name="sym_o_assistant" :color="call.captions.assist ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assist ? t(\'Stop Assist listening\') : t(\'Let Assist listen\')}}</q-item-section></q-item>' +
             '<q-item v-if="isHost && has(\'startCallAssist\') && call.captions.assistLiveAllowed && !call.captions.assist" clickable v-close-popup class="m-call-assist-live" @click="moquiCall().toggleAssist(true)"><q-item-section avatar><q-icon name="sym_o_graphic_eq"></q-icon></q-item-section><q-item-section>{{t(\'Let Assist talk with who calls it\')}}</q-item-section></q-item>' +
             '<q-item v-if="isHost && has(\'setAssistLook\') && call.captions.assist" clickable v-close-popup class="m-call-assist-look" @click="moquiCall().toggleAssistLook()"><q-item-section avatar><q-icon :name="call.captions.assistLook ? \'sym_o_visibility\' : \'sym_o_visibility_off\'" :color="call.captions.assistLook ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistLook ? t(\'Stop Assist looking at shared screens\') : t(\'Let Assist look at shared screens\')}}</q-item-section></q-item>' +
+            '<q-item v-if="isHost && has(\'setAssistWatch\') && call.captions.assist && call.captions.assistLive && (call.captions.assistWatchAllowed || call.captions.assistWatch)" clickable v-close-popup class="m-call-assist-watch" @click="moquiCall().toggleAssistWatch()"><q-item-section avatar><q-icon name="sym_o_smart_display" :color="call.captions.assistWatch ? \'primary\' : undefined"></q-icon></q-item-section><q-item-section>{{call.captions.assistWatch ? t(\'Stop Assist watching\') : t(\'Let Assist watch\')}}</q-item-section></q-item>' +
             '<q-item v-for="tab in ownTabs" :key="tab.legId" clickable v-close-popup class="m-call-hear-tab" @click="hearTab(tab)"><q-item-section avatar><q-icon :name="tab.heard ? \'sym_o_volume_up\' : \'sym_o_volume_off\'"></q-icon></q-item-section><q-item-section><q-item-label>{{tab.heard ? t(\'Stop hearing this tab\') : t(\'Hear this tab\')}}</q-item-label><q-item-label caption>{{tab.name}}</q-item-label></q-item-section></q-item>' +
             // what other apps add to a call
             '<m-ext-actions v-if="extActions" slot="call-actions" :path="extPath" :item="extItem"></m-ext-actions>' +
@@ -5493,6 +5543,10 @@
     function captionsBox(shown, lines) {
         return '<div v-if="' + shown + ' && (call.captions.on || call.captions.unavailable || call.looks.length)" class="m-call-captions q-pa-sm rounded-borders" style="background:rgba(0,0,0,.78);color:#fff" aria-live="polite">' +
             '<div v-if="call.captions.on || call.captions.unavailable" class="text-caption" style="opacity:.85"><q-icon name="sym_o_closed_caption" class="q-mr-xs"></q-icon>{{captionNotice}}</div>' +
+            // Assist watches: said to all for as long as a host lets it, with one's own switch (a guest is never watched)
+            '<div v-if="call.captions.on && call.captions.assistWatch" class="m-call-watch text-caption"><q-icon name="sym_o_smart_display" class="q-mr-xs"></q-icon>{{t(\'Assist may watch: while it talks with someone it sees the shared screen, or the camera of who speaks\')}}' +
+            '<strong v-if="call.captions.watched" class="m-call-watched">{{\' \' + (call.captions.watched === \'screen\' ? t(\'It sees your screen now.\') : t(\'It sees your camera now.\'))}}</strong>' +
+            '<q-toggle v-if="!moquiCall().guest" dense dark class="m-call-my-watch q-ml-sm" :model-value="call.captions.myWatch" :label="t(\'My camera and what I share too\')" @update:model-value="v => moquiCall().allowWatch(v)"></q-toggle></div>' +
             '<div v-if="call.captions.assistWith" class="m-call-assist-with text-caption"><q-icon name="sym_o_graphic_eq" class="q-mr-xs"></q-icon>{{moquiCall().assistWithText()}}</div>' +
             '<div v-for="one in call.looks" :key="one.id" class="m-call-look text-caption"><q-icon name="sym_o_visibility" class="q-mr-xs"></q-icon>{{moquiCall().lookText(one)}}</div>' +
             '<div v-if="call.captions.unavailable" class="text-caption text-warning"><q-icon name="sym_o_warning" class="q-mr-xs"></q-icon>{{t(\'Captions are unavailable\')}}: {{call.captions.unavailable}}</div>' +

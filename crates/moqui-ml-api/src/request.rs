@@ -240,19 +240,22 @@ pub fn asked_output(fields: &Map<String, Json>) -> Option<u64> {
 }
 
 /// The characters of the prompt that `value` gives: of its strings, and of a call's `arguments` given as an object the
-/// JSON, as the prompt has it whole. An inline image of a content part is not text: its tokens go by its size, which the
-/// caller counts.
+/// JSON, as the prompt has it whole. An inline image or sound of a content part is not text: its tokens go by its size,
+/// which the caller counts.
 pub fn string_chars(value: &Json) -> usize {
     match value {
         Json::String(text) => text.chars().count(),
         Json::Array(items) => items.iter().map(string_chars).sum(),
         Json::Object(map) => {
+            let is_sound = map.get("type").and_then(Json::as_str) == Some("input_audio");
             let is_image = matches!(
                 map.get("type").and_then(Json::as_str),
                 Some("image_url" | "input_image")
             );
             map.iter()
                 .filter(|(key, value)| !(is_image && key.as_str() == "image_url" && inline_image(value).is_some()))
+                // a sound's file, in base64
+                .filter(|(key, _)| !(is_sound && key.as_str() == "input_audio"))
                 .map(|(key, value)| match value {
                     Json::Object(_) | Json::Array(_) if key == "arguments" => value.to_string().chars().count(),
                     _ => string_chars(value),
