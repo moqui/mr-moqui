@@ -2005,6 +2005,81 @@ test("a confirm match waits with the focus in the field; Enter on its text confi
     assert.equal(vm.mForm.fields.assetId, "");
 });
 
+test("after a save whose page is drawn in place the scans start again: the same text is a new scan, the first field is next; not while the next one is under way", () => {
+    const form = { fields: {} };
+    const taken = (text, id) => scanVm({ mForm: form, last: { text, id, time: Date.now(), repeat: false }, done: id, text });
+    const scans = [taken("A1", "S1"), taken("B2", "S2")];
+    const other = scanVm({ last: { text: "C3", id: "S3", time: Date.now(), repeat: false }, done: "S3" });
+    [...scans, other].forEach((vm) => qvt.scanInputs.add(vm));
+    try {
+        assert.equal(qvt.scansTaken(form), true);
+        assert.deepEqual(scans.map((vm) => [vm.text, vm.last, vm.done, vm.message]), [["", null, null, ""], ["", null, null, ""]]);
+        assert.equal(other.done, "S3", "another form's scan is as it was");
+        assert.equal(qvt.scansTaken(form), false, "nothing was scanned");
+        // the next one is scanned before the page came
+        Object.assign(scans[0], { last: { text: "A4", id: "S4", time: Date.now(), repeat: false }, done: null, text: "A4" });
+        Object.assign(scans[1], { last: { text: "B2", id: "S5", time: Date.now(), repeat: false }, done: "S5", text: "" });
+        assert.equal(qvt.scansTaken(form), false);
+        assert.equal(scans[0].last.id, "S4");
+        assert.equal(scans[1].last, null);
+    } finally {
+        [...scans, other].forEach((vm) => qvt.scanInputs.delete(vm));
+    }
+});
+
+test("once an option is chosen what was typed is searched for no more: the list does not open again, a waiting Tab goes on, one Escape is the field's", async () => {
+    const { methods } = qvt.components["m-drop-down"];
+    const makeDropDown = (extra) => {
+        const vm = Object.assign({ name: "reason", serverSearch: true, serverDelay: 300, serverMinLength: 0, optionsUrl: "/reasons", optionsParameters: {}, fields: {}, lastSearch: null,
+            curOptions: [], allOptions: [], modelValue: "", loading: false, valueField: "value", labelField: "label", emitted: [], $emit(name, value) { this.emitted.push([name, value]); } }, extra);
+        Object.keys(methods).forEach((key) => { vm[key] = methods[key].bind(vm); });
+        return vm;
+    };
+    const holder = document.createElement("div");
+    const input = document.createElement("input");
+    holder.appendChild(input);
+    document.body.appendChild(holder);
+    const vm = makeDropDown();
+    vm.quick_ = qvt.quickEntry(holder, input, () => vm.loading);
+    const asked = [];
+    const savedRequest = moqui.request;
+    moqui.request = () => new Promise((resolve) => asked.push(resolve));
+    const search = (text) => { const out = []; vm.filterFn(text, () => out.push("open"), () => out.push("closed")); return out; };
+    const press = (key) => { const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }); input.dispatchEvent(event); return event.defaultPrevented; };
+    const tab = () => press("Tab");
+    // the Escapes that the window hears, which close a dialog
+    let escapes = 0;
+    const onWindowKey = (event) => { if (event.key === "Escape") escapes += 1; };
+    window.addEventListener("keydown", onWindowKey);
+    try {
+        input.focus();
+        input.dispatchEvent(new Event("input"));
+        const answered = search("rob");
+        assert.equal(asked.length, 1);
+        vm.handleInput("ROBOT_FAULT");
+        // the q-select's own search, sent a moment after the last key
+        assert.deepEqual(search(""), ["closed"]);
+        assert.equal(asked.length, 1, "nothing is asked for");
+        asked[0]({ json: [{ value: "OTHER", label: "Other" }] });
+        await new Promise((done) => setTimeout(done, 0));
+        assert.deepEqual(answered, ["closed"], "the answer of what was typed comes too late");
+        assert.deepEqual(vm.emitted, [["update:modelValue", "ROBOT_FAULT"]], "the option chosen stays");
+        press("Escape");
+        assert.equal(escapes, 0, "an Escape after the choice does not close the dialog of the field");
+        press("Escape");
+        assert.equal(escapes, 1, "the next one does");
+        vm.handleInput("ROBOT_FAULT");
+        assert.equal(tab(), false, "a Tab is the browser's own at once");
+        // typed again, it waits for the options as before
+        input.dispatchEvent(new Event("input"));
+        assert.equal(tab(), true);
+    } finally {
+        window.removeEventListener("keydown", onWindowKey);
+        moqui.request = savedRequest;
+        holder.remove();
+    }
+});
+
 test("a Tab ends a scan only after a burst of keys", () => {
     assert.ok(qvt.scanEndsWithTab(12, 1000, 1200), "12 keys in 200 ms: a scanner");
     assert.ok(!qvt.scanEndsWithTab(12, 1000, 3000), "12 keys in 2 s: a person");

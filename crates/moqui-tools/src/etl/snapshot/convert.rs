@@ -157,6 +157,10 @@ impl<S: SnapshotSource> Converting<S> {
 }
 
 impl<S: SnapshotSource> SnapshotSource for Converting<S> {
+    fn has_table(&mut self, schema: &str, table: &str) -> Result<bool, Error> {
+        self.inner.has_table(schema, table)
+    }
+
     fn table(&mut self, schema: &str, table: &str, columns: &[String], key: &[String]) -> Result<Table, Error> {
         self.inner.table(schema, table, columns, key)
     }

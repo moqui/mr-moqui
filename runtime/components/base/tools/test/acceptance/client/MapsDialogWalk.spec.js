@@ -151,7 +151,7 @@ feature("phone width: the dialog fills the screen", {
         // once the dialog has finished opening
         views.waitFor(() => {
             const box = document.querySelector(".q-dialog .q-card").getBoundingClientRect()
-            return box.width >= document.documentElement.clientWidth - 2
+            return box.width >= document.documentElement.clientWidth - 2 && box.height >= window.innerHeight - 2
         })
         const card = views.locator(".q-dialog .q-card").boundingBox()
         card.width >= views.evaluate(() => document.documentElement.clientWidth) - 2

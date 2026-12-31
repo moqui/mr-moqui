@@ -580,7 +580,14 @@ fn every_table_of_the_registry_is_listed_as_moved_or_keeps_its_keys() {
     let facade = moqui_core::testing::open();
     let folder = Folder::new();
     for def in SETS.iter().filter(|def| def.name != "java-proof") {
-        let mut source = MemorySource::new(orders::evidence().into_iter().map(|t| (t, vec![])).collect());
+        let agents = agents::mappings().into_iter().map(|m| m.table);
+        let mut source = MemorySource::new(
+            orders::evidence()
+                .into_iter()
+                .chain(agents)
+                .map(|t| (t, vec![]))
+                .collect(),
+        );
         let inputs = Inputs {
             snapshot: "frozen",
             target: &facade,

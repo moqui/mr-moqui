@@ -551,11 +551,13 @@
         // A conversation as GET conversation answers it (docs/ai/Assist.md), merged into the state: the server's items, runs,
         // cards and follow owner, the messages of this tab not answered yet kept at the end. ctx {clientId}. A run first seen
         // here replays from its start (the reducer is idempotent) with its ui.* events at or below its lastEventSeq never applied
-        // (a reload never replays a page action); a run the tab streams keeps its place.
+        // (a reload never replays a page action); a run the tab streams keeps its place, and its cards that an event later than the
+        // answer brought or changed (a read that was under way meanwhile).
         snapshot(state, json, ctx) {
             const data = json || {};
             const conversation = data.conversation || {};
             if (state.conversationId && conversation.conversationId && state.conversationId !== conversation.conversationId) Object.assign(state, assist.emptyState());
+            const liveId = state.activeRunId;
             const keepLocal = state.items.filter((item) => !item.messageId);
             const keepLive = state.items.filter((item) => item.messageId && state.activeRunId && item.runId === state.activeRunId);
             state.conversationId = conversation.conversationId || state.conversationId;
@@ -612,13 +614,22 @@
                 (list || []).forEach((card) => { if (card && card[key]) out[card[key]] = Object.assign({ status }, card); });
                 return out;
             };
-            state.approvals = byId(pending.approvals, "approvalId", "pending");
+            const withLater = (cards, before) => {
+                if (!activeId || activeId !== liveId) return cards;
+                const told = Number(active.lastEventSeq) || 0;
+                Object.keys(before).forEach((key) => {
+                    const by = before[key].cameBy;
+                    if (by && by.runId === activeId && by.seq > told) cards[key] = before[key];
+                });
+                return cards;
+            };
+            state.approvals = withLater(byId(pending.approvals, "approvalId", "pending"), state.approvals);
             // a decided approval comes on its tool call: drawn collapsed into its status
             items.forEach((item) => item.parts.forEach((part) => {
                 const decided = part.kind === "tool-call" && part.approval && part.approval.approvalId ? part.approval : null;
                 if (decided && !state.approvals[decided.approvalId]) state.approvals[decided.approvalId] = Object.assign({ toolCallId: part.toolCallId }, decided);
             }));
-            state.questions = byId(pending.questions, "questionId", "open");
+            state.questions = withLater(byId(pending.questions, "questionId", "open"), state.questions);
             // a watch keeps what its handoff.started gave (the page, the form, the values, the tab) beside the server's
             const handoffs = byId(pending.handoffs, "handoffId", "watching");
             Object.keys(handoffs).forEach((key) => {
@@ -626,7 +637,7 @@
                 if (!before) return;
                 Object.keys(before).forEach((field) => { if (handoffs[key][field] === null || handoffs[key][field] === undefined) handoffs[key][field] = before[field]; });
             });
-            state.handoffs = handoffs;
+            state.handoffs = withLater(handoffs, state.handoffs);
             assist.takeCanvas(state, data.canvas);
             if (data.follow) {
                 state.follow = { clientId: data.follow.clientId || null, contextVersion: Number(data.follow.contextVersion) || 0,
@@ -700,6 +711,8 @@
             const p = event.payload || {};
             const run = assist.runOf(state, id);
             const type = event.type;
+            // the event that a card is as of, for a snapshot from before it
+            const came = (card) => { if (card && seq !== null) card.cameBy = { runId: id, seq }; };
             switch (type) {
                 // what a worker of this run does now, live
                 case "worker.step": if (assist.workers) assist.workers.stepped(state, p); break;
@@ -857,6 +870,7 @@
                     if (!p.approvalId) break;
                     const before = state.approvals[p.approvalId];
                     state.approvals[p.approvalId] = Object.assign({}, before, p, { status: p.status || "pending" });
+                    came(state.approvals[p.approvalId]);
                     break;
                 }
                 case "approval.decided": {
@@ -866,6 +880,7 @@
                         decisionChannel: p.channel || card.decisionChannel || null, local: null });
                     else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id,
                         decisionChannel: p.channel || null, targetKind: p.targetKind || null, targetName: p.targetName || null };
+                    came(state.approvals[p.approvalId]);
                     break;
                 }
                 // a call of a screen's tool that kept what undoes it
@@ -878,24 +893,27 @@
                     if (!p.questionId) break;
                     state.questions[p.questionId] = Object.assign({ runId: id, status: "open" }, state.questions[p.questionId], p,
                         p.kind === "budget" && !p.options ? { options: (p.choices || ["continue", "stop"]).map((label) => ({ label })) } : {}, { status: "open" });
+                    came(state.questions[p.questionId]);
                     break;
                 }
                 case "question.answered": {
                     Object.keys(state.questions).forEach((key) => {
                         const card = state.questions[key];
-                        if ((p.questionId && key === p.questionId) || (p.toolCallId && card.toolCallId === p.toolCallId)) { card.status = "answered"; card.answer = p.answer !== undefined ? p.answer : p.continue; }
+                        if ((p.questionId && key === p.questionId) || (p.toolCallId && card.toolCallId === p.toolCallId)) { card.status = "answered"; card.answer = p.answer !== undefined ? p.answer : p.continue; came(card); }
                     });
                     break;
                 }
                 case "handoff.started": {
                     if (!p.handoffId) break;
                     state.handoffs[p.handoffId] = Object.assign({ runId: id }, state.handoffs[p.handoffId], p, { status: "watching" });
+                    came(state.handoffs[p.handoffId]);
                     if (assist.follow.applies(state, id, event, ctx)) effects.push({ kind: "follow", runId: id, event });
                     break;
                 }
                 case "handoff.done": {
                     const card = state.handoffs[p.handoffId];
                     if (card) Object.assign(card, { status: p.outcome || "saved", outcome: p.outcome, messages: p.messages || null, savedValues: p.values || null });
+                    came(card);
                     break;
                 }
                 case "canvas.delta": {

@@ -99,11 +99,15 @@ pub(in crate::operator) fn audited<T>(run: impl FnOnce() -> T) -> (T, Vec<String
     (result, lines)
 }
 
+/// A process holds the last recovery shares it showed until they are kept, so the tests that make some take turns.
+static SHOWING: Mutex<()> = Mutex::new(());
+
 /// Each command that changes the seal or a secret, or gives them out, is on the audit log with the peer's uid and how
 /// it ended, and with no passphrase, share or value; one that reads is not.
 #[test]
 fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
     moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let _showing = lock(&SHOWING);
     let (keeper, dir) = keeper("recorded");
     let ((), lines) = audited(|| {
         let ran = |uid: u32, request: serde_json::Value| run(&keeper, Access::All, uid, &request.to_string());
@@ -184,6 +188,7 @@ fn a_command_that_changes_or_exports_is_recorded_with_its_uid_and_outcome() {
 #[test]
 fn a_managed_instance_leaves_its_recovery_shares_to_its_manager() {
     moqui_core::seal::methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let _showing = lock(&SHOWING);
     let (keeper, dir) = keeper("managed-shares");
     let ran = |request: serde_json::Value| run(&keeper, Access::All, 0, &request.to_string());
     ran(json!({"command": "init", "method": "passphrase", "passphrase": "the first passphrase"}));

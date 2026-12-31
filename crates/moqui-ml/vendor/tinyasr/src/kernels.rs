@@ -5449,6 +5449,13 @@ mod tests {
                     assert!((want[r * n + j] - want_f32[r * n + j]).abs() < 0.05 * (k as f32).sqrt() * if int4 { 0.1 } else { 1.0 });
                 }
             }
+            #[cfg_attr(
+                not(any(
+                    target_arch = "aarch64",
+                    all(target_arch = "arm", any(target_os = "android", target_os = "linux"))
+                )),
+                allow(unused_mut)
+            )]
             let mut paths = vec![Path::Scalar];
             #[cfg(target_arch = "aarch64")]
             {

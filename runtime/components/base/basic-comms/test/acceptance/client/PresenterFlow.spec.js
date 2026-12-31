@@ -91,7 +91,8 @@ feature("a host adds the presenter: a member sees its browser on the stage, a gu
             return window.moqui.request("/apps/BasicComms/Calls/searchUsers", {params: {term: memberName}}).then(found => {
                 const memberId = ((found.json || []).find(user => user.label && user.label.indexOf(memberName) >= 0) || {}).value
                 return window.moqui.request("/apps/BasicComms/Chat/createRoom", {method: "POST",
-                    params: {roomName: "Presenter walk", memberUserIds: memberId}})
+                    // not encrypted, or a guest could not join: it would be where an earlier spec set the two up for it
+                    params: {roomName: "Presenter walk", memberUserIds: memberId, encrypted: false}})
             }).then(room => call.request("createCallLink", {name: "Presenter walk", chatRoomId: room.json.chatRoomId}))
                 .then(link => call.request("openCallLink", {callLinkId: link.callLinkId}).then(opened => {
                     call.open(opened.callSessionId)
