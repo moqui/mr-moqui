@@ -73,6 +73,9 @@ const HEAR: Duration = Duration::from_secs(1);
 /// A look by the clock comes up to this part of its period early, in percent and by chance: the server's tabs do not look all at
 /// once, also after it was started again.
 const EARLY: u32 = 25;
+/// Where a look by the clock finds other numbers and nothing else, they may be of a clock that runs, as the hours that someone
+/// works now: they are looked at again after this long, in which hours with two decimals are others.
+const RUNS: Duration = Duration::from_secs(40);
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -161,6 +164,8 @@ struct Part {
     /// the next comes early ([`EARLY`]).
     every: Option<Duration>,
     early: u32,
+    /// Its numbers run on by themselves: a look by the clock goes by the rest.
+    runs: bool,
     /// It writes as it is made, so it cannot be looked at, nor registered again.
     refuses: bool,
     /// The look that is on its way is to register it again before its time is up.
@@ -197,6 +202,7 @@ impl Part {
             restless: false,
             every: None,
             early: some_percent(),
+            runs: false,
             refuses: false,
             renews: false,
             changed: None,
@@ -207,6 +213,36 @@ impl Part {
     fn by_clock(&self) -> Option<Instant> {
         let every = self.every.filter(|_| !self.restless && !self.refuses)?;
         Some(self.at + every * (100 - self.early) / 100)
+    }
+
+    /// What a look by the clock found, which nobody told of: only what is another beside the forms counts, seen twice.
+    fn found_by_clock(&mut self, look: Look) -> Found {
+        let before = self.doubt.take();
+        let Some(shown) = &self.look else {
+            return Found::Nothing;
+        };
+        let is_numbers = shown.alike_beside_numbers(&look);
+        if shown.alike_beside_forms(&look) || (self.runs && is_numbers) {
+            return Found::Nothing;
+        }
+        let Some(before) = before else {
+            self.doubt = Some(look);
+            return Found::Again(if is_numbers { RUNS } else { Duration::ZERO });
+        };
+        if before.alike_beside_forms(&look) {
+            return Found::Another;
+        }
+        if before.alike_beside_numbers(&look) {
+            self.runs = true;
+            return if is_numbers { Found::Nothing } else { Found::Another };
+        }
+        if shown.alike_beside_numbers(&before) {
+            // a row came between the two
+            self.doubt = Some(look);
+            return Found::Again(Duration::ZERO);
+        }
+        self.restless = true;
+        Found::Nothing
     }
 
     fn is_watched(&self) -> bool {
@@ -234,6 +270,15 @@ impl Part {
         let due = waited.map_or(now, |at| at.max(now)) + Duration::from_millis(200) + part_of(spread);
         self.due = Some(self.due.map_or(due, |set| set.min(due)));
     }
+}
+
+/// What a look by the clock comes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Nothing,
+    /// It is looked at once more, after that long.
+    Again(Duration),
+    Another,
 }
 
 /// A request on its way that loads or looks at a part.
@@ -1101,9 +1146,13 @@ impl Session {
             }
             return;
         }
-        // Not told, and not taken for seen: news of it are compared with what is shown.
-        if told.by_clock && part.look.as_ref().is_some_and(|shown| shown.alike_beside_forms(&look)) {
-            part.doubt = None;
+        if told.by_clock {
+            match part.found_by_clock(look) {
+                // not taken for seen: news of it are compared with what is shown
+                Found::Nothing => {}
+                Found::Again(wait) => (part.told, part.due) = (Some(told), Some(now + wait)),
+                Found::Another => self.watch_changed(&flown.key, Some(told)),
+            }
             return;
         }
         if let Some(changed) = &mut part.changed {

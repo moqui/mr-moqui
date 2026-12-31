@@ -221,7 +221,8 @@ record open and who types: **Also here: Ana, Ben (editing)**. What others change
 notice), but for the text of a Knowledge page or a note.
 
 - A list that the server can tell nothing of is [looked at by the clock](#looks-by-the-clock) here too: what came into it is told
-  as "Changed" up to two minutes later, without by whom. What is another in a form alone is left to its own news.
+  as "Changed" up to two minutes later, without by whom. What is another in a form alone is left to its own news. Numbers alone are looked at
+  again after 40 seconds: where they went on, as the hours of a timer that runs, they are no change from then on, and a row that comes is.
 - F5 reads the dialog that is open too, also a quick create and the tray.
 - **The cursor of a list** goes with its record when rows come, go or move, as does the highlight of a board, a calendar, a tree and lanes. When
   the record is gone it stays at the place. Selected rows stay selected, and one that is gone from the list is selected no more. Another

@@ -429,11 +429,11 @@ fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
     at(&mut session, &server, 301);
     assert_eq!(server.looks(), 1, "nobody used it for five minutes");
 
-    let restless = Server::new();
-    *restless.restless.lock().unwrap() = Some(0);
+    let restless = lists();
     let mut session = open(&restless);
     hold(&mut session, &restless);
-    for seconds in [121, 1, 121, 121] {
+    for (name, seconds) in [("Wall", 121), ("Gate", 1), ("Hedge", 121), ("Moat", 121)] {
+        *restless.name.lock().unwrap() = name.to_string();
         at(&mut session, &restless, seconds);
     }
     assert_eq!((restless.looks(), changed(&session)), (2, String::new()));
@@ -448,6 +448,53 @@ fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
     assert_eq!((refuses.looks(), changed(&session)), (1, String::new()));
 }
 
+/// The hours of a clock that runs are others at each look and say nothing: numbers alone are looked at again after a while, and
+/// where they went on the rest is what counts from then on. A row that comes beside them is told, and a number that stays another.
+#[test]
+fn numbers_that_run_on_are_no_change() {
+    let look = |session: &mut Session, server: &Server, name: &str, seconds: u64| {
+        *server.name.lock().unwrap() = name.to_string();
+        at(session, server, seconds);
+        changed(session)
+    };
+    let told = "Changed, F5 reads it";
+    let server = lists();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    assert_eq!(
+        look(&mut session, &server, "Fence 1.53 h", 121),
+        "",
+        "not a number alone"
+    );
+    assert_eq!(look(&mut session, &server, "Fence 1.53 h", 1), told);
+    press(&mut session, &server, Key::F(5));
+    hold(&mut session, &server);
+    assert_eq!(look(&mut session, &server, "Fence 1.56 h", 121), "");
+    assert_eq!(server.looks(), 3);
+    assert_eq!(look(&mut session, &server, "Fence 1.56 h", 1), "");
+    assert_eq!(server.looks(), 3, "not at once");
+    // it is known to run from the second on, and looked at once in each period
+    for (at, hours, looks) in [(41, "1.58", 4), (121, "1.61", 5), (41, "1.63", 5), (121, "1.65", 6)] {
+        assert_eq!(look(&mut session, &server, &format!("Fence {hours} h"), at), "");
+        assert_eq!(server.looks(), looks, "{hours}");
+    }
+    assert_eq!(look(&mut session, &server, "Fence 1.68 h, Wall 2 h", 121), "");
+    assert_eq!(look(&mut session, &server, "Fence 1.69 h, Wall 2 h", 1), told);
+
+    let server = lists();
+    *server.name.lock().unwrap() = "Fence 5".to_string();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    assert_eq!(look(&mut session, &server, "Fence 6", 121), "");
+    assert_eq!(look(&mut session, &server, "Fence 6", 41), told);
+    // a row that comes between the two looks
+    press(&mut session, &server, Key::F(5));
+    hold(&mut session, &server);
+    assert_eq!(look(&mut session, &server, "Fence 7", 121), "");
+    assert_eq!(look(&mut session, &server, "Fence 7, Wall", 41), "");
+    assert_eq!(look(&mut session, &server, "Fence 7, Wall", 1), told);
+}
+
 /// The record of a form is told of by itself: a look by the clock says nothing of it, and does not take it for seen.
 #[test]
 fn a_look_by_the_clock_leaves_a_form_to_its_news() {
@@ -456,7 +503,7 @@ fn a_look_by_the_clock_leaves_a_form_to_its_news() {
     hold(&mut session, &server);
     *server.name.lock().unwrap() = "Wall".to_string();
     at(&mut session, &server, 121);
-    at(&mut session, &server, 1);
+    at(&mut session, &server, 41);
     assert_eq!((server.looks(), changed(&session)), (1, String::new()));
     // of the load before the look: what is shown is still that one
     let (_, _, load) = part(&server);

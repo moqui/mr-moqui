@@ -86,6 +86,8 @@ pub struct Look {
     all: Shown,
     /// Without the forms of one record.
     beside_forms: Shown,
+    /// So, with one number as good as another.
+    beside_numbers: u64,
     /// The minute of the hour it was made in.
     made: u8,
 }
@@ -154,6 +156,9 @@ static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
         .expect("a fixed pattern")
 });
 
+/// A number, with the marks in it.
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:[.,]\d+)*").expect("a fixed pattern"));
+
 impl Look {
     /// What the document `text` (a `tui` answer) shows, made now; none for one that is no JSON.
     pub fn of(text: &str) -> Option<Self> {
@@ -168,9 +173,11 @@ impl Look {
         let ago = ago.as_ref().and_then(ago_words);
         let all = Shown::of(&value.to_string(), ago.as_ref());
         leave_forms(&mut value);
+        let beside = value.to_string();
         Some(Self {
             all,
-            beside_forms: Shown::of(&value.to_string(), ago.as_ref()),
+            beside_forms: Shown::of(&beside, ago.as_ref()),
+            beside_numbers: hash_of(NUMBER.replace_all(&beside, "~").as_ref()),
             made,
         })
     }
@@ -185,6 +192,11 @@ impl Look {
     /// a form are watched whoever read them, so what is another in one is told by itself.
     pub fn alike_beside_forms(&self, other: &Self) -> bool {
         self.beside_forms.alike(self.made, &other.beside_forms, other.made)
+    }
+
+    /// So, whatever the numbers in it are: the hours of a clock that runs are others each time, and a row more is not.
+    pub fn alike_beside_numbers(&self, other: &Self) -> bool {
+        self.beside_numbers == other.beside_numbers
     }
 }
 
@@ -310,6 +322,17 @@ mod tests {
             assert!(!one.alike(&other));
             assert_eq!(one.alike_beside_forms(&other), alike);
         }
+    }
+
+    /// The hours of a clock that runs are another number and no more; a row that came is more, with whatever numbers.
+    #[test]
+    fn a_number_is_no_row() {
+        let rows = |rows: &str| look(&format!(r#"{{"c":[{{"t":"list","rows":[{rows}]}}]}}"#), 4);
+        let one = rows(r#"["Fence","1.53"]"#);
+        assert!(!one.alike_beside_forms(&rows(r#"["Fence","1,001.6"]"#)));
+        assert!(one.alike_beside_numbers(&rows(r#"["Fence","1,001.6"]"#)));
+        assert!(!one.alike_beside_numbers(&rows(r#"["Fence","1.53"],["Wall","2"]"#)));
+        assert!(!one.alike_beside_numbers(&rows(r#"["Wall","1.53"]"#)));
     }
 
     /// The time a screen was made at is another each time; a time in it that is no such one is not.
