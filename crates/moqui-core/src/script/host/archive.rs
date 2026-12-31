@@ -24,7 +24,8 @@
 //!     lower-case hex (or unpadded base64url): the same value for the same key and message, refused without a key
 //! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes, before anything is written
 //! ec.resource.extractArchive(source, targetDir, limits)        -> {entries: [{path, size}], skipped: [{path, reason}]}
-//!     a tar, gzip-compressed or not; regular files only, no absolute or parent paths, limits {maxBytes, maxEntries}:
+//!     a tar, gzip-compressed or not, or a zip (stored or deflated; an encrypted entry or a duplicate name refuses it
+//!     whole); regular files only, no absolute or parent paths, limits {maxBytes, maxEntries, entries: [path or name]}:
 //!     the archive is read through first, and one past a limit is refused with nothing written
 //! ec.resource.readLines(location, offset, maxLines, maxBytes)  -> {lines, nextOffset, done}
 //!     lines from a byte offset, so a long file is read in checkpointed pieces
@@ -65,6 +66,76 @@ fn reader_at(location: &str, offset: u64) -> Result<crate::resource::source::Sou
         .map_err(HostError::Context)?
         .ok_or_else(|| HostError::message(format!("no file at {location}")))?;
     Ok(crate::resource::source::SourceReader::from(opened.source, offset))
+}
+
+/// A seekable view of a resource source for readers that need random access (zip).
+struct SourceSeek {
+    source: std::sync::Arc<dyn crate::resource::source::ByteSource>,
+    at: u64,
+}
+
+impl SourceSeek {
+    fn open(location: &str) -> Result<Self, HostError> {
+        let opened = with_ec(|ec| ec.factory().resource().open(location))?
+            .map_err(HostError::Context)?
+            .ok_or_else(|| HostError::message(format!("no file at {location}")))?;
+        Ok(Self {
+            source: opened.source,
+            at: 0,
+        })
+    }
+}
+
+impl Read for SourceSeek {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.at >= self.source.len() {
+            return Ok(0);
+        }
+        let want = usize::try_from(self.source.len() - self.at)
+            .unwrap_or(buf.len())
+            .min(buf.len())
+            .min(1024 * 1024);
+        let data = self
+            .source
+            .read_at(self.at, want)
+            .map_err(|err| std::io::Error::other(err.message().to_string()))?;
+        let count = data.len().min(buf.len());
+        buf[..count].copy_from_slice(&data[..count]);
+        self.at += count as u64;
+        Ok(count)
+    }
+}
+
+impl std::io::Seek for SourceSeek {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        let next = match pos {
+            std::io::SeekFrom::Start(at) => at,
+            std::io::SeekFrom::Current(delta) => {
+                let next = i128::from(self.at) + i128::from(delta);
+                if next < 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "invalid seek before the start",
+                    ));
+                }
+                u64::try_from(next)
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid seek"))?
+            }
+            std::io::SeekFrom::End(delta) => {
+                let next = i128::from(self.source.len()) + i128::from(delta);
+                if next < 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "invalid seek before the start",
+                    ));
+                }
+                u64::try_from(next)
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid seek"))?
+            }
+        };
+        self.at = next;
+        Ok(self.at)
+    }
 }
 
 /// A reader that fails once more than `limit` bytes pass through it, so an archive cannot expand without bound.
@@ -190,21 +261,69 @@ fn resource_gunzip(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Value::F64((limit - limited.left) as f64).into())
 }
 
-/// The relative path of a tar entry when it is safe to write under the target: plain names only.
-fn safe_path(path: &std::path::Path) -> Option<String> {
+/// The relative path of an archive entry when it is safe to write under the target: plain names only.
+/// `/` and `\` both separate parts, so a zip or tar reads the same on every host. A NUL, a colon, a control
+/// character, an empty part, `.` or `..` refuses the name.
+fn safe_path(name: &str) -> Option<String> {
+    if name.is_empty()
+        || name.len() > 1024
+        || name.contains('\0')
+        || name.contains(':')
+        || name.chars().any(char::is_control)
+        || name.starts_with('/')
+        || name.starts_with('\\')
+    {
+        return None;
+    }
     let mut parts = Vec::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::Normal(name) => parts.push(name.to_str()?.to_string()),
-            std::path::Component::CurDir => {}
-            _ => return None,
+    for part in name.split(['/', '\\']) {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
         }
+        #[cfg(windows)]
+        if windows_bad_component(part) {
+            return None;
+        }
+        parts.push(part.to_string());
     }
     if parts.is_empty() {
         None
     } else {
         Some(parts.join("/"))
     }
+}
+
+/// A Windows path part the Win32 namespace would treat as a device, or that it would strip to another name.
+#[cfg(windows)]
+fn windows_bad_component(part: &str) -> bool {
+    if part.ends_with('.') || part.ends_with(' ') {
+        return true;
+    }
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches([' ', '.']);
+    if stem.len() < 3 {
+        return false;
+    }
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$" | "CONFIG$"
+    ) || (upper.len() == 4
+        && (upper.starts_with("COM") || upper.starts_with("LPT"))
+        && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+}
+
+fn delete_written(base: &str, paths: &[String]) {
+    for path in paths {
+        let location = format!("{base}/{path}");
+        let _ = with_ec(|ec| ec.factory().resource().delete(&location));
+    }
+}
+
+fn zip_method_ok(method: zip::CompressionMethod) -> bool {
+    matches!(
+        method,
+        zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+    )
 }
 
 /// The number a value is, as a script number reads: none for anything else.
@@ -240,6 +359,181 @@ fn tar_entries<'a>(
         .map_err(|err| HostError::message(format!("{source} is not a tar archive: {err}")))
 }
 
+fn filter_matches(path: &str, filter: &[String]) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    filter.iter().any(|want| path == want || name == want)
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+fn extract_zip_archive(
+    source: &str,
+    target: &str,
+    max_bytes: u64,
+    max_entries: usize,
+    filter: &[String],
+) -> Result<Ret, HostError> {
+    use std::io::Seek as _;
+    let mut cursor = SourceSeek::open(source)?;
+    cursor
+        .seek(std::io::SeekFrom::Start(0))
+        .map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|err| HostError::message(format!("{source} is not a zip archive: {err}")))?;
+    if archive.len() > max_entries {
+        return Err(HostError::message(format!(
+            "{source} is not unpacked: it has more than {max_entries} files"
+        )));
+    }
+    if archive.has_duplicate_names() {
+        return Err(HostError::message(format!(
+            "{source} is not unpacked: it has duplicate entry names"
+        )));
+    }
+    let mut skipped = Vec::new();
+    let mut skip = |path: String, reason: &str| {
+        let mut map = indexmap::IndexMap::default();
+        map.insert("path".to_string(), Value::String(path));
+        map.insert("reason".to_string(), Value::string(reason));
+        skipped.push(Value::Map(map));
+    };
+    let mut selected: Vec<(usize, String, u64)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut count = 0_usize;
+    let mut matched = 0_usize;
+    let mut total = 0_u64;
+    for index in 0..archive.len() {
+        let file = archive
+            .by_index_raw(index)
+            .map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
+        if file.is_dir() {
+            continue;
+        }
+        count += 1;
+        if count > max_entries {
+            return Err(HostError::message(format!(
+                "{source} is not unpacked: it has more than {max_entries} files"
+            )));
+        }
+        let raw = file
+            .name()
+            .map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?
+            .to_string();
+        if file.encrypted() {
+            return Err(HostError::message(format!(
+                "{source} is not unpacked: {raw} is encrypted"
+            )));
+        }
+        if !zip_method_ok(file.compression()) {
+            return Err(HostError::message(format!(
+                "{source} is not unpacked: {raw} uses a compression method that is not stored or deflated"
+            )));
+        }
+        if !filter_matches(&raw, filter) {
+            continue;
+        }
+        matched += 1;
+        if !file.is_file() {
+            skip(raw, "not a regular file");
+            continue;
+        }
+        let Some(path) = safe_path(&raw) else {
+            skip(raw, "an absolute or parent path");
+            continue;
+        };
+        if !seen.insert(path.clone()) {
+            return Err(HostError::message(format!(
+                "{source} is not unpacked: it has duplicate entry names"
+            )));
+        }
+        let size = file.size();
+        total = total
+            .checked_add(size)
+            .filter(|total| *total <= max_bytes)
+            .ok_or_else(|| {
+                HostError::message(format!(
+                    "{source} is not unpacked: its files expand past {max_bytes} bytes"
+                ))
+            })?;
+        selected.push((index, path, size));
+    }
+    if !filter.is_empty() && matched == 0 {
+        return Err(HostError::message(format!(
+            "{source} has no entry named {}",
+            filter.join(", ")
+        )));
+    }
+    if !filter.is_empty() && selected.is_empty() {
+        return Err(HostError::message(format!(
+            "{source} has no usable entry named {}",
+            filter.join(", ")
+        )));
+    }
+    let base = target.trim_end_matches('/').to_string();
+    let mut written = Vec::new();
+    let mut written_paths = Vec::new();
+    let mut remaining = max_bytes;
+    let fail_write = |base: &str, written_paths: &[String], path: &str, err: HostError| {
+        delete_written(base, written_paths);
+        let location = format!("{base}/{path}");
+        let _ = with_ec(|ec| ec.factory().resource().delete(&location));
+        err
+    };
+    for (index, path, size) in selected {
+        let mut file = archive
+            .by_index(index)
+            .map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
+        let location = format!("{base}/{path}");
+        let before = remaining;
+        let result = {
+            let mut limited = Limited {
+                inner: &mut file,
+                left: remaining,
+            };
+            let result = with_ec(|ec| ec.factory().resource().write_from(&location, &mut limited, Some(size)));
+            let used = before - limited.left;
+            (result, used)
+        };
+        let (result, used) = result;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                return Err(fail_write(
+                    &base,
+                    &written_paths,
+                    &path,
+                    HostError::message(format!("cannot write {path}: {}", err.message())),
+                ));
+            }
+            Err(err) => {
+                return Err(fail_write(&base, &written_paths, &path, err));
+            }
+        }
+        if used != size {
+            return Err(fail_write(
+                &base,
+                &written_paths,
+                &path,
+                HostError::message(format!(
+                    "cannot write {path}: the archive gave {used} bytes, not its {size}"
+                )),
+            ));
+        }
+        remaining = before - used;
+        written_paths.push(path.clone());
+        let mut map = indexmap::IndexMap::default();
+        map.insert("path".to_string(), Value::String(path));
+        map.insert("size".to_string(), Value::I64(size as i64));
+        written.push(Value::Map(map));
+    }
+    let mut result = indexmap::IndexMap::default();
+    result.insert("entries".to_string(), Value::List(written));
+    result.insert("skipped".to_string(), Value::List(skipped));
+    Ok(Value::Map(result).into())
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
@@ -251,22 +545,74 @@ fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let limit = |name: &str, default: f64| number_of(limits.as_ref().and_then(|map| map.get(name))).unwrap_or(default);
     let max_bytes = limit("maxBytes", 4.0 * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
     let max_entries = limit("maxEntries", 1_000_000.0).max(0.0) as usize;
+    let filter: Vec<String> = match limits.as_ref().and_then(|map| map.get("entries")) {
+        Some(Value::List(names)) => names
+            .iter()
+            .map(moqui_lib::object::to_plain_string)
+            .filter(|name| !name.is_empty())
+            .collect(),
+        Some(Value::Null) | None => Vec::new(),
+        Some(_) => return Err(HostError::message("extractArchive entries must be a list of names")),
+    };
+    let mut head = [0u8; 4];
+    let read = reader_at(&source, 0)?.read(&mut head).unwrap_or(0);
+    if read >= 2 && &head[..2] == b"PK" {
+        return extract_zip_archive(&source, &target, max_bytes, max_entries, &filter);
+    }
     // the whole archive is read once for its count and size, so one past a limit has written nothing (ASVS 5.2.3)
     let mut count = 0_usize;
+    let mut matched = 0_usize;
+    let mut usable = 0_usize;
+    let mut seen = std::collections::HashSet::new();
     let mut archive = tar_at(&source, max_bytes)?;
     for entry in tar_entries(&source, &mut archive)? {
         let entry = entry.map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
-        count += usize::from(!entry.header().entry_type().is_dir());
+        if entry.header().entry_type().is_dir() {
+            continue;
+        }
+        count += 1;
         if count > max_entries {
             return Err(HostError::message(format!(
                 "{source} is not unpacked: it has more than {max_entries} files"
             )));
         }
+        let raw = entry
+            .path()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let path = entry.header().entry_type().is_file().then(|| safe_path(&raw)).flatten();
+        if let Some(path) = path.as_ref() {
+            if !seen.insert(path.clone()) {
+                return Err(HostError::message(format!(
+                    "{source} is not unpacked: it has duplicate entry names"
+                )));
+            }
+        }
+        if filter_matches(&raw, &filter) {
+            matched += 1;
+            if path.is_some() {
+                usable += 1;
+            }
+        }
+    }
+    if !filter.is_empty() && matched == 0 {
+        return Err(HostError::message(format!(
+            "{source} has no entry named {}",
+            filter.join(", ")
+        )));
+    }
+    if !filter.is_empty() && usable == 0 {
+        return Err(HostError::message(format!(
+            "{source} has no usable entry named {}",
+            filter.join(", ")
+        )));
     }
     let mut archive = tar_at(&source, max_bytes)?;
     let entries = tar_entries(&source, &mut archive)?;
     let base = target.trim_end_matches('/').to_string();
     let mut written = Vec::new();
+    let mut written_paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut skipped = Vec::new();
     let mut skip = |path: String, reason: &str| {
         let mut map = indexmap::IndexMap::default();
@@ -280,6 +626,9 @@ fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
             .path()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
+        if !filter_matches(&raw, &filter) {
+            continue;
+        }
         let kind = entry.header().entry_type();
         if kind.is_dir() {
             continue;
@@ -288,16 +637,25 @@ fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
             skip(raw, "not a regular file");
             continue;
         }
-        let Some(path) = entry.path().ok().and_then(|p| safe_path(&p)) else {
+        let Some(path) = safe_path(&raw) else {
             skip(raw, "an absolute or parent path");
             continue;
         };
+        if !seen.insert(path.clone()) {
+            delete_written(&base, &written_paths);
+            return Err(HostError::message(format!(
+                "{source} is not unpacked: it has duplicate entry names"
+            )));
+        }
         let size = entry.size();
         let location = format!("{base}/{path}");
         let result = with_ec(|ec| ec.factory().resource().write_from(&location, &mut entry, Some(size)))?;
         if let Err(err) = result {
+            delete_written(&base, &written_paths);
+            let _ = with_ec(|ec| ec.factory().resource().delete(&location));
             return Err(HostError::message(format!("cannot write {path}: {}", err.message())));
         }
+        written_paths.push(path.clone());
         let mut map = indexmap::IndexMap::default();
         map.insert("path".to_string(), Value::String(path));
         map.insert("size".to_string(), Value::I64(size as i64));
@@ -393,7 +751,7 @@ fn resource_write_tar_gz(call: &mut Call<'_>) -> Result<Ret, HostError> {
     for item in &entries {
         let path = entry_text(item, "path");
         let location = entry_text(item, "location");
-        let Some(path) = safe_path(std::path::Path::new(&path)) else {
+        let Some(path) = safe_path(&path) else {
             return Err(HostError::message(format!("{path} is not a relative path")));
         };
         let bytes = with_ec(|ec| ec.factory().resource().get(&location))?
@@ -441,5 +799,19 @@ mod tests {
             )),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
+    }
+
+    #[test]
+    fn archive_paths_refuse_parent_nul_colon_and_backslash_parents() {
+        assert_eq!(safe_path("pkg/Loinc.csv").as_deref(), Some("pkg/Loinc.csv"));
+        assert_eq!(safe_path("pkg\\Loinc.csv").as_deref(), Some("pkg/Loinc.csv"));
+        assert!(safe_path("../escape.txt").is_none());
+        assert!(safe_path("..\\..\\outside.txt").is_none());
+        assert!(safe_path("/etc/passwd").is_none());
+        assert!(safe_path("file.txt:stream").is_none());
+        assert!(safe_path("foo\0bar").is_none());
+        assert!(safe_path("foo/./bar").is_none());
+        assert!(safe_path("foo//bar").is_none());
+        assert!(safe_path("").is_none());
     }
 }

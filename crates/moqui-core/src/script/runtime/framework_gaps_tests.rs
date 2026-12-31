@@ -477,11 +477,8 @@ fn resource_stream_reads_a_window() {
 }
 
 fn set_dir(dir: &std::path::Path) {
-    crate::script::set_context_name(
-        "dir",
-        moqui_lib::object::Value::string(format!("file://{}", dir.display())),
-    )
-    .unwrap();
+    // a plain path, not a `file://` URL: on Windows a drive letter would read as the URL's authority
+    crate::script::set_context_name("dir", moqui_lib::object::Value::string(dir.display().to_string())).unwrap();
 }
 
 #[test]
@@ -1700,6 +1697,376 @@ fn resource_digests_archives_and_line_windows() {
             const out = ec.resource.extractArchive(dir + "/round.tar.gz", dir + "/round", {});
             return out.entries.length === 1 && ec.resource.getLocationText(dir + "/round/a/abc.txt") === "abc";
         })()"#,
+    );
+    // entries: only the named files, by path or by name; none matched is refused, as a missing zip entry is
+    holds(
+        r#"(function () {
+            const one = ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/tarf", {entries: ["rows.sql"]});
+            let missing = false;
+            try { ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/tarm", {entries: ["nope.sql"]}); }
+            catch (e) { missing = String(e.message).includes("has no entry named nope.sql"); }
+            let skipped = false;
+            try { ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/tars", {entries: ["link"]}); }
+            catch (e) { skipped = String(e.message).includes("has no usable entry named link"); }
+            return one.entries.length === 1 && one.entries[0].path === "dump/rows.sql" && one.skipped.length === 0 && missing
+                && skipped && ec.resource.getLocationText(dir + "/tarf/dump/rows.sql") === "first\r\nsecond\nthird";
+        })()"#,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    clear_context_stack();
+}
+
+/// A loopback HTTP stub answering each connection with the next of `replies` (whole HTTP response text). It stops
+/// when `stop` is set or the replies run out, and gives back the requests' headers as read.
+#[cfg(feature = "http")]
+fn http_stub(
+    replies: Vec<String>,
+) -> (
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<Vec<String>>,
+) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("addr").port();
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stop_flag = std::sync::Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut queue: std::collections::VecDeque<String> = replies.into();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !stop_flag.load(Ordering::SeqCst) && !queue.is_empty() && std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 1024];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") && request.len() < 65_536 {
+                        match stream.read(&mut buffer) {
+                            Ok(0) | Err(_) => break,
+                            Ok(count) => request.extend_from_slice(&buffer[..count]),
+                        }
+                    }
+                    seen.push(String::from_utf8_lossy(&request).into_owned());
+                    let reply = queue.pop_front().unwrap_or_default();
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+        seen
+    });
+    (format!("http://127.0.0.1:{port}"), stop, handle)
+}
+
+/// `RestClient.download()`: a 2xx body streams into the file (never a script string), checked for its MD5 and byte
+/// limit, and a failed download leaves neither a half file nor a stale target.
+#[test]
+#[cfg(feature = "http")]
+fn rest_download_streams_to_a_file_with_limits_and_md5() {
+    use std::sync::atomic::Ordering;
+    let dir = std::env::temp_dir().join(format!("moqui-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "LOINC_NUM,LONG_COMMON_NAME\n1234-5,Test";
+    let digest = {
+        use md5::Digest as _;
+        md5::Md5::digest(body.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let ok_reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let big = "x".repeat(200);
+    let replies = vec![
+        ok_reply.clone(),
+        ok_reply.clone(),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            big.len(),
+            big
+        ),
+        format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{big}"),
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 13\r\nConnection: close\r\n\r\nno such loinc".to_string(),
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/nowhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_string(),
+        format!("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreplaced"),
+        ok_reply.clone(),
+    ];
+    let (base, stop, server) = http_stub(replies);
+    std::fs::write(dir.join("kept.bin"), "kept").unwrap();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    clear_context_stack();
+    set_dir(&dir);
+    let script = format!(
+        r#"(function () {{
+            const base = {base:?};
+            const md5 = {digest:?};
+            const first = ec.service.rest().uri(base + "/ok").basicAuth("loinc-user", "s3cret")
+                .download(dir + "/body.csv", {{md5: md5}});
+            if (!(first.statusCode === 200 && first.downloaded === true && first.location === dir + "/body.csv"
+                && first.size === {length} && first.md5 === md5 && first.text() === "" && first.bytes().length === 0))
+                return "first " + JSON.stringify({{status: first.statusCode, downloaded: first.downloaded,
+                    size: first.size, md5: first.md5, text: first.text()}});
+            let said = "";
+            try {{ ec.service.rest().uri(base + "/bad-md5")
+                .download(dir + "/bad.bin", {{md5: "00000000000000000000000000000000"}}); return "bad-md5 accepted"; }}
+            catch (e) {{ said = String(e.message); if (!said.includes("MD5")) return "bad-md5 " + said; }}
+            if (ec.resource.getLocationReference(dir + "/bad.bin").exists) return "bad-md5 wrote";
+            try {{ ec.service.rest().uri(base + "/over-length").download(dir + "/over.bin", {{maxBytes: 10}});
+                return "over-length accepted"; }}
+            catch (e) {{ said = String(e.message);
+                if (!said.includes("more than the 10-byte limit")) return "over-length " + said; }}
+            if (ec.resource.getLocationReference(dir + "/over.bin").exists) return "over-length wrote";
+            try {{ ec.service.rest().uri(base + "/over-stream").download(dir + "/stream.bin", {{maxBytes: 10}});
+                return "over-stream accepted"; }}
+            catch (e) {{ said = String(e.message);
+                if (!said.includes("larger than 10 bytes")) return "over-stream " + said; }}
+            if (ec.resource.getLocationReference(dir + "/stream.bin").exists) return "over-stream wrote";
+            const missing = ec.service.rest().uri(base + "/missing").download(dir + "/kept.bin", {{}});
+            if (!(missing.statusCode === 404 && missing.downloaded === false
+                && missing.text() === "no such loinc")) return "missing " + missing.statusCode + " " + missing.text();
+            if (ec.resource.getLocationText(dir + "/kept.bin") !== "kept") return "missing wrote";
+            const moved = ec.service.rest().uri(base + "/moved").followRedirects(false)
+                .download(dir + "/moved.bin", {{}});
+            if (!(moved.statusCode === 302 && moved.downloaded === false)) return "moved " + moved.statusCode;
+            if (ec.resource.getLocationReference(dir + "/moved.bin").exists) return "moved wrote";
+            let denied = false;
+            try {{ ec.service.rest().uri("http://127.0.0.1:9/denied").denyInternal()
+                .download(dir + "/denied.bin", {{}}); }}
+            catch (e) {{ denied = true; }}
+            if (!denied) return "denyInternal accepted";
+            if (ec.resource.getLocationReference(dir + "/denied.bin").exists) return "denyInternal wrote";
+            const replaced = ec.service.rest().uri(base + "/replace").download(dir + "/body.csv", {{}});
+            if (!(replaced.downloaded === true && replaced.size === 8
+                && ec.resource.getLocationText(dir + "/body.csv") === "replaced"))
+                return "replace " + JSON.stringify({{downloaded: replaced.downloaded, size: replaced.size,
+                    text: ec.resource.getLocationText(dir + "/body.csv")}});
+            try {{ ec.service.rest().uri(base + "/keep")
+                .download(dir + "/body.csv", {{md5: "00000000000000000000000000000000"}}); return "keep accepted"; }}
+            catch (e) {{ said = String(e.message); if (!said.includes("MD5")) return "keep " + said; }}
+            if (ec.resource.getLocationText(dir + "/body.csv") !== "replaced") return "keep wrote";
+            return true;
+        }})()"#,
+        length = body.len(),
+    );
+    let result = eval_condition(&script);
+    stop.store(true, Ordering::SeqCst);
+    let seen = server.join().expect("server thread");
+    let ok = result.unwrap();
+    assert!(ok, "{ok}");
+    assert_eq!(std::fs::read_to_string(dir.join("body.csv")).unwrap(), "replaced");
+    assert_eq!(std::fs::read_to_string(dir.join("kept.bin")).unwrap(), "kept");
+    let authorization = seen[0]
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+        .and_then(|line| line.split_once(':').map(|(_, value)| value.trim().to_string()));
+    assert_eq!(
+        authorization.as_deref(),
+        Some("Basic bG9pbmMtdXNlcjpzM2NyZXQ="),
+        "{seen:?}"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".part-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    clear_context_stack();
+}
+
+/// A stored zip of the given names and bodies, including a repeated name ZipWriter would refuse.
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffff_u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn push_u16(out: &mut Vec<u8>, value: u16) {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    fn push_u32(out: &mut Vec<u8>, value: u32) {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let name = name.as_bytes();
+        let crc = crc32(data);
+        let offset = u32::try_from(out.len()).expect("zip offset");
+        let size = u32::try_from(data.len()).expect("zip size");
+        let name_len = u16::try_from(name.len()).expect("zip name");
+        push_u32(&mut out, 0x0403_4b50);
+        push_u16(&mut out, 20);
+        push_u16(&mut out, 0);
+        push_u16(&mut out, 0);
+        push_u16(&mut out, 0);
+        push_u16(&mut out, 0);
+        push_u32(&mut out, crc);
+        push_u32(&mut out, size);
+        push_u32(&mut out, size);
+        push_u16(&mut out, name_len);
+        push_u16(&mut out, 0);
+        out.extend_from_slice(name);
+        out.extend_from_slice(data);
+        push_u32(&mut central, 0x0201_4b50);
+        push_u16(&mut central, 20);
+        push_u16(&mut central, 20);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u32(&mut central, crc);
+        push_u32(&mut central, size);
+        push_u32(&mut central, size);
+        push_u16(&mut central, name_len);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u16(&mut central, 0);
+        push_u32(&mut central, 0);
+        push_u32(&mut central, offset);
+        central.extend_from_slice(name);
+    }
+    let count = u16::try_from(entries.len()).expect("zip count");
+    let cd_offset = u32::try_from(out.len()).expect("zip directory");
+    let cd_size = u32::try_from(central.len()).expect("zip directory size");
+    out.extend_from_slice(&central);
+    push_u32(&mut out, 0x0605_4b50);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, 0);
+    push_u16(&mut out, count);
+    push_u16(&mut out, count);
+    push_u32(&mut out, cd_size);
+    push_u32(&mut out, cd_offset);
+    push_u16(&mut out, 0);
+    out
+}
+
+/// zip archives unpack without holding the file whole: stored and deflated entries, an `entries` filter, symlinks and
+/// unsafe names skipped, and the limits, filter and encryption checked before anything is written.
+#[test]
+fn extract_archive_unpacks_zip_with_an_entry_filter() {
+    let dir = std::env::temp_dir().join(format!("moqui-zip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let csv = "LOINC_NUM,LONG_COMMON_NAME\n1234-5,Test\n";
+    let readme = "a readme that deflates a little, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    {
+        use std::io::Write as _;
+        let file = std::fs::File::create(dir.join("loinc.zip")).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        writer.add_directory("pkg/", stored).unwrap();
+        writer.start_file("pkg/Loinc.csv", stored).unwrap();
+        writer.write_all(csv.as_bytes()).unwrap();
+        writer.start_file("pkg/readme.txt", deflated).unwrap();
+        writer.write_all(readme.as_bytes()).unwrap();
+        writer.add_symlink("pkg/link", "/etc/passwd", stored).unwrap();
+        writer.start_file("../escape.txt", stored).unwrap();
+        writer.write_all(b"escape").unwrap();
+        writer.start_file("..\\outside.txt", stored).unwrap();
+        writer.write_all(b"backslash").unwrap();
+        writer.start_file("pkg/file.txt:ads", stored).unwrap();
+        writer.write_all(b"ads").unwrap();
+        writer.finish().unwrap();
+        // ZipWriter refuses a second file of the same name; a hostile archive can still carry one
+        std::fs::write(
+            dir.join("dup.zip"),
+            stored_zip(&[("same.txt", b"one"), ("same.txt", b"two")]),
+        )
+        .unwrap();
+        let file = std::fs::File::create(dir.join("enc.zip")).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer.start_file("secret.txt", stored).unwrap();
+        writer.write_all(b"sshh").unwrap();
+        writer.finish().unwrap();
+    }
+    // mark the one entry encrypted in its local and central headers
+    let mut bytes = std::fs::read(dir.join("enc.zip")).unwrap();
+    for index in 0..bytes.len() {
+        let flag_at = if bytes[index..].starts_with(b"PK\x03\x04") {
+            Some(index + 6)
+        } else if bytes[index..].starts_with(b"PK\x01\x02") {
+            Some(index + 8)
+        } else {
+            None
+        };
+        if let Some(at) = flag_at.filter(|at| at + 2 <= bytes.len()) {
+            let flags = u16::from_le_bytes([bytes[at], bytes[at + 1]]) | 1;
+            bytes[at..at + 2].copy_from_slice(&flags.to_le_bytes());
+        }
+    }
+    std::fs::write(dir.join("enc.zip"), bytes).unwrap();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    clear_context_stack();
+    set_dir(&dir);
+    holds(
+        r#"(function () {
+            const all = ec.resource.extractArchive(dir + "/loinc.zip", dir + "/zipall", {});
+            if (all.entries.length !== 2) return false;
+            if (all.skipped.length !== 4) return false;
+            const reasons = {};
+            for (const item of all.skipped) reasons[item.path] = item.reason;
+            if (reasons["pkg/link"] !== "not a regular file") return false;
+            if (reasons["../escape.txt"] !== "an absolute or parent path") return false;
+            if (reasons["..\\outside.txt"] !== "an absolute or parent path") return false;
+            if (reasons["pkg/file.txt:ads"] !== "an absolute or parent path") return false;
+            if (ec.resource.getLocationText(dir + "/zipall/pkg/Loinc.csv") !== "LOINC_NUM,LONG_COMMON_NAME\n1234-5,Test\n")
+                return false;
+            if (!ec.resource.getLocationReference(dir + "/zipall/pkg/readme.txt").exists) return false;
+            const one = ec.resource.extractArchive(dir + "/loinc.zip", dir + "/zipone", {entries: ["Loinc.csv"]});
+            if (one.entries.length !== 1 || one.entries[0].path !== "pkg/Loinc.csv") return false;
+            if (ec.resource.getLocationReference(dir + "/zipone/pkg/readme.txt").exists) return false;
+            const refused = (target, limits, fragment) => {
+                try { ec.resource.extractArchive(dir + "/loinc.zip", dir + target, limits); return false; }
+                catch (e) { return String(e.message).includes(fragment); }
+            };
+            return refused("zipnone", {entries: ["nope.csv"]}, "has no entry named nope.csv")
+                && refused("zipskip", {entries: ["link"]}, "has no usable entry named link")
+                && refused("zipbad", {entries: "Loinc.csv"}, "must be a list of names")
+                && refused("zipmax", {maxEntries: 1}, "more than 1 files")
+                && !ec.resource.getLocationReference(dir + "/zipmax/pkg/Loinc.csv").exists
+                && refused("zipbytes", {maxBytes: 10}, "expand past 10 bytes")
+                && !ec.resource.getLocationReference(dir + "/zipbytes/pkg/Loinc.csv").exists;
+        })()"#,
+    );
+    holds(
+        r#"(function () {
+            try { ec.resource.extractArchive(dir + "/enc.zip", dir + "/zipe", {}); return false; }
+            catch (e) { return String(e.message).includes("is encrypted"); }
+        })() && !ec.resource.getLocationReference(dir + "/zipe/secret.txt").exists"#,
+    );
+    holds(
+        r#"(function () {
+            try { ec.resource.extractArchive(dir + "/dup.zip", dir + "/dup", {}); return false; }
+            catch (e) { return String(e.message).includes("duplicate entry names"); }
+        })() && !ec.resource.getLocationReference(dir + "/dup/same.txt").exists"#,
     );
     let _ = std::fs::remove_dir_all(&dir);
     clear_context_stack();
