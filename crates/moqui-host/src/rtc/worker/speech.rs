@@ -46,6 +46,7 @@ use moqui_llm::speech::SpeechUse;
 
 use super::super::agent::OUT_RATE;
 use super::super::voice::SPEECH_RATE;
+use super::talking::Talker;
 
 /// The longest an endpoint may take to transcribe a turn.
 const ENDPOINT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -73,6 +74,11 @@ pub(crate) trait Voices: Send + Sync {
 
     /// What hears and what speaks, for `session.ready` (`None`: nothing hears).
     fn labels(&self) -> (Option<String>, String);
+
+    /// What talks with a person of the call, with `hear` `live`.
+    fn talker(&self) -> Option<Arc<dyn Talker>> {
+        None
+    }
 
     /// Whether the leg's principal may make another call now: Err `quotaExceeded` when its quota is spent.
     ///
@@ -165,6 +171,7 @@ pub(crate) struct Bound {
     hear: Option<Target>,
     speak: Target,
     meter: Option<Arc<dyn Meter>>,
+    talker: Option<Arc<dyn Talker>>,
 }
 
 impl Bound {
@@ -173,6 +180,7 @@ impl Bound {
             hear,
             speak,
             meter: None,
+            talker: None,
         }
     }
 
@@ -180,6 +188,13 @@ impl Bound {
     #[must_use]
     pub(crate) fn with_meter(mut self, meter: Arc<dyn Meter>) -> Bound {
         self.meter = Some(meter);
+        self
+    }
+
+    /// The same models, and what talks.
+    #[must_use]
+    pub(crate) fn with_talker(mut self, talker: Arc<dyn Talker>) -> Bound {
+        self.talker = Some(talker);
         self
     }
 
@@ -286,6 +301,10 @@ impl Voices for Bound {
     fn labels(&self) -> (Option<String>, String) {
         let label = |target: &Target| format!("{} ({})", target.endpoint.id, target.model.name);
         (self.hear.as_ref().map(label), label(&self.speak))
+    }
+
+    fn talker(&self) -> Option<Arc<dyn Talker>> {
+        self.talker.clone()
     }
 
     fn check_quota(&self) -> Result<(), SpeechError> {

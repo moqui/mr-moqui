@@ -453,8 +453,11 @@
             tones (three rising): calls/assist@prompt-audio, a WAV file (any resource location); calls/assist@prompt-text,
             its text, localized (a LocalizedMessage in the server's default locale, as the browser's notice is in the
             user's) and spoken by the model bound to speak when prompt-audio is empty (empty too, or nothing bound to
-            speak: the tones alone). The default is the browser notice's own words. -->
-        <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"/>
+            speak: the tones alone). The default is the browser notice's own words.
+            follow-seconds: where Assist talks in the call (a host picks it, with a model bound to live), how long after the
+            last word it goes on listening to who called it by name, who needs no name until then. -->
+        <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"
+                follow-seconds="20"/>
     </calls>
     <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false"
             leg-packets-per-second="5000">

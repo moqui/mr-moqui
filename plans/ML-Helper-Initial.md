@@ -174,6 +174,23 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 - It marked "stop please, how many legs does a spider have?" as a stop alone. More than six words are a new request.
 - Not tried: a person at a loudspeaker and a microphone, so the browser's echo canceling is untested.
 
+**LC4, decided and tried**
+
+- The model does not hear all directors at once, as planned: a small model cannot be relied on to stay out of what people say
+  to each other, or to know who asked. The assistant's name, heard through the captions, opens a conversation with that one
+  person, who needs no name until 20 s of quiet (`calls/assist@follow-seconds`).
+- Talking over a running request: a barge stops the speech only. A correction or "stop" stops the run, and its end is not told.
+- In Chrome with recordings, alone in a call, on this machine with Vulkan: the first word came 2 to 3 s after the request by
+  name. A request for the user's tasks was answered after 40 s, with the chat model loading. A follow-up with no name was
+  answered within 2 s, and a voice over a reply stopped it.
+- Once, with a large build running beside it, the live model stalled over 12 s while the chat model loaded, and the
+  conversation ended. It now ends only when it is that far behind twice in a row, or over 30 s.
+- "Stop, never mind" stopped the run once. Another time the 4B said "Okay, stopping" and did not ask for it, so the answer
+  was told after all. It also answered a follow-up from the answer before, wrongly, and then told the agent's.
+- TinyASR once lost the name at the start ("Pip, how many tasks", heard without it), and nothing was opened. A larger model for
+  `transcribe-live` helps where there is room.
+- Not tried on real models: two directors in one call, a phone, an edge node.
+
 **Steps**
 
 | | Work | State |
@@ -181,8 +198,8 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | LC1 | The 4B offline, on `ec.ml`: the encoder, projector, fusion, stop head and frame loop, checked against the makers' code on a recording | done (2026-12-30): `ml/amphionlive.js`, with a voice detector and quantizing left to LC2 |
 | LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | done (2026-12-30): `crates/moqui-llm/src/local/live.rs`, the catalog's `amphionlive-1.0-4b`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation) |
 | LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | done (2026-12-30): `crates/moqui-llm/src/assist/live.rs`, `GET /assist/live`, `WebrootAssistLive.js`; how it works is in [Assist](../docs/ai/Assist.md#talking) |
-| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the directors' legs only, and its words become captions | next |
-| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | open |
+| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the leg of the director who called it, and its words become captions | done (2026-12-31): `crates/moqui-llm/src/call_live.rs`, `rtc/worker/talking.rs`; how it works is in [Assist](../docs/ai/Assist.md#talking-in-a-call) |
+| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | next |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | open |
 | VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | open |
@@ -204,8 +221,6 @@ pictures; only MiniCPM-o takes sound with them.
 - **VI4, where the pictures come from.** The sender's page, as the look does now, which leaves out guests and phones, or
   the server, which forwards VP8 and decodes none. No C library may be linked, so a decoder there is a new job of the
   media helper.
-- **LC4, talking over a running request.** Today a barge stops the speech and not the run, so its later answers are
-  still said. The live model needs to know which.
 - **VI2 with an outside model.** The frames leave the server and cost tokens. The number is shown before they are sent,
   and the rules for pictures hold. HOME's stays: nothing goes to a model through a share.
 - **What is kept.** The words of a live conversation are kept as an Assist conversation is. The sound is not.

@@ -34,6 +34,7 @@ pub mod approval;
 pub mod assist;
 pub mod browser;
 pub mod call_assist;
+mod call_live;
 mod call_look;
 pub mod chat;
 pub mod chat_command;

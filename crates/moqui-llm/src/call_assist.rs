@@ -49,6 +49,8 @@
 //!   first waits on its director (an approval, a question). "Yes?" to the name alone goes through the same order
 //!   ([`Floor::reply`]): said next when no answer is in the middle of being said, else skipped, never between an
 //!   answer's sentences (the window opens all the same).
+//! - **Talking** (`CallCaptions.assistLive`, which a host picks): the name opens a live conversation with the director's leg
+//!   instead, and what they ask in it comes here with `askKind` ([`crate::call_live`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -132,7 +134,14 @@ pub(crate) struct Request {
     pub text: String,
     /// The name they called their assistant by.
     pub name: String,
+    /// Assist talks in the call ([`crate::call_live`]).
+    pub live: bool,
 }
+
+/// What is said when an approval or a question waits on the director's screen.
+pub(crate) const ON_SCREEN: &str = "I have put it on your screen for you to decide.";
+/// What is said when a picture of the shared screen is asked for.
+pub(crate) const LOOKING: &str = "I am looking at the shared screen.";
 
 /// The entity of the "Yes?" windows: a leg that said the name alone, and when its window ends.
 const NAMED: &str = "moqui.call.CallAssistNamed";
@@ -284,13 +293,13 @@ pub(crate) fn route(
 }
 
 /// The message that sends what `leg` of `call` said to member `node`, the one that hears the call.
-pub(crate) fn forward_body(node: &str, call: &str, leg: &str, said: &str) -> Json {
-    json!({"target": node, "callSessionId": call, "callLegId": leg, "text": said})
+pub(crate) fn forward_body(node: &str, call: &str, leg: &str, said: &str, kind: &str) -> Json {
+    json!({"target": node, "callSessionId": call, "callLegId": leg, "text": said, "askKind": kind})
 }
 
 /// Sends what `leg` of `call` said to member `node` (the `call-assist` topic): whether it went.
-fn forward(facade: &EntityFacade, node: &str, call: &str, leg: &str, said: &str) -> bool {
-    let sent = moqui_core::cluster::prepare_message(forward_body(node, call, leg, said))
+fn forward(facade: &EntityFacade, node: &str, call: &str, leg: &str, said: &str, kind: &str) -> bool {
+    let sent = moqui_core::cluster::prepare_message(forward_body(node, call, leg, said, kind))
         .and_then(|message| moqui_core::cluster::send_to(facade, node, moqui_core::notify::CALL_ASSIST, &message));
     match sent {
         Ok(()) => true,
@@ -337,6 +346,7 @@ pub(crate) fn receive(factory: &Arc<ExecutionContextFactory>, body: &Json) {
         ("callSessionId".to_string(), Value::string(&call)),
         ("callLegId".to_string(), Value::string(&leg)),
         ("text".to_string(), Value::string(field("text"))),
+        ("askKind".to_string(), Value::string(field("askKind"))),
         ("forwarded".to_string(), Value::Bool(true)),
     ]);
     let mark = context.message().error_mark();
@@ -376,27 +386,33 @@ fn edge_check(facade: &EntityFacade, leg_row: &EntityValue, session: &EntityValu
 
 /// `hear#CallAssist`: what a leg of a call said, its captions joined up to a pause (the media node's captions, while
 /// Assist listens). A director's request to their own assistant by its name starts their Assist's run, which is said
-/// on the call's Assist leg and posted in its chat. Out: `heard` (`request`, `name`, or `ignored`), `reasonCode` when
-/// ignored, and the run's `runId`.
-fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
+/// on the call's Assist leg and posted in its chat. Where Assist talks in the call it opens a live conversation with them
+/// instead, and `askKind` (`task`, `interrupt` or `cancel`) is what the leg asked in it, with no name. Out: `heard`
+/// (`request`, `name`, `talk` or `ignored`), `reasonCode` when ignored, and the run's `runId`.
+pub(crate) fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
         return Ok(BTreeMap::new());
     };
     let call = param(parameters, "callSessionId");
     let leg = param(parameters, "callLegId");
     let said = param(parameters, "text");
+    let kind = param(parameters, "askKind");
     // one node hears the call (the module's notes): what another member hears is sent there, unless it was sent here
     let forwarded = param(parameters, "forwarded") == "true";
     if !forwarded {
         if let Some(node) = quietly(|| hearing_node(&factory, facade, &call, &leg))? {
-            if forward(facade, &node, &call, &leg, &said) {
+            if forward(facade, &node, &call, &leg, &said, &kind) {
                 return Ok(BTreeMap::from([("heard".to_string(), Value::string("forwarded"))]));
             }
         }
     }
     // the window's time by the database's clock, so a node whose clock is off reads it as the one that wrote it
     let now = moqui_core::cluster::db_now(facade);
-    let heard = quietly(|| decide(facade, &call, &leg, &said, now))?;
+    let heard = if kind.is_empty() {
+        quietly(|| decide(facade, &call, &leg, &said, now))?
+    } else {
+        quietly(|| decide_ask(facade, &call, &leg, &said))?
+    };
     let out = |heard: &str, reason: Option<&str>, run: Option<&str>| {
         let mut out = BTreeMap::from([("heard".to_string(), Value::string(heard))]);
         if let Some(reason) = reason {
@@ -408,7 +424,23 @@ fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
         out
     };
     match heard {
-        Heard::Ignored(reason) => Ok(out("ignored", Some(reason), None)),
+        Heard::Ignored(reason) => {
+            if !kind.is_empty() {
+                if let Some(captions) = quietly(|| one(facade, CAPTIONS, "callSessionId", &call))? {
+                    crate::call_live::refuse(&text(&captions, "assistLegId"), &leg, reason);
+                }
+            }
+            Ok(out("ignored", Some(reason), None))
+        }
+        Heard::Request(request) if !kind.is_empty() => {
+            let run_id = crate::call_live::ask(&factory, facade, &request, &kind)?;
+            Ok(out("request", None, run_id.as_deref()))
+        }
+        // one who may not use the agents is told so as without it, in the chat
+        Heard::Name(request) | Heard::Request(request) if request.live && may_ask(&request.user) => {
+            crate::call_live::open(facade, &request);
+            Ok(out("talk", None, None))
+        }
         Heard::Name(request) => {
             reply(&factory, &request.agent_leg, &format!("{}-name", run::now_millis()));
             Ok(out("name", None, None))
@@ -420,27 +452,74 @@ fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
 }
 
+/// Whether `user` may use the agents.
+fn may_ask(user: &str) -> bool {
+    moqui_core::user::user_has_permission(user, "AgentUse").unwrap_or(false)
+}
+
+/// What `leg` asked in a live conversation: a request, while Assist talks in the call and the leg is still a director's.
+fn decide_ask(facade: &EntityFacade, call: &str, leg: &str, asked: &str) -> Result<Heard, Error> {
+    Ok(match director(facade, call, leg)? {
+        Err(reason) => Heard::Ignored(reason),
+        Ok(request) if !request.live || asked.is_empty() => Heard::Ignored("notListening"),
+        Ok(mut request) => {
+            request.text = asked.to_string();
+            Heard::Request(request)
+        }
+    })
+}
+
 /// Whether what `leg` of `call` said at `now` (milliseconds since the epoch) is a request, and whose.
 ///
 /// # Errors
 ///
 /// The rows cannot be read, or the edge link's user asks of a call whose media is not on its edge node.
 pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, now: i64) -> Result<Heard, Error> {
+    let request = match director(facade, call, leg)? {
+        Err(reason) => return Ok(Heard::Ignored(reason)),
+        Ok(request) => request,
+    };
+    let asking = |text: &str| Request {
+        text: text.trim().to_string(),
+        ..request.clone()
+    };
+    match name::addressed(said, &request.name) {
+        Some("") => {
+            named_open(facade, call, leg, now)?;
+            Ok(Heard::Name(asking("")))
+        }
+        Some(asked) => {
+            named_take(facade, call, leg, now);
+            Ok(Heard::Request(asking(asked)))
+        }
+        // the name alone a moment ago (heard here, or by the node that heard the call before): these words are what
+        // they asked
+        None if named_take(facade, call, leg, now) && !said.trim().is_empty() => Ok(Heard::Request(asking(said))),
+        None => Ok(Heard::Ignored("notAddressed")),
+    }
+}
+
+/// A request with no text yet by the person of `leg`, when they direct Assist in `call` now; else why it is none.
+///
+/// # Errors
+///
+/// As [`decide`].
+fn director(facade: &EntityFacade, call: &str, leg: &str) -> Result<Result<Request, &'static str>, Error> {
     let Some(leg_row) = one(facade, "moqui.call.CallLeg", "callLegId", leg)? else {
-        return Ok(Heard::Ignored("notListening"));
+        return Ok(Err("notListening"));
     };
     let Some(session) = one(facade, "moqui.call.CallSession", "callSessionId", call)? else {
-        return Ok(Heard::Ignored("notListening"));
+        return Ok(Err("notListening"));
     };
     if text(&leg_row, "callSessionId") != call || text(&session, "statusId") == "CssEnded" {
-        return Ok(Heard::Ignored("notListening"));
+        return Ok(Err("notListening"));
     }
     // only a leg in the call now, and never an agent's (its words are its own says)
     if text(&leg_row, "statusId") != "ClsAnswered" {
-        return Ok(Heard::Ignored("notListening"));
+        return Ok(Err("notListening"));
     }
     if text(&leg_row, "legTypeEnumId") == "CltAgent" {
-        return Ok(Heard::Ignored("notDirector"));
+        return Ok(Err("notDirector"));
     }
     // the edge link's delegate user only for a leg held on its edge node ([`edge_check`])
     if is_edge_user()? {
@@ -454,7 +533,7 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
         .unwrap_or_default();
     let room = text(&session, "chatRoomId");
     if agent_leg.is_empty() || room.is_empty() {
-        return Ok(Heard::Ignored("notListening"));
+        return Ok(Err("notListening"));
     }
     let Some(participant) = one(
         facade,
@@ -463,36 +542,22 @@ pub(crate) fn decide(facade: &EntityFacade, call: &str, leg: &str, said: &str, n
         &text(&leg_row, "callParticipantId"),
     )?
     else {
-        return Ok(Heard::Ignored("notDirector"));
+        return Ok(Err("notDirector"));
     };
     let user = text(&participant, "userId");
     if !directs(facade, &session, &participant)? {
-        return Ok(Heard::Ignored("notDirector"));
+        return Ok(Err("notDirector"));
     }
-    let wake = name::wake_name(&user);
-    let request = |text: &str| Request {
+    Ok(Ok(Request {
         call: call.to_string(),
         leg: leg.to_string(),
-        user: user.clone(),
-        room: room.clone(),
-        agent_leg: agent_leg.clone(),
-        text: text.trim().to_string(),
-        name: wake.clone(),
-    };
-    match name::addressed(said, &wake) {
-        Some("") => {
-            named_open(facade, call, leg, now)?;
-            Ok(Heard::Name(request("")))
-        }
-        Some(asked) => {
-            named_take(facade, call, leg, now);
-            Ok(Heard::Request(request(asked)))
-        }
-        // the name alone a moment ago (heard here, or by the node that heard the call before): these words are what
-        // they asked
-        None if named_take(facade, call, leg, now) && !said.trim().is_empty() => Ok(Heard::Request(request(said))),
-        None => Ok(Heard::Ignored("notAddressed")),
-    }
+        name: name::wake_name(&user),
+        user,
+        room,
+        agent_leg,
+        text: String::new(),
+        live: captions.is_some_and(|row| text(&row, "assistLive") == "Y"),
+    }))
 }
 
 /// Whether the person of `participant` directs Assist in the call of `session` (D39): signed in, admitted, no guest and
@@ -584,7 +649,7 @@ pub(crate) fn start(
         .unwrap_or_default();
     let speaker = quietly(|| chat::display_name(facade, &request.user));
     // the run is the director's: they must be allowed to use the agents
-    if !moqui_core::user::user_has_permission(&request.user, "AgentUse").unwrap_or(false) {
+    if !may_ask(&request.user) {
         if !agent_user.is_empty() {
             chat::post_line(
                 &request.room,
@@ -632,7 +697,11 @@ pub(crate) fn start(
     } else {
         0
     };
-    speak_run(factory, &started.run_id, after, &request.agent_leg);
+    if request.live {
+        crate::call_live::follow(factory, &started.run_id, after, request);
+    } else {
+        speak_run(factory, &started.run_id, after, &request.agent_leg);
+    }
     run::submit_started(factory, &started)?;
     Ok(Some(started.run_id))
 }
@@ -931,16 +1000,18 @@ fn say_floor(factory: &Arc<ExecutionContextFactory>, agent_leg: &str) {
 
 /// Says `text` on the call's Assist leg (`send#AgentLeg` `say`); failure tolerant: logged.
 fn say(agent_leg: &str, id: &str, text: &str) {
+    send_leg(agent_leg, &json!({"type": "say", "id": id, "text": text}));
+}
+
+/// Sends the worker of the call's Assist leg a message (`send#AgentLeg`); failure tolerant: logged.
+pub(crate) fn send_leg(agent_leg: &str, message: &Json) {
     #[cfg(test)]
-    if said_in_test(agent_leg, id, text) {
+    if sent_in_test(agent_leg, message) {
         return;
     }
     let parameters = BTreeMap::from([
         ("callLegId".to_string(), Value::string(agent_leg)),
-        (
-            "message".to_string(),
-            moqui_lib::json::from_json(&json!({"type": "say", "id": id, "text": text})),
-        ),
+        ("message".to_string(), moqui_lib::json::from_json(message)),
     ]);
     let mark = ExecutionContext::with_current(|ec| ec.message().error_mark());
     let sent = moqui_core::service::sync(SEND_AGENT, &parameters);
@@ -948,10 +1019,10 @@ fn say(agent_leg: &str, id: &str, text: &str) {
         .and_then(|mark| ExecutionContext::with_current(|ec| ec.message().take_errors_since(mark)))
         .unwrap_or_default();
     match sent {
-        Err(error) => tracing::warn!("Assist in a call: a say on leg {agent_leg} was not sent: {error}"),
+        Err(error) => tracing::warn!("Assist in a call: a message to leg {agent_leg} was not sent: {error}"),
         Ok(_) if !errors.is_empty() => {
             tracing::warn!(
-                "Assist in a call: a say on leg {agent_leg} was refused: {}",
+                "Assist in a call: a message to leg {agent_leg} was refused: {}",
                 errors.join("; ")
             );
         }
@@ -963,10 +1034,19 @@ fn say(agent_leg: &str, id: &str, text: &str) {
 #[cfg(test)]
 pub(crate) static TEST_SAID: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 
-/// A test's say is kept in [`TEST_SAID`], not sent (no media node runs).
+/// The other messages of the tests: `(agent leg, message)`.
 #[cfg(test)]
-fn said_in_test(agent_leg: &str, id: &str, text: &str) -> bool {
-    lock(&TEST_SAID).push((agent_leg.to_string(), id.to_string(), text.to_string()));
+pub(crate) static TEST_SENT: Mutex<Vec<(String, Json)>> = Mutex::new(Vec::new());
+
+/// A test's message is kept in [`TEST_SAID`] or [`TEST_SENT`], not sent (no media node runs).
+#[cfg(test)]
+fn sent_in_test(agent_leg: &str, message: &Json) -> bool {
+    let field = |name: &str| message[name].as_str().unwrap_or_default().to_string();
+    if message["type"] == "say" {
+        lock(&TEST_SAID).push((agent_leg.to_string(), field("id"), field("text")));
+    } else {
+        lock(&TEST_SENT).push((agent_leg.to_string(), message.clone()));
+    }
     true
 }
 
@@ -1018,13 +1098,13 @@ impl Voice {
             }
             "approval.requested" | "question.asked" => {
                 let mut says = self.sentences(true);
-                says.extend(self.line("I have put it on your screen for you to decide."));
+                says.extend(self.line(ON_SCREEN));
                 says
             }
             // heard by everyone in the call, a phone too, whose screen shows nothing
             crate::call_look::REQUEST => {
                 let mut says = self.sentences(true);
-                says.extend(self.line("I am looking at the shared screen."));
+                says.extend(self.line(LOOKING));
                 says
             }
             "run.done" => self.sentences(true),

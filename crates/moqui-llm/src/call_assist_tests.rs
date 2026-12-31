@@ -973,7 +973,7 @@ fn one_member_hears_a_call_and_another_sends_on_to_it() {
     );
 
     // what another member sent on is heard here: carl's name alone opens his window, as a hearing here does
-    let body = forward_body("this-member", "CA9", "CA9-carl", "Pip.");
+    let body = forward_body("this-member", "CA9", "CA9-carl", "Pip.", "");
     assert_eq!(body["target"], "this-member");
     receive(&bed.factory, &body);
     let window = {

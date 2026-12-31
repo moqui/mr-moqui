@@ -1743,6 +1743,39 @@ test("an encrypted call's native share asks for a sealed screen leg and gives th
     }
 });
 
+test("Assist talks with one person at a time: everyone sees with whom, and a host picks it", async () => {
+    const prior = { request: call.request, pc: call.pc, toRelay: call.toRelay }, asked = [];
+    try {
+        reset();
+        Object.assign(call, { pc: {}, toRelay() {} });
+        Object.assign(state, { current: "AT", legId: "ME" });
+        state.calls = { AT: { callSessionId: "AT", participants: [{ displayName: "Ann", legs: [{ callLegId: "L1", status: "answered" }] }] } };
+        const event = (type, leg) => call.handleFrame({ rtc: "agent", callSessionId: "AT", leg: "AG", event: { type, leg } });
+        call.handleFrame({ rtc: "captions", callSessionId: "AT", state: "on", provider: "here", local: true, assist: true, assistLive: true });
+        assert.equal(state.captions.assistLive, true, "the notice");
+        event("live.began", "L1");
+        assert.equal(call.assistWithText(), "Assist talks with Ann now");
+        event("live.ended", "ME");
+        assert.equal(state.captions.assistWith, "L1", "that was another's");
+        event("live.began", "ME");
+        assert.equal(call.assistWithText(), "Assist listens to you now: just speak");
+        event("live.ended", "ME");
+        assert.equal(state.captions.assistWith, null);
+        // off with Assist
+        event("live.began", "L1");
+        call.handleFrame({ rtc: "captions", callSessionId: "AT", state: "on", provider: "here", local: true });
+        assert.equal(state.captions.assistWith, null);
+        assert.equal(state.captions.assistLive, false);
+        call.request = (name, params) => { asked.push([name, params]); return Promise.resolve({ captions: { on: true, assist: true, assistLive: true } }); };
+        await call.toggleAssist(true);
+        assert.deepEqual(asked, [["startCallAssist", { callSessionId: "AT", live: true }]]);
+        assert.equal(state.captions.assistLive, true, "the answer");
+    } finally {
+        Object.assign(call, prior);
+        reset();
+    }
+});
+
 test("the Assist presenter: a browser stage is a share, its notice and Open in my view, and its call tab captures with no camera and keeps the capture off the stage", async () => {
     const prior = {send: call.send, vm: call.vm, guest: call.guest, join: call.join, pc: call.pc, presenterTab: call.presenterTab,
         capture: navigator.mediaDevices.getDisplayMedia, camera: navigator.mediaDevices.getUserMedia};

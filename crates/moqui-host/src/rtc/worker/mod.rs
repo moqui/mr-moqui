@@ -33,6 +33,8 @@
 //! - **speaking** ([`speaking`]): each say sentence by sentence, 24 kHz audio in 20 ms frames, `say.first_audio`,
 //!   `say.visemes` from the audio's energy, `say.done` (or `say.error`).
 //!
+//! With `hear` `live` a live model talks with one person of the call at a time ([`talking`]), and hears as `barge` between.
+//!
 //! **Bounds.** A node runs at most `calls/agent@local-legs` sessions ([`Limits`]; a further one is refused `busy`).
 //! The leg's principal (`startAgent`'s `userId`: the agent user, else the call's host) is checked against its quota at
 //! the start (`quotaExceeded`) and before each say and turn, and each sentence and turn is kept as an `LlmCall`
@@ -48,6 +50,7 @@
 mod hearing;
 mod speaking;
 pub(crate) mod speech;
+pub(crate) mod talking;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -64,7 +67,8 @@ use serde_json::{json, Map, Value as Json};
 use self::hearing::HearCmd;
 use self::speaking::Say;
 use self::speech::Voices;
-use super::agent::{message_pcm, pcm_message, IN_RATE, OUT_RATE};
+use self::talking::Talking;
+use super::agent::{message_pcm, pcm_message, IN_RATE, LEAD_BYTE, OUT_RATE};
 use super::transport::{self, ChannelTransport, Msg, Received, Transport};
 use super::voice::{frames_ms, voiced, Gate, Step, MIN_SPEECH, PRE_ROLL_SAMPLES};
 
@@ -99,6 +103,8 @@ pub(crate) enum Hear {
     Turns,
     /// Voice activity for barge-in only, no speech to text (Assist in calls, §2.8).
     Barge,
+    /// A live conversation with one person at a time ([`talking`]), and barge-in between them.
+    Live,
 }
 
 impl Hear {
@@ -106,6 +112,7 @@ impl Hear {
         match self {
             Hear::Turns => "turns",
             Hear::Barge => "barge",
+            Hear::Live => "live",
         }
     }
 }
@@ -138,10 +145,11 @@ impl Options {
         let hear = match text("hear").as_deref() {
             None | Some("turns") => Hear::Turns,
             Some("barge") => Hear::Barge,
+            Some("live") => Hear::Live,
             Some(other) => {
                 return Err(SpeechError::new(
                     "invalid",
-                    format!("hear is {other:?}: turns or barge"),
+                    format!("hear is {other:?}: turns, barge or live"),
                 ))
             }
         };
@@ -322,7 +330,16 @@ pub(crate) fn open(
     spawn(
         defaults,
         Box::new(move |options: &Options| {
-            let bound = speech::Bound::resolve(&factory, options.hear == Hear::Turns)?;
+            let mut bound = speech::Bound::resolve(&factory, options.hear == Hear::Turns)?;
+            if options.hear == Hear::Live {
+                let talker = talking::NodeTalker {
+                    factory: Arc::clone(&factory),
+                    leg: leg.clone(),
+                    language: options.language.clone(),
+                };
+                talker.check()?;
+                bound = bound.with_talker(Arc::new(talker));
+            }
             let meter = speech::FactoryMeter {
                 factory,
                 user: leg.user,
@@ -522,6 +539,17 @@ struct Listener {
 }
 
 impl Listener {
+    /// 20 ms that a conversation heard instead: a turn begun before is let go.
+    fn pass(&mut self) {
+        self.heard += 1;
+        self.turn = None;
+        self.gate.close();
+    }
+
+    fn heard_ms(&self) -> u64 {
+        self.heard * FRAME_MS
+    }
+
     /// The bridge's next 20 ms at 16 kHz.
     fn frame(&mut self, pcm: &[i16], out: &Out) {
         let at_ms = self.heard * FRAME_MS;
@@ -697,6 +725,17 @@ fn session(mut worker: ChannelTransport, defaults: &Map<String, Json>, resolve: 
     } else {
         (None, None)
     };
+    let mut talking = match (options.hear, voices.talker()) {
+        (Hear::Live, Some(talker)) => Some(Talking::new(talker, Arc::clone(&out), says.clone())),
+        (Hear::Live, None) => {
+            cancel.cancel();
+            drop(says);
+            let _ = speaker.join();
+            let error = SpeechError::new("notConfigured", "no model of this node talks");
+            return refuse(&mut worker, &error);
+        }
+        _ => None,
+    };
     let (hears, speaks) = voices.labels();
     out.event(&json!({"type": "session.ready", "hear": options.hear.name(), "transcribe": hears, "speak": speaks}));
     let mut listener = Listener {
@@ -708,7 +747,17 @@ fn session(mut worker: ChannelTransport, defaults: &Map<String, Json>, resolve: 
     };
     loop {
         match worker.recv_timeout(RECV_WAIT) {
-            Received::Msg(Msg::Binary(bytes)) => listener.frame(&message_pcm(&bytes), &out),
+            Received::Msg(Msg::Binary(bytes)) => {
+                let (pcm, lead) = (message_pcm(&bytes), bytes.first() == Some(&LEAD_BYTE));
+                match &mut talking {
+                    Some(talking) if talking.hear(&pcm, lead) => {
+                        if !lead {
+                            listener.pass();
+                        }
+                    }
+                    _ => listener.frame(&pcm, &out),
+                }
+            }
             Received::Msg(Msg::Text(text)) => {
                 let Ok(Json::Object(message)) = serde_json::from_str::<Json>(&text) else {
                     continue;
@@ -722,6 +771,16 @@ fn session(mut worker: ChannelTransport, defaults: &Map<String, Json>, resolve: 
                         }
                     }
                     "clear" => out.interrupt(None),
+                    "live.open" => {
+                        if let Some(talking) = &mut talking {
+                            talking.open(&message, listener.heard_ms());
+                        }
+                    }
+                    "live.told" => {
+                        if let Some(talking) = &mut talking {
+                            talking.told(&message);
+                        }
+                    }
                     "session.end" => break,
                     other => tracing::debug!("the built-in call agent worker ignored a {other:?} message"),
                 }
@@ -729,7 +788,11 @@ fn session(mut worker: ChannelTransport, defaults: &Map<String, Json>, resolve: 
             Received::Empty => {}
             Received::Closed => break,
         }
+        if let Some(talking) = &mut talking {
+            talking.turn(listener.heard_ms());
+        }
     }
+    drop(talking);
     // the end: every engine call stops at its next step, and nothing more goes to the bridge
     cancel.cancel();
     out.close();

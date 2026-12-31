@@ -27,6 +27,11 @@
 //!   how it went, shortened.
 //! - **Bounds**: one conversation a person (a new one ends the one before), `llm-facade/assist@live-limit` on a node, an end
 //!   after `live-quiet-minutes` without a voice, and the model's own length.
+//!
+//! **In a call** ([`prepare_call`]; docs/ai/Assist.md, "Talking in a call") the same conversation is held with one person of
+//! the call at a time by the built-in speech worker (`moqui-host`'s `rtc/worker/talking.rs`), which says the pieces itself
+//! ([`Out::Piece`]) and starts the requests through `hear#CallAssist` ([`crate::call_live`]). Nothing of it is kept here: the
+//! call's captions have what is said.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -43,7 +48,7 @@ use serde_json::{json, Value as Json};
 use super::spoken::{By, Line};
 use super::{Caller, DrawerError, Params};
 use crate::local::live::{LiveEvent, LiveNote, LiveOptions, LiveRole, LiveSession};
-use crate::local::Call;
+use crate::local::{Call, LocalError};
 use crate::registry::{Registry, Target};
 use crate::run::{self, now_millis, quietly, RunState};
 
@@ -53,6 +58,7 @@ pub const FEATURE: &str = "live";
 const TOOL: &str = "delegate";
 /// The instructions, in the framework's `prompt/`.
 const INSTRUCTIONS: &str = "live-voice.md";
+const CALL_INSTRUCTIONS: &str = "live-call.md";
 
 /// Sound comes and is heard at this rate.
 pub const HEAR_RATE: u32 = crate::local::STT_RATE;
@@ -70,8 +76,14 @@ const CAPTION_BLOCKS: usize = 5;
 const CAPTION_SECONDS: usize = 30;
 /// How long after a reply begins its user's words are captioned, unless a request came of them by then.
 const CAPTION_AFTER: Duration = Duration::from_millis(1_600);
-/// Sound that waits longer than this is more than the model keeps up with.
-const BEHIND: Duration = Duration::from_secs(12);
+/// Sound that waits longer than this twice in a row is more than the model keeps up with. Once is a stall, as while another
+/// model loads, which it makes up for; not one longer than [`STALLED`].
+const BEHIND: f64 = 12.0;
+const STALLED: f64 = 30.0;
+/// What was said in a call before its conversation began is heard with it, at most this much.
+const EARLY_SECONDS: usize = 30;
+/// How long a request at work in a call keeps its conversation open with nobody speaking.
+const WORKING: Duration = Duration::from_secs(120);
 /// The model loads within this.
 const OPEN_WITHIN: Duration = Duration::from_secs(180);
 /// One hearing, which may write a whole tool call.
@@ -94,6 +106,8 @@ pub enum In {
     Sound(Vec<f32>),
     /// A message: `heard`, `asked`, `refused` or `done`.
     Message(Json),
+    /// What the voice is told of a request in a call, and whether that was the last of it.
+    Told { text: String, over: bool },
 }
 
 /// What goes to the page.
@@ -105,6 +119,13 @@ pub enum Out {
         reply: u64,
         pcm: Vec<u8>,
     },
+    /// In a call: a piece of a reply to say.
+    Piece {
+        reply: u64,
+        text: String,
+    },
+    /// In a call: all of a reply was given.
+    PieceEnd(u64),
 }
 
 /// Takes what goes to the page; false once it is gone.
@@ -129,13 +150,19 @@ fn live_model(registry: &Registry) -> Option<Target> {
 
 /// A conversation that may begin, checked for its user ([`prepare`]).
 pub struct Ready {
-    user_id: String,
+    /// Whom its calls count against; none for a call of a paired node.
+    user_id: Option<String>,
+    /// Whose place it takes: its user's, or its call's.
+    place: String,
+    /// The client its calls are kept under.
+    client: String,
     conversation_id: Option<String>,
     model: Target,
-    speak: Target,
+    /// What says its words; none in a call, whose worker does.
+    speak: Option<Target>,
     captions: bool,
     language: Option<String>,
-    name: String,
+    instructions: String,
     quiet: Duration,
     limit: u32,
 }
@@ -185,11 +212,13 @@ pub fn prepare(start: &Json) -> Result<Ready, DrawerError> {
     let locale = moqui_core::l10n::locale();
     let language = locale.split(['_', '-']).next().unwrap_or_default().to_ascii_lowercase();
     Ok(Ready {
-        name: crate::name::wake_name(&caller.user_id),
-        user_id: caller.user_id,
+        instructions: instructions(caller.factory.framework_dir(), &crate::name::wake_name(&caller.user_id)),
+        place: caller.user_id.clone(),
+        user_id: Some(caller.user_id),
+        client: "assist:live".to_string(),
         conversation_id,
         model,
-        speak,
+        speak: Some(speak),
         captions,
         language: Some(language).filter(|language| crate::speech::plain_language(language)),
         quiet: Duration::from_secs(u64::from(conf.live_quiet_minutes.max(1)) * 60),
@@ -199,8 +228,81 @@ pub fn prepare(start: &Json) -> Result<Ready, DrawerError> {
 
 impl Ready {
     pub fn user_id(&self) -> &str {
-        &self.user_id
+        self.user_id.as_deref().unwrap_or_default()
     }
+
+    /// Whether it is held in a call.
+    fn in_call(&self) -> bool {
+        self.speak.is_none()
+    }
+
+    fn open(&self, options: &LiveOptions) -> Result<Box<dyn LiveSession>, LocalError> {
+        crate::local::engine_for(&self.model.model)
+            .and_then(|engine| engine.open_live(&self.model.model, options, &Call::within(OPEN_WITHIN)))
+    }
+
+    /// Load the model, so that the first conversation of a call begins soon. Logged when it does not.
+    pub fn warm(&self) {
+        if let Err(error) = self.open(&LiveOptions::default()) {
+            tracing::warn!(
+                "the live model {} did not load: {}",
+                self.model.model.id,
+                error.message()
+            );
+        }
+    }
+}
+
+/// Who a conversation in a call is held with.
+#[derive(Clone, Debug, Default)]
+pub struct InCall<'a> {
+    pub call: &'a str,
+    /// Whom its calls count against.
+    pub user_id: Option<&'a str>,
+    /// What the person calls their assistant, and what the call calls the person.
+    pub name: &'a str,
+    pub speaker: &'a str,
+    pub language: Option<&'a str>,
+    /// It ends after this long with nothing said.
+    pub quiet: Duration,
+}
+
+/// A conversation with one person of a call, by the models bound on this node. Their right to ask was checked by who opened
+/// it, and is again for each request.
+///
+/// # Errors
+///
+/// `notAvailable` when no local model is bound to `live`, or `live-limit` is 0; `quota` when the quota is used up.
+pub fn prepare_call(factory: &Arc<ExecutionContextFactory>, who: &InCall<'_>) -> Result<Ready, DrawerError> {
+    let not_available = || DrawerError::not_available("live", "a model on this server bound to the live feature");
+    let facade = factory.entity().ok_or_else(not_available)?;
+    let llm = crate::facade(factory);
+    let limit = llm.conf().assist.live_limit;
+    if !llm.enabled() || limit == 0 {
+        return Err(not_available());
+    }
+    let model = live_model(&quietly(|| llm.registry(&facade))).ok_or_else(not_available)?;
+    if let Some(user_id) = who.user_id {
+        if let Some(reason) = crate::speech::quota_exceeded(factory, user_id)
+            .map_err(|error| DrawerError::new(500, "failed", error.message))?
+        {
+            return Err(DrawerError::new(429, "quota", reason));
+        }
+    }
+    Ok(Ready {
+        user_id: who.user_id.map(str::to_string),
+        place: format!("call:{}", who.call),
+        client: format!("call-agent:{}", who.call),
+        conversation_id: None,
+        model,
+        speak: None,
+        captions: false,
+        language: who.language.map(str::to_string),
+        instructions: prompt_of(factory.framework_dir(), CALL_INSTRUCTIONS, who.name)
+            .replace("{speaker}", &crate::prompt::one_line(who.speaker, 60)),
+        quiet: who.quiet,
+        limit,
+    })
 }
 
 /// Who talks on this node now: each user's conversation and the flag that ends it.
@@ -259,7 +361,7 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
     let Some(facade) = factory.entity() else {
         return end("failed", "The database is not available");
     };
-    let Some(place) = Place::take(&ready.user_id, ready.limit) else {
+    let Some(place) = Place::take(&ready.place, ready.limit) else {
         return end(
             "busy",
             "Others are talking with Assist now, and this server has no room for more",
@@ -267,13 +369,11 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
     };
     out(Out::Message(json!({"type": "loading"})));
     let options = LiveOptions {
-        instructions: instructions(factory.framework_dir(), &ready.name),
+        instructions: ready.instructions.clone(),
         tools: vec![tool()],
     };
     let gone = Arc::new(AtomicBool::new(false));
-    let opened = crate::local::engine_for(&ready.model.model)
-        .and_then(|engine| engine.open_live(&ready.model.model, &options, &Call::within(OPEN_WITHIN)));
-    let session = match opened {
+    let session = match ready.open(&options) {
         Ok(session) => session,
         Err(error) => {
             tracing::error!(
@@ -284,16 +384,19 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
             return end("failed", "The model that talks could not be loaded");
         }
     };
-    // sound that came while it loaded is old
+    // sound that came while it loaded is old, but in a call it is what the person asked
     let early: Vec<In> = input
         .try_iter()
-        .filter(|input| matches!(input, In::Message(_)))
+        .filter(|input| ready.in_call() || !matches!(input, In::Sound(_)))
         .collect();
     out(Out::Message(json!({"type": "ready", "captions": ready.captions})));
     let (told, telling) = channel();
     let stopped = Arc::new(AtomicU64::new(0));
     let mut talk = Talk {
-        voice: speaker(factory, &ready, out, &stopped, &gone),
+        voice: ready
+            .speak
+            .as_ref()
+            .map(|speak| speaker(factory, &ready, speak, out, &stopped, &gone)),
         captioner: ready.captions.then(|| captioner(factory, &ready, told.clone())),
         factory,
         facade: &facade,
@@ -310,6 +413,7 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
         caption: None,
         calls: 0,
         waiting: HashSet::new(),
+        active: Instant::now(),
         followed: HashSet::new(),
         lines: Vec::new(),
         said: None,
@@ -317,18 +421,25 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
         chars: 0,
         end: None,
     };
-    for message in early {
-        talk.take(message, &mut Vec::new());
+    let mut sound = Vec::new();
+    for input in early {
+        talk.take(input, &mut sound);
     }
-    let (code, text) = talk.run(input, &telling, &place.over);
+    let over = sound.len().saturating_sub(EARLY_SECONDS * HEAR_RATE as usize);
+    sound.drain(..over);
+    let (code, text) = talk.run(sound, input, &telling, &place.over);
     gone.store(true, Ordering::SeqCst);
     talk.close();
     end(code, text)
 }
 
-/// The voice's instructions, for an assistant called `name`.
+/// The voice's instructions in the drawer, for an assistant called `name`.
 pub(crate) fn instructions(framework: &std::path::Path, name: &str) -> String {
-    let path = framework.join("prompt").join(INSTRUCTIONS);
+    prompt_of(framework, INSTRUCTIONS, name)
+}
+
+fn prompt_of(framework: &std::path::Path, file: &str, name: &str) -> String {
+    let path = framework.join("prompt").join(file);
     let text = moqui_lib::vfs::read_to_string(&path).unwrap_or_else(|error| {
         tracing::error!(
             "the live voice's instructions at {} could not be read: {error}",
@@ -433,7 +544,8 @@ struct Talk<'a> {
     ready: &'a Ready,
     session: Box<dyn LiveSession>,
     out: &'a Arc<Page>,
-    voice: Sender<Say>,
+    /// Says the replies; none in a call, whose worker does.
+    voice: Option<Sender<Say>>,
     captioner: Option<Sender<(Vec<f32>, i64)>>,
     told: Sender<Told>,
     gone: Arc<AtomicBool>,
@@ -445,8 +557,10 @@ struct Talk<'a> {
     ear: Ear,
     caption: Option<Caption>,
     calls: u64,
-    /// The calls the page has not answered.
+    /// The calls the page has not answered; in a call, those with no result.
     waiting: HashSet<u64>,
+    /// When something was last said to the model or by it.
+    active: Instant,
     followed: HashSet<String>,
     /// What was said that is not kept yet.
     lines: Vec<Line>,
@@ -465,11 +579,14 @@ const PRIVATE: End = (
 );
 
 impl Talk<'_> {
-    fn run(&mut self, input: &Receiver<In>, telling: &Receiver<Told>, over: &AtomicBool) -> End {
-        let began = Instant::now();
+    /// The conversation to its end; `early` is heard first.
+    fn run(&mut self, early: Vec<f32>, input: &Receiver<In>, telling: &Receiver<Told>, over: &AtomicBool) -> End {
         let mut quota = Instant::now();
+        let mut early = Some(early);
+        let mut lag = Lag::default();
         loop {
-            let mut sound = Vec::new();
+            let mut sound = early.take().unwrap_or_default();
+            let mut late = sound.len();
             match input.recv_timeout(Duration::from_millis(200)) {
                 Ok(first) => {
                     self.take(first, &mut sound);
@@ -489,16 +606,20 @@ impl Talk<'_> {
             if self.factory.is_shutting_down() {
                 return ("stopping", "The server is stopping");
             }
-            if sound.len() as f64 / f64::from(HEAR_RATE) > BEHIND.as_secs_f64() {
+            late = sound.len() - late;
+            if lag.is_over(late as f64 / f64::from(HEAR_RATE)) {
                 return ("behind", "This server is too busy to keep up with a conversation now");
             }
             self.ear.hear(&sound);
-            if self.ear.last.unwrap_or(began).elapsed() > self.ready.quiet && self.waiting.is_empty() {
+            if self.is_quiet() {
                 return ("quiet", "Nothing was said for a while");
             }
             if quota.elapsed() > Duration::from_secs(60) {
                 quota = Instant::now();
-                if let Ok(Some(_)) = crate::speech::quota_exceeded(self.factory, &self.ready.user_id) {
+                let spent = self.ready.user_id.as_deref();
+                if spent
+                    .is_some_and(|user_id| matches!(crate::speech::quota_exceeded(self.factory, user_id), Ok(Some(_))))
+                {
                     return ("quota", "Your quota for the models is used up");
                 }
             }
@@ -509,7 +630,7 @@ impl Talk<'_> {
                     Err(error) => {
                         tracing::error!(
                             "a live conversation of {} failed: {}",
-                            self.ready.user_id,
+                            self.ready.place,
                             error.message()
                         );
                         return ("failed", "The model that talks failed");
@@ -521,6 +642,20 @@ impl Talk<'_> {
                 return end;
             }
         }
+    }
+
+    /// Whether nothing was said for so long that it is over.
+    fn is_quiet(&self) -> bool {
+        let limit = match (self.waiting.is_empty(), self.ready.in_call()) {
+            (true, _) => self.ready.quiet,
+            (false, true) => self.ready.quiet.max(WORKING),
+            (false, false) => return false,
+        };
+        self.ear
+            .last
+            .map_or(self.active, |last| last.max(self.active))
+            .elapsed()
+            > limit
     }
 
     fn send(&mut self, message: Json) {
@@ -539,6 +674,13 @@ impl Talk<'_> {
     fn take(&mut self, input: In, sound: &mut Vec<f32>) {
         let message = match input {
             In::Sound(pcm) => return sound.extend(pcm),
+            In::Told { text, over } => {
+                if over {
+                    self.waiting.clear();
+                }
+                self.active = Instant::now();
+                return self.tool_says(text);
+            }
             In::Message(message) => message,
         };
         let call = message["call"].as_u64().unwrap_or(0);
@@ -546,6 +688,7 @@ impl Talk<'_> {
         match message["type"].as_str().unwrap_or_default() {
             "heard" => {
                 if let Some(heard) = message["reply"].as_u64() {
+                    self.active = Instant::now();
                     self.notes.push(LiveNote::Heard { heard });
                 }
             }
@@ -559,7 +702,7 @@ impl Talk<'_> {
     /// The page started run `run_id` for a request: its answer is said, when it is its user's.
     fn asked(&mut self, run_id: &str) {
         let run = match run::load_run(self.facade, run_id) {
-            Ok(run) => run.filter(|run| run.user_id == self.ready.user_id),
+            Ok(run) => run.filter(|run| Some(run.user_id.as_str()) == self.ready.user_id.as_deref()),
             Err(error) => {
                 tracing::error!("the run {run_id} of a live conversation could not be read: {error}");
                 None
@@ -626,6 +769,7 @@ impl Talk<'_> {
                 self.send(json!({"type": "text", "reply": reply, "delta": delta}));
             }
             LiveEvent::Written { reply } => {
+                self.active = Instant::now();
                 if self.reply.as_ref().is_some_and(|now| now.id == reply) {
                     self.finish(true);
                 }
@@ -662,21 +806,34 @@ impl Talk<'_> {
         if self.kept_here() {
             self.end = Some(PRIVATE);
         } else {
-            let _ = self.voice.send(Say::Text(reply, text));
+            self.give(Say::Text(reply, text));
+        }
+    }
+
+    fn give(&mut self, say: Say) {
+        let gone = match &self.voice {
+            Some(voice) => {
+                let _ = voice.send(say);
+                false
+            }
+            None => !(self.out)(match say {
+                Say::Text(reply, text) => Out::Piece { reply, text },
+                Say::End(reply) => Out::PieceEnd(reply),
+            }),
+        };
+        if gone {
+            self.end = Some(("left", ""));
         }
     }
 
     /// Whether the conversation was made private since, and the model that speaks is elsewhere.
     fn kept_here(&self) -> bool {
-        let Some(conversation_id) = self
-            .conversation_id
-            .as_ref()
-            .filter(|_| !self.ready.speak.endpoint.local)
-        else {
+        let speak = self.ready.speak.as_ref().filter(|speak| !speak.endpoint.local);
+        let (Some(conversation_id), Some(speak)) = (&self.conversation_id, speak) else {
             return false;
         };
         match crate::private::of(self.facade, conversation_id) {
-            Ok(privacy) => privacy.is_some_and(|privacy| !privacy.may_go(&self.ready.speak)),
+            Ok(privacy) => privacy.is_some_and(|privacy| !privacy.may_go(speak)),
             Err(error) => {
                 tracing::error!("whether conversation {conversation_id} is private could not be read: {error}");
                 true
@@ -692,7 +849,7 @@ impl Talk<'_> {
         if whole {
             self.say(reply.id, Some(std::mem::take(&mut reply.pending)));
         }
-        let _ = self.voice.send(Say::End(reply.id));
+        self.give(Say::End(reply.id));
         self.chars += reply.text.chars().count();
         let text = reply.text.trim();
         if !text.is_empty() {
@@ -798,8 +955,8 @@ impl Talk<'_> {
             self.factory,
             &crate::speech::SpeechCall {
                 target: &self.ready.model,
-                user_id: Some(&self.ready.user_id),
-                client_id: "assist:live",
+                user_id: self.ready.user_id.as_deref(),
+                client_id: &self.ready.client,
                 used: crate::speech::SpeechUse::Heard {
                     audio_ms: u64::try_from(pace.heard.as_millis()).unwrap_or(u64::MAX),
                     chars: self.chars,
@@ -808,7 +965,21 @@ impl Talk<'_> {
                 outcome: Ok(()),
             },
         );
-        tracing::info!("a live conversation of {} ended: {}", self.ready.user_id, pace.text());
+        tracing::info!("a live conversation of {} ended: {}", self.ready.place, pace.text());
+    }
+}
+
+/// Whether the model keeps up, by the seconds of sound that waited each time it was done with the last.
+#[derive(Default)]
+struct Lag {
+    before: bool,
+}
+
+impl Lag {
+    fn is_over(&mut self, seconds: f64) -> bool {
+        let late = seconds > BEHIND;
+        let twice = std::mem::replace(&mut self.before, late) && late;
+        twice || seconds > STALLED
     }
 }
 
@@ -848,6 +1019,7 @@ enum Say {
 fn speaker(
     factory: &Arc<ExecutionContextFactory>,
     ready: &Ready,
+    speak: &Target,
     out: &Arc<Page>,
     stopped: &Arc<AtomicU64>,
     gone: &Arc<AtomicBool>,
@@ -855,11 +1027,7 @@ fn speaker(
     let (sender, says) = channel();
     let (factory, out) = (Arc::clone(factory), Arc::clone(out));
     let (stopped, gone) = (Arc::clone(stopped), Arc::clone(gone));
-    let (user_id, language, model) = (
-        ready.user_id.clone(),
-        ready.language.clone(),
-        ready.speak.model.id.clone(),
-    );
+    let (user_id, language, model) = (ready.user_id.clone(), ready.language.clone(), speak.model.id.clone());
     beside("moqui-live-voice", move || {
         let context = factory.new_context();
         let _entered = context.enter();
@@ -875,7 +1043,7 @@ fn speaker(
                         format: moqui_core::llm_hooks::SpeechFormat::Pcm,
                         rate: Some(SPEAK_RATE),
                         streaming: true,
-                        user_id: Some(&user_id),
+                        user_id: user_id.as_deref(),
                         purpose: "assist:live",
                         feature: crate::speak::FEATURE,
                         timeout: Some(Duration::from_secs(60)),
@@ -920,7 +1088,7 @@ fn captioner(factory: &Arc<ExecutionContextFactory>, ready: &Ready, told: Sender
                 audio: &moqui_audio::wav::write(&pcm, HEAR_RATE),
                 media_type: "audio/wav",
                 language: language.as_deref(),
-                user_id: Some(&user_id),
+                user_id: user_id.as_deref(),
                 purpose: "assist:live",
                 feature: crate::speech::LIVE_FEATURE,
                 timeout: Some(Duration::from_secs(60)),
@@ -949,13 +1117,11 @@ fn follow(factory: &Arc<ExecutionContextFactory>, run_id: &str, told: Sender<Tol
         let context = factory.new_context();
         let _entered = context.enter();
         let _authz = context.disable_authz();
-        let mut reader = Answer {
+        let mut reader = Follower {
             factory: Arc::clone(&factory),
             told,
             gone,
-            answers: Vec::new(),
-            message: String::new(),
-            parts: std::collections::BTreeMap::new(),
+            answer: Answer::default(),
         };
         if let Err(error) = run::stream::replay_then_follow(&factory, &run_id, 0, &mut reader) {
             tracing::error!("the answer of run {run_id} could not be followed for a live conversation: {error}");
@@ -973,12 +1139,10 @@ fn beside(name: &str, work: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// The reader of a run for the voice: the text of its answers (a request asked while it worked has one of its own), and
+/// What a run comes to for the voice: the text of its answers (a request asked while it worked has one of its own), and
 /// where it waits for its user.
-struct Answer {
-    factory: Arc<ExecutionContextFactory>,
-    told: Sender<Told>,
-    gone: Arc<AtomicBool>,
+#[derive(Default)]
+pub(crate) struct Answer {
     /// The answers before the message now.
     answers: Vec<String>,
     message: String,
@@ -1012,7 +1176,7 @@ impl Answer {
     }
 
     /// What the voice is told of an event; `true` when the run is over.
-    fn hear(&mut self, event_type: &str, payload: &Json) -> (Option<String>, bool) {
+    pub(crate) fn hear(&mut self, event_type: &str, payload: &Json) -> (Option<String>, bool) {
         match event_type {
             "text.delta" | "text.chunk" => self.take(payload),
             // written again, or only words before a tool
@@ -1061,7 +1225,15 @@ fn shortened(text: &str) -> String {
     format!("{} The rest is on the screen.", head[..end].trim_end())
 }
 
-impl run::stream::Reader for Answer {
+/// The reader of a run that tells the voice of the drawer's conversation.
+struct Follower {
+    factory: Arc<ExecutionContextFactory>,
+    told: Sender<Told>,
+    gone: Arc<AtomicBool>,
+    answer: Answer,
+}
+
+impl run::stream::Reader for Follower {
     fn event(
         &mut self,
         _facade: &EntityFacade,
@@ -1069,7 +1241,7 @@ impl run::stream::Reader for Answer {
         event_type: &str,
         payload: &Json,
     ) -> Result<run::stream::Flow, Error> {
-        let (told, over) = self.hear(event_type, payload);
+        let (told, over) = self.answer.hear(event_type, payload);
         if let Some(told) = told {
             let _ = self.told.send(Told::Tool(told));
         }

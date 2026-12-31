@@ -126,8 +126,9 @@ fn sound(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-fn frame(out: Out) -> Message {
-    match out {
+/// None for the pieces of a conversation in a call, which has no page.
+fn frame(out: Out) -> Option<Message> {
+    Some(match out {
         Out::Message(message) => Message::Text(message.to_string().into()),
         Out::Speech { reply, pcm } => {
             let mut bytes = Vec::with_capacity(pcm.len() + 4);
@@ -135,7 +136,8 @@ fn frame(out: Out) -> Message {
             bytes.extend_from_slice(&pcm);
             Message::Binary(bytes.into())
         }
-    }
+        Out::Piece { .. } | Out::PieceEnd(_) => return None,
+    })
 }
 
 /// Check the start as the user and begin the conversation on its thread; what it says comes on the receiver, its end
@@ -257,8 +259,10 @@ async fn run_socket(
             said = output.recv() => match said {
                 Some(Out::Message(message)) if message["type"] == "end" => break (1000, message),
                 Some(out) => {
-                    if !send_within(&mut socket, frame(out)).await {
-                        return;
+                    if let Some(frame) = frame(out) {
+                        if !send_within(&mut socket, frame).await {
+                            return;
+                        }
                     }
                 }
                 // its thread is gone without a word: it panicked
@@ -301,6 +305,6 @@ mod tests {
             reply: 3,
             pcm: vec![1, 2],
         };
-        assert_eq!(frame(out), Message::Binary(vec![3, 0, 0, 0, 1, 2].into()));
+        assert_eq!(frame(out), Some(Message::Binary(vec![3, 0, 0, 0, 1, 2].into())));
     }
 }

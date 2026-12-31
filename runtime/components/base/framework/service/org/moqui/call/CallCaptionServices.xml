@@ -82,8 +82,14 @@ along with this software (see the LICENSE.md file). If not, see
             agent member of the call's room, its voice an agent leg (CltAgent, hear barge), and every leg told that Assist
             is listening: a browser by the captions' notice, a phone by Assist's own prompt (calls/assist@prompt-audio or
             prompt-text, after the captions' prompt when captions came on with it). Then the host's, and the switched-on members', spoken requests to
-            their own assistant by name are answered aloud and in the chat. When it is on already, repeated.</description>
-        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+            their own assistant by name are answered aloud and in the chat. With live it talks: the name opens a live
+            conversation with that person, who needs no name again until they are quiet for calls/assist@follow-seconds
+            (noLive: no model on this server is bound to live, or the voice is not the built-in worker). When it is on
+            already, repeated, as it was turned on.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="live" type="Boolean" default="false"/>
+        </in-parameters>
         <out-parameters>
             <parameter name="captions" type="Map"/>
             <parameter name="reasonCode"/>
@@ -367,7 +373,8 @@ along with this software (see the LICENSE.md file). If not, see
             the request. One member of a cluster hears a call (CallCaptions.assistNodeId, taken by the first hearing): on
             another member, as an edge link's delegation may bring it, what was said is sent there (the call-assist
             topic) and heard is forwarded; a member that is not live is taken over. heard: request (runId), name (the
-            name alone), forwarded, or ignored (reasonCode notListening, notDirector, notAddressed, notAllowed). As the
+            name alone), talk (Assist talks in the call: the name opened a live conversation with that leg, or goes on with
+            it), forwarded, or ignored (reasonCode notListening, notDirector, notAddressed, notAllowed). As the
             edge link's user, only for a call whose media is on its edge node.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
@@ -375,6 +382,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="text" required="true" allow-html="any"/>
             <parameter name="forwarded" type="Boolean"><description>Sent on by the member that took it (the call-assist
                 topic): heard here, not sent on again</description></parameter>
+            <parameter name="askKind"><description>What the leg asked in its live conversation, with no name: task, interrupt
+                (stops what it asked before) or cancel (only stops it). The leg is checked as for a request by name, and the
+                Assist leg's worker is told what came of it (live.told)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="heard"/>

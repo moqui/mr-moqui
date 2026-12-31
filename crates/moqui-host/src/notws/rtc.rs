@@ -1025,6 +1025,7 @@ fn deliver_signal(message: &TopicMessage) {
                         provider_label: text("provider"),
                         local: body.get("local").and_then(Json::as_bool).unwrap_or(false),
                         assist: body.get("assist").and_then(Json::as_bool).unwrap_or(false),
+                        assist_live: body.get("assistLive").and_then(Json::as_bool).unwrap_or(false),
                         keep: body.get("keep").and_then(Json::as_bool).unwrap_or(false),
                         transcript: body
                             .get("transcript")

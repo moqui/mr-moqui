@@ -184,6 +184,7 @@ fn a_request_is_handed_on_and_its_answer_is_said_and_kept() {
                 pcm += sound.len();
             }
             Out::Message(_) => {}
+            other => panic!("not in the drawer: {other:?}"),
         }
     }
     assert_eq!(said.trim(), "Forty orders are open.");
@@ -338,6 +339,17 @@ fn a_reply_is_said_a_sentence_at_a_time_and_starts_at_a_comma() {
 }
 
 #[test]
+fn one_stall_is_made_up_for_and_a_model_too_slow_is_not() {
+    let over = |waits: &[f64]| {
+        let mut lag = Lag::default();
+        waits.iter().any(|seconds| lag.is_over(*seconds))
+    };
+    assert!(!over(&[0.1, 15.0, 4.0, 1.0, 15.0, 3.0]));
+    assert!(over(&[0.1, 13.0, 14.0]));
+    assert!(over(&[31.0]));
+}
+
+#[test]
 fn a_stop_with_a_question_in_it_is_a_new_request() {
     assert_eq!(kind_of("cancel", "Stop please, never mind that"), "cancel");
     assert_eq!(
@@ -350,16 +362,7 @@ fn a_stop_with_a_question_in_it_is_a_new_request() {
 
 #[test]
 fn the_voice_is_told_how_a_run_goes() {
-    let (told, _telling) = channel();
-    let context = ExecutionContextFactory::test_context_with_conf("<moqui-conf/>");
-    let mut answer = Answer {
-        factory: Arc::clone(context.factory()),
-        told,
-        gone: Arc::default(),
-        answers: Vec::new(),
-        message: String::new(),
-        parts: std::collections::BTreeMap::new(),
-    };
+    let mut answer = Answer::default();
     let piece = |message: &str, offset: usize, text: &str| json!({"messageId": message, "part": 0, "offset": offset, "text": text});
     // a step's words before its tool are not the answer
     answer.hear("text.delta", &piece("1", 0, "Let me look."));

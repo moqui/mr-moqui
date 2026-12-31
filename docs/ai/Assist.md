@@ -3660,6 +3660,34 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
 - **Not yet.** The terminal's call screen has no Assist button (it has the captions and the Transcript menu).
 
+#### Talking in a call
+
+A host may let Assist talk instead (`start#CallAssist` with `live`; "Talk with who calls it" at the Assist button). It is
+offered with a model on this server bound to `live` ([Live conversation](Built-In-Models.md#live-conversation)),
+`llm-facade/assist@live-limit` over 0, and the built-in speech worker (`calls/agent@url` `local:`); else it is refused
+(`noLive`). The code: `crates/moqui-llm/src/call_live.rs` (the requests and their answers) and `assist/live.rs` (the
+conversation, as in the drawer), and on the media node `rtc/worker/talking.rs` and `rtc/leads.rs`. Tests: `call_live_tests.rs`,
+`rtc/worker/talking_tests.rs`, `rtc/agent_tests.rs`, `CallCaptions.spec.js`, `WebrootCall.spec.js`.
+
+- **The name opens it.** A director is heard through the captions as above. Their assistant's name does not start a run but a
+  live conversation with their leg. It begins with the sound of what they said, of which the media node keeps the last
+  20 seconds of each leg in memory. The model hears that leg's voice alone, never another's and never a shared sound, so
+  whose request it is does not depend on what the model makes of it.
+- **Then no name is needed**, until nothing was said for `calls/assist@follow-seconds` (20) by them or by Assist. A request at
+  work keeps it open, at most two minutes. The name opens it again. Another director's name takes the conversation over.
+- **Everyone sees with whom it talks**, in the captions' box, and the captions' notice says that it goes on listening.
+- **A request** is the director's own run as above, with what they may do, checked again for each: one who directs no more is
+  refused. A correction stops the runs asked for before by that leg, and "stop" only stops them.
+- **The answer** is posted in the chat as above. The voice is told it, shortened, and says it in its own words. If the
+  conversation is over by then, it is said as it is. That a card waits on the director's screen is told too, and that Assist
+  looks at a shared screen is always said.
+- **Talking over it** stops it when the one it talks with does. Others are not heard, so they do not. Between conversations
+  anyone's voice stops what it says, as above.
+- **When it cannot begin** (no place under `live-limit`, the quota used up, the model does not load) the request heard with
+  the name is asked for as without it, and answered aloud.
+- **What is kept** is what the captions keep. Its use is on record under `call-agent:<call>` and counts against the host who
+  turned Assist on. Its speech runs on the media node: an edge node needs its own models bound.
+
 #### A shared screen
 
 Asked about what someone shares ("Pip, what is the error here?"), by voice or by naming Assist in the call's chat, Assist
