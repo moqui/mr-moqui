@@ -219,6 +219,19 @@ fn every_command_round_trips() {
             dirs: dirs(),
             input: abs("drive/files/voice.m4a"),
             output: abs("tmp/media/7/voice.pcm"),
+            start_ms: Some(2000),
+            end_ms: Some(9000),
+        }),
+    ));
+    round_trip(Request::new(7, Command::Frames(frames())));
+    round_trip(Request::new(
+        7,
+        Command::Frames(Frames {
+            times_ms: vec![0, 40, 9000],
+            count: 0,
+            start_ms: None,
+            end_ms: None,
+            ..frames()
         }),
     ));
     round_trip(Request::new(
@@ -249,6 +262,43 @@ fn every_command_round_trips() {
     }
     round_trip(Request::new(5, Command::Cancel));
     round_trip(Request::new(8, Command::Shutdown));
+}
+
+fn frames() -> Frames {
+    Frames {
+        dirs: dirs(),
+        input: abs("drive/files/film.mkv"),
+        times_ms: Vec::new(),
+        count: 12,
+        start_ms: Some(60_000),
+        end_ms: Some(120_000),
+        max_width: 672,
+        max_height: 672,
+        output: abs("tmp/media/7/frames"),
+    }
+}
+
+#[test]
+fn frames_are_asked_by_times_or_by_a_count_of_a_part() {
+    let refused = |change: &dyn Fn(&mut Frames)| {
+        let mut body = frames();
+        change(&mut body);
+        let line = Request::new(7, Command::Frames(body)).encode().unwrap();
+        Request::decode(&line).is_err()
+    };
+    assert!(!refused(&|_| ()));
+    assert!(refused(&|body| body.count = 0));
+    assert!(refused(&|body| body.count = MAX_FRAMES + 1));
+    assert!(refused(&|body| body.end_ms = body.start_ms));
+    assert!(refused(&|body| body.times_ms = vec![1]));
+    let at = |times: &[u64], body: &mut Frames| {
+        (body.count, body.start_ms, body.end_ms) = (0, None, None);
+        body.times_ms = times.to_vec();
+    };
+    assert!(!refused(&|body| at(&[1, 2], body)));
+    assert!(refused(&|body| at(&[2, 2], body)));
+    let most: Vec<u64> = (0..=u64::from(MAX_FRAMES)).collect();
+    assert!(refused(&|body| at(&most, body)));
 }
 
 #[test]
@@ -287,6 +337,18 @@ fn every_helper_line_round_trips() {
         height: 180,
         at_ms: 4200,
         bytes: 12_000,
+    }));
+    let picture = FrameInfo {
+        at_ms: 40,
+        width: 672,
+        height: 378,
+        bytes: 30_000,
+    };
+    reply_round_trip(FromHelper::Framed(Framed {
+        job: 7,
+        output: abs("tmp/media/7/frames"),
+        frames: vec![picture; 2],
+        duration_ms: Some(8000),
     }));
     reply_round_trip(FromHelper::Encoded(Encoded {
         job: 4,

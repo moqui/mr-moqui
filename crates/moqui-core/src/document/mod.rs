@@ -24,6 +24,7 @@ use serde_json::{json, Value as Json};
 
 mod away;
 mod convert;
+mod film;
 mod formats;
 mod page;
 mod preview;
@@ -35,8 +36,9 @@ mod specialist_tests;
 mod tests;
 pub(crate) use away::{work_apart, APART};
 pub(crate) use convert::{work_apart as convert_apart, APART as CONVERT_APART};
+pub use film::Film;
 pub(crate) use service::register;
-pub use service::{assist_may_open, resolve, Source};
+pub use service::{assist_may_open, prepare, resolve, Source};
 
 const MAX_CHARS: usize = 2_000_000;
 /// Raise this when what a reader of [`office_text`] gives for a file changes: a text kept from before is then read anew.

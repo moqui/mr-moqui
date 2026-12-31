@@ -320,7 +320,8 @@ fn wanted(
         }
         Ok(pool)
     });
-    if let (Err(_), _) | (_, false) = (&pool, start) {
+    // no read tool of an agent starts one: it is work on another thread that writes, which the read fence would not see
+    if let (Err(_), _) | (_, false) = (&pool, start && !moqui_core::entity::fence::active()) {
         return Ok(VariantState::Absent(pool.err()));
     }
     let who = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();

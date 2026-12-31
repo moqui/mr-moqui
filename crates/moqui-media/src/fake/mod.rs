@@ -32,9 +32,9 @@ use std::time::Duration;
 use moqui_helper::process::{HelperChild, HelperProcess, Spawn};
 
 use crate::proto::{
-    read_line, write_line, Accepted, Command, Encoded, ErrorCode, FromHelper, HelperHello, MediaInfo, Peaks, Preset,
-    Probed, Progress, ReadLine, ReadWindow, Request, StreamInfo, StreamKind, Thumbnailed, Window, Windowed,
-    EXIT_VERSION, PROTOCOL_VERSION,
+    read_line, write_line, Accepted, Command, Encoded, ErrorCode, FrameInfo, Framed, FromHelper, HelperHello,
+    MediaInfo, Peaks, Preset, Probed, Progress, ReadLine, ReadWindow, Request, StreamInfo, StreamKind, Thumbnailed,
+    Window, Windowed, EXIT_VERSION, PROTOCOL_VERSION,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -400,6 +400,25 @@ impl FakeMedia {
                     },
                 })
             }
+            Command::Frames(body) => {
+                let total = config.info.duration_ms.unwrap_or(10_000);
+                let start = body.start_ms.unwrap_or(0);
+                let share = body.end_ms.unwrap_or(total).saturating_sub(start) / u64::from(body.count.max(1));
+                let middles = (0..u64::from(body.count)).map(|n| start + n * share + share / 2);
+                let (width, height) = config.thumbnail;
+                let frames = body.times_ms.iter().copied().chain(middles).map(|at_ms| FrameInfo {
+                    at_ms,
+                    width: width.min(body.max_width),
+                    height: height.min(body.max_height),
+                    bytes: fake_picture(at_ms).len() as u64,
+                });
+                FromHelper::Framed(Framed {
+                    job,
+                    output: body.output,
+                    frames: frames.collect(),
+                    duration_ms: config.info.duration_ms,
+                })
+            }
             Command::Transcode(body) => {
                 if let Preset::Admin(name) = &body.preset {
                     return running.write(&FromHelper::error(
@@ -566,12 +585,24 @@ fn with_output(config: &FakeMediaConfig, result: FromHelper) -> FromHelper {
             body.bytes = write(&body.output);
             FromHelper::Thumbnailed(body)
         }
+        FromHelper::Framed(body) => {
+            if config.write_outputs {
+                let pictures: Vec<u8> = body.frames.iter().flat_map(|frame| fake_picture(frame.at_ms)).collect();
+                let _ = std::fs::write(&body.output, pictures);
+            }
+            FromHelper::Framed(body)
+        }
         FromHelper::Encoded(mut body) => {
             body.bytes = write(&body.output);
             FromHelper::Encoded(body)
         }
         other => other,
     }
+}
+
+/// What stands for the frame at `at_ms` in the output of a `frames` job: a JPEG's first bytes and the time.
+pub fn fake_picture(at_ms: u64) -> Vec<u8> {
+    [&[0xff, 0xd8, 0xff][..], at_ms.to_string().as_bytes()].concat()
 }
 
 fn encoded(config: &FakeMediaConfig, job: u64, output: String) -> FromHelper {

@@ -57,7 +57,154 @@ const driveInfo = source => (driveKeysOk(source) && assistDrive(source) ? driveF
 function drive(source) {
     const info = driveInfo(source)
     if (!info) return unavailable
+    if (isFilm(info)) return filmOf(info)
     return bytesOf(ec.resource.getLocationReference(info.location), info.name, info.contentType)
+}
+
+// A film: what an agent is told of it is frames of it, each with its time, and its words where there are any. None is made here:
+// a transcript is the user's own Transcribe, subtitles are the film's or a file's beside it.
+const isFilm = info => /^video\//.test(info.contentType || "")
+// of any size, as its frames and words alone are read
+function filmOf(info) {
+    const {tag, size} = ec.resource.getContentAddress(info.location) || {}
+    return tag ? {...named(info.name, info.contentType), filmBytes: Number(size || info.size || 0), version: tag} : unavailable
+}
+// A video of Media, which Mantle answers for the user's own libraries and their household's, and never through a share
+function mediaInfo({mediaItemId}) {
+    if (!id(mediaItemId)) return null
+    const {location, fileName, contentType, subtitleLocation} = call("mantle.media.MediaVideoServices.get#VideoForAssist", {mediaItemId})
+    return location ? {location, name: fileName, contentType: named(fileName, contentType).contentType, subtitleLocation} : null
+}
+function mediaVideo(source) {
+    const info = mediaInfo(source)
+    return info && isFilm(info) ? filmOf(info) : unavailable
+}
+const FILMS = {drive: {keys: ["driveId", "path", "versionName"], info: driveInfo}, media: {keys: ["mediaItemId"], info: mediaInfo}}
+const media = (name, parameters) =>
+    ec.service
+        .sync()
+        .name("org.moqui.media.MediaServices." + name)
+        .parameters({queueWaitSeconds: 10, ...parameters})
+        .disableAuthz()
+        .call() || {}
+const plain = text => text.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&").trim()
+const clockMs = clock => Math.round(clock.split(":").reduce((sum, part) => sum * 60 + Number(part), 0) * 1000)
+function vttLines(vttText) {
+    return String(vttText || "").split("\n\n").flatMap(cue => {
+        const [times, ...text] = cue.trim().split("\n")
+        const [, start, end] = /^([\d:.]+) --> ([\d:.]+)/.exec(times) || []
+        return end ? [{startMs: clockMs(start), endMs: clockMs(end), text: plain(text.join(" "))}] : []
+    })
+}
+// save#Transcript's document: each turn a line, 00:01:02 Speaker: what was said
+function turnLines(document, durationMs) {
+    const turns = String(document || "").split("\n").flatMap(line => {
+        const [, start, text] = /^(\d+:\d\d:\d\d) (.*)$/.exec(line) || []
+        return start ? [{startMs: clockMs(start), text}] : []
+    })
+    return turns.map((turn, i) => ({...turn, endMs: Math.max(turn.startMs + 1, turns[i + 1]?.startMs ?? (durationMs || 0))}))
+}
+// The file beside a film, or null for who may open the film alone
+function besideInfo(source) {
+    ec.message.pushErrors()
+    try {
+        const info = driveInfo(source)
+        return ec.message.hasError() ? null : info
+    } catch (e) {
+        return null
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+function filmWords(source, info, streams, durationMs, isStart = false) {
+    const isFile = source.kind === "drive" && !source.versionName
+    const tag = ec.resource.getContentAddress(info.location)?.tag
+    const job = !isFile ? null : ec.entity.find("moqui.call.CallFileTranscript")
+        .condition({userId: ec.user.userId, driveId: source.driveId, path: info.path, statusId: "CrxDone", sourceTag: tag})
+        .condition("expireDate", "greater-than", ec.user.nowTimestamp).orderBy("-endedDate").disableAuthz().list()[0]
+    if (job) return {wordsKind: "transcript", lineList: turnLines(job.document, durationMs)}
+    // a file of the film's name beside it, under its own rights
+    const stem = text => text.replace(/\.[^./]*$/, "") + "."
+    const extension = isFile && ["srt", "vtt"].find(one => ec.resource.getLocationReference(stem(info.location) + one).exists)
+    const beside = extension && besideInfo({driveId: source.driveId, path: stem(source.path) + extension})
+    const read = beside ? media("read#Subtitles", {location: beside.location}) : {}
+    if (read.vttText) return {wordsKind: "subtitles", lineList: vttLines(read.vttText)}
+    const own = info.subtitleLocation ? media("read#Subtitles", {location: info.subtitleLocation}) : {}
+    if (own.vttText) return {wordsKind: "subtitles", lineList: vttLines(own.vttText)}
+    const inside = streams.filter(stream => stream.kind === "subtitle" &&
+        ["subrip", "srt", "text", "webvtt", "mov_text", "ass", "ssa"].includes(stream.codec))
+    const track = inside.find(stream => stream.isDefault) || inside.find(stream => !stream.isForced) || inside[0]
+    if (!track) return {}
+    // begun as the user sent the film (prepare#Film), or watched it: a read starts nothing
+    const taken = media("prepare#Subtitles", {location: info.location, start: isStart})
+    if (!taken.subtitlesLocation) return ["preparing", "busy", "notReady"].includes(taken.reasonCode) ? {wordsKind: "preparing"} : {}
+    const said = media("read#Subtitles", {location: taken.subtitlesLocation, streamIndex: track.index})
+    return said.vttText ? {wordsKind: "subtitles", lineList: vttLines(said.vttText)} : {}
+}
+const FILM_LINES = 20000
+// The reading of a film that open() answered filmBytes for: its rights are asked again. count: how many frames of the part from
+// startMs to endMs, none for its words alone.
+function film(source, {count = 0, startMs = 0, endMs = null, withWords = true} = {}) {
+    const kind = source && Object.prototype.hasOwnProperty.call(FILMS, source.kind) ? FILMS[source.kind] : null
+    if (!eligible() || !kind || !keysOk(source, kind.keys)) return unavailable
+    ec.message.pushErrors()
+    try {
+        const info = kind.info(source)
+        const version = info && isFilm(info) && !ec.message.hasError() && ec.resource.getContentAddress(info.location)?.tag
+        if (!version) return unavailable
+        const {location} = info
+        const reasons = {notAvailable: "featureOff", busy: "busy", timeout: "timeout", badInput: "malformed", unsupported: "unsupportedFormat"}
+        const refused = answer => ({reasonCode: reasons[answer.reasonCode] || "unavailable"})
+        const probed = media("probe#Media", {location})
+        // without a media helper there are no frames, and words that are in a file of their own are told all the same
+        const isBlind = probed.reasonCode === "notAvailable"
+        if (probed.reasonCode && !isBlind) return refused(probed)
+        const {info: {streams = [], chapters = [], tags = {}} = {}, durationMs, hasVideo, hasAudio, width, height} = probed
+        const end = Math.min(endMs ?? Infinity, durationMs || Infinity)
+        if (startMs >= end) return {reasonCode: "invalidRange"}
+        const out = {version, durationMs, hasVideo, hasAudio, width, height, title: tags.title || null,
+            chapterList: chapters.map(({startMs, endMs, title}) => ({startMs, endMs, title: title || null}))}
+        if (count && hasVideo) {
+            const part = Number.isFinite(end) ? {count, startMs, endMs: end} : {timesMs: [startMs]}
+            const made = media("get#VideoFrames", {location, ...part})
+            if (made.reasonCode) return refused(made)
+            out.frameList = made.frameList
+        }
+        if (withWords) {
+            const {wordsKind = null, lineList = []} = filmWords(source, info, streams, durationMs)
+            const within = lineList.filter(line => line.text && line.endMs > startMs && line.startMs < end)
+            Object.assign(out, {wordsKind, lineList: within.slice(0, FILM_LINES)})
+        }
+        if (isBlind && !out.wordsKind) return refused(probed)
+        if (ec.resource.getContentAddress(location)?.tag !== version) return {reasonCode: "changed"}
+        return out
+    } catch (e) {
+        ec.logger.warn("Could not read a film for Assist")
+        return unavailable
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
+}
+// As the user sends a film to an agent, which may then only read: its probe is kept, and the subtitles inside it are taken out,
+// where nothing else says what is said
+function prepareFilm(source) {
+    const kind = source && Object.prototype.hasOwnProperty.call(FILMS, source.kind) ? FILMS[source.kind] : null
+    if (!eligible() || !kind || !keysOk(source, kind.keys)) return
+    ec.message.pushErrors()
+    try {
+        const info = kind.info(source)
+        if (!info || !isFilm(info) || ec.message.hasError()) return
+        const {info: {streams = []} = {}, durationMs} = media("probe#Media", {location: info.location})
+        filmWords(source, info, streams, durationMs, true)
+    } catch (e) {
+        ec.logger.warn("Could not prepare a film for Assist")
+    } finally {
+        ec.message.clearErrors()
+        ec.message.popErrors()
+    }
 }
 // Only attachment metadata from the mounted Inbox provider. The drawer still needs an explicit selection.
 function mailAttachments(key) {
@@ -265,7 +412,8 @@ function open(source) {
         record: [record, "providerId", "recordId", "recordContentId"],
         statement: [statement, "driveId", "path", "formatEnumId", "paymentMethodId"],
         transcript: [transcript, "callSessionId", "callRecordingId", "fileTranscriptId"],
-        sheet: [sheet, "documentId", "roomId"]
+        sheet: [sheet, "documentId", "roomId"],
+        media: [mediaVideo, "mediaItemId"]
     }
     if (!source || !Object.prototype.hasOwnProperty.call(readers, source.kind)) return unavailable
     const [reader, ...keys] = readers[source.kind]
@@ -374,4 +522,4 @@ function fileFor(source, {maxBytes = MAX, infoOnly = false, assistRules = false}
     }
 }
 
-;({open, fileFor, findFiles, mailAttachments})
+;({open, film, prepareFilm, fileFor, findFiles, mailAttachments})

@@ -3184,6 +3184,7 @@
             if (source.kind === "drive") return base + "/Commons/Files?drive=" + encodeURIComponent(source.driveId) +
                 "&file=" + encodeURIComponent(source.path) + "&path=" + encodeURIComponent(source.path.split("/").slice(0, -1).join("/"));
             if (source.kind === "wiki" || source.kind === "board") return base + "/Commons/Knowledge?wikiPageId=" + encodeURIComponent(source.wikiPageId);
+            if (source.kind === "media") return base + "/Media/Videos/VideoDetail?mediaItemId=" + encodeURIComponent(source.mediaItemId);
             return null;
         },
         openDocument(ref, locator) {

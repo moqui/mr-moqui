@@ -37,9 +37,9 @@ use crate::run::{
 fn spec(op: &str, description: &str) -> ToolSpec {
     let mut properties=vec![
         Property::required("ref","string","Selected document D7 or attached file F12"),
-        Property::optional("limit","integer","Smaller count of parts"),
+        Property::optional("limit","integer","Smaller count of parts. Of a video, how many pictures: 8, at most 16"),
         Property::optional("cursor","string","nextCursor with exactly the same other arguments"),
-        Property::optional("range","object","e.g. {pages:[2,3]}, {sheet:'Prices',cells:'A2:D8'}, {lines:[1,50]}, {message:2}, {member:'m1'}. One-based inclusive."),
+        Property::optional("range","object","e.g. {pages:[2,3]}, {sheet:'Prices',cells:'A2:D8'}, {lines:[1,50]}, {message:2}, {member:'m1'}. One-based inclusive. Of a video {timeMs:[60000,90000]}: more pictures of that part."),
         Property::optional("childRange","object","Range in the selected member"),
     ];
     if op == "read" {
@@ -110,7 +110,7 @@ reader!(
 reader!(
     Read,
     "read",
-    "Read a selected file, page, slide, sheet range or member. Cite the ref and location. Report incomplete coverage."
+    "Read a selected file, page, slide, sheet range or member, or a video as pictures of it and what is said. Cite the ref and location. Report incomplete coverage."
 );
 reader!(Search,"search","Find a literal phrase in one document's text and saved values. Cite matching locations. A partial search cannot establish absence.");
 
@@ -268,13 +268,7 @@ fn read(ctx: &TurnContext<'_>, op: &str, mut args: Json) -> Result<ToolResult, &
     args["op"] = json!(op);
     args["vision"] = json!(target.sees_images());
     let cancel = ctx.cancel.clone();
-    let page = moqui_core::document::read(
-        &file.name,
-        &file.mime,
-        &file.bytes,
-        &args,
-        Arc::new(move || cancel.is_canceled()),
-    )?;
+    let page = file.read(&args, Arc::new(move || cancel.is_canceled()))?;
     let mut note = receipt(&page.result, cap.min(1800));
     note["operation"] = json!(op);
     // The result writer consumes this private data, which is never returned to the model.

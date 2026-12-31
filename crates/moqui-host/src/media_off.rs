@@ -31,9 +31,9 @@ pub(crate) mod types;
 use moqui_core::context::ExecutionContextFactory;
 
 pub use types::{
-    JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult,
-    PoolStatusView, ProbeResult, StoredMedia, Transcoded, VariantState, Wanted, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN,
-    QUEUE_WAIT_SECONDS,
+    FramesAt, JobError, KnownContent, Look, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus,
+    PeaksResult, PoolStatusView, ProbeResult, StoredMedia, Transcoded, VariantState, Wanted, PEAKS_DEFAULT, PEAKS_MAX,
+    PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 
@@ -41,6 +41,8 @@ pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, Recordin
 pub const BUILT: bool = false;
 /// The thumbnail box when a caller names none.
 pub(crate) const THUMBNAIL_SIDE: u32 = 320;
+/// The box of a frame when a caller names none.
+pub(crate) const FRAME_SIDE: u32 = 672;
 
 fn not_built() -> JobError {
     JobError::NotAvailable("this build has no media processing (the media feature; not in Lite)".to_string())
@@ -97,6 +99,20 @@ pub fn thumbnail(
     _side: u32,
     _format: &str,
 ) -> Result<StoredMedia, JobError> {
+    Err(not_built())
+}
+
+/// Not built.
+///
+/// # Errors
+///
+/// Always: not available.
+pub fn frames(
+    _factory: &ExecutionContextFactory,
+    _source: &MediaSource,
+    _at: &FramesAt,
+    _side: u32,
+) -> Result<(Vec<Look>, Option<u64>), JobError> {
     Err(not_built())
 }
 

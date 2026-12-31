@@ -180,6 +180,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 .iter()
                 .map(|tier| (tier.as_str().to_string(), json!(sees(Some(*tier)))))
                 .collect();
+            // whether that model is on a server that is not this one's, so the composer says what leaves with a video
+            let outside = |tier| {
+                crate::run::model::of_agent(&registry, agent, tier)
+                    .is_ok_and(|target| !target.endpoint.local && !crate::local::is_local(&target))
+            };
+            let outside_by_tier: serde_json::Map<String, Json> = usable
+                .iter()
+                .map(|tier| (tier.as_str().to_string(), json!(outside(Some(*tier)))))
+                .collect();
             let results = results
                 .as_ref()
                 .filter(|_| crate::approval::mode::offered(agent).contains(&crate::approval::mode::Mode::Auto));
@@ -207,6 +216,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 "tiers": tiers,
                 "sees": sees(None),
                 "seesByTier": sees_by_tier,
+                "outside": outside(None),
+                "outsideByTier": outside_by_tier,
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,

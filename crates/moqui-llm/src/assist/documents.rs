@@ -42,6 +42,7 @@ fn selection(source: &Json) -> bool {
         Some("transcript") => &["callSessionId", "callRecordingId", "fileTranscriptId"],
         Some("statement") => &["driveId", "path", "paymentMethodId", "formatEnumId"],
         Some("board") => &["wikiPageId"],
+        Some("media") => &["mediaItemId"],
         Some("sheet") => &["documentId", "roomId"],
         Some("dev") => &["rootId", "path"],
         _ => return false,
@@ -111,7 +112,11 @@ pub(crate) fn bind(facade: &EntityFacade, conversation_id: &str, data: &Json) ->
     part.set("partKindEnumId", Value::string("AgpkData"));
     part.set("dataJson", Value::string(selection.to_string()));
     part.create(facade)?;
-    Ok(json!({"ref":data["ref"],"document":data["document"]}))
+    let mut bound = json!({"ref":data["ref"],"document":data["document"]});
+    if data["film"] == true {
+        bound["film"] = json!(true);
+    }
+    Ok(bound)
 }
 
 pub(super) fn for_turn(caller: &Caller, params: &Params, parts: &mut Vec<Json>) -> Result<(), DrawerError> {
@@ -143,11 +148,22 @@ pub(super) fn for_turn(caller: &Caller, params: &Params, parts: &mut Vec<Json>) 
                 Err(MISSING)
             }
         };
+        if let Ok(file) = &selected {
+            document::prepare(file);
+        }
         let part = match selected {
-            Ok(file) => link(&caller.facade, &caller.user_id, &source, &file.version).map_err(|e| {
-                tracing::error!("could not reserve document reference: {e}");
-                "unavailable"
-            }),
+            Ok(file) => link(&caller.facade, &caller.user_id, &source, &file.version)
+                .map(|mut part| {
+                    // the prompt says so, as a model may think that it sees none
+                    if file.film.is_some() {
+                        part["film"] = json!(true);
+                    }
+                    part
+                })
+                .map_err(|e| {
+                    tracing::error!("could not reserve document reference: {e}");
+                    "unavailable"
+                }),
             Err(code) => Err(code),
         };
         parts.push(part.unwrap_or_else(|code| json!({"document":source["kind"],"reasonCode":code})));
@@ -211,6 +227,7 @@ pub(crate) fn open(
                 mime,
                 bytes,
                 version,
+                ..Source::default()
             },
             json!({"kind":"upload","attachmentId":id}),
         ));
@@ -340,14 +357,7 @@ fn preview(file: &Source, at: &Json) -> Result<(String, bool), &'static str> {
         request["childRange"] = range;
         request["range"] = json!({"member":member});
     }
-    let result = document::read(
-        &file.name,
-        &file.mime,
-        &file.bytes,
-        &request,
-        std::sync::Arc::new(|| false),
-    )?
-    .result;
+    let result = file.read(&request, std::sync::Arc::new(|| false))?.result;
     let mut lines = Vec::new();
     for part in result["parts"].as_array().into_iter().flatten() {
         if let Some(text) = part["text"].as_str() {
@@ -530,6 +540,7 @@ mod tests {
             mime: "text/plain".into(),
             bytes: b"other\nfirst\nlast".to_vec(),
             version: "v".into(),
+            ..Source::default()
         };
         assert_eq!(
             preview(&file, &json!({"lines":[2,3]})).unwrap(),

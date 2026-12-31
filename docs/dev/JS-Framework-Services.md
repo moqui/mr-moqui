@@ -446,6 +446,7 @@ are accepted. `DocumentSourceServices.find#DocumentFiles` takes `text` and retur
 | `record` | `providerId: "invoice"`, `recordId`, `recordContentId` under the invoice provider's checks |
 | `sheet`, `board` | `documentId` or `roomId` for a CalcGrid JSON preview (top three rows and up to 30 columns from the first 20 visible sheets), `wikiPageId` for the live board's visible shapes as text |
 | `transcript` | One of `callSessionId`, `callRecordingId`, `fileTranscriptId` for a completed, retained transcript. Authorized call readers get `needsTranscript` when none is available. Files jobs require the requester and unchanged source content. |
+| `media` | `mediaItemId`: a video of Media (Mantle), of a library of the user's own or of a household whose member they are, with the original. Never through a share |
 | `statement` | `driveId`, `path`, `paymentMethodId` and `formatEnumId` (`SifOfx`, `SifBai2` or `NachaReturn`) through Mantle |
 
 Uploads, room attachments and Dev worktree files use Assist's own conversation checks. See
@@ -469,6 +470,7 @@ half-open interval from zero. Use `limit` for fewer parts and `maxChars` for les
 | DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout, embedded graphics, headers, footers and notes can be omitted. A protected file gives `encrypted`; a book that only obscures its fonts is read. |
 | EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. `get#DocumentInfo` lists the first 1,000 entries of a ZIP or TAR, and the first messages of an MBOX with the count of all, also where a read is refused for its size or their number. |
 | ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
+| Video of a drive or of Media (`video/*`), of any size | `timeMs` for a part. Frames evenly over it, each `image` named with its time: 8, or `limit` up to 16; and what is said there, where that is in writing: the user's own transcript of the unchanged file, an SRT or VTT of its name beside it, or text subtitles inside it. `view` is `image` or `transcript`. Info gives length, size, chapters and where the words are from. Frames need the [media helper](../interfaces/Media-Helper.md#frames-for-a-model). |
 | SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. `get#DocumentInfo` with a `table` gives its `columns` in their order. The preview omits blobs and inspects at most 10,000 rows. |
 | DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
 
@@ -497,7 +499,8 @@ asks the same (`DocumentSourceServices.check#AssistFile`) before the page's `fil
 location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
 ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
 
-The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
+A video is not loaded, so `max-bytes` does not hold for it. Otherwise
+the default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
 user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
 images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
 1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.

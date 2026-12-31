@@ -46,6 +46,7 @@ fn selection(source: &Source) -> bool {
         "git" => &["repositoryId", "path", "revision"],
         "wiki" => &["wikiPageId", "versionName", "attachment"],
         "board" => &["wikiPageId"],
+        "media" => &["mediaItemId"],
         "mail" => &["store", "attachmentId"],
         "record" => &["providerId", "recordId", "recordContentId"],
         "statement" => &["driveId", "path", "paymentMethodId", "formatEnumId"],

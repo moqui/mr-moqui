@@ -58,6 +58,12 @@ test("the composer says it when the agent's model is not sent pictures", async (
     assert.match(images.note(png, Object.assign({ tierFixed: true }, agent), "thorough"), /Pip/, "a fixed tier is the agent's own");
     assert.equal(images.note([{ status: "ready", mediaType: "text/csv" }], agent, null), "");
     assert.equal(images.note(png, { name: "Old" }, null), "", "not known: nothing said");
+    const film = [{ status: "ready", document: { kind: "drive", driveId: "D", path: "a/Pump.MP4" } }];
+    const seer = { name: "Pip", sees: true, outside: true, outsideByTier: { fast: false } };
+    assert.match(images.note(film, seer, null), /8 at first, and up to 16.*leave this server/);
+    assert.match(images.note(film, seer, "fast"), /up to 16 each time it looks closer\.$/, "a model of this server keeps them");
+    assert.match(images.note([{ status: "ready", document: { kind: "media", mediaItemId: "1" } }], agent, null), /only what is said/);
+    assert.equal(images.note([{ status: "ready", document: { kind: "drive", driveId: "D", path: "mp4.txt" } }], seer, null), "");
     Object.assign(state, { bootstrap: { agents: [agent] }, agentId: "assist", tier: null, attachments: [] });
     const host = mount("m-assist-image-note", {});
     const note = host.querySelector("[role=status]");

@@ -994,7 +994,16 @@ The agent can discover three read tools through `describe_tools` and invoke them
 
 Use `nextCursor` as `cursor` with the other arguments unchanged. Read the warnings before drawing conclusions.
 A partial search cannot establish that an item is absent. Read tools never start transcription. For a recording
-without text, use the existing Transcribe action first. See [the service reference](../dev/JS-Framework-Services.md#documentservices)
+without text, use the existing Transcribe action first.
+
+A video in Files is read as pictures of it, each with its time, and what is said in it: from the user's own
+transcript, from a subtitle file of its name beside it, or from its text subtitles. A first read takes 8 pictures over
+the whole film, and the agent looks closer at a part with `{"timeMs":[60000,90000]}` and `limit` (at most 16). They
+count as pictures of the conversation, so a model that sees none reads only the words, and with an outside model they
+leave the server. The composer says so before a video is sent, with how many. A video of HOME's Media comes the same
+way, by **Ask Assist** on its page, from a library of the user's own or of their household, and never through a share.
+
+See [the service reference](../dev/JS-Framework-Services.md#documentservices)
 for selectors, formats and limits. A saved workbook and a live sheet preview can differ. Identify which provided a price.
 
 In the conversation, open the document or a location on its tool step to check the evidence. These controls
@@ -1127,8 +1136,10 @@ What the drawer needs before anything else.
   preference `ASSIST_CANVAS_EXTERNAL` (a Vue SFC canvas may open other sites and show their images). The `name` of
   `assist` is the user's own name for it when they have one ([The assistant's name](#the-assistants-name)). `modes`
   are those the user may choose ([Modes](#modes)), in the order a key goes through them; empty is Manual only.
-  `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick. `judge` and
-  `judgeByTier`, for an agent with the mode `auto`, are who judges there ([Auto-approve](#auto-approve)), else null and empty.
+  `sees` says whether the agent's model is sent images, and `seesByTier` the same for each tier the user may pick;
+  `outside` and `outsideByTier` say whether that model is outside this server, for what the composer says of a video.
+  `judge` and `judgeByTier`, for an agent with the mode `auto`, are who judges there ([Auto-approve](#auto-approve)),
+  else null and empty.
   `private` is what a [private conversation](#private-conversations) with it would be: `{days, goesTo}`.
 - `features.screenFollow` is false on a server without the screen sessions (no follow events will come);
   `features.preview` says whether approvals can be previewed (the sim overlay); `admin` and `audit` are the user's

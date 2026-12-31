@@ -28,12 +28,13 @@ use std::time::Duration;
 
 use moqui_core::resource::source::ByteSource;
 use moqui_media::proto::{
-    Command, Encoded, FrameAt, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Strip, Subtitles, Thumbnail,
+    Command, Encoded, FrameAt, Frames, FromHelper, ImageFormat, MediaInfo, Preset, Probe, Strip, Subtitles, Thumbnail,
     Thumbnailed, Transcode, TranscodeParams, Waveform, MAX_SUBTITLES_BYTES, MAX_WINDOW,
 };
 
 use super::jobdir::{too_large, JobDir};
 use super::pool::{Held, JobError, Pool, ProgressFn, Turn};
+use super::types::{FramesAt, Look};
 use super::window::LocalFile;
 
 /// The disk a job leaves free beyond its input, for its output and the server's own.
@@ -315,6 +316,70 @@ impl Jobs<'_> {
             .ok_or_else(|| JobError::Refused("the media helper's picture is not a JPEG, PNG or WebP".to_string()))?;
         store(&file, extension)?;
         Ok((made, extension.to_string()))
+    }
+
+    /// Frames of the source as JPEGs within `side` by `side`, and its length where it says it.
+    pub(crate) fn frames(
+        &self,
+        input: SourceInput,
+        at: &FramesAt,
+        side: u32,
+    ) -> Result<(Vec<Look>, Option<u64>), JobError> {
+        let (times_ms, count, start_ms, end_ms) = match at {
+            FramesAt::Times(times) => (times.clone(), 0, None, None),
+            FramesAt::Even {
+                count,
+                start_ms,
+                end_ms,
+            } => (Vec::new(), *count, *start_ms, *end_ms),
+        };
+        let mut asked = String::new();
+        let (dir, answer) = self.run(
+            input,
+            |_| PICTURE_MOST,
+            |dir, path| {
+                asked = dir.output("frames", "");
+                Command::Frames(Frames {
+                    dirs: dir.dirs(),
+                    input: path,
+                    times_ms,
+                    count,
+                    start_ms,
+                    end_ms,
+                    max_width: side,
+                    max_height: side,
+                    output: asked.clone(),
+                })
+            },
+        )?;
+        let FromHelper::Framed(made) = answer else {
+            return Err(unexpected(&answer));
+        };
+        let file = dir.take_output(&made.output, &asked)?;
+        let refused = |why: &str| JobError::Refused(format!("the media helper's frames {why}"));
+        let size = std::fs::metadata(&file)
+            .map_err(|_| refused("could not be read"))?
+            .len();
+        if size > PICTURE_MOST {
+            return Err(refused("are more than a job may write"));
+        }
+        let all = std::fs::read(&file).map_err(|_| refused("could not be read"))?;
+        let mut rest = all.as_slice();
+        let mut looks = Vec::with_capacity(made.frames.len());
+        for frame in &made.frames {
+            let bytes = usize::try_from(frame.bytes)
+                .ok()
+                .and_then(|length| rest.split_off(..length))
+                .filter(|bytes| bytes.starts_with(&[0xff, 0xd8, 0xff]))
+                .ok_or_else(|| refused("are not the JPEGs it says"))?;
+            looks.push(Look {
+                at_ms: frame.at_ms,
+                width: frame.width,
+                height: frame.height,
+                bytes: bytes.to_vec(),
+            });
+        }
+        Ok((looks, made.duration_ms))
     }
 
     /// The source made into `preset`'s output, asked for as `extension`, handed to `store` with the extension the

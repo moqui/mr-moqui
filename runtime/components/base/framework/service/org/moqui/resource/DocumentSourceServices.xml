@@ -24,9 +24,47 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="contentBytes" type="Object"/>
             <parameter name="text" allow-html="any"/>
             <parameter name="version"/>
+            <parameter name="filmBytes" type="Long"><description>In place of a content: a film of so many bytes, which read#Film reads</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js").open(source))</script></actions>
+    </service>
+    <service verb="read" noun="Film" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
+        <description>What a model is told of one selected film, as the current user, whose access is checked as open#DocumentSource does:
+            count frames as small JPEGs evenly over the part from startMs to endMs, and what is said in that part where the film has it in
+            writing: the user's own transcript of it (CallTranscriptServices.transcribe#File), a file of subtitles beside it, or
+            subtitles inside it that prepare#Film took out. Nothing is transcribed or begun for it. wordsKind is transcript, subtitles or
+            preparing (they are not taken out of the film yet), else null.</description>
+        <in-parameters>
+            <parameter name="source" type="Map" required="true"/>
+            <parameter name="count" type="Integer" default="0"/>
+            <parameter name="startMs" type="Long" default="0"/>
+            <parameter name="endMs" type="Long"/>
+            <parameter name="withWords" type="Boolean" default="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="version"/>
+            <parameter name="durationMs" type="Long"/>
+            <parameter name="hasVideo" type="Boolean"/>
+            <parameter name="hasAudio" type="Boolean"/>
+            <parameter name="width" type="Integer"/>
+            <parameter name="height" type="Integer"/>
+            <parameter name="title" allow-html="any"/>
+            <parameter name="chapterList" type="List" allow-html="any"><description>Of {startMs, endMs, title}</description></parameter>
+            <parameter name="frameList" type="List"><description>As MediaServices.get#VideoFrames has it</description></parameter>
+            <parameter name="wordsKind"/>
+            <parameter name="lineList" type="List" allow-html="any"><description>Of {startMs, endMs, text}</description></parameter>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+            .film(source, {count, startMs, endMs, withWords}))</script></actions>
+    </service>
+    <service verb="prepare" noun="Film" authz-action="view" allow-remote="false" transaction="ignore">
+        <description>As the current user sends a film to an agent, whose tools may only read: keeps what the media helper says of the film, and
+            begins to take the text subtitles out of it where no transcript or file of subtitles says what is said. Answers nothing, also for a
+            source that is not theirs.</description>
+        <in-parameters><parameter name="source" type="Map" required="true"/></in-parameters>
+        <actions><script>ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js").prepareFilm(source)</script></actions>
     </service>
     <service verb="check" noun="AssistFile" authz-action="view" allow-remote="false" read-only="true" transaction="ignore">
         <description>Whether Assist may open the file that a page of the current user was opened with, by the rules of
