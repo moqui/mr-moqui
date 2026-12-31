@@ -158,6 +158,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="assistLookOff" type="text-indicator"><description>Y: this person turned off Assist's looking at what they
             share in the call (change#CallStage assistLook): for each of their shares, devices and pages, until they turn it
             on again</description></field>
+        <field name="assistWatchOff" type="text-indicator"><description>Y: this person does not let Assist watch their camera or
+            what they share in the call (allow#CallAssistWatch), on any device, until they let it again. No host changes it</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="CallIdentityKind" related="moqui.basic.Enumeration" short-alias="identityKind">
@@ -733,6 +735,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="assistLookOn" type="text-indicator"><description>Y: a host lets Assist look at a shared screen when
             someone who may ask it asks (set#CallAssistLook): one picture a request, from the sharer's own page, who may
             turn it off for their share (the stage's assistLook). Off when Assist goes off</description></field>
+        <field name="assistWatchOn" type="text-indicator"><description>Y: a host lets Assist watch (set#CallAssistWatch): while it
+            talks with someone it is shown about a picture a second of the shared screen, else of the camera of who speaks, from
+            their own page. Each person may refuse (assistWatchOff). Off when Assist goes off</description></field>
         <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
             (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/archive/Machine-Learning.md §2.9):
             the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>

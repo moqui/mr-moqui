@@ -57,10 +57,10 @@
 
 pub(crate) mod agent;
 pub(crate) mod captions;
-mod leads;
 mod driver;
 pub(crate) mod follow;
 mod ink;
+mod leads;
 pub(crate) mod media;
 pub(crate) mod place_voices;
 pub(crate) mod recorder;
@@ -69,6 +69,7 @@ mod tcp;
 pub(crate) mod transport;
 pub(crate) mod turn;
 pub(crate) mod voice;
+pub(crate) mod watch;
 // the built-in speech worker of `calls/agent@url` `local:` (plans/archive/Machine-Learning.md §2.7), on the llm
 // facade's speech
 #[cfg(feature = "llm")]

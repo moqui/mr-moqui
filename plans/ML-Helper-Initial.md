@@ -278,20 +278,46 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-30): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
 | MO2 | Its vision and hearing: pictures, sound, and a video's frames with its sound | done (2026-12-30): `ml/minicpm_o.js` and `ml/lib/minicpm_o.js`, the catalog's `minicpm-o-5.5-q4_k_m`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#a-model-that-hears-too). Pictures reach it from the whole server, sound only through a helper's own API: a sound or a video in a message of the server is VI2 |
 | MO3 | Its voice, and live sessions with pictures, in the drawer first | done (2026-12-30): `ml/lib/minicpm_voice.js` and `minicpm_live.js`; a chat model holds conversations beside its chats ([Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation)); the drawer shows it a camera or the screen ([Assist](../docs/ai/Assist.md#talking)). In calls it talks in the call's voice and sees nothing |
-| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | next, once what is below is settled |
+| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | done 2026-12-31 from the page of who is shown: the switches, the notice, each person's no; tried in calls with MiniCPM-o. A source on the server is open |
 
 VI1 to VI3 do not need MiniCPM-o and can go beside the LC steps. A model that sees pictures gets a video's frames as
 pictures; only MiniCPM-o takes sound with them.
 
 **To settle before the step they are in**
 
-- **VI4 changes a rule.** Assist's look at a shared screen is one picture for one request, "never a watch"
-  ([Assist](../docs/ai/Assist.md#a-shared-screen)). Watching needs a switch of its own, off by default; a notice that
-  everyone in the call sees for as long as it lasts; and a no of each person for their own camera and share, that no
-  host can undo.
-- **VI4, where the pictures come from.** The sender's page, as the look does now, which leaves out guests and phones, or
-  the server, which forwards VP8 and decodes none. No C library may be linked, so a decoder there is a new job of the
-  media helper.
+- **VI4, decided by the user on 2026-12-31.** It changes a rule: Assist's look at a shared screen is one picture for one
+  request, "never a watch" ([Assist](../docs/ai/Assist.md#a-shared-screen)), and that look stays as it is.
+  - Turning it on: a switch of its own in each call, off by default, which a host turns on apart from Assist's listening.
+    Everyone in the call sees a notice for as long as it lasts.
+  - Consent: each person may say no for their own camera and share, and no host can undo that.
+  - What is watched: the shared screen while there is one, else the camera of whoever speaks. About one picture a second in all.
+  - Where the pictures come from: the sender's own page now, which leaves out guests and phones. The interface is made so that the
+    server can be a second source later. No C library may be linked, so a decoder there would be a new job of the media helper.
+- **VI4, how it is built.**
+  - *Switches.* `CallCaptions.assistWatchOn`, a host's (`set#CallAssistWatch`), only while Assist talks in the call with a model that
+    sees, and off with Assist. `CallParticipant.assistWatchOff`, each person's own no for the call, kept over devices and page loads
+    as `assistLookOff` is. The notice is for every leg, guests and later ones too, for as long as the switch is on.
+  - *When pictures flow.* Only while a live conversation is open, from `live.began` to `live.ended`: no other time has a use for
+    them. The model gets the newest picture and none is kept.
+  - *Whose.* The media node chooses: the leg whose screen is on the stage, else the active speaker's camera, and never one that is
+    not on the list the server sent of legs that may be watched (signed in, on a web page, no "no" of theirs). It asks that page
+    alone (`assistWatch` `from`), and tells it when to rest. A picture from any other leg, or past two a second, is dropped.
+  - *The page* holds to its own switch at once. It sends a JPEG of at most 90 KB over the call's socket (`assistPicture`), whose
+    frames are bounded at 128 KB already. The node of a leg that is not on the call's own passes it on to that one.
+  - *What the live tries found (2026-12-31, MiniCPM-o on this machine).* Making the model ready took its one place for a
+    conversation, so who called it by name as it loaded was refused as busy: a conversation now waits for that. The instructions
+    sent every question about a shared screen to the agent, which has no pictures: now it is told of the one way that holds as the
+    conversation opens, to look itself while it may watch, else to ask the agent. Told of both, it did both. The question is
+    spoken before the conversation it opens, and went in before the first picture came, so four of four answers saw nothing: that
+    sound now waits for the picture, at most 1.2 s, and eight of eight read the shared invoice itself. Small print is not read
+    safely: of five answers with the total (92.85), four said 98.85, and the number 4711 was said as an amount in half. A live
+    picture is seen whole only, in at most 64 tokens, since it is put into the conversation again each second (`slices: 1` in
+    `lib/minicpm_live.js`); the slices that read small print are used in the chat. Open: slices of a screen that did not change,
+    once and not each second. The time of the voice's own answer counted as quiet, which cut long ones off: it counts from the
+    answer's end now. From the opening of a conversation to the first picture: under 0.1 s. It said what was on the camera (a
+    skier on a snowy slope), and after the refusal no more pictures came while it went on talking.
+  - *A second source later.* The bridge takes a picture with its leg and kind, wherever it came from, so a decoder on the server
+    would hand it the same.
 - **VI2 with an outside model.** The frames leave the server and cost tokens. The number is shown before they are sent,
   and the rules for pictures hold. HOME's stays: nothing goes to a model through a share.
 - **What is kept.** The words of a live conversation are kept as an Assist conversation is. The sound is not.

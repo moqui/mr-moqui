@@ -799,6 +799,8 @@ pub(crate) struct StartOptions {
     pub assist: bool,
     /// Assist talks with who calls it by name (docs/ai/Assist.md, "Talking in a call"): the notice says so.
     pub assist_live: bool,
+    /// The legs Assist may watch while it talks ([`super::watch`]), `None` when no host lets it: the notice says that it may.
+    pub watch: Option<Vec<String>>,
     pub keep: bool,
     pub transcript: Option<Json>,
 }
@@ -868,6 +870,9 @@ pub(crate) fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&
         if options.assist_live {
             notice["assistLive"] = Json::Bool(true);
         }
+        if options.watch.is_some() {
+            notice["assistWatch"] = Json::Bool(true);
+        }
     }
     if let Some(transcript) = options.transcript.as_ref().filter(|transcript| transcript.is_object()) {
         notice["transcript"] = transcript.clone();
@@ -893,12 +898,19 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
         settings.store,
         &moqui_core::context::conf_env::setting_or_property,
     );
+    // everyone is told before a page is asked, and a page is asked no more before the notice goes
+    let watch = options.watch.clone();
+    if watch.is_none() {
+        super::watch::permit(room, None);
+    }
     // the table stays locked while the notice is sent, so a stop that follows sends its "off" after it
     let mut table = lock(calls_running());
     if let Some(running) = table.get(room) {
         running.listening.store(options.assist, Ordering::Release);
         running.keeping.store(options.keep, Ordering::Release);
-        set_notice(room, notice, true);
+        if set_notice(room, notice, true) && watch.is_some() {
+            super::watch::permit(room, watch);
+        }
         return;
     }
     if !set_notice(room, notice, true) {
@@ -908,6 +920,9 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
             json!({"rtc": "captions", "state": "unavailable", "reason": "overloaded", "message": "the call's media server is busy"}),
         );
         return;
+    }
+    if watch.is_some() {
+        super::watch::permit(room, watch);
     }
     // a paired node's room (E12) is that node's call: its services go down its link
     let (paired, call) = moqui_core::edge::media::split_room(room);
