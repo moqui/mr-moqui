@@ -1234,8 +1234,11 @@ feature("other accounts take nothing from an owner whose address nobody proved: 
             return mailed().filter(isTagged).length
         }
         const used = others("x")
+        // each told before the next here too
         keyAdded("ANNS", "work laptop")
+        settled()
         update(ACCOUNT, {userId: ANN}, {passwordSetDate: Date.now()})
+        settled()
         stranger(24)
         locked(ANN, 24)
         const own = subjects(mailed().filter(isAnns))
