@@ -3090,8 +3090,35 @@ type MoquiMlDecoderLayerOptions = {
     head_dim?: number;
     eps?: number;
     act?: "silu" | "gelu" | "gelu_tanh";
+    /** The query projection gives a gate beside each head's query (Qwen3.5's). */
+    gated?: boolean;
+    /** What the norms' weights are held less (1 for Qwen3.5's). */
+    norm_offset?: number;
     /** Other names for the parts under the prefix, by the Hugging Face names (`q_proj`, `input_layernorm` ...). */
     names?: Record<string, string>;
+};
+
+/** A pre-norm layer with linear attention (Qwen3.5's Gated DeltaNet) in one call, for one sequence. */
+interface MoquiMlDeltaLayer {
+    readonly weight: null;
+    readonly bias: null;
+    /** `h (1, seq, hidden)` to the next hidden state, moving `state` on past the new positions. */
+    forward(h: MoquiTensor, options?: { state?: MoquiMlDeltaState | null }): MoquiTensor;
+}
+
+/** What a `DeltaLayer` carries between calls: a fixed size, nothing until the first. It cannot be shortened. */
+interface MoquiMlDeltaState {
+    readonly bytes: number;
+    reset(): void;
+}
+
+type MoquiMlDeltaLayerOptions = {
+    k_heads: number;
+    v_heads: number;
+    head_dim: number;
+    eps?: number;
+    /** What the norms' weights are held less (1 for Qwen3.5's). */
+    norm_offset?: number;
 };
 
 type MoquiMlConvOptions = {
@@ -3120,6 +3147,7 @@ interface MoquiMlNN {
     BatchNorm1d: MoquiMlModuleClass<{ eps?: number }>;
     LSTM: MoquiMlModuleClass<{ num_layers?: number; batch_first?: boolean }, MoquiMlLSTM>;
     DecoderLayer: MoquiMlModuleClass<MoquiMlDecoderLayerOptions, MoquiMlDecoderLayer>;
+    DeltaLayer: MoquiMlModuleClass<MoquiMlDeltaLayerOptions, MoquiMlDeltaLayer>;
 }
 
 /** `torch.nn.functional`'s names; keyword arguments in PyTorch's positional order or a trailing options object. */
@@ -3246,6 +3274,7 @@ interface MoquiMl {
         new (options?: { dim?: number; max_len?: number }): MoquiMlKVCache;
         new (dim?: number, max_len?: number): MoquiMlKVCache;
     };
+    DeltaState: { new (): MoquiMlDeltaState };
     Sampler: { new (seed?: number): MoquiMlSampler };
     Grammar: {
         new (

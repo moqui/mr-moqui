@@ -27,7 +27,7 @@
 use crate::tensor::Tensor;
 use quickjs_oxide::engine::api::core::{ObjectRef, Scope, Value};
 
-use super::convert::{arg_tensor, get, get_num, get_string, get_tensor, is_nullish, options_of};
+use super::convert::{arg_tensor, get, get_bool, get_num, get_string, get_tensor, is_nullish, options_of};
 use super::generate::{cache_of, size_cache};
 use super::tensor::{reserve, wrap};
 use super::weights::Dict;
@@ -73,18 +73,27 @@ pub(super) fn tensors(layer: &DecoderLayer) -> Vec<Tensor> {
 }
 
 /// The options a layer takes: any other is refused rather than ignored, since it would be something this layer cannot
-/// express (norms that scale by `1 + weight`, capped scores, a sliding window).
-const OPTIONS: &[&str] = &["heads", "kv_heads", "head_dim", "eps", "act", "names"];
+/// express (capped scores, a sliding window).
+const OPTIONS: &[&str] = &[
+    "heads",
+    "kv_heads",
+    "head_dim",
+    "eps",
+    "act",
+    "names",
+    "gated",
+    "norm_offset",
+];
 
 /// Refuses a key of `o` not in `known`, naming `what`.
-fn only_known(s: &mut Scope<'_>, o: Option<&ObjectRef>, known: &[&str], what: &str) -> Res<()> {
+pub(super) fn only_known(s: &mut Scope<'_>, class: &str, o: Option<&ObjectRef>, known: &[&str], what: &str) -> Res<()> {
     let Some(o) = o else { return Ok(()) };
     for k in s.own_property_keys(o)? {
         let Some(name) = k.to_js_string() else { continue };
         let name = name.to_utf8_lossy();
         if !known.contains(&name.as_str()) {
             return Err(Fail::Type(format!(
-                "{NAME}: no {what} '{name}' (it takes {})",
+                "{class}: no {what} '{name}' (it takes {})",
                 known.join(", ")
             )));
         }
@@ -92,9 +101,24 @@ fn only_known(s: &mut Scope<'_>, o: Option<&ObjectRef>, known: &[&str], what: &s
     Ok(())
 }
 
+/// A norm's weight with `offset` added, for norms that scale by `offset + weight`: at f32, as the sum of a bf16 one would
+/// be rounded.
+pub(super) fn offset_norm(w: Option<Tensor>, offset: f64) -> Res<Option<Tensor>> {
+    match w {
+        Some(w) if offset != 0.0 => {
+            let sum = w
+                .to_dtype(crate::tensor::DType::F32)
+                .and_then(|f| f + offset)
+                .map_err(|e| Fail::Ml(crate::Error::op("norm_offset", &[("weight", &w)], e)))?;
+            Ok(Some(sum))
+        }
+        w => Ok(w),
+    }
+}
+
 /// Makes a layer from `d` (at the layer's prefix) and its options.
 pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&ObjectRef>) -> Res<DecoderLayer> {
-    only_known(s, opts, OPTIONS, "option")?;
+    only_known(s, NAME, opts, OPTIONS, "option")?;
     let names_value = get(s, opts, "names")?;
     let names = if is_nullish(&names_value) {
         None
@@ -102,7 +126,7 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
         Some(options_of(s, &names_value)?.ok_or_else(|| Fail::Type(format!("{NAME}: names must be an object")))?)
     };
     let parts: Vec<&str> = NAMES.iter().map(|(k, _)| *k).collect();
-    only_known(s, names.as_ref(), &parts, "part")?;
+    only_known(s, NAME, names.as_ref(), &parts, "part")?;
     let name_of = |s: &mut Scope<'_>, key: &str| -> Res<String> {
         let default = NAMES.iter().find(|(k, _)| *k == key).map_or(key, |(_, n)| *n);
         Ok(get_string(s, names.as_ref(), key)?.unwrap_or_else(|| default.to_string()))
@@ -132,6 +156,9 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
     let gate = linear(s, "gate_proj")?;
     let up = linear(s, "up_proj")?;
     let down = linear(s, "down_proj")?;
+    let norm_offset = get_num(s, opts, "norm_offset")?.unwrap_or(0.0);
+    let gated = get_bool(s, opts, "gated", false)?;
+    let query_width = if gated { 2 } else { 1 };
     let norm = |s: &mut Scope<'_>, key: &str, required: bool| -> Res<Option<Tensor>> {
         let name = name_of(s, key)?;
         let w = d.prefix(&name).opt("weight")?;
@@ -141,7 +168,7 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
                 name: format!("{}.weight (for {NAME})", full(&name)),
             }));
         }
-        Ok(w)
+        offset_norm(w, norm_offset)
     };
     let input_norm = norm(s, "input_layernorm", true)?;
     let post_norm = norm(s, "post_attention_layernorm", true)?;
@@ -168,7 +195,7 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
     let head_dim = match get_num(s, opts, "head_dim")? {
         Some(hd) if hd >= 1.0 => hd as usize,
         Some(hd) => return Err(Fail::Range(format!("{NAME}: head_dim {hd} is not a positive size"))),
-        None => q.features().0 / heads,
+        None => q.features().0 / heads / query_width,
     };
     if !heads.is_multiple_of(kv_heads) {
         return Err(Fail::Range(format!(
@@ -176,7 +203,7 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
         )));
     }
     for (part, l, want) in [
-        ("q_proj", &q, heads * head_dim),
+        ("q_proj", &q, heads * head_dim * query_width),
         ("k_proj", &k, kv_heads * head_dim),
         ("v_proj", &v, kv_heads * head_dim),
     ] {
@@ -195,6 +222,7 @@ pub(super) fn make(s: &mut Scope<'_>, d: &Dict, prefix: &str, opts: Option<&Obje
         heads,
         kv_heads,
         head_dim,
+        gated,
         eps: get_num(s, opts, "eps")?.unwrap_or(1e-6),
         act,
         input_norm,

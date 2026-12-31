@@ -20,7 +20,8 @@
 //!   asks in it is known, and needs no name until it has been quiet for `calls/assist@follow-seconds`.
 //! - **What they ask** comes back through `hear#CallAssist` with `askKind` ([`ask`]): that leg must still be a director's.
 //!   It is the director's own run, as a request by name is. A correction (`interrupt`) stops the runs asked for before by that
-//!   leg and starts the new one, and `cancel` only stops them.
+//!   leg and starts the new one, and `cancel` only stops them. A plain "stop" that the captions hear from them stops them too
+//!   ([`stop_heard`]), as a small model does not always ask for it.
 //! - **The answer** is told to the worker, whole and shortened ([`follow`]), whose voice says it in its own words, or the
 //!   worker does as it is when the conversation is over by then (`say`). Where a run waits on its director it is told so, and
 //!   that Assist looks at a shared screen is always said aloud.
@@ -37,6 +38,7 @@ use serde_json::{json, Value as Json};
 
 use crate::assist::live::Answer;
 use crate::call_assist::{send_leg, Request};
+use crate::name;
 use crate::run::{self, quietly};
 
 /// How long a run is given to stop before the one in its place begins.
@@ -89,6 +91,19 @@ pub(crate) fn ask(
         tell(request, "result failed\nThe request could not be started.", true);
     }
     asked
+}
+
+/// Stops what the director of `request` asked for when `said` is nothing but a stop: whether anything was stopped.
+///
+/// # Errors
+///
+/// The run cannot be read or stopped.
+pub(crate) fn stop_heard(factory: &Arc<ExecutionContextFactory>, request: &Request, said: &str) -> Result<bool, Error> {
+    let stopped = name::is_stop(said) && stop(factory, request)? > 0;
+    if stopped {
+        tell(request, "result stopped\nThe user stopped it.", true);
+    }
+    Ok(stopped)
 }
 
 /// That what a leg asked for is not done, as it directs Assist no more: `reason` is [`crate::call_assist::Heard::Ignored`]'s.

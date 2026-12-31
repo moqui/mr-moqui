@@ -190,7 +190,8 @@ not tell is an option.
 | `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
 | `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
 | `LSTM` | `weight_ih_l{k}`, `weight_hh_l{k}`, `bias_ih_l{k}`, `bias_hh_l{k}`, `_reverse` | `batch_first`, `num_layers`; `forward(x, [h0, c0])` gives `[output, [h, c]]` |
-| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `names`; `forward(h, {cos, sin, layout, cache, attn_mask, chunk, style})` |
+| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `gated`, `norm_offset`, `names`; `forward(h, {cos, sin, layout, cache, attn_mask, chunk, style})` |
+| `DeltaLayer` | Hugging Face's Qwen3.5 names under the layer's prefix (below) | `k_heads`, `v_heads`, `head_dim`, `eps`, `norm_offset`; `forward(h, {state})` |
 
 Weight norm (`weight_g` and `weight_v`, or `parametrizations.weight.original0` and `original1`) is folded into the
 weight when the module is made, along the dim `weight_g` keeps (the one it does not reduce to 1).
@@ -214,9 +215,15 @@ chunks of queries) and the output projection. The parts are `input_layernorm`, `
 `v_proj`, `o_proj`, `self_attn.q_norm`, `k_norm`, `post_attention_layernorm`, `mlp.gate_proj`, `up_proj` and
 `down_proj`; `names: {q_proj: 'attention.wq', ...}` renames any of them. `heads` is required; `kv_heads` defaults to
 it, `head_dim` to the query projection's features over `heads`, `eps` to 1e-6 and `act` to `'silu'` (`'gelu'`,
-`'gelu_tanh'`). Plain RMSNorm only: another option (norms that scale by `1 + weight`, capped scores, a sliding
-window) is refused, not ignored. A call that fails after the append leaves the cache's length as it was. It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
+`'gelu_tanh'`). `gated: true` is for a query projection that gives a gate beside each head's query, whose sigmoid
+multiplies the attention's output; `norm_offset: 1` for norms that scale by `1 + weight` (Qwen3.5 has both). Another
+option (capped scores, a sliding window) is refused, not ignored. A call that fails after the append leaves the cache's length as it was. It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
 compute, in the same order. `lib/transformer.js` builds one per layer unless its `fused` setting is `false`.
+
+`DeltaLayer` is the same with linear attention, a Gated DeltaNet, in the place of the full one: three layers in four of
+Qwen3.5. In the place of a cache it moves on `state`, a `new ec.ml.DeltaState()` for each layer and sequence (`bytes`,
+`reset()`), which has the same size however long the sequence is. The state has no positions: it cannot go back, and a
+call takes one sequence with no padding. `k_heads`, `v_heads` and `head_dim` are required.
 
 ## Weights
 
@@ -502,7 +509,7 @@ own names and its `config.json`:
 `stop` over a stream's `state()`. `ml/amphionlive.js` is written on both and `lib/transformer.js`.
 
 The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
-by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
+and Qwen3.5's text model, with `DeltaLayer`s, by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
 Llama 3 rotary scaling; a GGUF's `rope_freqs.weight`), `load(sd, settings)` by the
 checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
 logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the

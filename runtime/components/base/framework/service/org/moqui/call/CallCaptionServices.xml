@@ -372,7 +372,8 @@ along with this software (see the LICENSE.md file). If not, see
             answer is being said) and opens a ten-second window, a CallAssistNamed row, in which the leg's next words are
             the request. One member of a cluster hears a call (CallCaptions.assistNodeId, taken by the first hearing): on
             another member, as an edge link's delegation may bring it, what was said is sent there (the call-assist
-            topic) and heard is forwarded; a member that is not live is taken over. heard: request (runId), name (the
+            topic) and heard is forwarded; a member that is not live is taken over. heard: request (runId), stop (a
+            plain stop of what they asked for where Assist talks), name (the
             name alone), talk (Assist talks in the call: the name opened a live conversation with that leg, or goes on with
             it), forwarded, or ignored (reasonCode notListening, notDirector, notAddressed, notAllowed). As the
             edge link's user, only for a call whose media is on its edge node.</description>

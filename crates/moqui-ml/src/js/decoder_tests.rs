@@ -132,8 +132,8 @@ fn a_layer_names_what_is_wrong() {
             "RangeError: DecoderLayer: kv_heads 0",
         ),
         (
-            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, norm_offset: 1})",
-            "norm_offset",
+            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, sliding_window: 1})",
+            "sliding_window",
         ),
         (
             "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, names: {wq: 'attn.wq'}})",
@@ -160,6 +160,19 @@ fn a_layer_names_what_is_wrong() {
             "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2}).forward(ec.ml.zeros(1, 1, 16), \
              {cos: ec.ml.zeros(1, 4), sin: ec.ml.zeros(1, 4), cache: 3})",
             "KVCache",
+        ),
+        (
+            "ec.ml.nn.DecoderLayer(sd, 'model.layers.0', {heads: 4, kv_heads: 2, head_dim: 8, gated: true})",
+            "q_proj gives 32 features, not 64",
+        ),
+        ("ec.ml.nn.DeltaLayer(sd, 'model.layers.0', {})", "k_heads"),
+        (
+            "ec.ml.nn.DeltaLayer(sd, 'model.layers.0', {k_heads: 2, v_heads: 3, head_dim: 8})",
+            "not a multiple",
+        ),
+        (
+            "ec.ml.nn.DeltaLayer(sd, 'model.layers.0', {k_heads: 2, v_heads: 4, head_dim: 8})",
+            "model.layers.0.linear_attn.conv1d.weight",
         ),
     ] {
         let e = js.error(source);

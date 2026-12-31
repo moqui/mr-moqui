@@ -31,6 +31,7 @@ use crate::registry::Registry;
 use moqui_ml::session::EngineHooks;
 use moqui_ml_meta::store::Fetch;
 
+/// The catalog's model, or another of its kind in `MOQUI_LIVE_MODEL` (`amphionlive-1.0-9b`).
 const MODEL: &str = "amphionlive-1.0-4b";
 /// The samples a browser sends at a time.
 const PIECE: usize = 1024;
@@ -39,6 +40,7 @@ const PIECE: usize = 1024;
 #[ignore = "needs runtime/models/amphionlive-1.0-4b, a recording and a GPU build (opt-in, release)"]
 fn amphionlive_talks_and_uses_its_tool() {
     let audio = std::fs::read(std::env::var("MOQUI_LIVE_WAV").expect("MOQUI_LIVE_WAV")).expect("the recording");
+    let id = std::env::var("MOQUI_LIVE_MODEL").unwrap_or_else(|_| MODEL.to_string());
     let device = std::env::var("MOQUI_LIVE_DEVICE").unwrap_or_else(|_| "cuda:0".to_string());
     let settings = MlSettings::read(&runtime_with_models(), |name| {
         match name {
@@ -60,7 +62,7 @@ fn amphionlive_talks_and_uses_its_tool() {
         move |_| fetch,
         Some(crate::local::remote::in_process::in_process(EngineHooks::default())),
     );
-    let model = model_conf_for(&Registry::default(), "local", MODEL);
+    let model = model_conf_for(&Registry::default(), "local", &id);
     let within = Call::within(std::time::Duration::from_secs(120));
 
     let input = TryInput {

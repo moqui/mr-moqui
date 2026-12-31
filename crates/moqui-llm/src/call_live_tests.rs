@@ -164,6 +164,60 @@ fn a_correction_stops_the_run_before_it() {
     assert_eq!(says, ["Three blue ones."], "who stopped the first knows");
 }
 
+/// A plain stop needs no request of the model's, and only the one who asked stops their run.
+#[test]
+fn a_stop_that_is_heard_stops_the_run_whatever_the_voice_makes_of_it() {
+    let bed = talking("heard-stop", "CV3");
+    let _entered = bed.ctx.enter();
+    fake::script(
+        &bed.endpoint,
+        vec![fake::Reply::steps(vec![
+            Step::Text("The red".to_string()),
+            Step::Gate("CV3-never".to_string()),
+        ])],
+    );
+    let asked = field(&hear(&bed, "CV3", "ann", "How many red ones?", "task"), "runId");
+    let began = Instant::now();
+    while fake::requests(&bed.endpoint).is_empty() {
+        assert!(began.elapsed() < WAIT);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for (user, said) in [("carl", "Stop."), ("ann", "Stop at the second one.")] {
+        assert_eq!(field(&hear(&bed, "CV3", user, said, ""), "heard"), "ignored");
+    }
+    assert_eq!(
+        field(&hear(&bed, "CV3", "ann", "Stop, never mind.", ""), "heard"),
+        "stop"
+    );
+    assert_eq!(run::wait_for(&bed.factory, &asked, WAIT).unwrap(), RunState::Canceled);
+    assert_eq!(field(&hear(&bed, "CV3", "ann", "Stop.", ""), "heard"), "ignored");
+    let told = sent("CV3", 1);
+    assert_eq!((told.len(), &told[0]["say"]), (1, &json!("The user stopped it.")));
+}
+
+#[test]
+fn a_stop_is_nothing_but_one() {
+    for said in [
+        "Stop.",
+        "Stop, never mind.",
+        "No, cancel that please.",
+        "Olvídalo.",
+        "Arrête, s'il te plaît.",
+    ] {
+        assert!(name::is_stop(said), "{said}");
+    }
+    for said in [
+        "",
+        "Okay.",
+        "Please.",
+        "Stop at the second one.",
+        "Never do that.",
+        "Para el lunes.",
+    ] {
+        assert!(!name::is_stop(said), "{said}");
+    }
+}
+
 #[test]
 fn what_waits_on_the_screen_is_said_plainly_with_no_voice() {
     assert_eq!(

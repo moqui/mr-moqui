@@ -13,10 +13,10 @@
 """The reference of tests/live.rs: AmphionLive over a recording with the makers' own frame loop, heads and prompt layout
 (AmphionTeam/AmphionLive at d6449ca0e, its model_serving directory), and transformers' encoder in the place of NeMo's.
 
-    python -I -B amphionlive.py <model_serving> <model directory> <16 kHz mono 16-bit wav> <out.json>
+    python -I -B amphionlive.py <model_serving> <model directory> <16 kHz mono 16-bit wav> <out.json> [bfloat16]
 
 The model directory is the release's, with nvidia/nemotron-3.5-asr-streaming-0.6b in `encoder`. Everything runs at f32, the
-language model over the GPUs there are. Set USE_HUB_KERNELS=NO, or transformers fetches compiled kernels and runs them. Speech is found by loudness, as the script does with no voice detector, and a
+language model over the GPUs there are, or at bf16 when asked (the 9B, whose 36 GB at f32 two cards of 16 GB do not hold). Set USE_HUB_KERNELS=NO, or transformers fetches compiled kernels and runs them. Speech is found by loudness, as the script does with no voice detector, and a
 reply counts as heard when it is written.
 """
 import json
@@ -29,6 +29,7 @@ import numpy as np
 import torch
 
 serving, model_dir, wav_file, out_file = map(Path, sys.argv[1:5])
+DTYPE = getattr(torch, sys.argv[5]) if len(sys.argv) > 5 else torch.float32
 sys.path.insert(0, str(serving))
 
 from amphionlive1 import engine as eng  # noqa: E402
@@ -86,15 +87,23 @@ def main():
     torch.cuda.empty_cache()
 
     tokenizer = AutoTokenizer.from_pretrained(model_dir)
-    lm = AutoModelForCausalLM.from_pretrained(model_dir, dtype=torch.float32, device_map='auto').eval()
+    lm = AutoModelForCausalLM.from_pretrained(model_dir, dtype=DTYPE, device_map='auto').eval()
+    # What the heads, at f32, take and give: the language model's layers alone are at another dtype.
+    lm.get_input_embeddings().float()
+    lm.lm_head.float()
     device = lm.get_input_embeddings().weight.device
 
     def bring(_module, _args, out):
-        out.last_hidden_state = out.last_hidden_state.to(device)
+        out.last_hidden_state = out.last_hidden_state.to(device).float()
         return out
+
+    def take(_module, args, kwargs):
+        kwargs['inputs_embeds'] = kwargs['inputs_embeds'].to(DTYPE)
+        return args, kwargs
 
     # The last layers are on another GPU than the heads.
     lm.model.register_forward_hook(bring)
+    lm.model.register_forward_pre_hook(take, with_kwargs=True)
     heads = read_hf_heads(model_dir / 'heads.safetensors')
     projector = dx.AudioProjector(1024, lm.config.hidden_size)
     projector.load_state_dict(load_file(model_dir / 'audio_proj.safetensors'))

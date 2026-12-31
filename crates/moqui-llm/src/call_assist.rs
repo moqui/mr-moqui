@@ -388,7 +388,7 @@ fn edge_check(facade: &EntityFacade, leg_row: &EntityValue, session: &EntityValu
 /// Assist listens). A director's request to their own assistant by its name starts their Assist's run, which is said
 /// on the call's Assist leg and posted in its chat. Where Assist talks in the call it opens a live conversation with them
 /// instead, and `askKind` (`task`, `interrupt` or `cancel`) is what the leg asked in it, with no name. Out: `heard`
-/// (`request`, `name`, `talk` or `ignored`), `reasonCode` when ignored, and the run's `runId`.
+/// (`request`, `name`, `talk`, `stop` or `ignored`), `reasonCode` when ignored, and the run's `runId`.
 pub(crate) fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
         return Ok(BTreeMap::new());
@@ -425,7 +425,13 @@ pub(crate) fn hear_call_assist(parameters: &Parameters, facade: &EntityFacade) -
     };
     match heard {
         Heard::Ignored(reason) => {
-            if !kind.is_empty() {
+            if kind.is_empty() && reason == "notAddressed" {
+                if let Ok(request) = quietly(|| director(facade, &call, &leg))? {
+                    if request.live && crate::call_live::stop_heard(&factory, &request, &said)? {
+                        return Ok(out("stop", None, None));
+                    }
+                }
+            } else if !kind.is_empty() {
                 if let Some(captions) = quietly(|| one(facade, CAPTIONS, "callSessionId", &call))? {
                     crate::call_live::refuse(&text(&captions, "assistLegId"), &leg, reason);
                 }

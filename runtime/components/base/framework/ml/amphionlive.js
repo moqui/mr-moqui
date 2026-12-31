@@ -14,8 +14,8 @@
 
 // AmphionLive 1.0 (Apache-2.0), a full-duplex conversation: it hears while it writes, one step for each 80 ms of sound
 // (plans/ML-Helper-Initial.md, Live conversation and video). Ported from the makers'
-// serving code (AmphionTeam/AmphionLive d6449ca0e: engine.py, layout.py, deferred_listening.py) for the releases whose
-// language model is Qwen3 (0.6B, 1.7B and 4B).
+// serving code (AmphionTeam/AmphionLive d6449ca0e: engine.py, layout.py, deferred_listening.py) for the releases: the
+// language model is Qwen3 (0.6B, 1.7B and 4B) or Qwen3.5 (9B).
 //
 // - Four parts: the speech encoder (lib/nemotron_encoder.js), what joins it to the language model and the stop head
 //   (lib/duplex_heads.js), and the language model (lib/transformer.js), which takes one slot a step. It writes a pad while it
@@ -108,14 +108,24 @@
         if (c.quantize) options.quantize = c.quantize
         if (c.quantize_gpu) options.quantize_gpu = c.quantize_gpu
         const index = weights.files["model.safetensors.index.json"]
-        const read = () => ml.load(index || file(weights, "model.safetensors"), options)
+        const model_file = index || file(weights, "model.safetensors")
+        const read = () => ml.load(model_file, options)
         let sd = read()
         // a GPU without the files' bf16 (NVIDIA's Vulkan) would hold the conversation at f32, twice the memory
         if (!options.dtype && sd.device !== "cpu" && sd.dtype === "float32") {
             options.dtype = "float16"
             sd = read()
         }
-        const tf = T.load(sd, T.config(ml.read_json(file(weights, "config.json")), c.transformer))
+        // The token embeddings of a model whose output head is its own (the 9B: 2 GB) are only looked up, a row a step: they
+        // stay in the host's memory, at the file's dtype.
+        const apart = sd.device !== "cpu" && sd.has("lm_head.weight")
+        const json = ml.read_json(file(weights, "config.json"))
+        const tf = T.load(sd, T.config(json, Object.assign({}, c.transformer, apart ? {embed: null} : {})))
+        if (apart) {
+            const name = sd.keys().find(key => key.endsWith("embed_tokens.weight"))
+            const table = ml.load(model_file, {device: "cpu", dtype: "bfloat16", only: name})
+            tf.embed = ml.nn.Embedding(table, name.slice(0, -".weight".length))
+        }
         const heads = D.load(
             ml.load(file(weights, "heads.safetensors"), {dtype: "float32"}),
             ml.load(file(weights, "audio_proj.safetensors"), {dtype: "float32"})
@@ -174,7 +184,8 @@
             header: Array.from(tok.encode(header, {add_special_tokens: false})),
             ids,
             device,
-            dtype: tf.norm.weight.dtype,
+            embed_device: apart ? "cpu" : device,
+            dtype: tf.dtype,
             with_tools: logit_sets({}),
             without_tools: logit_sets(no_call),
             silent: logit_sets(no_reply),
@@ -239,7 +250,11 @@
         /** What is added to the logits now, by what the model may do. */
         const bias = () => (!begun ? model.silent : tools && (asked || model.unasked) ? model.with_tools : model.without_tools)
 
-        const embed = (list) => tf.embed.forward(ml.tensor(Int32Array.from(list), {device: model.device}).unsqueeze(0)).squeeze(0)
+        const embed = (list) => {
+            const ids = ml.tensor(Int32Array.from(list), {device: model.embed_device}).unsqueeze(0)
+            const rows = tf.embed.forward(ids).squeeze(0)
+            return model.embed_device === model.device ? rows : rows.float().to(model.device).to(model.dtype)
+        }
 
         /** Slots through the language model: its last state, and its next token with `add` added to the logits. */
         function run(carriers, users, closed, add) {

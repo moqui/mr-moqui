@@ -3678,6 +3678,7 @@ conversation, as in the drawer), and on the media node `rtc/worker/talking.rs` a
 - **Everyone sees with whom it talks**, in the captions' box, and the captions' notice says that it goes on listening.
 - **A request** is the director's own run as above, with what they may do, checked again for each: one who directs no more is
   refused. A correction stops the runs asked for before by that leg, and "stop" only stops them.
+  So does a plain "stop" or "never mind" in the captions, as a small model does not always ask for it.
 - **The answer** is posted in the chat as above. The voice is told it, shortened, and says it in its own words. If the
   conversation is over by then, it is said as it is. That a card waits on the director's screen is told too, and that Assist
   looks at a shared screen is always said.

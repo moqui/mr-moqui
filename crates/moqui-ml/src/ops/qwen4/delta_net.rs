@@ -152,8 +152,8 @@ impl GatedDeltaNet {
             scale: 1.0 / (dh as f32).sqrt(),
             gate_silu: false,
         };
-        let s = candle(&state.s)?;
         if let Some(rows) = rows {
+            let s = candle(&state.s)?;
             // A token at a time, each token's state kept.
             let (conv, ba, z) = (candle(&conv)?, candle(&ba)?, candle(&z)?);
             let (dt_bias, a, norm) = (candle(&self.dt_bias)?, candle(&self.a)?, candle(&self.norm)?);
@@ -174,38 +174,51 @@ impl GatedDeltaNet {
             let gated = Tensor::from_candle(out).op(OP, &operands)?;
             return Ok((self.out.forward(&gated)?, Some(DeltaTrail { rows, states })));
         }
-        let out = if x.device().is_cpu() && x.dim(0).op(OP, &[("x", x)])? == 1 && s.is_contiguous() {
-            // A decode step: the state updated in place (a new 2 MB buffer each step, faulted in and written whole,
-            // cost more than the rule's arithmetic).
-            candle_nn::gated_delta_net::gated_delta_net_in_place(
-                &candle(&conv)?,
-                &candle(&ba)?,
-                &candle(&z)?,
-                &candle(&self.dt_bias)?,
-                &candle(&self.a)?,
-                &candle(&self.norm)?,
-                &s,
-                cfg,
-            )
-            .map_err(|e| Error::op(OP, &operands, e))?
-        } else {
-            let (out, s) = gated_delta_net(
-                &candle(&conv)?,
-                &candle(&ba)?,
-                &candle(&z)?,
-                &candle(&self.dt_bias)?,
-                &candle(&self.a)?,
-                &candle(&self.norm)?,
-                &s,
-                cfg,
-            )
-            .map_err(|e| Error::op(OP, &operands, e))?;
-            state.s = Tensor::from_candle(s).op(OP, &operands)?;
-            out
+        let weights = RuleWeights {
+            dt_bias: &self.dt_bias,
+            a: &self.a,
+            norm: &self.norm,
         };
-        let gated = Tensor::from_candle(out).op(OP, &operands)?;
+        let gated = delta_rule(OP, &conv, &ba, &z, &weights, &mut state.s, cfg)?;
         Ok((self.out.forward(&gated)?, None))
     }
+}
+
+/// What the delta rule reads of a layer's weights, all f32: `(v_heads,)`, `(v_heads,)` and the output norm's
+/// `(head_dim,)`.
+pub(crate) struct RuleWeights<'a> {
+    pub dt_bias: &'a Tensor,
+    pub a: &'a Tensor,
+    pub norm: &'a Tensor,
+}
+
+/// candle's `gated_delta_net` over `T` tokens, the state `s` moved on past them: the gated output `(T, v_heads *
+/// head_dim)`.
+pub(crate) fn delta_rule(
+    op: &str,
+    qkv: &Tensor,
+    beta_alpha: &Tensor,
+    z: &Tensor,
+    w: &RuleWeights<'_>,
+    s: &mut Tensor,
+    cfg: GatedDeltaNetConfig,
+) -> Result<Tensor> {
+    let operands = [("qkv", qkv), ("beta_alpha", beta_alpha), ("z", z)];
+    let candle = |t: &Tensor| super::on_candle(op, t);
+    let (qkvc, bac, zc) = (candle(qkv)?, candle(beta_alpha)?, candle(z)?);
+    let (dt_bias, a, norm, sc) = (candle(w.dt_bias)?, candle(w.a)?, candle(w.norm)?, candle(s)?);
+    let fail = |e: candle_core::Error| Error::op(op, &operands, e);
+    let out = if qkv.device().is_cpu() && qkv.dim(0).op(op, &operands)? == 1 && sc.is_contiguous() {
+        // A decode step: the state updated in place (a new 2 MB buffer each step, faulted in and written whole, cost
+        // more than the rule's arithmetic).
+        candle_nn::gated_delta_net::gated_delta_net_in_place(&qkvc, &bac, &zc, &dt_bias, &a, &norm, &sc, cfg)
+            .map_err(fail)?
+    } else {
+        let (out, next) = gated_delta_net(&qkvc, &bac, &zc, &dt_bias, &a, &norm, &sc, cfg).map_err(fail)?;
+        *s = Tensor::from_candle(next).op(op, &operands)?;
+        out
+    };
+    Tensor::from_candle(out).op(op, &operands)
 }
 
 #[cfg(test)]

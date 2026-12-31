@@ -165,6 +165,63 @@ pub fn addressed<'a>(heard: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
+/// What stops an assistant that works, in the languages the small speech models hear, folded as [`tokens`] are.
+const STOPS: &[&[&str]] = &[
+    &["stop"],
+    &["cancel"],
+    &["cancel", "that"],
+    &["stop", "that"],
+    &["never", "mind"],
+    &["nevermind"],
+    &["forget", "it"],
+    &["para"],
+    &["cancela"],
+    &["olvidalo"],
+    &["arrete"],
+    &["annule"],
+    &["laisse", "tomber"],
+    &["stopp"],
+    &["abbrechen"],
+    &["vergiss", "es"],
+    &["ferma"],
+    &["fermati"],
+    &["annulla"],
+    &["lascia", "stare"],
+    &["pare"],
+    &["esquece"],
+];
+/// What may be said around them.
+const AROUND_STOPS: &[&str] = &[
+    "ok", "okay", "no", "please", "por", "favor", "s'il", "te", "plait", "bitte", "per", "favore", "assist",
+];
+
+/// Whether `heard` is nothing but a stop ("Stop, never mind.", "No, cancel that please."): each of its words is of one or
+/// goes around one, so "stop at the second one" is none.
+#[must_use]
+pub fn is_stop(heard: &str) -> bool {
+    let tokens = tokens(heard);
+    let (mut at, mut stops) = (0, false);
+    while at < tokens.len() {
+        let stop = STOPS
+            .iter()
+            .filter(|stop| {
+                let said = tokens.get(at..at + stop.len());
+                said.is_some_and(|said| said.iter().zip(**stop).all(|(token, word)| token.folded == *word))
+            })
+            .map(|stop| stop.len())
+            .max();
+        match stop {
+            Some(words) => {
+                stops = true;
+                at += words;
+            }
+            None if AROUND_STOPS.contains(&tokens[at].folded.as_str()) => at += 1,
+            None => return false,
+        }
+    }
+    stops
+}
+
 /// A word of heard text: where it ends in the text, and folded.
 struct Token {
     end: usize,

@@ -20,8 +20,9 @@
 //! their biases where the checkpoint has them), RMSNorm on each head's queries and keys where it has `q_norm` and
 //! `k_norm`, rotary positions, the key/value cache's append, scaled dot product attention with grouped-query heads (a
 //! mask, causal below the cache, a long prefill in chunks of queries) and the output projection; and `mlp` is
-//! `down(act(gate(x)) * up(x))` with SiLU (SwiGLU) or GELU (GeGLU) as `act`. Plain RMSNorm only: a model whose norms
-//! scale by `1 + weight`, or that caps its logits or attention scores, is not this layer.
+//! `down(act(gate(x)) * up(x))` with SiLU (SwiGLU) or GELU (GeGLU) as `act`. Where the query projection gives a gate
+//! beside each head's query (Qwen3.5's), the attention's output is multiplied by its sigmoid. A model that caps its
+//! logits or attention scores is not this layer. One whose norms scale by `1 + weight` is given them with the one added.
 //!
 //! It computes what lib/transformer.js's layer computes from about thirty `ec.ml` calls, by the same operations in the
 //! same order: the query, key and value projections share one pass over the compute pool, as the gate and up ones do
@@ -75,6 +76,8 @@ pub struct DecoderLayer {
     pub heads: usize,
     pub kv_heads: usize,
     pub head_dim: usize,
+    /// Whether `q` gives each head's query and then its gate, `2 * head_dim` a head.
+    pub gated: bool,
     /// The epsilon of every RMSNorm in the layer.
     pub eps: f64,
     pub act: Activation,
@@ -120,7 +123,11 @@ impl DecoderLayer {
         let kv_row = self.kv_heads * self.head_dim;
         let elems = b
             .saturating_mul(t)
-            .saturating_mul(2 * hidden + (self.heads + 2 * self.kv_heads) * self.head_dim + 3 * inter)
+            .saturating_mul(
+                2 * hidden
+                    + (self.heads * if self.gated { 5 } else { 1 } + 2 * self.kv_heads) * self.head_dim
+                    + 3 * inter,
+            )
             .saturating_add(
                 3usize
                     .saturating_mul(b)
@@ -159,6 +166,13 @@ impl DecoderLayer {
         let k = qkv.pop().unwrap_or_else(|| unreachable!());
         let q = qkv.pop().unwrap_or_else(|| unreachable!());
         let v = v.reshape((b, t, kv, d)).map_err(e)?;
+        let (q, open) = if self.gated {
+            let both = q.reshape((b, t, heads, 2 * d)).map_err(e)?;
+            let part = |at: usize| both.narrow(3, at, d)?.contiguous()?.reshape((b, t, heads * d));
+            (part(0).map_err(e)?, Some(part(d).map_err(e)?))
+        } else {
+            (q, None)
+        };
         let (q, k) = match self.norm_rope_fused(&q, &k, step, b, t)? {
             Some((q, k)) => {
                 let q = q.reshape((b, t, heads, d)).and_then(|q| q.transpose(1, 2));
@@ -193,17 +207,19 @@ impl DecoderLayer {
             let o = o
                 .transpose(1, 2)
                 .and_then(|o| o.reshape((b, t, heads * d)))
+                .and_then(|o| match &open {
+                    Some(open) => o.mul(&tensor::nn::sigmoid(open)?),
+                    None => Ok(o),
+                })
                 .map_err(e)?;
             let a = self.o.forward_add(&o, h)?;
-            let y = rms_norm(&a, self.post_norm.as_ref(), self.eps)?;
-            let mut gu = linear_many(&y, &[&self.gate, &self.up])?;
-            let up = gu.pop().unwrap_or_else(|| unreachable!());
-            let gate = gu.pop().unwrap_or_else(|| unreachable!());
-            let m = match silu_mul_fused(self.act, &gate, &up).map_err(e)? {
-                Some(m) => m,
-                None => self.act.apply(&gate).and_then(|g| g.mul(&up)).map_err(e)?,
-            };
-            self.down.forward_add(&m, &a)
+            mlp_add(
+                &a,
+                self.post_norm.as_ref(),
+                self.eps,
+                self.act,
+                [&self.gate, &self.up, &self.down],
+            )
         };
         let out = rest();
         if out.is_err() {
@@ -292,6 +308,26 @@ impl DecoderLayer {
         let ko = Tensor::from_candle(ko).op(OP, &operands)?;
         Ok(Some((qo, ko)))
     }
+}
+
+/// A layer's second half: `a + down(act(gate(y)) * up(y))` with `y = rms_norm(a)`, of the MLP's `[gate, up, down]`.
+pub(super) fn mlp_add(
+    a: &Tensor,
+    norm: Option<&Tensor>,
+    eps: f64,
+    act: Activation,
+    [gate, up, down]: [&Linear; 3],
+) -> Result<Tensor> {
+    let e = |err: tensor::Error| Error::op(OP, &[("input", a)], err);
+    let y = rms_norm(a, norm, eps)?;
+    let mut both = linear_many(&y, &[gate, up])?;
+    let up = both.pop().unwrap_or_else(|| unreachable!());
+    let gate = both.pop().unwrap_or_else(|| unreachable!());
+    let m = match silu_mul_fused(act, &gate, &up).map_err(e)? {
+        Some(m) => m,
+        None => act.apply(&gate).and_then(|g| g.mul(&up)).map_err(e)?,
+    };
+    down.forward_add(&m, a)
 }
 
 /// `F.silu_mul(gate, up)`: `silu(gate) * up`, in one call on a GPU in f32.

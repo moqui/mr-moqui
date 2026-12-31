@@ -191,6 +191,21 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   `transcribe-live` helps where there is room.
 - Not tried on real models: two directors in one call, a phone, an edge node.
 
+**LC5, measured**
+
+- Qwen3.5's layers are `ec.ml.nn.DeltaLayer` and options of `nn.DecoderLayer`, chosen by `lib/transformer.js` from the
+  config. A tiny random model gives transformers' logits within 0.0002.
+- Over 300 tokens of text the real 9B at 8 bits is 0.06 from transformers at f32 on average, where transformers itself at
+  bf16 is 0.025 away. At 4 bits it is 0.49 away. Leaving the small `in_proj_a` and `in_proj_b` unquantized changed nothing.
+- Against the makers' code (at bf16, as f32 does not fit here) it writes the same for 56 steps, up to two words 0.49 apart.
+  In the second recording 48 steps, up to 0.25.
+- A step takes 20 ms on the 5070 Ti with CUDA, also at the end of a full conversation, and 21 to 26 ms with Vulkan.
+- In calls (Chrome, recordings) it answered small talk and follow-ups well. In two calls the answer still came after
+  "Stop, never mind", once after it had said "I'll stop there". So a plain "stop" in the captions now stops the run whatever
+  the voice makes of it, which worked in the one call tried since. The drawer does not
+  have that rule: there the captions are optional, and the Stop button is beside it.
+- There are also a 1.7B and a 0.6B of the same make, for a smaller GPU. The script takes them; they are not in the catalog.
+
 **Steps**
 
 | | Work | State |
@@ -199,7 +214,7 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | done (2026-12-30): `crates/moqui-llm/src/local/live.rs`, the catalog's `amphionlive-1.0-4b`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation) |
 | LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | done (2026-12-30): `crates/moqui-llm/src/assist/live.rs`, `GET /assist/live`, `WebrootAssistLive.js`; how it works is in [Assist](../docs/ai/Assist.md#talking) |
 | LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the leg of the director who called it, and its words become captions | done (2026-12-31): `crates/moqui-llm/src/call_live.rs`, `rtc/worker/talking.rs`; how it works is in [Assist](../docs/ai/Assist.md#talking-in-a-call) |
-| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | next |
+| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | done (2026-12-31): `crates/moqui-ml/src/ops/delta_layer.rs`, the catalog's `amphionlive-1.0-9b` |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | open |
 | VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | open |
