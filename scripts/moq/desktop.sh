@@ -130,7 +130,7 @@ task_desktop() {
             --no-gpl-helper) no_gpl_helper=0 ;;
             --bundles)
                 bundles=${2:-}
-                [ -n "$bundles" ] || die "--bundles names the bundles: deb, appimage, rpm, app or dmg, separated by commas"
+                [ -n "$bundles" ] || die "--bundles names the bundles: flatpak, deb, appimage, rpm, app or dmg, separated by commas"
                 shift
                 ;;
             --bundles=*) bundles=${1#--bundles=} ;;
@@ -145,6 +145,14 @@ task_desktop() {
     done
     [ -z "$bundles" ] || [ "$command" = build ] || die "--bundles is for build"
     bundles=$(desktop_bundles "$bundles")
+    local flatpak=
+    case ",$bundles," in
+        *,flatpak,*)
+            need_flatpak_tools
+            flatpak=1
+            bundles=$(desktop_tauri_bundles "$bundles")
+            ;;
+    esac
     need_tauri_cli
     [ "$command" != build ] || ask_finder_for_dmg "$bundles"
     # CMake and Ninja build CEF's C++ wrapper on Windows and macOS. On Windows they are downloaded when missing
@@ -166,7 +174,7 @@ task_desktop() {
     use_cef_distribution "$app/Cargo.lock" ${cargo_args[@]+"${cargo_args[@]}"}
     local -a tauri_args bundle_args
     tauri_args=()
-    # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, dmg)
+    # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, whose tree it packs as the Flatpak, and dmg)
     bundle_args=()
     [ -z "$bundles" ] || bundle_args=(--bundles "$bundles")
     if [ "$command" = dev ] && [ -n "$release" ]; then
@@ -231,6 +239,13 @@ task_desktop() {
                     "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/appimage" "$quick_sharun"
                 ;;
         esac
+        if [ -n "$flatpak" ]; then
+            local bundle_dir version
+            bundle_dir=$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})
+            version=$(desktop_version)
+            desktop_flatpak "$(desktop_deb_tree "$bundle_dir/deb" "$version")" \
+                "$bundle_dir/flatpak/$(desktop_flatpak_name "$version")" "$version"
+        fi
     fi
 }
 
@@ -824,6 +839,106 @@ resign_desktop_update() {
     fi || die "could not sign $(rel "$file") again"
 }
 
+# ========== the Flatpak ==========
+
+# The Flatpak's files (docs/Build-Test.md, "The Flatpak"): the manifest, the launcher and the desktop's metadata.
+FLATPAK_FILES=crates/moqui-desktop/linux/flatpak
+FLATPAK_ID=org.moqui.desktop
+# The programs the dev tools take from the computer around the sandbox when they may (linux/flatpak/outside.sh); the
+# runtime has none of them.
+FLATPAK_OUTSIDE='git gh podman docker cargo rustc rustup node npm npx'
+# Where the runtime the app names comes from: for the build here, and in the bundle for the person who installs it.
+FLATPAK_RUNTIME_REPO=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+# The --bundles that Tauri makes for the list $1: a Flatpak is packed from the .deb's tree, as Tauri has no bundler for it.
+desktop_tauri_bundles() {
+    local item list=
+    for item in ${1//,/ }; do
+        [ "$item" != flatpak ] || item=deb
+        case ",$list," in *",$item,"*) ;; *) list=${list:+$list,}$item ;; esac
+    done
+    printf '%s\n' "$list"
+}
+
+# What packs a Flatpak here, or how to get it; asked before a build that takes minutes.
+need_flatpak_tools() {
+    [ "$(uname -s)" = Linux ] || die "a Flatpak is made on Linux"
+    dry_run && return 0
+    command -v flatpak >/dev/null 2>&1 && command -v flatpak-builder >/dev/null 2>&1 \
+        || die "the Flatpak needs flatpak and flatpak-builder: sudo apt install flatpak flatpak-builder (or your distribution's)"
+    flatpak remotes --columns=name 2>/dev/null | grep -qx flathub \
+        || die "the Flatpak's runtime comes from Flathub, which is no remote here:" \
+            "flatpak remote-add --user --if-not-exists flathub $FLATPAK_RUNTIME_REPO"
+}
+
+# Lay out the tree Tauri's deb bundler made, $1 (its data directory), in $2 as the Flatpak's /app: the executables, CEF
+# and the helpers in one directory, desktop/, where each finds the others beside it, and the resources in lib/<product>,
+# where Tauri looks for them from there. $3 is the version.
+desktop_flatpak_tree() {
+    local data=$1 tree=$2 version=$3 product=MR-Moqui files=$ROOT/$FLATPAK_FILES icon size date name
+    [ -x "$data/usr/share/$product/moqui-desktop" ] && [ -f "$data/usr/share/$product/libcef.so" ] \
+        || die "$(rel "$data") is not the desktop app's .deb tree: no usr/share/$product/moqui-desktop with libcef.so"
+    rm -rf -- "${tree:?}" || return 1
+    mkdir -p "$tree/bin" "$tree/desktop" "$tree/lib/outside" "$tree/share/applications" "$tree/share/metainfo" \
+        "$tree/share/licenses/$FLATPAK_ID" || return 1
+    cp -a --reflink=auto "$data/usr/share/$product/." "$tree/desktop/" || return 1
+    # the sidecar and the helpers; the app's own executable there is a link to the one above
+    find "$data/usr/bin" -maxdepth 1 -type f -exec cp -a --reflink=auto -t "$tree/desktop" {} + || return 1
+    cp -a --reflink=auto "$data/usr/lib/$product" "$tree/lib/$product" || return 1
+    install -m 755 "$files/moqui-desktop.sh" "$tree/bin/moqui-desktop" || return 1
+    install -m 755 "$files/outside.sh" "$tree/lib/outside/.outside" || return 1
+    for name in $FLATPAK_OUTSIDE; do ln -s .outside "$tree/lib/outside/$name" || return 1; done
+    install -m 644 "$files/$FLATPAK_ID.desktop" "$tree/share/applications/" || return 1
+    install -m 644 "$ROOT/LICENSE.md" "$tree/share/licenses/$FLATPAK_ID/" || return 1
+    date=$(git -C "$ROOT" log -1 --format=%cs 2>/dev/null) || date=
+    sed -e "s/@VERSION@/$version/" -e "s/@DATE@/${date:-$(date +%F)}/" "$files/$FLATPAK_ID.metainfo.xml" \
+        >"$tree/share/metainfo/$FLATPAK_ID.metainfo.xml" || return 1
+    for icon in 32x32:32x32 64x64:64x64 128x128:128x128 256x256:128x128@2x; do
+        size=${icon%%:*}
+        install -Dm 644 "$ROOT/crates/moqui-desktop/icons/${icon#*:}.png" \
+            "$tree/share/icons/hicolor/$size/apps/$FLATPAK_ID.png" || return 1
+    done
+}
+
+# Pack the .deb's tree $1 as the Flatpak file $2, of the version $3. The work is in target/flatpak: the tree and the
+# manifest (app), what flatpak-builder keeps of the other modules (state), and the repository the file is made from.
+desktop_flatpak() {
+    local data=$1 out=$2 version=$3 work=$ROOT/target/flatpak
+    need_flatpak_tools
+    if dry_run; then
+        show_cmd flatpak-builder "$work/build" "$work/app/$FLATPAK_ID.yml"
+        show_cmd flatpak build-bundle "$work/repo" "$out" "$FLATPAK_ID" stable
+        return 0
+    fi
+    mkdir -p "$work/app" "$(dirname "$out")" || die "could not make $(rel "$work")"
+    desktop_flatpak_tree "$data" "$work/app/tree" "$version" || die "could not lay out the Flatpak from $(rel "$data")"
+    cp "$ROOT/$FLATPAK_FILES/$FLATPAK_ID.yml" "$work/app/" || die "could not copy the Flatpak's manifest"
+    # only this build's app in the repository
+    run_cmd rm -rf -- "$work/repo" "$out" || die "could not remove the last Flatpak"
+    run_cmd flatpak-builder --user --install-deps-from=flathub --force-clean --state-dir="$work/state" --repo="$work/repo" \
+        "$work/build" "$work/app/$FLATPAK_ID.yml" || die "flatpak-builder failed"
+    run_cmd flatpak build-bundle --runtime-repo="$FLATPAK_RUNTIME_REPO" "$work/repo" "$out" "$FLATPAK_ID" stable \
+        || die "could not write $(rel "$out")"
+    # the tree and the build are copies of what the bundle has, gigabytes of them
+    run_cmd rm -rf -- "$work/app" "$work/build" "$work/repo"
+    info "The Flatpak: $(rel "$out") (flatpak install --user $(rel "$out"))"
+}
+
+# The desktop app's version, tauri.conf.json's.
+desktop_version() {
+    sed -n 's/^  "version": "\(.*\)",$/\1/p' "$ROOT/crates/moqui-desktop/tauri.conf.json"
+}
+
+# The tree of the .deb of the version $2 in $1, which the bundler leaves beside it.
+desktop_deb_tree() {
+    printf '%s\n' "$1/MR-Moqui_$2_$(case $(uname -m) in aarch64) echo arm64 ;; *) echo amd64 ;; esac)/data"
+}
+
+# The Flatpak's file name for the version $1 on this machine's architecture.
+desktop_flatpak_name() {
+    printf 'mr-moqui-desktop-%s-linux-%s.flatpak\n' "$1" "$(uname -m)"
+}
+
 # The notices of what a bundled desktop app ships beside the framework, in $2 (plans/archive/License-Review.md, "Servo,
 # Chromium, OpenSearch"): Chromium's, as CEF's distribution has them (CREDITS.html), since the app's window and its PDF
 # engine are Chromium. The distribution is the one of the app's Cargo.lock ($1), at CEF_PATH (use_cef_distribution).
@@ -983,7 +1098,7 @@ existing_paths() {
 # build links the add-on components through it too.
 desktop_clean_paths() {
     existing_paths "$ROOT"/target/desktop-runtime "$ROOT"/target/desktop-shell "$ROOT"/target/desktop-bin \
-        "$ROOT"/target/desktop-notices "$ROOT"/target/debug/bundle \
+        "$ROOT"/target/desktop-notices "$ROOT"/target/flatpak "$ROOT"/target/debug/bundle \
         "$ROOT"/target/release/bundle "$ROOT"/crates/moqui-desktop/gen "$ROOT"/crates/moqui-desktop/Cargo.lock \
         "$ROOT"/crates/moqui-desktop/target "$ROOT"/crates/moqui-client-tauri/target
 }
@@ -1126,9 +1241,16 @@ Options:
       --no-gpl-helper  build: leave out the GPL helper, which the bundle otherwise carries beside the
                        sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
                        its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
-      --bundles LIST   build: only these bundles, separated by commas (deb, appimage, rpm on Linux;
-                       app, dmg on macOS, where a dmg keeps its app too), not all of
-                       tauri.conf.json's targets
+      --bundles LIST   build: only these bundles, separated by commas (flatpak, deb, appimage, rpm on
+                       Linux; app, dmg on macOS, where a dmg keeps its app too), not all of
+                       tauri.conf.json's targets, which have no flatpak
+
+--bundles flatpak has Tauri make the .deb and packs its tree as a Flatpak, the Linux download of a
+release, in target/<...>/release/bundle/flatpak (crates/moqui-desktop/linux/flatpak). It needs flatpak,
+flatpak-builder and Flathub, from which the first build gets the GNOME runtime and SDK (about 3 GB):
+
+    sudo apt install flatpak flatpak-builder
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 On macOS Finder lays out the dmg's window, so build first asks for the terminal's permission to
 control it; CI=true makes a dmg with a plain window and does not ask.

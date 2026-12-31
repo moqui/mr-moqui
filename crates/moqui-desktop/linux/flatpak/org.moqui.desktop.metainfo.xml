@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- @VERSION@ and @DATE@ are filled in by desktop_flatpak_tree (scripts/moq/desktop.sh). -->
+<component type="desktop-application">
+  <id>org.moqui.desktop</id>
+  <name>MR Moqui</name>
+  <summary>MR Moqui on this computer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>CC0-1.0</project_license>
+  <developer id="org.moqui">
+    <name>The Moqui project</name>
+  </developer>
+  <description>
+    <p>
+      MR Moqui runs business applications, mail, chat and calls. This app is a whole MR Moqui on your own computer, with
+      its database, or a client of a server you sign in to.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.moqui.desktop.desktop</launchable>
+  <url type="homepage">https://www.moqui.org</url>
+  <url type="bugtracker">https://github.com/moqui/mr-moqui/issues</url>
+  <url type="vcs-browser">https://github.com/moqui/mr-moqui</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
