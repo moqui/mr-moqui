@@ -336,6 +336,38 @@ fn chosen_contexts_are_at_most_eight_and_at_least_one() {
     assert!(err.contains("of the device's memory"), "{err}");
 }
 
+/// What a model that lends a context for minutes asks: two also where experts leave the device for the second, more only where
+/// they cost nothing, and one where two do not fit at all.
+#[test]
+fn the_fewest_contexts_are_held_where_they_fit() {
+    let least = |budget: u64, contexts_least: usize| {
+        let config = PlacementConfig {
+            contexts_least,
+            ..auto(budget)
+        };
+        Plan::new(&config, &with_cache(), None).map(|plan| (plan.contexts, plan.cpu_expert_layers))
+    };
+    // the budgets where one context is chosen since a second would push experts off
+    let tight: Vec<u64> = (12..80)
+        .map(|n| n * GIB / 4 + RUNTIME)
+        .filter(|budget| matches!(least(*budget, 1), Ok((1, _))))
+        .collect();
+    let two: Vec<_> = tight
+        .iter()
+        .filter(|budget| least(**budget, 2).unwrap().0 == 2)
+        .collect();
+    assert!(!two.is_empty());
+    for budget in &tight {
+        let ((_, one), (contexts, layers)) = (least(*budget, 1).unwrap(), least(*budget, 2).unwrap());
+        assert!(contexts <= 2 && layers >= one, "{budget}");
+    }
+    assert_eq!(
+        least(64 * GIB, 2).unwrap(),
+        least(64 * GIB, 1).unwrap(),
+        "with room for more it changes nothing"
+    );
+}
+
 #[test]
 fn on_two_gpus_the_chosen_contexts_move_no_layer_to_the_second() {
     // Each context's cache is the last layer's, on the device; its states the first layer's, on the second GPU. Two

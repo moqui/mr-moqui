@@ -26,6 +26,8 @@ use crate::text_of;
 const WAIT: Duration = Duration::from_secs(15);
 
 struct Bed {
+    /// The tests share the process's places for those who talk: one at a time.
+    _alone: std::sync::MutexGuard<'static, ()>,
     ctx: ExecutionContext,
     facade: EntityFacade,
     /// One of its own: a person has one conversation in the whole process.
@@ -34,6 +36,8 @@ struct Bed {
 
 /// A server with an agent on the scripted provider and, with `binds`, the models that talk.
 fn bed(name: &str, binds: &str) -> Bed {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let alone = ALONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     moqui_core::script::clear_context_stack();
     let conf = format!(
         r#"<moqui-conf><llm-facade>
@@ -42,6 +46,7 @@ fn bed(name: &str, binds: &str) -> Bed {
             <endpoint id="here" protocol="local" local="true"/>
             <endpoint id="away" protocol="chat-completions" url="http://127.0.0.1:9"/>
             <model id="talks" endpoint="here" name="fake:live"/>
+            <model id="talks-itself" endpoint="here" name="fake:live-whole"><api-config>{{"speaks": true, "sees": true}}</api-config></model>
             <model id="speaks" endpoint="here" name="fake:tts"/>
             <model id="speaks-away" endpoint="away" name="tts"/>
             <model id="hears" endpoint="here" name="fake:stt"/>
@@ -79,7 +84,12 @@ fn bed(name: &str, binds: &str) -> Bed {
             ("surfaces", "drawer"),
         ],
     );
-    Bed { ctx, facade, user }
+    Bed {
+        _alone: alone,
+        ctx,
+        facade,
+        user,
+    }
 }
 
 const ALL: &str = r#"<bind feature="live" model="talks"/><bind feature="speak" model="speaks"/>
@@ -216,6 +226,48 @@ fn a_request_is_handed_on_and_its_answer_is_said_and_kept() {
     assert!(models.contains("talks") && models.contains("speaks"), "{models:?}");
 }
 
+/// A model with a voice of its own needs none bound to `speak`, and one that sees is shown the newest picture, until its user
+/// shows none. The others get neither.
+#[test]
+fn a_model_that_speaks_and_sees_itself() {
+    let bed = bed("itself", r#"<bind feature="live" model="talks-itself"/>"#);
+    let _entered = bed.ctx.enter();
+    let registry = crate::facade(bed.ctx.factory()).registry(&bed.facade);
+    let both = LiveTraits {
+        speaks: true,
+        sees: true,
+    };
+    assert_eq!((offered(&registry, 1), offered(&registry, 0)), (Some(both), None));
+    let page = Page::open(&bed, &json!({}));
+    let ask = |loud: Vec<In>| {
+        page.say(loud.into_iter().chain(heard(0.8, false)));
+        page.until("ask")["text"].as_str().unwrap().to_string()
+    };
+    page.say([In::Picture(vec![1; 5]), In::Picture(vec![1; 7])]);
+    assert!(ask(heard(0.8, true)).ends_with("of a voice and a picture of 7"));
+    page.say([In::Message(json!({"type": "unseen"}))]);
+    assert!(ask(heard(0.8, true)).ends_with("of a voice"));
+
+    // the page's own answer is told in its voice, and all of it was given before `spoken`
+    page.say([In::Message(
+        json!({"type": "done", "call": 1, "text": "It is stopped."}),
+    )]);
+    page.until("reply");
+    let mut pcm = 0;
+    loop {
+        match page.output.recv_timeout(WAIT).unwrap() {
+            Out::Speech { reply, pcm: sound } => {
+                assert_eq!((reply, sound[..2].to_vec()), (1, 8191i16.to_le_bytes().to_vec()));
+                pcm += sound.len();
+            }
+            Out::Message(message) if message["type"] == "spoken" => break,
+            Out::Message(_) => {}
+            other => panic!("not in the drawer: {other:?}"),
+        }
+    }
+    assert_eq!(pcm, 3 * 1920 * 2);
+}
+
 /// The run of another user is not followed, and what the model asks for with nobody speaking is not done.
 #[test]
 fn only_its_users_runs_and_requests_count() {
@@ -324,6 +376,21 @@ fn who_may_begin() {
 }
 
 #[test]
+fn a_model_that_sees_is_told_so() {
+    let framework = moqui_core::context::framework_dir();
+    let [blind, sees] = [false, true].map(|sees| instructions(&framework, "Pip", sees));
+    assert!(
+        blind.starts_with("You are Pip,") && !blind.contains(['{', '}']),
+        "{blind}"
+    );
+    assert!(!blind.contains("camera") && !blind.contains("\n\n\n"), "{blind}");
+    assert!(
+        sees.contains("their camera or their screen") && !sees.contains(['{', '}']),
+        "{sees}"
+    );
+}
+
+#[test]
 fn a_reply_is_said_a_sentence_at_a_time_and_starts_at_a_comma() {
     let long = "There are forty open orders, and";
     assert_eq!(piece_end(long, true), Some(28));
@@ -357,6 +424,11 @@ fn a_stop_with_a_question_in_it_is_a_new_request() {
         "interrupt"
     );
     assert_eq!(kind_of("interrupt", "No, the red ones"), "interrupt");
+    // the other way round: a correction that only stops
+    assert_eq!(kind_of("interrupt", "Stop the story."), "cancel");
+    assert_eq!(kind_of("interrupt", "Stop, please."), "cancel");
+    assert_eq!(kind_of("interrupt", "Stop, show me the invoices"), "interrupt");
+    assert_eq!(kind_of("interrupt", "Stop and show the invoices"), "interrupt");
     assert_eq!(kind_of("anything", "Forty"), "task");
 }
 

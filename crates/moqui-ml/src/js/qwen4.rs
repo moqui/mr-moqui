@@ -13,7 +13,7 @@
  */
 
 //! Qwen4 (plans/archive/Qwen4-Local.md §5): the whole model in Rust ([`crate::ops::qwen4`]), a model script in control.
-//! `ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
+//! `ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, contexts_least, kv_cache, mtp, prefill_chunk,
 //! cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})` loads it, placed by its own plan over the device, a
 //! second GPU and the RAM (with room for the caches of `contexts` contexts; with none given, as many as its plan finds
 //! room for beside the weights, `model.contexts`); `model.context({seed})` gives a
@@ -205,6 +205,7 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
     }
     // none given: as many as the device holds beside the weights, chosen by the plan
     config.contexts = get_num(s, o, "contexts")?.map(|n| n.max(1.0) as usize);
+    config.contexts_least = get_num(s, o, "contexts_least")?.map_or(1, |n| n.max(1.0) as usize);
     if let Some(name) = get_string(s, o, "kv_cache")? {
         config.kv_cache = KvCache::parse(&name).map_err(|e| Fail::Range(format!("Qwen4: kv_cache: {e}")))?;
     }
@@ -825,6 +826,11 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .map_err(|e| Fail::Error(format!("Qwen4Context.logits: {e}")))?;
         let t = crate::tensor::Tensor::from_candle(t).map_err(|e| Fail::Error(format!("Qwen4Context.logits: {e}")))?;
         wrap(s, ml, t)
+    })?;
+    func(context, ml, &sequence_proto, "hidden", 0, |s, ml| {
+        let q = this_sequence(s, "hidden")?;
+        let hidden = q.context.borrow().hidden(&q.model.borrow())?;
+        wrap(s, ml, hidden)
     })?;
     func(context, ml, &sequence_proto, "accept", 1, |s, _| {
         let q = this_sequence(s, "accept")?;

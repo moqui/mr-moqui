@@ -23,6 +23,7 @@ import json
 import os
 import struct
 import sys
+import types
 import wave
 
 import numpy as np
@@ -34,7 +35,7 @@ from transformers.models.minicpmv4_7.modeling_minicpmv4_7 import MiniCPMV4_7Visi
 
 CODE, GGUF = sys.argv[1:3]
 sys.path.insert(0, CODE)
-from minicpmo import modeling_minicpmo as modeling, mrope_canvas, processing_minicpmo as processing  # noqa: E402
+from minicpmo import modeling_minicpmo as modeling, mrope_canvas, processing_minicpmo as processing, utils as minicpmo_utils  # noqa: E402
 
 TESTDATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(TESTDATA, "minicpm_o")
@@ -206,6 +207,29 @@ def hear(encoder, projector, samples):
     return {"slices": None, "tokens": len(rows), "rows": some(rows)}
 
 
+def listen(encoder, projector, samples, seconds):
+    """The first eight values of three tokens of some of the seconds of a sound as they come, `samples` over and over."""
+    host = types.SimpleNamespace(audio_buffer=np.zeros(0, np.float32), audio_chunk_idx=0, FIRST_CHUNK_MS=1035, SAMPLE_RATE=16000,
+                                 CHUNK_MS=1000, device="cpu", processor=processing.MiniCPMOProcessor.__new__(processing.MiniCPMOProcessor))
+    host.processor._streaming_mel_processor = processing.StreamingMelProcessorExact(
+        sounds, chunk_ms=1000, first_chunk_ms=1035, cnn_redundancy_ms=20, enable_sliding_window=True)
+    model = types.SimpleNamespace(apm=encoder, audio_projection_layer=projector, audio_past_key_values=None, audio_encoder_layer=-1,
+                                  audio_avg_pooler=torch.nn.AvgPool1d(5, stride=5), config=types.SimpleNamespace(audio_pool_step=5))
+    model._get_feat_extract_output_lengths = lambda n: modeling.MiniCPMO._get_feat_extract_output_lengths(model, n)
+    model.get_audio_embedding_streaming = lambda *a, **k: modeling.MiniCPMO.get_audio_embedding_streaming(model, *a, **k)
+    host.model = model
+    all_samples = np.resize(samples, max(seconds) * 16000 + 16000)
+    out = []
+    for i in range(max(seconds) + 1):
+        heard = minicpmo_utils.encode_audio_streaming(host, all_samples[i * 16000 : i * 16000 + 16000])
+        assert heard.success and heard.n_tokens == 10, heard
+        host.audio_buffer = host.audio_buffer[heard.consumed_samples :]
+        host.audio_chunk_idx += 1
+        if i in seconds:
+            out.append([i, [[round(v, 6) for v in heard.embeds[t, :8].tolist()] for t in (0, 5, 9)]])
+    return out
+
+
 def page():
     """A page of plain text, large enough to be read in slices."""
     image = Image.new("RGB", (1000, 620), "white")
@@ -230,8 +254,9 @@ with wave.open(os.path.join(TESTDATA, "audio/fogg16k.wav")) as f:
     speech = (np.frombuffer(f.readframes(f.getnframes()), np.int16) / 32768).astype(np.float32)
 tower, encoder = vision(), hearing()
 embeddings = [see(*tower, image, 1), see(*tower, image, 9), hear(*encoder, speech)]
+live = listen(*encoder, speech, [0, 1, 3, 4, 9, 28, 29, 30, 33])
 lengths = [1599, 1600, 1601, 16000, 96256, 155200, 480000, 480001, 700000, 960000]
 with open(os.path.join(OUT, "media.json"), "w") as f:
-    json.dump({"layouts": layouts, "sounds": [[n, tokens(n)] for n in lengths], "embeddings": embeddings}, f, separators=(",", ":"))
+    json.dump({"layouts": layouts, "sounds": [[n, tokens(n)] for n in lengths], "embeddings": embeddings, "live": live}, f, separators=(",", ":"))
     f.write("\n")
 print([(e["slices"], e["tokens"]) for e in embeddings], [(l["size"], l["grid"], l["advance"]) for l in layouts])

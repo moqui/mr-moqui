@@ -155,6 +155,60 @@ test("what was said stays in its place, once, as the server has it", async () =>
     assert.deepEqual(rows, ["Good morning", "Good morning!", "M1", "It is done.", "M2"]);
 });
 
+// a stream whose one frame is drawn on a canvas, and what was asked of the browser
+let asked = [];
+const streamOf = (what) => {
+    asked.push(what);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1280; canvas.height = 720;
+    canvas.getContext("2d").fillRect(0, 0, 1280, 720);
+    const stream = canvas.captureStream(10);
+    streamOf.draw = setInterval(() => canvas.getContext("2d").fillRect(0, 0, 1280, 720), 50);
+    streamOf.last = stream;
+    return Promise.resolve(stream);
+};
+const until = async (what) => { for (let i = 0; i < 150 && !what(); i++) await new Promise((resolve) => setTimeout(resolve, 20)); assert.equal(!!what(), true); };
+const ended = () => streamOf.last.getTracks().every((track) => track.readyState === "ended");
+
+test("a voice that sees is shown the camera or the screen, until it is turned off or the screen is kept from AI", async () => {
+    const media = navigator.mediaDevices;
+    media.getUserMedia = () => streamOf("camera");
+    media.getDisplayMedia = () => streamOf("screen");
+    await open(true);
+    await begin();
+    assert.equal($('[data-assist-action="talk-camera"]') === null, true, "one that does not see is shown nothing");
+    s.bootstrap.features.liveSees = true;
+    await settle();
+    $('[data-assist-action="talk-camera"]').click();
+    await until(() => sounds().length);
+    // its size as the server reads it: a JPEG no larger than the model looks at, right after its message
+    const picture = sounds()[0];
+    assert.deepEqual([picture[0], picture[1]], [0xff, 0xd8]);
+    assert.deepEqual(JSON.parse(socket.sent[socket.sent.indexOf(picture) - 1]), { type: "picture" });
+    const bitmap = await createImageBitmap(new Blob([picture], { type: "image/jpeg" }));
+    assert.deepEqual([bitmap.width, bitmap.height], [672, 378]);
+    const camera = streamOf.last;
+    $('[data-assist-action="talk-screen"]').click();
+    await until(() => s.talk.showing === "screen");
+    assert.deepEqual(asked, ["camera", "screen"]);
+    assert.equal(camera.getTracks().every((track) => track.readyState === "ended"), true);
+    assert.deepEqual(told().slice(-1)[0], { type: "unseen" });
+    const before = sounds().length;
+    await until(() => sounds().length > before);
+    // on a screen kept from AI it sees nothing, and again after
+    const pageAiOff = assist.pageAiOff;
+    assist.pageAiOff = () => true;
+    const kept = sounds().length;
+    await until(() => told().slice(-1)[0].type === "unseen");
+    assert.equal(sounds().length, kept);
+    assist.pageAiOff = pageAiOff;
+    await until(() => sounds().length > kept);
+    $("#m-assist-talk").click();
+    await settle();
+    assert.equal(ended() && s.talk.showing === "", true);
+    clearInterval(streamOf.draw);
+});
+
 test("it ends with the reason shown, and with another conversation in the drawer", async () => {
     await open(true);
     await begin();

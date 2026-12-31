@@ -14,7 +14,7 @@
 
 //! The socket of a live conversation with Assist, `/assist/live` (docs/ai/Assist.md, "Talking"), with the fake engine:
 //! another origin is 403 and no sign-in 401; a user without `AgentUse` is told so and closed; one with it talks, and the
-//! request the voice hands on is answered through a turn of the drawer's.
+//! request the voice hands on is answered through a turn of the drawer's. A picture it is shown is seen.
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "axum", feature = "llm"))]
 
@@ -33,7 +33,7 @@ const CONF: &str = r#"<llm-facade>
     <endpoint id="live-talk" protocol="fake"/>
     <model id="live-talk" endpoint="live-talk" name="fake-1" context-window="32768"/>
     <endpoint id="live-here" protocol="local" local="true"/>
-    <model id="talks" endpoint="live-here" name="fake:live"/>
+    <model id="talks" endpoint="live-here" name="fake:live"><api-config>{"sees": true}</api-config></model>
     <model id="speaks" endpoint="live-here" name="fake:tts"/>
     <bind feature="assist" model="live-talk" reasoning="none"/>
     <bind feature="live" model="talks"/>
@@ -145,9 +145,14 @@ fn a_conversation_over_the_socket() {
     fake::script(ENDPOINT, vec![fake::Reply::text("Forty orders are open.")]);
     let mut socket = open(address, &john);
     until(&mut socket, "ready");
+    // the next binary frame is the picture, and those after it are sound again
+    let picture = json!({"type": "picture"}).to_string();
+    socket.send(Message::Text(picture.into())).unwrap();
+    socket.send(Message::Binary(vec![7; 100_000].into())).unwrap();
     sound(&mut socket, 800, true);
     sound(&mut socket, 1600, false);
     let (ask, _) = until(&mut socket, "ask");
+    assert!(ask["text"].as_str().unwrap().ends_with("a picture of 100000"), "{ask}");
     let turn = json!({"text": ask["text"], "clientMessageId": "live-1", "clientId": "tab-1"}).to_string();
     let (status, _, body) = crate::common::exchange(
         address,

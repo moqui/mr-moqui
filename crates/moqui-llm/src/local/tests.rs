@@ -262,8 +262,8 @@ fn a_fake_conversation_answers_is_stopped_and_calls_its_tool() {
     assert!(!now().iter().any(|(model, _)| model == "fake:live-test"));
 
     let options = LiveOptions {
-        instructions: String::new(),
         tools: vec![json!({"type": "function", "function": {"name": "ask"}})],
+        ..LiveOptions::default()
     };
     let mut live = FakeEngine.open_live(&fake, &options, &NONE).unwrap();
     live.hear(&voice, &[], &NONE).unwrap();
@@ -292,10 +292,11 @@ fn a_conversation_s_notes_events_and_pace() {
             text: "Hi".to_string(),
         },
         LiveNote::Heard { heard: 3 },
+        LiveNote::See { see: false },
     ];
     assert_eq!(
         serde_json::to_value(notes).unwrap(),
-        json!([{"tell": "user", "text": "Hi"}, {"heard": 3}])
+        json!([{"tell": "user", "text": "Hi"}, {"heard": 3}, {"see": false}])
     );
     let events: Vec<LiveEvent> =
         serde_json::from_value(json!([{"type": "bad_tool_call", "reason": "cut short"}, {"type": "later", "x": 1}]))
@@ -304,6 +305,17 @@ fn a_conversation_s_notes_events_and_pace() {
         reason: "cut short".to_string(),
     };
     assert_eq!(events, [bad, LiveEvent::Other]);
+    // a model's own voice: each piece its part of the sound
+    let said = json!([{"type": "speech", "reply": 1, "samples": 2}, {"type": "written", "reply": 1},
+        {"type": "speech", "reply": 2, "samples": 1}]);
+    let mut events: Vec<LiveEvent> = serde_json::from_value(said).unwrap();
+    super::live::give_sound(&mut events, &[0.1, 0.2, 0.3]).unwrap();
+    let sounds = events.iter().filter_map(|event| match event {
+        LiveEvent::Speech { reply, pcm, .. } => Some((*reply, pcm.clone())),
+        _ => None,
+    });
+    assert_eq!(sounds.collect::<Vec<_>>(), [(1, vec![0.1, 0.2]), (2, vec![0.3])]);
+    assert!(super::live::give_sound(&mut events, &[0.1, 0.2]).is_err());
 
     let ms = Duration::from_millis;
     let mut pace = Pace::default();

@@ -35,10 +35,16 @@ const Q = ec.ml.require("qwen4.js")
 
 const KINDS = ["image", "audio", "video"]
 
+// the voice's files, by their names, and about the room it needs on the GPU: its weights and its work
+const VOICE = {speech: /tts/i, encoder: /(^|[/])encoder/i, flow: /flow_matching/i, extra: /flow_extra/i, vocoder: /hift/i, prompt: /prompt_cache/i}
+const VOICE_ROOM = 2560 * 1048576
+
 function load(weights, conf) {
     const c = conf || {}
     const files = weights.files || {}
-    const names = Object.keys(files).filter(n => n.endsWith(".gguf"))
+    const all = Object.keys(files).filter(n => n.endsWith(".gguf"))
+    const parts = Object.keys(VOICE).map(part => [part, all.find(n => VOICE[part].test(n))])
+    const names = all.filter(n => !parts.some(([, name]) => name === n))
     const vision = names.find(n => /mmproj|vision/i.test(n))
     const audio = names.find(n => /audio/i.test(n))
     const body = names.find(n => n !== vision && n !== audio)
@@ -53,8 +59,44 @@ function load(weights, conf) {
     )
     // the plan counts what is free once they are there; this is for their work
     const room = device === "cpu" ? {} : {reserve_mb: Math.max(1024, c.reserve_mb || 0)}
+    // a live conversation has one to itself until it ends
+    if (audio) room.contexts_least = 2
     const only = Object.assign({}, weights, {files: {[body]: files[body]}})
-    return Q.load(only, Object.assign({}, c, room), senses_of(encoders, device, C.pick("slices", {}, c, 9)))
+    const model = Q.load(only, Object.assign({}, c, room), senses_of(encoders, device, C.pick("slices", {}, c, 9)))
+    model.encoders = encoders
+    // loaded with the first conversation it is spoken to in
+    model.voice = null
+    model.voice_files = parts.every(([, name]) => name) ? Object.fromEntries(parts.map(([part, name]) => [part, files[name]])) : null
+    return model
+}
+
+// Its voice, loaded with the first conversation it speaks in.
+function voice_of(model) {
+    if (model.voice || !model.voice_files) return model.voice
+    const device = model.senses.device
+    // the model fills its GPUs: some of its layers' experts go to RAM where there is no room beside it
+    if (device !== "cpu") Q.make_room(model, device, VOICE_ROOM)
+    const dtype = device === "cpu" ? "float32" : "float16"
+    const voice = ec.ml.require("lib/minicpm_voice.js").load(model.voice_files, {device, flow_dtype: dtype, speech_dtype: dtype})
+    if (device !== "cpu") model.senses.bytes += voice.bytes
+    model.voice = voice
+    // what a GPU compiles and lays out at a first word is done before one is said
+    const words = Array.from(model.tok.encode("Hello there.", {add_special_tokens: false}))
+    ec.ml.scope(() => voice.turn({seed: 1}).say(words, ec.ml.zeros([words.length, 2048], {dtype: "float32", device: "cpu"}), true))
+    return voice
+}
+
+// A live conversation: `lib/minicpm_live.js`, which has the options and what it gives. It takes one of the contexts.
+function open(model, options) {
+    const {ctx, back} = Q.lend(model)
+    try {
+        const voice = options && options.silent ? null : voice_of(model)
+        const parts = {ctx, back, tok: model.tok, q: model.q, encoders: model.encoders, voice}
+        return ec.ml.require("lib/minicpm_live.js").open(parts, options)
+    } catch (e) {
+        back()
+        throw e
+    }
 }
 
 function senses_of(encoders, device, slices) {
@@ -170,5 +212,5 @@ function senses_of(encoders, device, slices) {
 }
 
 // `hears`: it takes messages with sound and video, which are refused for another script
-return Object.assign({}, Q, {load, hears: true})
+return Object.assign({}, Q, {load, open, hears: true})
 })()

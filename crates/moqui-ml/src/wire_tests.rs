@@ -134,6 +134,14 @@ fn events_round_trip() {
             text: Some("Hello.".to_string()),
         }))),
         Event::Done(Ok(Response::StreamOpened)),
+        Event::Done(Ok(Response::Heard {
+            said: json!({"events": [{"type": "speech", "reply": 1, "samples": 3}], "slots": 9, "used": 2}),
+            pcm: vec![0.25, -1.0, 1.0],
+        })),
+        Event::Done(Ok(Response::Heard {
+            said: json!({"events": []}),
+            pcm: Vec::new(),
+        })),
         Event::Done(Ok(Response::Speech(vec![SpeechEvent {
             speech: false,
             start: 0.0,

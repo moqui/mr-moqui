@@ -150,6 +150,37 @@ fn the_encoders_give_the_makers_embeddings() {
     }
 }
 
+/// Speech heard a second at a time, past the half minute the encoder can hold, as the makers hear it.
+#[test]
+#[ignore = "needs MiniCPM-o 5.5's encoders, 1.7 GB"]
+fn it_hears_a_live_sound_as_the_makers_do() {
+    let device = device();
+    let js = runtime(&weights(), device);
+    let live = &reference()["live"];
+    let dtypes: &[(&str, f64)] = match device {
+        DeviceKind::Cpu => &[("float32", 1e-3)],
+        _ => &[("float32", 1e-3), ("float16", 0.02)],
+    };
+    let bytes: Vec<f32> = speech().iter().map(|b| f32::from(*b)).collect();
+    for (dtype, within) in dtypes {
+        let got = js.call_json(
+            "b",
+            &format!(
+                "const pcm = ec.ml.audio.decode(new Uint8Array(b), {{rate: 16000}}).to_array(); const s = M.load({{audio: '{AUDIO}'}}, {{audio_dtype: '{dtype}'}}); const ear = s.listen(); let off = 0; const took = []; \
+                 const want = new Map({live}); let checked = 0; for (let i = 0; i < 34; i++) {{ const now = Float32Array.from({{length: \
+                 16000}}, (_, at) => pcm[(i * 16000 + at) % pcm.length]); const from = Date.now(); const rows = ear.hear(now); \
+                 took.push(Date.now() - from); if (want.has(i)) [0, 5, 9].forEach((t, nth) => rows.narrow(0, t, 1).narrow(1, 0, \
+                 8).tolist()[0].forEach((v, at) => {{ checked++; off = Math.max(off, Math.abs(v - want.get(i)[nth][at])) }})); rows.dispose() }} \
+                 ear.end(); return {{off, checked, first: took[0], last: took.slice(-3)}}"
+            ),
+            &[&bytes],
+        );
+        println!("{device:?} {dtype}: {got}");
+        assert_eq!(got["checked"], 8 * 3 * live.as_array().unwrap().len());
+        assert!(got["off"].as_f64().unwrap() < *within);
+    }
+}
+
 /// The whole model by its script: a picture, a word said to it, both kept in a conversation that goes on, a video of
 /// frames with sound, and what it refuses.
 #[test]

@@ -163,6 +163,13 @@ fn calls() -> Vec<Body> {
         call(Request::Push {
             pcm: Pcm::I16(vec![i16::MIN, -1, 0, 1, i16::MAX]),
         }),
+        call(Request::Hear {
+            pcm: Pcm::F32(vec![0.5, -0.5]),
+            notes: json!([{"tell": "user", "text": "hello"}, {"see": false}]),
+        }),
+        call(Request::See {
+            picture: vec![0xff, 0xd8, 0, 7],
+        }),
         call(Request::Finish),
         call(Request::Voices),
         call(Request::Speak {

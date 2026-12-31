@@ -137,6 +137,7 @@ function load(weights, conf, senses) {
         second_device: c.second_device,
         context,
         contexts: given(asked) ? Math.max(1, Math.floor(asked)) : undefined,
+        contexts_least: c.contexts_least,
         kv_cache: c.kv_cache,
         mtp: drafts > 0,
         prefill_chunk: c.prefill_chunk,
@@ -936,10 +937,31 @@ function generate(model, messages, opts, onToken) {
     }
 }
 
+// A context for a use of its own (a live conversation), as a call takes one: empty, its place no other's until `back()`. One
+// is kept for the calls, where the model has more than one.
+function lend(model) {
+    const lending = model.lent || 0
+    if (model.slots.length > 1 && lending + 1 >= model.slots.length)
+        throw new Error(`request refused: the model holds ${lending} other conversation${lending === 1 ? "" : "s"}, as many as it can beside its chats`)
+    const slot = model.slots[free_slot(model, {})]
+    slot.running = true
+    const ctx = slot.root.snapshot()
+    model.lent = lending + 1
+    let lent = true
+    const back = () => {
+        if (!lent) return
+        lent = false
+        model.lent--
+        free(ctx)
+        slot.running = false
+    }
+    return {ctx, back}
+}
+
 // The next caller gets the model with the conversations it keeps.
 function reset(model) {
     return model
 }
 
-return {load, info, generate, start, step, reset, held, make_room, move_back}
+return {load, info, generate, start, step, reset, held, make_room, move_back, lend}
 })()

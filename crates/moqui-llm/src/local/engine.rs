@@ -92,7 +92,7 @@ use moqui_ml_proto::types::{
 
 use moqui_core::context::ExecutionContextFactory;
 
-use super::live::{Listed, LiveEvent, LiveNote, LiveOptions, LiveSession, Pace};
+use super::live::{give_sound, Listed, LiveEvent, LiveNote, LiveOptions, LiveSession, LiveTraits, Pace};
 use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sources};
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
@@ -405,6 +405,10 @@ impl LocalEngine for Dispatch {
 
     fn resolved(&self, name: &str) -> Option<String> {
         active().ok()?.resolution(name).map(|resolved| resolved.model)
+    }
+
+    fn live(&self, model: &ModelConf) -> Option<LiveTraits> {
+        Self::engine(model).ok()?.live(model)
     }
 
     fn mode(&self, model: &ModelConf) -> Option<String> {
@@ -1109,6 +1113,24 @@ impl BuiltIn {
         }
     }
 
+    /// What a live conversation with the model `name` names has; `None` for one that holds none. One with a vision tower sees
+    /// where it is here and on.
+    pub fn live_of(&self, name: &str) -> Option<LiveTraits> {
+        match self.named(name)? {
+            Named::Catalog(entry, row) => {
+                let mut traits = entry.live()?;
+                if entry.mode == Mode::Chat {
+                    let settings =
+                        row.map_or_else(|| entry.settings.clone(), |row| merged_settings(&entry.settings, &row));
+                    let off = settings.get("vision").and_then(Json::as_bool) == Some(false);
+                    traits.sees &= !off && self.store.has_vision(entry);
+                }
+                Some(traits)
+            }
+            Named::Hand(row) => (row.mode.as_deref() == Some("live")).then(LiveTraits::default),
+        }
+    }
+
     /// What model `name` needs in memory here: a catalog model's files as they are in the store (their catalog sizes
     /// for those not fetched), a model added by hand's files, each at the dtype and on the device its row names.
     pub fn need_of(&self, name: &str) -> Option<Need> {
@@ -1264,7 +1286,7 @@ impl BuiltIn {
             Some(Named::Hand(row)) => return self.cached_hand_spec(model, &row, mode),
             Some(Named::Catalog(entry, row)) => (entry, row),
         };
-        if entry.mode != mode {
+        if !entry.takes(mode) {
             return Err(LocalError::Invalid(format!(
                 "model {} ({}) is a {} model, not {mode}",
                 model.id, entry.id, entry.mode
@@ -2183,7 +2205,8 @@ impl LocalEngine for BuiltIn {
         if let Some(error) = too_old() {
             return Err(error);
         }
-        let own = serde_json::json!({"instructions": options.instructions, "tools": options.tools});
+        let own =
+            serde_json::json!({"instructions": options.instructions, "tools": options.tools, "silent": options.silent});
         let session = match self.session(model, Mode::Live, Json::Null, call) {
             Ok(session) => session,
             Err(error) => return Err(too_old().unwrap_or(error)),
@@ -2413,6 +2436,10 @@ impl LocalEngine for BuiltIn {
             })),
             Some(other) => Err(unexpected(model, &other)),
         }
+    }
+
+    fn live(&self, model: &ModelConf) -> Option<LiveTraits> {
+        self.live_of(&model.name)
     }
 
     fn mode(&self, model: &ModelConf) -> Option<String> {
@@ -2853,8 +2880,8 @@ impl LiveSession for Conversation {
             notes: serde_json::to_value(notes).map_err(|error| failed(error.to_string()))?,
         };
         let started = Instant::now();
-        let mut heard = match run(&self.session, &self.stopping, request, call, &mut |_| true)? {
-            Response::Heard(heard) => heard,
+        let (mut heard, pcm) = match run(&self.session, &self.stopping, request, call, &mut |_| true)? {
+            Response::Heard { said, pcm } => (said, pcm),
             other => return Err(failed(format!("answered with {}", other.kind()))),
         };
         self.pace.count(pcm16k.len(), started.elapsed());
@@ -2862,7 +2889,19 @@ impl LiveSession for Conversation {
         self.pace.full = count("used") / count("slots").max(1.0);
         self.listed.update(self.pace);
         let events = heard.get_mut("events").map(Json::take).unwrap_or_default();
-        serde_json::from_value(events).map_err(|error| failed(format!("gave events that are none: {error}")))
+        let mut events: Vec<LiveEvent> =
+            serde_json::from_value(events).map_err(|error| failed(format!("gave events that are none: {error}")))?;
+        give_sound(&mut events, &pcm).map_err(|why| failed(format!("gave {why}")))?;
+        Ok(events)
+    }
+
+    fn see(&mut self, picture: &[u8], call: &Call<'_>) -> Result<(), LocalError> {
+        call.check()?;
+        deadline_on(&mut self.session, call);
+        let request = Request::See {
+            picture: picture.to_vec(),
+        };
+        run(&self.session, &self.stopping, request, call, &mut |_| true).map(|_| ())
     }
 
     fn pace(&self) -> Pace {

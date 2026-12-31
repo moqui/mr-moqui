@@ -562,7 +562,7 @@ reads the same marks where the facts or an earlier call have some.
 
 ## Talking
 
-With a model bound to the feature `live` and one to `speak`, the composer has a button to talk
+With a model bound to the feature `live`, and one to `speak` where it has no voice of its own, the composer has a button to talk
 (`webroot/js/WebrootAssistLive.js`, `crates/moqui-llm/src/assist/live.rs`). The microphone goes to the server all the time. A
 [live model](Built-In-Models.md#live-conversation) there hears it, also while it speaks, and is the assistant's voice: it
 answers small talk itself and hands everything else to the agent. Talk over it and it stops.
@@ -573,21 +573,28 @@ answers small talk itself and hands everything else to the agent. Talk over it a
 - **To correct or stop**, say so: a correction stops the run and sends the new request, and "stop" stops it (with a question
   after it, that is asked). Anything else asked while it works is queued, as a typed message is.
 - **The answer** is on the screen whole. The voice is told its first 1,200 characters or so as plain text, and tells it shortly.
+- **Showing it something.** With a model that sees ([MiniCPM-o 5.5](Built-In-Models.md#live-conversation)) the line over the
+  composer has two more buttons, for your camera and for your screen, one at a time. While one is on, the page sends a picture
+  about each second, at most 672 pixels on its longer side. The model sees the newest until you turn it off. The pictures go to
+  no other model and are kept nowhere, so the agent does not see them: ask the voice about them. What stands in a picture is
+  no request: a call with no voice since the last one is refused, as below.
 - **What is kept.** Requests are messages. What else was said, by you and by the voice, stands between them in small text
   (`AgentSpokenLine`), goes to the agent with your next message, is in the exported conversation, and is deleted with it. The
   sound is not kept. Your own words besides the requests are there only with a local model bound to `transcribe-live` or
   `transcribe`.
-- **A [private conversation](#private-conversations)** can be talked in when the model that speaks is on this server, or at the
+- **A [private conversation](#private-conversations)** can be talked in when the model that speaks is on this server (one with its
+  own voice is), or at the
   endpoint you were told of; made private while you talk, it ends otherwise. The live model is always on this server.
-- **On a screen [opted out of AI](#ai-opt-out)** the microphone's sound is not sent.
+- **On a screen [opted out of AI](#ai-opt-out)** the microphone's sound is not sent, and no pictures.
 - **It ends** when you stop it, open another conversation or talk in another window (one a person), after
   `llm-facade/assist@live-quiet-minutes` (5) with nobody speaking, when the model's own length is reached (about 20 minutes
   for the 4B) or when the server cannot keep up. `assist@live-limit` (2) people may talk at once on a node; 0 turns it off.
   Each conversation holds a session of the built-in engine (`ml@max-concurrent`) and some GB of a GPU.
 - **Its use** is on record as calls of the client `assist:live`, and counts against the user's quota.
 
-The voice's instructions are `framework/prompt/live-voice.md`. Its one tool has the name and the kinds the AmphionLive models were
-trained with. A small model now and then asks for something nobody said, so a call with no voice since the last one is refused.
+The voice's instructions are `framework/prompt/live-voice.md`, with `live-sees.md` for a model that sees. Its one tool has the
+name and the kinds the AmphionLive models were trained with. A small model now and then asks for something nobody said, so a
+call with no voice since the last one is refused.
 
 ### `GET /assist/live`
 
@@ -598,6 +605,8 @@ in text frames, sound in binary ones.
 |---|---|
 | `{type: "start", conversationId}` | first; for a conversation to come, `private` and `privateTold` as [`POST turn`](#post-turn) has them |
 | binary | the microphone: 16 kHz mono, 16-bit little-endian, all the time (silence while muted), no faster than time passes |
+| `{type: "picture"}` | the next binary frame is a picture's file (JPEG, PNG, GIF or WebP, up to 512 KiB): what the user shows from now on. Past 90 a minute they are left out |
+| `{type: "unseen"}` | the user shows nothing any more |
 | `{type: "heard", reply}` | the reply was played to its end |
 | `{type: "asked", call, runId}` | the request was sent as this run, whose answer the voice is told when it is the user's |
 | `{type: "done", call, text}`, `{type: "refused", call, text}` | the request was done by the page (a stop), or could not be sent |
@@ -1131,7 +1140,7 @@ What the drawer needs before anything else.
   (`llm-facade assist browser-dictation="true"`: it sends the audio to the browser's vendor, so it is off by default);
   `speak` when a model is bound to the `speak` feature (an answer's Read aloud posts `speak`, where the page has no
   speech of its own: the desktop shell's model or gateway);
-  `live` when the user can [talk](#talking) with the voice;
+  `live` when the user can [talk](#talking) with the voice, and `liveSees` when they can show it their camera or screen;
   `languages` (`[{code, name}]`, the languages a Translate may target, the user's first);
   `textActions` when a model can take the `text-action` feature (its binding, else the fast tier); `saveSkill` is the
   user's `AgentSkillAuthor`. The attachment, audio and text action limits are the conf's `assist` element.
@@ -3686,6 +3695,8 @@ conversation, as in the drawer), and on the media node `rtc/worker/talking.rs` a
   looks at a shared screen is always said.
 - **Talking over it** stops it when the one it talks with does. Others are not heard, so they do not. Between conversations
   anyone's voice stops what it says, as above.
+- **Whose voice.** The call's, whatever model talks: one with a voice of its own writes its words here, which are said and
+  captioned as all of Assist's are. It is shown no pictures.
 - **When it cannot begin** (no place under `live-limit`, the quota used up, the model does not load) the request heard with
   the name is asked for as without it, and answered aloud.
 - **What is kept** is what the captions keep. Its use is on record under `call-agent:<call>` and counts against the host who

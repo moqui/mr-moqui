@@ -33,8 +33,8 @@ use quickjs_oxide::engine::api::core::{
 };
 
 use super::convert::{
-    exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_frames, js_image, js_to_json, json_to_js,
-    kind_of, set_files, string, texts_to_js, type_error, Scale,
+    bytes_to_js, exception_text, f32s_to_js, get, i16s_to_js, js_array, js_f32s, js_frames, js_image, js_to_json,
+    json_to_js, kind_of, set_files, string, texts_to_js, type_error, Scale,
 };
 use super::reply::{Reply, Sent};
 use super::{
@@ -199,6 +199,8 @@ impl Host for SessionHost {
 /// What a session thread is told.
 pub(super) enum ToWorker {
     Call {
+        /// The number of its session, whose stream it is about.
+        session: u64,
         seq: u64,
         request: Request,
         options: serde_json::Value,
@@ -208,6 +210,8 @@ pub(super) enum ToWorker {
     /// The caller let the session go: drop its stream, give the model a fresh state (`reset(model)` when the script
     /// has one, `load` again otherwise), then tell the engine through `Start::released`.
     Release,
+    /// A session of several that share the model has ended: its stream ends.
+    Left { session: u64 },
     /// Have the model free `bytes` of the GPU `device` for another's load (the script's `make_room`), then answer. A
     /// running call waits for it, between two of its steps.
     MakeRoom {
@@ -351,7 +355,8 @@ struct Loaded {
     context: Context,
     script: ObjectRef,
     model: Value,
-    stream: Option<ObjectRef>,
+    /// The open streams by their sessions: one at most where the model is not shared.
+    streams: std::collections::HashMap<u64, ObjectRef>,
     /// The files its load left out ([`checked_source`]).
     left_out: Vec<String>,
     runtime: Runtime,
@@ -411,8 +416,10 @@ pub(super) fn run(
     }
     while let Ok(message) = inbox.recv() {
         match message {
+            // the only session's end is its release
+            ToWorker::Left { .. } => {}
             ToWorker::Release => {
-                session.stream = None;
+                session.streams.clear();
                 control.start(control.next_seq(), start.load_timeout);
                 let fresh = !control.closed()
                     && matches!(
@@ -443,6 +450,7 @@ pub(super) fn run(
                 }
             }
             ToWorker::Call {
+                session: from,
                 seq,
                 request,
                 options,
@@ -461,7 +469,7 @@ pub(super) fn run(
                 }
                 control.start(seq, timeout);
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    call(&mut session, &start, &control, request, &options, &reply)
+                    call(&mut session, from, &start, &control, request, &options, &reply)
                 }));
                 control.finish();
                 match outcome {
@@ -597,7 +605,7 @@ fn load(start: &Start, control: &Arc<Control>) -> Result<Loaded, ErrorKind> {
         context,
         script,
         model,
-        stream: None,
+        streams: std::collections::HashMap::new(),
         left_out,
         runtime,
     })
@@ -879,13 +887,14 @@ fn pcm_to_js(js: &mut impl Js, pcm: &Pcm) -> Result<Value, String> {
 /// One contract call.
 fn call(
     session: &mut Loaded,
+    from: u64,
     start: &Start,
     control: &Arc<Control>,
     request: Request,
     options: &serde_json::Value,
     reply: &Reply,
 ) -> Result<Response, ErrorKind> {
-    if !request.modes().contains(&start.mode) {
+    if !request.is_for(start.mode, &start.settings) {
         return Err(ErrorKind::Contract(format!(
             "'{}' is not a request of a {} model",
             request.function(),
@@ -909,8 +918,8 @@ fn call(
     let script = session.script.clone();
     // The call itself: the function, `this`, and its arguments made here; the result read below.
     let (callable, this, args): (CallableRef, Value, Vec<Value>) = match &request {
-        Request::Push { .. } | Request::Hear { .. } | Request::Finish => {
-            let Some(stream) = session.stream.clone() else {
+        Request::Push { .. } | Request::Hear { .. } | Request::See { .. } | Request::Finish => {
+            let Some(stream) = session.streams.get(&from).cloned() else {
                 return Err(contract(format!(
                     "'{}' with no stream open: send OpenStream first",
                     request.function()
@@ -923,6 +932,7 @@ fn call(
                     pcm_to_js(&mut cx, pcm).map_err(contract)?,
                     json_to_js(&mut cx, notes).map_err(contract)?,
                 ],
+                Request::See { picture } => vec![bytes_to_js(&mut cx, picture).map_err(contract)?],
                 _ => Vec::new(),
             };
             (callable, Value::Object(stream), args)
@@ -991,14 +1001,14 @@ fn call(
                 .ok_or_else(|| shape("no array of labels".to_string()))?;
             Response::Labels(labels)
         }
-        Request::Hear { .. } => Response::Heard(js_to_json(&mut cx, &result).map_err(shape)?),
-        Request::Finish if start.mode == Mode::Live => {
-            session.stream = None;
-            Response::Heard(js_to_json(&mut cx, &result).map_err(shape)?)
+        Request::Hear { .. } | Request::See { .. } => heard(&mut cx, &result).map_err(shape)?,
+        Request::Finish if matches!(start.mode, Mode::Live | Mode::Chat) => {
+            session.streams.remove(&from);
+            heard(&mut cx, &result).map_err(shape)?
         }
         Request::Transcribe { .. } | Request::Finish => {
             if matches!(request, Request::Finish) {
-                session.stream = None;
+                session.streams.remove(&from);
             }
             Response::Transcript(transcript(&mut cx, &result).map_err(shape)?)
         }
@@ -1007,9 +1017,13 @@ fn call(
                 .as_object()
                 .cloned()
                 .ok_or_else(|| shape("no stream object".to_string()))?;
-            let takes = if start.mode == Mode::Live { "hear" } else { "push" };
+            let takes = if matches!(start.mode, Mode::Live | Mode::Chat) {
+                "hear"
+            } else {
+                "push"
+            };
             function(&mut cx, &stream, takes).map_err(shape)?;
-            session.stream = Some(stream);
+            session.streams.insert(from, stream);
             Response::StreamOpened
         }
         Request::Push { .. } if start.mode == Mode::Vad => {
@@ -1062,6 +1076,28 @@ fn call(
                 result,
             }
         }
+    })
+}
+
+/// What a live stream gave: its sound apart, which is far too much for the JSON.
+fn heard(cx: &mut Context, result: &Value) -> Result<Response, String> {
+    let mut said = serde_json::Map::new();
+    let mut pcm = Vec::new();
+    if result.as_object().is_some() {
+        for name in ["events", "slots", "used"] {
+            let value = get(cx, result, name)?;
+            if !matches!(value, Value::Undefined | Value::Null) {
+                said.insert(name.to_string(), js_to_json(cx, &value)?);
+            }
+        }
+        let sound = get(cx, result, "pcm")?;
+        if sound.as_object().is_some() {
+            pcm = js_f32s(cx, &sound, Scale::Pcm)?;
+        }
+    }
+    Ok(Response::Heard {
+        said: serde_json::Value::Object(said),
+        pcm,
     })
 }
 
@@ -1153,7 +1189,7 @@ fn arguments(
             vec![model, string(cx, prompt)?, options]
         }
         Request::Labels | Request::Voices | Request::Info => vec![model],
-        Request::Push { .. } | Request::Hear { .. } | Request::Finish => Vec::new(),
+        Request::Push { .. } | Request::Hear { .. } | Request::See { .. } | Request::Finish => Vec::new(),
     })
 }
 

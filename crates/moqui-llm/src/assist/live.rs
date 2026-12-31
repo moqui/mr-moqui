@@ -16,13 +16,14 @@
 //! user all the time and speaks for the assistant, and hands what they ask for to the agent. The socket that carries it is
 //! `moqui-host`'s `llm/live.rs` (`GET /assist/live`); what is said on it is here.
 //!
-//! - **The model** is the one bound to `live`, on the built-in engine. Its words are said by the model bound to `speak`, a
-//!   sentence at a time, and what its user said besides requests is captioned by the one bound to `transcribe-live` or
+//! - **The model** is the one bound to `live`, on the built-in engine. It speaks itself where it has a voice; else its words are
+//!   said by the model bound to `speak`, a sentence at a time. One that sees is given the pictures the page sends of its user's
+//!   camera or screen, about one a second, which are kept nowhere. And what its user said besides requests is captioned by the one bound to `transcribe-live` or
 //!   `transcribe`, when there is one.
 //! - **It does no work itself.** Its one tool ([`TOOL`], the name it was trained with) makes an `ask`, which the page sends
 //!   as a turn of the drawer, marked heard. So the approvals, the modes, the quotas and what the agent may see are the
 //!   drawer's, and nothing said aloud approves anything. A call with no voice since the last one is refused here: a model
-//!   that small now and then asks for something nobody said.
+//!   that small now and then asks for something nobody said, and what it reads in a picture is no request.
 //! - **The answer**: the page names the run it started, which is followed here once it is its user's, and the voice is told
 //!   how it went, shortened.
 //! - **Bounds**: one conversation a person (a new one ends the one before), `llm-facade/assist@live-limit` on a node, an end
@@ -47,7 +48,7 @@ use serde_json::{json, Value as Json};
 
 use super::spoken::{By, Line};
 use super::{Caller, DrawerError, Params};
-use crate::local::live::{LiveEvent, LiveNote, LiveOptions, LiveRole, LiveSession};
+use crate::local::live::{LiveEvent, LiveNote, LiveOptions, LiveRole, LiveSession, LiveTraits};
 use crate::local::{Call, LocalError};
 use crate::registry::{Registry, Target};
 use crate::run::{self, now_millis, quietly, RunState};
@@ -59,6 +60,8 @@ const TOOL: &str = "delegate";
 /// The instructions, in the framework's `prompt/`.
 const INSTRUCTIONS: &str = "live-voice.md";
 const CALL_INSTRUCTIONS: &str = "live-call.md";
+/// What they say more to a model that sees.
+const SEES: &str = "live-sees.md";
 
 /// Sound comes and is heard at this rate.
 pub const HEAR_RATE: u32 = crate::local::STT_RATE;
@@ -104,7 +107,9 @@ const MAX_FOLLOWED: usize = 8;
 pub enum In {
     /// 16 kHz mono sound.
     Sound(Vec<f32>),
-    /// A message: `heard`, `asked`, `refused` or `done`.
+    /// A picture's file: what its user shows from now on.
+    Picture(Vec<u8>),
+    /// A message: `heard`, `asked`, `refused`, `done` or `unseen`.
     Message(Json),
     /// What the voice is told of a request in a call, and whether that was the last of it.
     Told { text: String, over: bool },
@@ -131,9 +136,19 @@ pub enum Out {
 /// Takes what goes to the page; false once it is gone.
 pub type Page = dyn Fn(Out) -> bool + Send + Sync;
 
-/// Whether this user can talk here: a local model is bound to `live` and one to `speak`, and the conf allows it.
-pub(super) fn offered(registry: &Registry, limit: u32) -> bool {
-    limit > 0 && live_model(registry).is_some() && bound(registry, crate::speak::FEATURE).is_some()
+/// How this user can talk here: a local model is bound to `live`, it speaks itself or one is bound to `speak`, and the conf
+/// allows it.
+pub(super) fn offered(registry: &Registry, limit: u32) -> Option<LiveTraits> {
+    let traits = traits_of(&live_model(registry).filter(|_| limit > 0)?);
+    (traits.speaks || bound(registry, crate::speak::FEATURE).is_some()).then_some(traits)
+}
+
+/// What the model has; nothing said of it is nothing it has.
+fn traits_of(model: &Target) -> LiveTraits {
+    crate::local::engine_for(&model.model)
+        .ok()
+        .and_then(|engine| engine.live(&model.model))
+        .unwrap_or_default()
 }
 
 fn bound(registry: &Registry, feature: &str) -> Option<Target> {
@@ -148,6 +163,16 @@ fn live_model(registry: &Registry) -> Option<Target> {
     bound(registry, FEATURE).filter(crate::local::is_local)
 }
 
+/// What says the model's words.
+enum Voice {
+    /// The model itself.
+    Own,
+    /// The one bound to `speak`.
+    Speak(Box<Target>),
+    /// The call's worker, given them in pieces.
+    Call,
+}
+
 /// A conversation that may begin, checked for its user ([`prepare`]).
 pub struct Ready {
     /// Whom its calls count against; none for a call of a paired node.
@@ -158,8 +183,8 @@ pub struct Ready {
     client: String,
     conversation_id: Option<String>,
     model: Target,
-    /// What says its words; none in a call, whose worker does.
-    speak: Option<Target>,
+    voice: Voice,
+    sees: bool,
     captions: bool,
     language: Option<String>,
     instructions: String,
@@ -186,15 +211,27 @@ pub fn prepare(start: &Json) -> Result<Ready, DrawerError> {
     }
     let registry = quietly(|| llm.registry(&caller.facade));
     let conf = &llm.conf().assist;
-    let not_available = || DrawerError::not_available("live", "models bound to the live and speak features");
+    let not_available = || {
+        DrawerError::not_available(
+            "live",
+            "a model bound to the live feature, and to speak where it has no voice",
+        )
+    };
     if conf.live_limit == 0 {
         return Err(not_available());
     }
     let model = live_model(&registry).ok_or_else(not_available)?;
-    let speak = bound(&registry, crate::speak::FEATURE).ok_or_else(not_available)?;
+    let traits = traits_of(&model);
+    let voice = if traits.speaks {
+        Voice::Own
+    } else {
+        Voice::Speak(Box::new(
+            bound(&registry, crate::speak::FEATURE).ok_or_else(not_available)?,
+        ))
+    };
     let conversation_id = params.text("conversationId");
     let privacy = super::private::beside(&caller, &params)?;
-    if privacy.as_ref().is_some_and(|privacy| !privacy.may_go(&speak)) {
+    if matches!((&privacy, &voice), (Some(privacy), Voice::Speak(speak)) if !privacy.may_go(speak)) {
         return Err(DrawerError::new(409, PRIVATE.0, PRIVATE.1));
     }
     let captions = crate::speech::bound_feature(crate::speech::LIVE_FEATURE, |feature| {
@@ -212,13 +249,18 @@ pub fn prepare(start: &Json) -> Result<Ready, DrawerError> {
     let locale = moqui_core::l10n::locale();
     let language = locale.split(['_', '-']).next().unwrap_or_default().to_ascii_lowercase();
     Ok(Ready {
-        instructions: instructions(caller.factory.framework_dir(), &crate::name::wake_name(&caller.user_id)),
+        instructions: instructions(
+            caller.factory.framework_dir(),
+            &crate::name::wake_name(&caller.user_id),
+            traits.sees,
+        ),
         place: caller.user_id.clone(),
         user_id: Some(caller.user_id),
         client: "assist:live".to_string(),
         conversation_id,
         model,
-        speak: Some(speak),
+        voice,
+        sees: traits.sees,
         captions,
         language: Some(language).filter(|language| crate::speech::plain_language(language)),
         quiet: Duration::from_secs(u64::from(conf.live_quiet_minutes.max(1)) * 60),
@@ -233,7 +275,7 @@ impl Ready {
 
     /// Whether it is held in a call.
     fn in_call(&self) -> bool {
-        self.speak.is_none()
+        matches!(self.voice, Voice::Call)
     }
 
     fn open(&self, options: &LiveOptions) -> Result<Box<dyn LiveSession>, LocalError> {
@@ -243,7 +285,11 @@ impl Ready {
 
     /// Load the model, so that the first conversation of a call begins soon. Logged when it does not.
     pub fn warm(&self) {
-        if let Err(error) = self.open(&LiveOptions::default()) {
+        let silent = LiveOptions {
+            silent: self.in_call(),
+            ..LiveOptions::default()
+        };
+        if let Err(error) = self.open(&silent) {
             tracing::warn!(
                 "the live model {} did not load: {}",
                 self.model.model.id,
@@ -295,7 +341,9 @@ pub fn prepare_call(factory: &Arc<ExecutionContextFactory>, who: &InCall<'_>) ->
         client: format!("call-agent:{}", who.call),
         conversation_id: None,
         model,
-        speak: None,
+        // the call has its own voice, whose words are captioned as they are played
+        voice: Voice::Call,
+        sees: false,
         captions: false,
         language: who.language.map(str::to_string),
         instructions: prompt_of(factory.framework_dir(), CALL_INSTRUCTIONS, who.name)
@@ -371,10 +419,13 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
     let options = LiveOptions {
         instructions: ready.instructions.clone(),
         tools: vec![tool()],
+        silent: !matches!(ready.voice, Voice::Own),
     };
     let gone = Arc::new(AtomicBool::new(false));
     let session = match ready.open(&options) {
         Ok(session) => session,
+        // it holds as many as it can
+        Err(LocalError::Invalid(why)) => return end("busy", &format!("Talking is not possible now: {why}")),
         Err(error) => {
             tracing::error!(
                 "the live model {} did not open: {}",
@@ -393,10 +444,10 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
     let (told, telling) = channel();
     let stopped = Arc::new(AtomicU64::new(0));
     let mut talk = Talk {
-        voice: ready
-            .speak
-            .as_ref()
-            .map(|speak| speaker(factory, &ready, speak, out, &stopped, &gone)),
+        voice: match &ready.voice {
+            Voice::Speak(speak) => Some(speaker(factory, &ready, speak, out, &stopped, &gone)),
+            Voice::Own | Voice::Call => None,
+        },
         captioner: ready.captions.then(|| captioner(factory, &ready, told.clone())),
         factory,
         facade: &facade,
@@ -408,6 +459,7 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
         gone: Arc::clone(&gone),
         stopped,
         notes: Vec::new(),
+        picture: None,
         reply: None,
         ear: Ear::default(),
         caption: None,
@@ -433,9 +485,14 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
     end(code, text)
 }
 
-/// The voice's instructions in the drawer, for an assistant called `name`.
-pub(crate) fn instructions(framework: &std::path::Path, name: &str) -> String {
-    prompt_of(framework, INSTRUCTIONS, name)
+/// The voice's instructions in the drawer, for an assistant called `name`, whose model may see.
+pub(crate) fn instructions(framework: &std::path::Path, name: &str, sees: bool) -> String {
+    let more = if sees {
+        format!("{}\n", prompt_of(framework, SEES, name).trim())
+    } else {
+        String::new()
+    };
+    prompt_of(framework, INSTRUCTIONS, name).replace("{sees}\n", &more)
 }
 
 fn prompt_of(framework: &std::path::Path, file: &str, name: &str) -> String {
@@ -544,7 +601,7 @@ struct Talk<'a> {
     ready: &'a Ready,
     session: Box<dyn LiveSession>,
     out: &'a Arc<Page>,
-    /// Says the replies; none in a call, whose worker does.
+    /// Says the replies, for a model with no voice; none in a call, whose worker does.
     voice: Option<Sender<Say>>,
     captioner: Option<Sender<(Vec<f32>, i64)>>,
     told: Sender<Told>,
@@ -553,6 +610,8 @@ struct Talk<'a> {
     stopped: Arc<AtomicU64>,
     conversation_id: Option<String>,
     notes: Vec<LiveNote>,
+    /// The newest picture, not seen yet.
+    picture: Option<Vec<u8>>,
     reply: Option<Reply>,
     ear: Ear,
     caption: Option<Caption>,
@@ -624,6 +683,7 @@ impl Talk<'_> {
                 }
             }
             if !sound.is_empty() {
+                self.see();
                 let notes = std::mem::take(&mut self.notes);
                 match self.session.hear(&sound, &notes, &Call::within(HEAR_WITHIN)) {
                     Ok(events) => events.into_iter().for_each(|event| self.event(event)),
@@ -641,6 +701,18 @@ impl Talk<'_> {
             if let Some(end) = self.end {
                 return end;
             }
+        }
+    }
+
+    /// Shows the model the newest picture. One it cannot read is left out.
+    fn see(&mut self) {
+        let Some(picture) = self.picture.take() else { return };
+        if let Err(error) = self.session.see(&picture, &Call::within(HEAR_WITHIN)) {
+            tracing::warn!(
+                "a picture of a live conversation of {} was not seen: {}",
+                self.ready.place,
+                error.message()
+            );
         }
     }
 
@@ -674,6 +746,13 @@ impl Talk<'_> {
     fn take(&mut self, input: In, sound: &mut Vec<f32>) {
         let message = match input {
             In::Sound(pcm) => return sound.extend(pcm),
+            In::Picture(file) => {
+                if self.ready.sees {
+                    self.notes.retain(|note| !matches!(note, LiveNote::See { .. }));
+                    self.picture = Some(file);
+                }
+                return;
+            }
             In::Told { text, over } => {
                 if over {
                     self.waiting.clear();
@@ -691,6 +770,10 @@ impl Talk<'_> {
                     self.active = Instant::now();
                     self.notes.push(LiveNote::Heard { heard });
                 }
+            }
+            "unseen" => {
+                self.picture = None;
+                self.notes.push(LiveNote::See { see: false });
             }
             "asked" if self.waiting.remove(&call) => self.asked(message["runId"].as_str().unwrap_or_default()),
             "refused" if self.waiting.remove(&call) => self.tool_says(format!("result failed\n{}", text())),
@@ -768,6 +851,14 @@ impl Talk<'_> {
                 self.say(reply, piece);
                 self.send(json!({"type": "text", "reply": reply, "delta": delta}));
             }
+            LiveEvent::Speech { reply, pcm, .. } => {
+                if !(self.out)(Out::Speech {
+                    reply,
+                    pcm: pcm16(&pcm),
+                }) {
+                    self.end = Some(("left", ""));
+                }
+            }
             LiveEvent::Written { reply } => {
                 self.active = Instant::now();
                 if self.reply.as_ref().is_some_and(|now| now.id == reply) {
@@ -796,7 +887,11 @@ impl Talk<'_> {
         }
     }
 
+    /// Gives a piece of a reply to what says it; a model with a voice has said it.
     fn say(&mut self, reply: u64, piece: Option<String>) {
+        if matches!(self.ready.voice, Voice::Own) {
+            return;
+        }
         let Some(text) = piece
             .map(|piece| crate::call_assist::spoken(&piece))
             .filter(|text| !text.is_empty())
@@ -817,6 +912,9 @@ impl Talk<'_> {
                 false
             }
             None => !(self.out)(match say {
+                Say::End(reply) if matches!(self.ready.voice, Voice::Own) => {
+                    Out::Message(json!({"type": "spoken", "reply": reply}))
+                }
                 Say::Text(reply, text) => Out::Piece { reply, text },
                 Say::End(reply) => Out::PieceEnd(reply),
             }),
@@ -828,8 +926,11 @@ impl Talk<'_> {
 
     /// Whether the conversation was made private since, and the model that speaks is elsewhere.
     fn kept_here(&self) -> bool {
-        let speak = self.ready.speak.as_ref().filter(|speak| !speak.endpoint.local);
-        let (Some(conversation_id), Some(speak)) = (&self.conversation_id, speak) else {
+        let speak = match &self.ready.voice {
+            Voice::Speak(speak) if !speak.endpoint.local => speak,
+            _ => return false,
+        };
+        let Some(conversation_id) = &self.conversation_id else {
             return false;
         };
         match crate::private::of(self.facade, conversation_id) {
@@ -983,11 +1084,31 @@ impl Lag {
     }
 }
 
+/// Sound as the page plays it: 16-bit little-endian.
+fn pcm16(pcm: &[f32]) -> Vec<u8> {
+    pcm.iter()
+        .flat_map(|x| ((x.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes())
+        .collect()
+}
+
+/// Whether it begins with "stop" and goes on to nothing else, but for a "please".
+fn only_stops(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let mut clauses = text
+        .split([',', ';', '.', '!', '?'])
+        .map(str::trim)
+        .filter(|clause| !matches!(*clause, "" | "please"));
+    let first = clauses.next().unwrap_or_default();
+    first.split_whitespace().next() == Some("stop") && !first.contains(" and ") && clauses.next().is_none()
+}
+
 /// What a request is. A stop with more said than a stop takes ("stop please, how many legs has a spider?") is a new request in
-/// the place of the one that runs.
+/// the place of the one that runs, and a correction that says nothing but to stop ("Stop the story.") is none.
 fn kind_of(kind: &str, text: &str) -> &'static str {
+    let short = text.split_whitespace().count() <= STOP_WORDS;
     match kind {
-        "cancel" if text.split_whitespace().count() <= STOP_WORDS => "cancel",
+        "cancel" if short => "cancel",
+        "interrupt" if short && only_stops(text) => "cancel",
         "cancel" | "interrupt" => "interrupt",
         _ => "task",
     }

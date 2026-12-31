@@ -98,7 +98,8 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   naming the helper's build and `./moq build`, and text goes on as before: the server's scripts ask for what is new before
   they use it. **Version 6** is a helper that makes images and videos, which the server asks of no earlier one.
   **Version 7** is a helper that sends a call's chunks as its caller takes them (`taken`, [Calls](#calls)); to an earlier
-  one the server sends no `taken`. **Version 8** is a helper that holds live conversations (the mode `live` and its `hear`,
+  one the server sends no `taken`. **Version 8** is a helper that holds live conversations (`hear` and `see`, with a
+  model of mode `live` or a chat model that holds them too,
   [Built-In-Models, Live conversation](../ai/Built-In-Models.md#live-conversation)); the server opens none on an earlier one.
 
 ## Calls
@@ -168,8 +169,9 @@ serde's externally tagged form. Numbers cross finite: a NaN as 0, an infinity as
 ## Samples
 
 Samples never cross as JSON numbers. A request's PCM (16 kHz speech to text, as little-endian f32 or i16), a speech
-frame (24 kHz f32) and embeddings (f32, with each vector's length in the header) are the frame's payload, described in
-the header's `blob`. Past 64 MiB (a whole transcription's input reaches 115 MB) they cross as a new file in the spill
+frame (24 kHz f32), what a live conversation's own voice said (`heard`, 24 kHz f32), a picture it is shown (`see`, its
+file) and embeddings (f32, with each vector's length in the header) are the frame's payload, described in the header's
+`blob`. Past 64 MiB (a whole transcription's input reaches 115 MB) they cross as a new file in the spill
 directory, the runtime's `tmp/ml-helper` (made 0700): written without following a link, read only from that
 directory, and removed by the reader whether it reads the message or refuses it, and by the sender when the frame was
 not written.

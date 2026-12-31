@@ -53,7 +53,7 @@ pub use moqui_helper::proto::EXIT_VERSION;
 /// paces a call's chunks by what its caller took ([`PACES_CHUNKS`]). Version 8 has live conversations ([`LIVE`]).
 pub const PROTOCOL: (u32, u32) = (1, 8);
 
-/// The first protocol version whose helper has the mode `live` (`types::Request::Hear`). An earlier one cannot read a
+/// The first protocol version whose helper has the mode `live` (`types::Request::Hear` and `See`). An earlier one cannot read a
 /// message that names it, so the server sends it none ([`message::converses`]).
 pub const LIVE: u32 = 8;
 

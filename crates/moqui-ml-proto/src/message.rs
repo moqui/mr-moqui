@@ -438,6 +438,11 @@ impl Body {
                 Pcm::I16(samples) => Samples::I16(samples),
             }),
             Body::Chunk(Chunk::Frame { pcm, .. }) => Some(Samples::F32(pcm)),
+            Body::Done(Response::Heard { pcm, .. }) if !pcm.is_empty() => Some(Samples::F32(pcm)),
+            Body::Call {
+                request: Request::See { picture },
+                ..
+            } => Some(Samples::Bytes(picture)),
             Body::Done(Response::Embeddings { vectors }) => Some(Samples::Rows(vectors)),
             Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => {
                 Some(Samples::Bytes(pixels))
@@ -475,7 +480,17 @@ impl Body {
                 image::check(sizes.iter().map(|n| usize::try_from(*n).unwrap_or(usize::MAX)))?;
                 *images = split_rows(files, sizes)?;
             }
-            Body::Chunk(Chunk::Frame { pcm, .. }) => match samples {
+            Body::Call {
+                request: Request::See { picture },
+                ..
+            } => {
+                let Decoded::Bytes(file) = samples else {
+                    return Err(wrong("a picture"));
+                };
+                image::check([file.len()])?;
+                *picture = file;
+            }
+            Body::Chunk(Chunk::Frame { pcm, .. }) | Body::Done(Response::Heard { pcm, .. }) => match samples {
                 Decoded::F32(samples) => *pcm = samples,
                 Decoded::I16(_) | Decoded::Bytes(_) => return Err(wrong("a speech frame")),
             },

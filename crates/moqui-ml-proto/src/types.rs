@@ -100,6 +100,11 @@ pub enum Request {
         pcm: Pcm,
         notes: Value,
     },
+    /// From [`crate::LIVE`] on: what a live conversation sees from now on, a picture's file (the payload).
+    See {
+        #[serde(skip)]
+        picture: Vec<u8>,
+    },
     Finish,
     Voices,
     Speak {
@@ -185,8 +190,13 @@ pub enum Response {
     Transcript(Transcript),
     StreamOpened,
     Speech(Vec<SpeechEvent>),
-    /// From [`crate::LIVE`] on: a live conversation's events, as its script gives them.
-    Heard(Value),
+    /// From [`crate::LIVE`] on: a live conversation's events, as its script gives them, and what it said itself, 24 kHz
+    /// speech (the payload).
+    Heard {
+        said: Value,
+        #[serde(skip)]
+        pcm: Vec<f32>,
+    },
     Voices(Vec<Value>),
     Spoken {
         frames: usize,
@@ -226,7 +236,7 @@ impl Response {
             Response::Transcript(_) => "a transcript",
             Response::StreamOpened => "a stream",
             Response::Speech(_) => "speech events",
-            Response::Heard(_) => "what it heard",
+            Response::Heard { .. } => "what it heard",
             Response::Voices(_) => "voices",
             Response::Spoken { .. } => "speech",
             Response::Info(_) => "its info",

@@ -115,7 +115,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         if active.is_empty() && waiting.is_empty() {
             if release {
                 release = false;
-                session.stream = None;
+                session.streams.clear();
                 control.start(control.next_seq(), start.load_timeout);
                 let fresh = !control.closed()
                     && matches!(
@@ -148,6 +148,42 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         for message in messages {
             match message {
                 ToWorker::Release => release = true,
+                ToWorker::Left { session: from } => {
+                    // the script takes back what the stream held, a context of the model's
+                    if session.streams.contains_key(&from) {
+                        let (reply, _answer) = super::super::reply::channel(1);
+                        control.start(control.next_seq(), start.load_timeout);
+                        let ended = catch_unwind(AssertUnwindSafe(|| {
+                            call(
+                                &mut session,
+                                from,
+                                start,
+                                control,
+                                Request::Finish,
+                                &serde_json::Value::Null,
+                                &reply,
+                            )
+                        }));
+                        control.finish();
+                        session.streams.remove(&from);
+                        match ended {
+                            Ok(Ok(_)) => {}
+                            Ok(Err(why)) => {
+                                (start.logger)(
+                                    LogLevel::Warn,
+                                    &format!("a conversation of '{model}' did not end well: {why:?}"),
+                                );
+                            }
+                            Err(panic) => {
+                                let text = panic_text(&panic);
+                                return end(&mut active, &mut waiting, control, &fail, ErrorKind::Panic(text));
+                            }
+                        }
+                        if control.dead() {
+                            return end(&mut active, &mut waiting, control, &fail, closed());
+                        }
+                    }
+                }
                 ToWorker::MakeRoom { device, bytes, done } => {
                     back = None;
                     let _ = done.send(make_room(&session, start, control, &device, bytes));
@@ -162,6 +198,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                     options,
                     timeout,
                     reply,
+                    ..
                 } if matches!(request, Request::Generate { .. }) => waiting.push_back(Waiting {
                     seq,
                     request,
@@ -170,6 +207,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                     reply,
                 }),
                 ToWorker::Call {
+                    session: from,
                     seq,
                     request,
                     options,
@@ -185,11 +223,17 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                         );
                         continue;
                     }
+                    let opens = matches!(request, Request::OpenStream { .. });
                     control.start(seq, timeout);
                     let outcome = catch_unwind(AssertUnwindSafe(|| {
-                        call(&mut session, start, control, request, &options, &reply)
+                        call(&mut session, from, start, control, request, &options, &reply)
                     }));
                     control.finish();
+                    if opens {
+                        // a conversation may have loaded more of the model
+                        told = held_of(&session);
+                        (start.holds)(told.clone());
+                    }
                     match outcome {
                         Ok(result) => answer(&reply, seq, result),
                         Err(panic) => {

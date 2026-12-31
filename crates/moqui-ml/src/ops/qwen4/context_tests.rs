@@ -281,3 +281,39 @@ fn a_failed_prefill_cannot_rewind_or_continue_either_stage() {
         assert!(model.forward(&[62], &mut state).is_err());
     }
 }
+
+/// A context's hidden state is what the output head makes the next token's logits of, whichever way its last token ran,
+/// with a block that drafts and without.
+#[test]
+fn the_hidden_state_is_the_last_token_runs() {
+    let (_files, mut with) = model("hidden", true);
+    let greedy = SampleOptions {
+        temperature: 0.0,
+        ..SampleOptions::default()
+    };
+    for block in [true, false] {
+        if !block {
+            with.mtp = None;
+        }
+        for chunk in [0, 5] {
+            with.prefill_chunk = chunk;
+            let mut c = with.context(128, 0).unwrap();
+            assert!(c.hidden(&with).is_err(), "nothing has run");
+            let of = |c: &mut Context| {
+                let logits = c.logits(&with).unwrap();
+                let hidden = c.hidden(&with).unwrap();
+                assert_eq!(hidden.dims(), [1, with.d]);
+                let again = row(&with.output.forward(&hidden).unwrap(), 0).unwrap();
+                let off = again.iter().zip(&logits).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+                assert!(off < 1e-4, "{off} off, block {block}, pieces of {chunk}");
+            };
+            c.prefill(&with, &[5, 9, 11, 7, 30, 41, 12, 8]).unwrap();
+            of(&mut c);
+            c.accept(&with, 17).unwrap();
+            of(&mut c);
+            c.step(&with, &greedy, 0).unwrap();
+            c.step(&with, &greedy, 2).unwrap();
+            of(&mut c);
+        }
+    }
+}

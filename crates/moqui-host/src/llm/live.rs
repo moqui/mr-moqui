@@ -18,8 +18,9 @@
 //! It is checked as a run's event stream is ([`super::sse`]): by origin, then by the session cookie or, for the apps' host,
 //! the `login_key` header; the sign-in and `AgentUse` are asked about again each minute. The first frame is
 //! `{"type": "start", ...}`; then binary frames are the user's sound (16 kHz mono, 16-bit little-endian) and text frames
-//! the page's messages. To the page, a binary frame is speech: the reply's number (u32, little-endian), then 24 kHz mono
-//! sound. A conversation may send no more sound than time passes, and [`TEXTS_PER_MINUTE`] messages.
+//! the page's messages. The binary frame after a `{"type": "picture"}` is a picture's file. To the page, a binary frame is speech: the reply's number (u32, little-endian), then 24 kHz mono
+//! sound. A conversation may send no more sound than time passes, and [`TEXTS_PER_MINUTE`] messages; of its pictures those
+//! past [`PICTURES_PER_MINUTE`] are left out.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
@@ -39,9 +40,11 @@ use super::sse::Opened;
 use crate::http::{Closing, HttpState};
 use crate::notws::{send_within, take, Bucket, RequestSite};
 
-/// The longest frame of the page's: over a second of sound.
-const MAX_FRAME: usize = 64 * 1024;
+/// The longest frame of the page's: a picture; and the longest of sound, over a second.
+const MAX_FRAME: usize = 512 * 1024;
+const MAX_SOUND: usize = 64 * 1024;
 const TEXTS_PER_MINUTE: u32 = 240;
+const PICTURES_PER_MINUTE: u32 = 90;
 /// The conversations one user may begin in a minute.
 const STARTS_PER_MINUTE: u32 = 12;
 /// How long the page has to say what it wants.
@@ -213,6 +216,7 @@ async fn run_socket(
     mut closing: tokio::sync::watch::Receiver<bool>,
 ) {
     static TEXTS: OnceLock<Mutex<HashMap<String, Bucket>>> = OnceLock::new();
+    static PICTURES: OnceLock<Mutex<HashMap<String, Bucket>>> = OnceLock::new();
     let Some(start) = start_of(&mut socket).await else {
         return end(socket, 1008, refusal("invalid", "The conversation was not started")).await;
     };
@@ -234,12 +238,18 @@ async fn run_socket(
     };
     let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
+    let mut picture_next = false;
     // leaving this loop drops `input`, by which the conversation's thread ends
     let ended = loop {
         tokio::select! {
             received = socket.recv() => match received {
+                Some(Ok(Message::Binary(bytes))) if std::mem::take(&mut picture_next) => {
+                    if take(PICTURES.get_or_init(Mutex::default), &user_id, PICTURES_PER_MINUTE) {
+                        let _ = input.send(In::Picture(bytes.to_vec()));
+                    }
+                }
                 Some(Ok(Message::Binary(bytes))) => {
-                    if !clock.takes(bytes.len() / 2) {
+                    if bytes.len() > MAX_SOUND || !clock.takes(bytes.len() / 2) {
                         break (1008, refusal("invalid", "The page sent more sound than there was time for"));
                     }
                     // an ended conversation's own words are still to come on `output`
@@ -249,8 +259,12 @@ async fn run_socket(
                     if !take(TEXTS.get_or_init(Mutex::default), &user_id, TEXTS_PER_MINUTE) {
                         break (1008, refusal("invalid", "The page sent too many messages"));
                     }
-                    if let Ok(message) = serde_json::from_str(text.as_str()) {
-                        let _ = input.send(In::Message(message));
+                    match serde_json::from_str::<Json>(text.as_str()) {
+                        Ok(message) if message["type"] == "picture" => picture_next = true,
+                        Ok(message) => {
+                            let _ = input.send(In::Message(message));
+                        }
+                        Err(_) => {}
                     }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}

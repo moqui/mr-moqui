@@ -163,11 +163,14 @@
     const linear = (sd, name) => ml.nn.Linear(sd, name)
     const norm = (sd, name, eps) => ml.nn.LayerNorm(sd, name, {eps})
 
-    // Attention over `x` (batch, tokens, d) by `m`'s projections, `mask` of what each token sees, all with none.
-    function attend(m, x, heads, mask) {
+    // Attention over `x` (batch, tokens, d) by `m`'s projections, `mask` of what each token sees, all with none, and all of
+    // what the `cache` has.
+    function attend(m, x, heads, mask, cache) {
         const [b, n, d] = x.shape
         const split = t => t.reshape(b, n, heads, d / heads).transpose(1, 2)
-        const y = F.scaled_dot_product_attention(split(m.q.forward(x)), split(m.k.forward(x)), split(m.v.forward(x)), mask)
+        let [k, v] = [split(m.k.forward(x)), split(m.v.forward(x))]
+        if (cache) [k, v] = cache.append(k, v)
+        const y = F.scaled_dot_product_attention(split(m.q.forward(x)), k, v, mask)
         return m.o.forward(y.transpose(1, 2).reshape(b, n, d))
     }
 
@@ -300,26 +303,89 @@
             return mel.narrow(1, 0, frames)
         }
 
+        // The layers over the frames `x`, and the tokens of each five of them.
+        function understood(x, mask, caches) {
+            const heard = m.layers.reduce(
+                (x, l, i) =>
+                    ml.scope(() => {
+                        const y = x.add(attend(l, l.ln1.forward(x), heads, mask, caches && caches[i]))
+                        return y.add(l.fc2.forward(F.gelu(l.fc1.forward(l.ln2.forward(y)))))
+                    }),
+                x
+            )
+            const y = m.two.forward(F.relu(m.one.forward(m.post.forward(heard)))).squeeze(0)
+            const tokens = Math.floor(y.shape[0] / POOL)
+            return y.narrow(0, 0, tokens * POOL).reshape(tokens, POOL, y.shape[1]).mean(1).float().to("cpu")
+        }
+        const convolved = mel => {
+            const x = F.gelu(F.conv1d(mel.unsqueeze(0).to(device).to(dtype), m.conv1.w, m.conv1.b, 1, 1))
+            return F.gelu(F.conv1d(x, m.conv2.w, m.conv2.b, 2, 1)).transpose(1, 2)
+        }
+
         // The tokens of at most 30 seconds, `(ten a second, 2048)`, or null of less than a tenth.
         const encode = pcm =>
             ml.scope(() => {
-                const mel = features(pcm).unsqueeze(0).to(device).to(dtype)
-                let x = F.gelu(F.conv1d(mel, m.conv1.w, m.conv1.b, 1, 1))
-                x = F.gelu(F.conv1d(x, m.conv2.w, m.conv2.b, 2, 1)).transpose(1, 2)
+                const x = convolved(features(pcm))
                 const n = x.shape[1]
-                const tokens = Math.floor(n / POOL)
-                if (!tokens) return null
-                x = x.add(m.places.narrow(0, 0, n))
-                const mask = n > TOGETHER ? sees(n) : undefined
-                for (const l of m.layers)
-                    x = ml.scope(() => {
-                        const y = x.add(attend(l, l.ln1.forward(x), heads, mask))
-                        return y.add(l.fc2.forward(F.gelu(l.fc1.forward(l.ln2.forward(y)))))
-                    })
-                const y = m.two.forward(F.relu(m.one.forward(m.post.forward(x)))).squeeze(0)
-                return y.narrow(0, 0, tokens * POOL).reshape(tokens, POOL, y.shape[1]).mean(1).float().to("cpu")
+                if (n < POOL) return null
+                return understood(x.add(m.places.narrow(0, 0, n)), n > TOGETHER ? sees(n) : undefined)
             })
-        return {encode, features, bytes: bytes_of(sd)}
+
+        // Hears on: a second at a time, each with what came before it in its half minute. The makers take the mel frames of
+        // all of the sound they still have again each second; here a second's are taken once, and only the loudest of each
+        // is kept, which is all that the rest changes.
+        function listen() {
+            const [WHOLE, WINDOW] = [100, 400]
+            // silence before the first second, and two frames more either side than are kept
+            const LEAD = 560
+            const MORE = 2
+            let caches = null
+            let second = 0
+            let left = new Float32Array(WINDOW / 2 + LEAD)
+            let loudest = []
+            const forget = () => {
+                for (const cache of caches || []) cache.reset()
+                caches = null
+            }
+            return {
+                /** The ten tokens `(10, 2048)` of the next second, 16000 samples. */
+                hear(pcm) {
+                    if (pcm.length !== RATE) throw unheard(`${pcm.length} samples are not a second's`)
+                    const all = new Float32Array(left.length + RATE)
+                    all.set(left)
+                    all.set(pcm, left.length)
+                    const before = second ? MORE : 0
+                    const frames = before + WHOLE + MORE
+                    const rows = ml.scope(() => {
+                        // one more for its loudness, as theirs
+                        const sound = ml.tensor(all.subarray(0, frames * HOP + WINDOW), {device: "cpu"})
+                        const mel = ml.audio
+                            .mel_spectrogram(sound, {sample_rate: RATE, n_fft: WINDOW, hop_length: HOP, n_mels: 80, power: 2, center: false, norm: "slaney", mel_scale: "slaney", f_min: 0, f_max: RATE / 2})
+                            .clamp(1e-10, null)
+                            .log()
+                            .div(Math.LN10)
+                        const top = (from, n) => mel.narrow(1, from, n).max().item()
+                        loudest.push(top(before, WHOLE))
+                        const after = top(before + WHOLE, MORE + 1)
+                        if (loudest.length === 30) loudest = loudest.slice(10)
+                        // the first seconds as they are: what is loud is not known yet
+                        const floor = second < 4 ? -10 : Math.max(after, ...loudest) - 8
+                        const x = convolved(mel.narrow(1, 0, frames).clamp(floor, null).add(4).div(4))
+                        if (!caches || caches[0].length + x.shape[1] >= m.places.shape[0]) {
+                            forget()
+                            caches = m.layers.map(() => new ml.KVCache({dim: 2, max_len: m.places.shape[0]}))
+                        }
+                        const past = caches[0].length
+                        return ml.keep(understood(x.narrow(1, before / 2, TOGETHER).add(m.places.narrow(0, past, TOGETHER)), undefined, caches))
+                    })
+                    second++
+                    left = all.slice((before + WHOLE - MORE) * HOP)
+                    return rows
+                },
+                end: forget
+            }
+        }
+        return {encode, features, listen, bytes: bytes_of(sd)}
     }
 
     // The tokens of `samples` of sound, in pieces of 30 seconds.
@@ -480,6 +546,8 @@
             sound,
             video,
             features: ear && ear.features,
+            /** Hears a live sound: `hear(second)` its next 16000 samples' tokens, `end()` lets go of it. */
+            listen: ear && ear.listen,
             /** What their weights take where they are. */
             bytes: (eye ? eye.bytes : 0) + (ear ? ear.bytes : 0),
             /** The text that stands for an embedding, for `Qwen4`'s `image_token`. */

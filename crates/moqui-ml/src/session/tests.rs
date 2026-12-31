@@ -637,11 +637,17 @@ fn a_live_conversation_hears_with_notes_and_starts_anew_for_the_next_caller() {
     let events = serde_json::json!([{"heard": 1}, {"type": "be brief", "ended": 0}]);
     assert_eq!(
         heard,
-        Response::Heard(serde_json::json!({"events": events, "used": 1280}))
+        Response::Heard {
+            said: serde_json::json!({"events": events, "used": 1280}),
+            pcm: Vec::new(),
+        }
     );
     assert_eq!(
         session.call(Request::Finish).expect("finishes"),
-        Response::Heard(serde_json::Value::Null)
+        Response::Heard {
+            said: serde_json::json!({}),
+            pcm: Vec::new(),
+        }
     );
     // one let go in the middle is reset for the next
     open(&session);
@@ -653,7 +659,7 @@ fn a_live_conversation_hears_with_notes_and_starts_anew_for_the_next_caller() {
         "no conversation is left open"
     );
     open(&session);
-    let Response::Heard(heard) = session.call(hear(serde_json::json!([]))).expect("hears") else {
+    let Response::Heard { said: heard, .. } = session.call(hear(serde_json::json!([]))).expect("hears") else {
         panic!("events");
     };
     assert_eq!(heard["events"][0]["ended"], 1);
@@ -1505,6 +1511,96 @@ fn info_of(session: &Session) -> serde_json::Value {
         Ok(Response::Info(info)) => info,
         other => panic!("info: {other:?}"),
     }
+}
+
+/// [`BATCHES`] that holds conversations too: each says with a sound how many samples it was given, and `info` which are open.
+const TALKS: &str = r"
+(() => {
+  const chat = BATCHES
+  let last = 0
+  return {...chat,
+    load() { return {...chat.load(), open: []} },
+    info(m) { return {open: m.open, resets: m.resets} },
+    held(m) { return {gpus: [], parked: m.open.length * 1000} },
+    open(m, options) {
+      const me = {id: ++last, heard: 0, picture: 0}
+      m.open.push(me.id)
+      return {
+        see(file) { me.picture = file[0]; return {events: []} },
+        hear(pcm, notes) {
+          me.heard += pcm.length
+          const said = {type: 'speech', reply: me.id, samples: 2, told: notes.length, saw: me.picture, options}
+          return {events: [said], pcm: new Float32Array([me.heard, 0.5]), slots: 10, used: me.id, other: 'x'}
+        },
+        finish() { m.open = m.open.filter((id) => id !== me.id); return {events: []} },
+      }
+    },
+  }
+})()
+";
+
+/// A chat model whose settings say `live` holds conversations beside its chats: one a session, on the one loaded model, each
+/// ended when its session ends, whatever the others do. One whose settings do not refuses them.
+#[test]
+fn a_chat_model_holds_conversations_beside_its_chats() {
+    let scratch = Scratch::new("talks");
+    let engine = Engine::new(config(), EngineHooks::default());
+    let script = TALKS.replace("BATCHES", BATCHES.trim());
+    let mut model = spec(&scratch, "talks", Mode::Chat, &script, 1);
+    model.settings = serde_json::json!({"batches": true, "contexts": 3, "live": {"speaks": true}});
+    let open = |caller: &str| engine.open(&model, caller, serde_json::json!({})).expect("opens");
+    let begin = |session: &Session, who: &str| {
+        let options = serde_json::json!({"instructions": who});
+        assert_eq!(
+            session.call(Request::OpenStream { options }).unwrap(),
+            Response::StreamOpened
+        );
+    };
+    let hear = |session: &Session, samples: usize| {
+        let pcm = Pcm::F32(vec![0.0; samples]);
+        let notes = serde_json::json!([{"tell": "user", "text": "hi"}]);
+        match session.call(Request::Hear { pcm, notes }) {
+            Ok(Response::Heard { said, pcm }) => (said, pcm),
+            other => panic!("heard: {other:?}"),
+        }
+    };
+    let (chat, one, two) = (open("a"), open("b"), open("c"));
+    assert!(chat.call(Request::Finish).is_err(), "no conversation of its own");
+    begin(&one, "one");
+    begin(&two, "two");
+    let replying = chat.send(steps(20));
+    assert_eq!(hear(&one, 100).1, [100.0, 0.5]);
+    let picture = Request::See { picture: vec![7, 8] };
+    assert!(matches!(two.call(picture), Ok(Response::Heard { .. })));
+    let (said, pcm) = hear(&two, 30);
+    assert_eq!(pcm, [30.0, 0.5]);
+    let event = &said["events"][0];
+    assert_eq!(
+        (&event["saw"], &event["told"], &event["options"]["instructions"]),
+        (&7.into(), &1.into(), &"two".into())
+    );
+    assert_eq!((&said["used"], said.get("other")), (&2.into(), None));
+    assert_eq!(hear(&one, 100).1, [200.0, 0.5], "each its own");
+    // one ends with its session, in the middle of the others'
+    drop(two);
+    assert_eq!(info_of(&one)["open"], serde_json::json!([1]));
+    assert!(matches!(replying.wait(), Ok(Response::Generated { tokens: 20, .. })));
+    assert!(matches!(one.call(Request::Finish), Ok(Response::Heard { .. })));
+    assert_eq!(info_of(&chat)["open"], serde_json::json!([]));
+    begin(&one, "again");
+    // the last one's, before the model is given a fresh state
+    drop(one);
+    drop(chat);
+    settled(&engine);
+    let next = open("d");
+    assert_eq!(info_of(&next), serde_json::json!({"open": [], "resets": 1}));
+
+    let mut plain = spec(&scratch, "plain", Mode::Chat, BATCHES, 1);
+    plain.settings = serde_json::json!({"batches": true});
+    let session = engine.open(&plain, "a", serde_json::json!({})).expect("opens");
+    let options = serde_json::json!({});
+    let refused = session.call(Request::OpenStream { options }).unwrap_err();
+    assert!(matches!(refused.kind, ErrorKind::Contract(_)), "{refused}");
 }
 
 /// Sessions of a model that batches share its thread and its steps: two hold it at once (one load, past a

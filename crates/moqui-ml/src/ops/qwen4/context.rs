@@ -95,7 +95,7 @@ pub struct Context {
     d: usize,
     /// The next token's logits `(1, vocab)` on the device, once worked out: after a prompt, or the pending token run.
     logits: Option<Tensor>,
-    /// The residual `(1, hc, d)` of the last token run, with the block.
+    /// The residual `(1, hc, d)` of the last token run.
     last_h: Option<Tensor>,
     pend_h: Vec<Tensor>,
     pend_t: Vec<u32>,
@@ -454,10 +454,13 @@ impl Context {
         let (piece, mut pending) = self.take_piece(model.prefill_chunk.saturating_mul(4));
         self.full(piece.len())?;
         let (state, mut pairs) = self.prompt_parts();
+        let mut last = None;
         let logits = match model.pipeline_with(&piece, state, split, |tokens, h, held| {
             if let Some(pairs) = pairs.as_mut() {
                 pairs.append(model, tokens, pending, h, held)?;
                 pending = false;
+            } else {
+                last = Some(last_row(h)?);
             }
             Ok(())
         }) {
@@ -468,6 +471,9 @@ impl Context {
             }
         };
         self.pending = None;
+        if last.is_some() {
+            self.last_h = last;
+        }
         self.tokens.extend_from_slice(&piece);
         self.logits = Some(logits);
         if self.queued.is_empty() {
@@ -492,8 +498,9 @@ impl Context {
         if pending {
             self.pending = None;
         }
-        if let (state, Some(mut pairs)) = self.prompt_parts() {
-            pairs.append(model, piece, pending, h, &state.images)?;
+        match self.prompt_parts() {
+            (state, Some(mut pairs)) => pairs.append(model, piece, pending, h, &state.images)?,
+            _ => self.last_h = Some(last_row(h)?),
         }
         self.tokens.extend_from_slice(piece);
         // an image run whole needs its embeddings no more
@@ -508,6 +515,15 @@ impl Context {
         row(&self.next_logits(model)?, 0)
     }
 
+    /// The state `(1, d)` of the last token run, as the output head reads it: after the last norm (or mix).
+    pub fn hidden(&self, model: &Qwen4) -> Result<Tensor> {
+        let last = self
+            .last_h
+            .as_ref()
+            .ok_or_else(|| Error::op(OP, &[], "no token yet: run a prompt first"))?;
+        Ok(model.head_hc.mix(last)?.mixed)
+    }
+
     /// The next token's logits `(1, vocab)` on the device, the pending token run first.
     fn next_logits(&mut self, model: &Qwen4) -> Result<Tensor> {
         if !self.queued.is_empty() {
@@ -519,9 +535,7 @@ impl Context {
             let (h, logits) = model.forward_hidden(&[token], &[], &mut self.state)?;
             self.pending = None;
             self.tokens.push(token);
-            if self.mtp.is_some() {
-                self.last_h = Some(h);
-            }
+            self.last_h = Some(h);
             self.logits = Some(logits);
         }
         self.logits
@@ -780,9 +794,7 @@ impl Context {
                 if let (Call::Pending(token), Some((h, logits))) = (&call, pass) {
                     self.pending = None;
                     self.tokens.push(*token);
-                    if self.mtp.is_some() {
-                        self.last_h = Some(h);
-                    }
+                    self.last_h = Some(h);
                     self.logits = Some(logits);
                 }
                 let logits = self
@@ -848,6 +860,11 @@ impl Context {
         self.logits = None;
         Ok(out)
     }
+}
+
+/// The last of the rows, in memory of its own: a view would hold all of a piece's.
+fn last_row(h: &Tensor) -> Result<Tensor> {
+    (|| h.narrow(0, h.dim(0)? - 1, 1)?.copy())().op(OP, &[("h", h)])
 }
 
 /// A drafting context's part of a batched draft ([`Context::draft`]).

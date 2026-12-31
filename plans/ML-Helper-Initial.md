@@ -229,6 +229,20 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   question that was only spoken, told what happens in a video from 9 frames, and called a tool with a number read off a picture.
 - It is not measured on the evaluation tasks for agents, nor against Glimmer and Qwen4 for what it reads.
 
+**MO3, measured**
+
+- Its voice is a script on `ec.ml` too, checked against the makers' code: the speech tokens equal on CUDA, Vulkan and the CPU, and
+  the mel at most 0.00001 off on CUDA and 0.001 on Vulkan. At half precision, as a GPU has it, it is 0.002 off on average and
+  0.01 at most.
+- Its makers' example of a camera (say how many spectators there are whenever they are shown) goes as they have it.
+- In the drawer, with a camera: it told what it saw, handed on a question about orders, told a story, stopped when asked to,
+  and told what the agent came back with (which organization's orders?). The agent ran on the same loaded model. A chat beside a conversation changes nothing of either.
+- It once told a made-up number while the agent was still looking. How that is held off is in
+  [Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation).
+- A correction that only says to stop ("Stop the story.") counts as a stop. So a short request to stop something in the
+  applications ("Stop the shipment") is taken for one too, and has to be said another way.
+- Not tried: a real loudspeaker, microphone and camera, and Chinese.
+
 **Steps**
 
 | | Work | State |
@@ -244,8 +258,8 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | VI3 | Transcribing a video in HOME's Media, which only Files has now | open |
 | MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-30): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
 | MO2 | Its vision and hearing: pictures, sound, and a video's frames with its sound | done (2026-12-30): `ml/minicpm_o.js` and `ml/lib/minicpm_o.js`, the catalog's `minicpm-o-5.5-q4_k_m`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#a-model-that-hears-too). Pictures reach it from the whole server, sound only through a helper's own API: a sound or a video in a message of the server is VI2 |
-| MO3 | Its voice, and live sessions with pictures, in the drawer first | next |
-| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | after MO3 |
+| MO3 | Its voice, and live sessions with pictures, in the drawer first | done (2026-12-30): `ml/lib/minicpm_voice.js` and `minicpm_live.js`; a chat model holds conversations beside its chats ([Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation)); the drawer shows it a camera or the screen ([Assist](../docs/ai/Assist.md#talking)). In calls it talks in the call's voice and sees nothing |
+| VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | next, once what is below is settled |
 
 VI1 to VI3 do not need MiniCPM-o and can go beside the LC steps. A model that sees pictures gets a video's frames as
 pictures; only MiniCPM-o takes sound with them.

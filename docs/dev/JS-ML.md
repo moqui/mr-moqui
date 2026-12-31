@@ -41,7 +41,7 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
-| `live` | `open(model, {instructions, tools})` giving `hear(pcm16k, notes) -> {events, slots, used}` and `finish()`: a conversation, `notes` being `{tell: 'user' or 'tool', text}` or `{heard: reply}`, and the events those in the header of `ml/amphionlive.js`. A session has one at a time; `reset` ends one left open |
+| `live` | `open(model, {instructions, tools, silent})` giving `hear(pcm16k, notes) -> {events, slots, used, pcm}` and `finish()`: a conversation, `notes` being `{tell: 'user' or 'tool', text}`, `{heard: reply}` or `{see: false}`, and the events those in the header of `ml/amphionlive.js`. One that speaks itself, unless `silent`, has events `{type: 'speech', reply, samples}`, whose 24 kHz sound is in `pcm` one after the other. One that sees has `see(file)`. A session has one at a time; `reset` ends one left open. A `chat` script with the same `open` holds conversations beside its chats, one a session, where its settings say `live: {speaks, sees}`: `finish()` is called when the session ends |
 | `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep) -> {pixels, width, height, seed}`, `pixels` RGB bytes row by row; `images`, the files' bytes of the images to change, only for a model whose settings have `max_images` (`ml/z_image.js`, `ml/flux2_klein.js`) |
 | `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart) -> {width, height, frames, fps, seed}`; `onPart` gets each step (`{step, steps}`), then the frames in order, as many at a time as the script likes (`{pixels, frames, width, height}`, `pixels` RGB bytes) (`ml/wan_video.js`) |
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
@@ -369,7 +369,7 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   state. Use `park()` to move a context to host memory and report its bytes, `resume(seed?)` to
   restore it, and `dispose()` to release it.
 
-- `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
+- `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, contexts_least, kv_cache, mtp, prefill_chunk,
   cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
   engram's GGUF, or a Qwen3.5 MoE (`qwen35moe`, MiniCPM-o 5.5's language model) from its one, with null for the engram and
   no drafting block, placed by its own plan on `device` (the session's by default), `second_device`
@@ -378,7 +378,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   The attention cache is sized for
   `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
   (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
-  `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
+  `reserve_others_mb` (8192) free for the other models; `contexts_least` of them (1) also where weights must go elsewhere
+  for them), with the multi-token prediction
   block unless `mtp` is false. A plan that does not fit refuses the load. `plan`
   (what went where), `context_length`, `contexts`, `held()` (what it holds now: `mapped_bytes`, its weights
   borrowed from a map of the body, the experts in RAM or on Metal all of them; `gpus`, its bytes on each, what it can
@@ -405,7 +406,7 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
   model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it
   (a grammar's). A step's last token is decided, not yet run: `pending`, after `tokens` (the tokens run); `length`
-  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)` (a new reply).
+  both, `max_len`, `hidden()` (the `(1, width)` state of the last token run, as the output layer gets it), `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)` (a new reply).
   `drafts(most)` is the count of drafts that pays for the next step, by how many of the reply's so far were kept.
   `snapshot()` is a context as this one stands, sharing its caches: of a context and its snapshots only one goes on
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
@@ -515,7 +516,12 @@ own names and its `config.json`:
 - `lib/minicpm_o.js`: MiniCPM-o 5.5's eyes and ears. `load({vision, audio}, {device, vision_dtype, audio_dtype})` opens its
   two GGUF files; `picture(bytes, {slices})`, `sound(bytes, {every})` and `video(frames, sound, {every})` each give the text
   they are in the prompt, their spans of tokens with the positions of each, and `run(ms)`, a turn of encoding them.
-  `ml/minicpm_o.js` hands them to `ml/qwen4.js` (its `load`'s third argument, `senses`).
+  `ml/minicpm_o.js` hands them to `ml/qwen4.js` (its `load`'s third argument, `senses`). `listen()` gives a stream whose
+  `hear(pcm)` takes a second of sound and gives its 10 rows. `lib/minicpm_live.js` holds its live conversation, on a context
+  that `ml/qwen4.js`'s `lend(model)` takes from its chats and gives back.
+- `lib/minicpm_voice.js`: MiniCPM-o 5.5's voice. `load({speech, encoder, flow, extra, vocoder, prompt}, {device, flow_dtype,
+  speech_dtype})`, then `turn({seed})` for each reply, whose `say(ids, hidden, last)` takes the reply's tokens and the
+  language model's state after each (`hidden()` of its context) and gives 24 kHz sound; `last` ends the reply.
 
 `lib/duplex_heads.js` is what AmphionLive adds to a language model so that it hears while it writes: `project`, `fuse` and
 `stop` over a stream's `state()`. `ml/amphionlive.js` is written on both and `lib/transformer.js`.

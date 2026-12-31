@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A live conversation with a model of mode `live` (plans/ML-Helper-Initial.md, Live conversation and video): it hears
-//! while it speaks or writes, and decides itself when to answer, stop or stay silent.
+//! A live conversation (plans/ML-Helper-Initial.md, Live conversation and video) with a model of mode `live`, or a chat
+//! model that holds them too: it hears while it speaks or writes, and decides itself when to answer, stop or stay silent.
+//! Some have a voice of their own ([`LiveEvent::Speech`]), and some see ([`LiveSession::see`]): [`LiveTraits`].
 //!
 //! [`LiveSession::hear`] takes the sound as it comes and gives back what the model did ([`LiveEvent`]). What happened
 //! outside the sound goes with it as notes ([`LiveNote`]): typed text, what a tool gave, and which reply's speech was
@@ -27,6 +28,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use moqui_lib::sync::lock;
+pub use moqui_ml_meta::catalog::LiveTraits;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -39,6 +41,8 @@ pub struct LiveOptions {
     pub instructions: String,
     /// The tools it may call, as a chat request's (`{type: "function", function: {..}}`).
     pub tools: Vec<Json>,
+    /// A model with a voice of its own leaves it out: its words are said by another.
+    pub silent: bool,
 }
 
 /// What happened since the last sound.
@@ -52,6 +56,8 @@ pub enum LiveNote {
     },
     /// The speech of this reply was played to its end.
     Heard { heard: u64 },
+    /// `false`: there is nothing to see any more, until the next picture.
+    See { see: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -78,6 +84,13 @@ pub enum LiveEvent {
     /// The reply's last word is written. It counts as being spoken until [`LiveNote::Heard`].
     Written {
         reply: u64,
+    },
+    /// The reply in the model's own voice, as far as it goes on: 24 kHz.
+    Speech {
+        reply: u64,
+        samples: usize,
+        #[serde(skip)]
+        pcm: Vec<f32>,
     },
     /// Somebody talks over the reply: its speech is to stop now.
     Stop {
@@ -107,7 +120,32 @@ pub trait LiveSession: Send {
     /// The engine's error, or `call`'s bound; the conversation is not usable after one.
     fn hear(&mut self, pcm16k: &[f32], notes: &[LiveNote], call: &Call<'_>) -> Result<Vec<LiveEvent>, LocalError>;
 
+    /// What it sees from now on, a picture's file. A model that sees none says so.
+    ///
+    /// # Errors
+    ///
+    /// The engine's error, or `call`'s bound. The conversation goes on without the picture.
+    fn see(&mut self, picture: &[u8], call: &Call<'_>) -> Result<(), LocalError>;
+
     fn pace(&self) -> Pace;
+}
+
+/// Gives each [`LiveEvent::Speech`] its part of `pcm`, which is all of theirs one after the other.
+///
+/// # Errors
+///
+/// There is not that much.
+pub fn give_sound(events: &mut [LiveEvent], mut pcm: &[f32]) -> Result<(), String> {
+    for event in events {
+        if let LiveEvent::Speech { samples, pcm: own, .. } = event {
+            let (now, rest) = pcm
+                .split_at_checked(*samples)
+                .ok_or_else(|| format!("speech of {samples} samples, of which {} came", pcm.len()))?;
+            *own = now.to_vec();
+            pcm = rest;
+        }
+    }
+    Ok(())
 }
 
 /// How a conversation keeps up with its sound.

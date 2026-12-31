@@ -49,7 +49,7 @@ use std::sync::Mutex;
 use moqui_lib::sync::lock;
 use serde_json::{json, Value as Json};
 
-use super::live::{Listed, LiveEvent, LiveNote, LiveOptions, LiveRole, LiveSession, Pace};
+use super::live::{Listed, LiveEvent, LiveNote, LiveOptions, LiveRole, LiveSession, LiveTraits, Pace};
 use super::{
     Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, MadeVideo,
     ModelStatus, Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, VideoLimits,
@@ -344,6 +344,9 @@ impl LocalEngine for FakeEngine {
                 .tools
                 .first()
                 .and_then(|tool| tool.pointer("/function/name")?.as_str().map(str::to_string)),
+            traits: self.live(model).unwrap_or_default(),
+            silent: options.silent,
+            seen: None,
             pace: Pace::default(),
             part: Vec::new(),
             voice: 0,
@@ -678,6 +681,15 @@ impl LocalEngine for FakeEngine {
         Some(config_text(model, "tool_format").unwrap_or_else(|| "hermes".to_string()))
     }
 
+    /// `speaks` and `sees` of its api-config, for a model of mode live.
+    fn live(&self, model: &ModelConf) -> Option<LiveTraits> {
+        let on = |name: &str| config(model, name).and_then(Json::as_bool) == Some(true);
+        model.name.starts_with("fake:live").then(|| LiveTraits {
+            speaks: on("speaks"),
+            sees: on("sees"),
+        })
+    }
+
     /// `fake:<mode>`'s mode, `chat` for `fake:chat`.
     fn mode(&self, model: &ModelConf) -> Option<String> {
         model
@@ -740,7 +752,7 @@ const LIVE_QUIET: usize = 5;
 const LIVE_STOP: usize = 3;
 
 /// A fake conversation. After a voice and 0.4 s of quiet it says how long it heard one, or with a tool calls it with that as
-/// its `text`. It says a tool's `result done` as it is, answers typed text with it, and stops for 0.24 s of a voice while a
+/// its `text`; and of a picture it sees, its bytes. With `speaks` each word is 80 ms of its own voice. It says a tool's `result done` as it is, answers typed text with it, and stops for 0.24 s of a voice while a
 /// reply is not yet heard.
 struct FakeLive {
     listed: Listed,
@@ -753,6 +765,10 @@ struct FakeLive {
     quiet: usize,
     replies: u64,
     speaking: bool,
+    traits: LiveTraits,
+    silent: bool,
+    /// The bytes of the picture it sees.
+    seen: Option<usize>,
 }
 
 impl FakeLive {
@@ -765,6 +781,13 @@ impl FakeLive {
             reply,
             delta: word.to_string(),
         }));
+        if self.traits.speaks && !self.silent {
+            events.extend(text.split_whitespace().map(|_| LiveEvent::Speech {
+                reply,
+                samples: 1920,
+                pcm: vec![0.25; 1920],
+            }));
+        }
         events.push(LiveEvent::Written { reply });
     }
 }
@@ -776,6 +799,7 @@ impl LiveSession for FakeLive {
         for note in notes {
             match note {
                 LiveNote::Heard { heard } => self.speaking &= *heard != self.replies,
+                LiveNote::See { see } => self.seen = self.seen.filter(|_| *see),
                 LiveNote::Message {
                     from: LiveRole::User,
                     text,
@@ -805,7 +829,11 @@ impl LiveSession for FakeLive {
                 self.quiet += 1;
             }
             if self.quiet >= LIVE_QUIET {
-                let heard = format!("{} ms of a voice", self.voice * 80);
+                let seen = self
+                    .seen
+                    .map(|bytes| format!(" and a picture of {bytes}"))
+                    .unwrap_or_default();
+                let heard = format!("{} ms of a voice{seen}", self.voice * 80);
                 (self.voice, self.quiet) = (0, 0);
                 match self.tool.clone() {
                     Some(name) => events.push(LiveEvent::ToolCall {
@@ -819,6 +847,17 @@ impl LiveSession for FakeLive {
         self.pace.count(pcm16k.len(), std::time::Duration::ZERO);
         self.listed.update(self.pace);
         Ok(events)
+    }
+
+    fn see(&mut self, picture: &[u8], call: &Call<'_>) -> Result<(), LocalError> {
+        call.check()?;
+        if !self.traits.sees || picture.is_empty() {
+            return Err(LocalError::Invalid(
+                "the fake conversation does not see this".to_string(),
+            ));
+        }
+        self.seen = Some(picture.len());
+        Ok(())
     }
 
     fn pace(&self) -> Pace {

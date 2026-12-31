@@ -70,7 +70,7 @@ use moqui_lib::sync::{lock, wait_timeout};
 
 use serde_json::Value as Json;
 
-use self::live::{LiveOptions, LiveSession};
+use self::live::{LiveOptions, LiveSession, LiveTraits};
 use crate::conf::{ModelConf, ProtocolId};
 use crate::provider::CancelToken;
 use crate::registry::Target;
@@ -536,7 +536,7 @@ pub trait LocalEngine: Send + Sync {
         call: &Call<'_>,
     ) -> Result<Box<dyn TranscribeStream>, LocalError>;
 
-    /// A live conversation, with a model of mode `live`.
+    /// A live conversation, with a model that holds them ([`LocalEngine::live`]).
     ///
     /// # Errors
     ///
@@ -652,6 +652,11 @@ pub trait LocalEngine: Send + Sync {
     /// the engine takes images. Does not load the model. No answer stands for an engine that gives none: one that only
     /// passes calls on would keep every model from seeing.
     fn blind(&self, model: &ModelConf) -> Option<String>;
+
+    /// What a live conversation with `model` has, `None` when it holds none or the engine does not know it. Does not load it.
+    fn live(&self, _model: &ModelConf) -> Option<LiveTraits> {
+        None
+    }
 
     /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`, `video`), when the engine knows it.
     fn mode(&self, _model: &ModelConf) -> Option<String> {

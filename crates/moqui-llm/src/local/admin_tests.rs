@@ -983,9 +983,12 @@ fn glimmer_try_hides_reasoning_and_only_shows_the_final_channel() {
 
 #[test]
 fn only_compatible_bindings_and_comfortable_fits_are_suggested() {
-    assert!(mode_problem("speak", "chat").is_some());
-    assert!(mode_problem("transcribe-live", "stt").is_none());
-    assert!(mode_problem("custom", "embed").is_none());
+    assert!(mode_problem("speak", "chat", true).is_some());
+    assert!(mode_problem("transcribe-live", "stt", false).is_none());
+    assert!(mode_problem("custom", "embed", false).is_none());
+    // a chat model that holds conversations too
+    assert!(mode_problem("live", "chat", false).is_some());
+    assert!(mode_problem("live", "chat", true).is_none() && mode_problem("live", "live", true).is_none());
     let note = comparison_note(&[("heavy", 3, true), ("medium", 2, true), ("small", 1, false)]);
     assert!(note.contains("choose medium"), "{note}");
 }

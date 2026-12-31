@@ -115,7 +115,7 @@ a revision and names the files its script reads.
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `nemochonk-nano-95b-a7b-concise-v2-q3_k` | `chat` | `nemochonk.js` | Mistral 5 Nano Concise v2, a preview: measured on Vulkan only, and it sees no images. `max_tokens` 65536, `contexts` 1, `mtp_drafts` 0, `second_device` (none; a second Vulkan GPU takes more of its experts, the rest run on the CPU), `parked_mb` 2048 and `reasoning_effort` high: `detectivevoke/Mistral-5-Nano-Concise-GGUF`'s Q3_K, two files of 45.7 GB, so it wants 64 GB of memory |
 | `nemochonk-nano-95b-a7b-preview-mxfp4_moe` | `chat` | `nemochonk.js` | the same for the original NemoChonk Nano Preview, `lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF`'s with MXFP4 experts, two files of 55.2 GB |
-| `minicpm-o-5.5-q4_k_m` | `chat` | `minicpm_o.js` | [MiniCPM-o 5.5](#a-model-that-hears-too), which sees and hears: `places_itself`, `max_tokens` (32768), `kv_cache` (auto), `second_device` (auto), `slices` (9), `encoder_device` (auto; cpu) and Qwen4's sampling settings: its makers' Q4_K_M (21.2 GB) and audio encoder (0.6 GB), and its vision file (1.1 GB) on request |
+| `minicpm-o-5.5-q4_k_m` | `chat` | `minicpm_o.js` | [MiniCPM-o 5.5](#a-model-that-hears-too), which sees, hears and [speaks](#live-conversation): `places_itself`, `max_tokens` (32768), `kv_cache` (auto), `second_device` (auto), `slices` (9), `encoder_device` (auto; cpu) and Qwen4's sampling settings: its makers' Q4_K_M (21.2 GB) audio encoder (0.6 GB) and voice (1.8 GB), and its vision file (1.1 GB) on request |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (3), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
@@ -469,8 +469,8 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
 ### A model that hears too
 
 MiniCPM-o 5.5 (`ml/minicpm_o.js`, on `ml/qwen4.js` and `ml/lib/minicpm_o.js`) takes images, sounds and the frames of a video
-in a message. It answers in text: its own voice, and talking with it live, are not built
-([the plan](../../plans/ML-Helper-Initial.md#live-conversation-and-video)). What is above of images holds, but for these:
+in a message, and answers in text. It also [holds live conversations](#live-conversation), in its own voice. What is above of
+images holds, but for these:
 
 - **Images.** A token is 56 by 56 pixels, not 32 by 32. An image is seen whole at about 448 by 448 and, when it is larger,
   also in up to 9 slices of about that size, so small text is read: 60 tokens for the whole of a 1000 by 620 page and 60 for
@@ -615,11 +615,12 @@ smears and an object that turns may change its shape, so do not use it to show a
 
 ## Live conversation
 
-A model of mode `live` hears while it answers, and decides itself when to speak, stop or say nothing. Bind it to the
-feature `live`, and with a model bound to `speak` people can [talk with Assist](Assist.md#talking) in its drawer and
-[in a call](Assist.md#talking-in-a-call). Try it on the Built-in page answers a recording.
+A model of mode `live` hears while it answers, and decides itself when to speak, stop or say nothing. So does a chat model whose
+settings say `live`. Bind one to the feature `live`, and people can [talk with Assist](Assist.md#talking) in its drawer and
+[in a call](Assist.md#talking-in-a-call). One without a voice of its own needs a model bound to `speak` as well, and so does a
+call. Try it on the Built-in page answers a recording, for a model of mode `live`.
 
-**The two there are**, AmphionLive 1.0 4B and 9B, take a step for each 80 ms of sound. They write text and make no sound, so a
+**AmphionLive** 1.0 4B and 9B take a step for each 80 ms of sound. They write text and make no sound, so a
 text to speech model says their words. They can call a tool, and are told the result as text. The 9B is the better one at
 what to ask for: the makers measured 52% of a benchmark's tool calls right, and 38% for the 4B.
 
@@ -637,15 +638,36 @@ what to ask for: the makers measured 52% of a benchmark's tool calls right, and 
   silence and repeats its calls (`unasked` lets it, as the makers' own code does).
 - **Whether somebody speaks** is told by Silero's detector, one of its files.
 
+**MiniCPM-o 5.5** (`minicpm-o-5.5-q4_k_m`, [a chat model](#a-model-that-hears-too)) takes a step for each second of sound. It
+speaks in its own voice, and sees a picture a second of a camera or a screen (`ml/lib/minicpm_live.js`, `lib/minicpm_voice.js`,
+ported from its makers' code and checked against it).
+
+- **One model for both.** Chats and conversations share its weights. A conversation takes one of its contexts until it ends. The
+  plan has at least two where they fit, and one is always left for the chats; with two, a second person who wants to talk is told
+  that the model is in use (`contexts` 3 or more takes more). With `contexts` 1 the chats wait until the talk is over. While it
+  works on a second of sound the chats' replies wait. The voice (1.8 GB of files) is loaded at the first conversation. Where
+  the GPU is full, the experts of some layers go to RAM for it.
+- **It waits for an answer.** While a request it made has none, it speaks only when something was said, typed or told. Left to
+  itself it said an answer it had made up in 2 of 10 tries of one recording, and in none of 10 with this. Asked again before
+  the answer is there it could still make one up: the instructions tell it not to, and no more than that holds it back.
+- **It ends its own turn** when it is talked over, so there is no `stop`: up to a second of what it had said is still heard.
+- **How long.** A second takes about 20 tokens, and about 90 with a picture, of its 32,768: more than 20 minutes of talk, or
+  about 6 with the camera on.
+- **On an RTX 5070 Ti and a 5060 Ti** a silent second takes 40 ms, one with a picture 80 and one in which it speaks up to
+  440 on CUDA. On Vulkan it is 70, and 340 when it speaks, after a first few that take 2 seconds.
+- **Its voice** is the one its makers ship. It speaks English and Chinese.
+
 **In Rust** it is `LocalEngine::open_live` (`crates/moqui-llm/src/local/live.rs`). `hear` takes sound of any length with what
 happened since (typed text, a tool's result, a reply played to its end) and gives back what the model did: a reply
-begins, its text, its last word, stop speaking, a tool call. A reply counts as being spoken until `Heard` says otherwise, so
+begins, its text, its last word, its speech where it has a voice, stop speaking, a tool call. `see` shows a picture to one that
+sees, and `LocalEngine::live` says what a model has without loading it. A reply counts as being spoken until `Heard` says otherwise, so
 that a voice over it stops it. A conversation holds a session, and so one of `ml@max-concurrent`, until it is dropped.
 
 **How it keeps up** is on the Built-in page beside a loaded model: the part of the time it works, how far it fell behind
 the sound, and how full it is.
 
-A script of this mode has `open(model, {instructions, tools})`, which gives `hear(pcm16k, notes)` and `finish()`
+A script for this has `open(model, {instructions, tools, silent})`, which gives `hear(pcm16k, notes)`, `finish()` and, where it
+sees, `see(file)`
 ([JS-ML](../dev/JS-ML.md)). It needs a helper of protocol version 8.
 
 ## Performance

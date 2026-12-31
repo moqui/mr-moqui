@@ -227,6 +227,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
     let speak = registry.bindings.contains_key(crate::speak::FEATURE)
         && registry.resolve_feature(crate::speak::FEATURE).is_ok();
+    let live = super::live::offered(&registry, conf.assist.live_limit);
     let username = moqui_core::user::current_username().ok().flatten();
     // the user's choice, else the browser's, else the server's (instance@default-locale), as every screen
     let locale = Some(moqui_core::l10n::locale());
@@ -256,7 +257,9 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // reading answers aloud through the model bound to speak (POST speak)
             "speak": speak,
             // talking with a voice that hears all the time (GET /assist/live)
-            "live": super::live::offered(&registry, conf.assist.live_limit),
+            "live": live.is_some(),
+            // and shows it their camera or screen
+            "liveSees": live.is_some_and(|live| live.sees),
             "textActions": registry.resolve(&crate::registry::Want {
                 feature: Some("text-action"),
                 tier: Some(crate::conf::Tier::Fast),

@@ -80,8 +80,9 @@ fn amphionlive_talks_and_uses_its_tool() {
 
     // as the drawer talks: its instructions and tool, and the pieces a browser sends
     let options = LiveOptions {
-        instructions: crate::assist::live::instructions(&moqui_core::context::framework_dir(), "Assist"),
+        instructions: crate::assist::live::instructions(&moqui_core::context::framework_dir(), "Assist", false),
         tools: vec![crate::assist::live::tool()],
+        ..LiveOptions::default()
     };
     let mut live = engine.open_live(&model, &options, &within).expect("opens");
     let mut pcm = crate::local::pcm16k(&audio, 60).expect("a recording");

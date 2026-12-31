@@ -7,8 +7,10 @@
  *     sends as turns marked heard, so the modes, the approvals and what the agent sees are those of a typed one;
  *   - the voice stops as soon as the user speaks over it (stop), and is told when it was heard to its end (heard);
  *   - what was said besides the messages is in the thread (rowsOf): the server's lines, and those since it was read;
- *   - the line over the composer (m-assist-talk) says what goes on, with Mute.
- * On a screen opted out of AI the microphone's sound is not sent; silence is, so that the voice can still tell a result.
+ *   - the line over the composer (m-assist-talk) says what goes on, with Mute;
+ *   - a voice that sees too is shown the user's camera or their screen, whichever they turn on: a small picture about each second.
+ * On a screen opted out of AI the microphone's sound is not sent; silence is, so that the voice can still tell a result. Nor are
+ * pictures.
  *
  * Loaded after WebrootAssist.js and before WebrootVue.qvt.js (qapps.xml).
  */
@@ -26,11 +28,17 @@
         talk: "Talk with Assist", talkStop: "Stop talking", talkLoading: "Getting ready to talk…", talkListening: "Listening: just speak",
         talkSpeaking: "Speaking: talk over it to stop it", talkWorking: "Working on it…", talkMuted: "Your microphone is muted", talkMute: "Mute", talkUnmute: "Unmute",
         talkNoMicrophone: "The microphone could not be opened", talkLost: "The connection of the conversation was lost", talkNoVoice: "The voice could not be made",
+        talkCamera: "Show your camera", talkCameraOff: "Turn your camera off", talkScreen: "Show your screen", talkScreenOff: "Stop showing your screen",
+        talkNoCamera: "The camera could not be opened", talkNoScreen: "The screen could not be shown",
         talkOptedOut: "This screen is not shared with AI: your microphone is off", saidYou: "You said", saidVoice: "Said aloud"
     });
 
-    // the conversation that goes on: {socket, mic, out, key, ready, reply, stopped, line (the one being written), last}
+    // the conversation that goes on: {socket, mic, out, key, ready, reply, stopped, line (the one being written), last, show}
     let live = null;
+    // what the voice is shown: a picture each PICTURE_EVERY ms, its longer side at most PICTURE_SIDE
+    const PICTURE_EVERY = 1000;
+    const PICTURE_SIDE = 672;
+    const PICTURE_BYTES = 480 * 1024;
 
     const talk = {
         // whether the server has a voice to talk with and this browser a microphone
@@ -46,8 +54,8 @@
             if (S().dictation.recording) assist.stopDictation();
             moqui.speech.stop();
             S().error = "";
-            const mine = live = { socket: null, mic: null, out: null, key: S().convo.key, ready: false, reply: 0, stopped: 0, line: null, last: null };
-            Object.assign(S().talk, { on: true, state: "loading", muted: false });
+            const mine = live = { socket: null, mic: null, out: null, key: S().convo.key, ready: false, reply: 0, stopped: 0, line: null, last: null, show: null };
+            Object.assign(S().talk, { on: true, state: "loading", muted: false, showing: "" });
             // made by the user's press, or the browser would not play it
             mine.out = moqui.speech.player();
             return moqui.speech.microphone((samples) => talk.sound(mine, samples)).then((mic) => {
@@ -82,16 +90,92 @@
             if (!mine) return;
             live = null;
             if (mine.mic) mine.mic.stop();
+            talk.unshow(mine);
             if (mine.out) { mine.out.silence(); mine.out.close(); }
             clearTimeout(mine.heardTimer);
             if (mine.socket) { mine.socket.onclose = null; try { mine.socket.close(); } catch (err) { /* closed */ } }
-            Object.assign(S().talk, { on: false, state: "off", muted: false });
+            Object.assign(S().talk, { on: false, state: "off", muted: false, showing: "" });
             if (why) S().error = why;
             // its last words, as the server kept them
             if (mine.ready && S().convo.conversationId && S().convo.key === mine.key) assist.refresh();
         },
         mute() { S().talk.muted = !S().talk.muted; },
         optedOut() { return !!assist.pageAiOff(root.document); },
+
+        // ---- what the voice sees ----
+
+        // the ways to show it something here: "camera", "screen"
+        shows() {
+            const media = root.navigator && root.navigator.mediaDevices;
+            if (assist.features().liveSees !== true || !media) return [];
+            return [media.getUserMedia && "camera", media.getDisplayMedia && "screen"].filter(Boolean);
+        },
+        // Show it the camera or the screen in place of what it is shown now, or no more of it.
+        show(what) {
+            const mine = live;
+            if (!mine || !mine.ready || mine.asking || talk.shows().indexOf(what) < 0) return Promise.resolve(false);
+            const was = mine.show && mine.show.what;
+            if (was === what) { talk.unshow(mine); return Promise.resolve(false); }
+            const media = root.navigator.mediaDevices;
+            const video = { width: { ideal: 1280 }, height: { ideal: 720 } };
+            mine.asking = true;
+            S().error = "";
+            return Promise.resolve().then(() => (what === "camera" ? media.getUserMedia({ video, audio: false }) : media.getDisplayMedia({ video: true, audio: false }))).then((stream) => {
+                mine.asking = false;
+                if (live !== mine) { stream.getTracks().forEach((track) => track.stop()); return false; }
+                talk.unshow(mine);
+                const shown = mine.show = { what, stream, video: root.document.createElement("video"), busy: false, seen: false };
+                Object.assign(shown.video, { muted: true, playsInline: true, srcObject: stream });
+                Promise.resolve(shown.video.play()).catch(() => {});
+                // ended in the browser's own bar, or the camera went
+                stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => { if (mine.show === shown) talk.unshow(mine); }));
+                shown.timer = setInterval(() => talk.picture(mine, shown), PICTURE_EVERY);
+                S().talk.showing = what;
+                return true;
+            }).catch((err) => {
+                mine.asking = false;
+                console.info("Assist talking: nothing to show", err);
+                // a prompt for the screen that was closed says nothing
+                if (live === mine && !(what === "screen" && err && err.name === "NotAllowedError")) S().error = what === "camera" ? assist.labels.talkNoCamera : assist.labels.talkNoScreen;
+                return false;
+            });
+        },
+        unshow(mine) {
+            const shown = mine.show;
+            if (!shown) return;
+            mine.show = null;
+            clearInterval(shown.timer);
+            shown.stream.getTracks().forEach((track) => track.stop());
+            shown.video.srcObject = null;
+            talk.unseen(mine, shown);
+            if (live === mine) S().talk.showing = "";
+        },
+        // the last picture is not what there is to see any more
+        unseen(mine, shown) {
+            if (shown.seen) talk.tell(mine, { type: "unseen" });
+            shown.seen = false;
+        },
+        picture(mine, shown) {
+            if (live !== mine || mine.show !== shown || shown.busy || !shown.video.videoWidth) return;
+            if (talk.optedOut()) { talk.unseen(mine, shown); return; }
+            const scale = Math.min(1, PICTURE_SIDE / Math.max(shown.video.videoWidth, shown.video.videoHeight));
+            const canvas = root.document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(shown.video.videoWidth * scale));
+            canvas.height = Math.max(1, Math.round(shown.video.videoHeight * scale));
+            canvas.getContext("2d").drawImage(shown.video, 0, 0, canvas.width, canvas.height);
+            shown.busy = true;
+            canvas.toBlob((blob) => {
+                Promise.resolve(blob && blob.size <= PICTURE_BYTES ? blob.arrayBuffer() : null).then((data) => {
+                    shown.busy = false;
+                    // turned off, or to a screen opted out, while it was made; a slow network has the newest later
+                    if (!data || live !== mine || mine.show !== shown || talk.optedOut() || mine.socket.readyState !== 1 || mine.socket.bufferedAmount > PICTURE_BYTES) return;
+                    shown.seen = true;
+                    // the server takes the next binary frame as the picture
+                    talk.tell(mine, { type: "picture" });
+                    mine.socket.send(new Uint8Array(data));
+                });
+            }, "image/jpeg", 0.8);
+        },
 
         // ---- sound ----
 
@@ -217,6 +301,11 @@
             computed: {
                 labels() { return assist.labels; },
                 state() { return S().talk; },
+                shows() {
+                    const labels = this.labels, on = this.state.showing;
+                    return talk.shows().map((what) => (what === "camera" ? { what, on: on === what, label: on === what ? labels.talkCameraOff : labels.talkCamera, icon: on === what ? "sym_o_videocam" : "sym_o_videocam_off" }
+                        : { what, on: on === what, label: on === what ? labels.talkScreenOff : labels.talkScreen, icon: on === what ? "sym_o_stop_screen_share" : "sym_o_screen_share" }));
+                },
                 said() {
                     const labels = this.labels;
                     if (this.state.state === "loading") return labels.talkLoading;
@@ -226,10 +315,11 @@
                     return S().convo.activeRunId || this.state.state === "working" ? labels.talkWorking : labels.talkListening;
                 }
             },
-            methods: { mute() { talk.mute(); } },
+            methods: { mute() { talk.mute(); }, show(what) { talk.show(what); } },
             template: '<div class="text-caption q-mb-xs row items-center no-wrap" id="m-assist-talking" :class="state.muted || state.optedOut ? \'text-negative\' : \'text-positive\'" :data-talk="state.state">' +
                 '<q-spinner v-if="state.state === \'loading\'" size="14px" class="q-mr-xs"></q-spinner><q-icon v-else :name="state.muted || state.optedOut ? \'sym_o_mic_off\' : \'sym_o_graphic_eq\'" class="q-mr-xs"></q-icon>' +
                 '<span class="col" role="status">{{said}}</span>' +
+                '<q-btn v-for="one in (state.state === \'loading\' ? [] : shows)" :key="one.what" flat round dense size="sm" :icon="one.icon" :color="one.on ? \'negative\' : undefined" :aria-label="one.label" :aria-pressed="one.on ? \'true\' : \'false\'" :data-assist-action="\'talk-\' + one.what" @click="show(one.what)"><q-tooltip>{{one.label}}</q-tooltip></q-btn>' +
                 '<q-btn v-if="state.state !== \'loading\'" flat dense no-caps size="sm" :label="state.muted ? labels.talkUnmute : labels.talkMute" :aria-pressed="state.muted ? \'true\' : \'false\'" data-assist-action="talk-mute" @click="mute"></q-btn></div>'
         }
     };

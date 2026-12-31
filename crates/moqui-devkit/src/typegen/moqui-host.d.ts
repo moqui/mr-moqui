@@ -3023,6 +3023,8 @@ interface MoquiMlQwen4Context {
     step(options?: MoquiMlSampleOptions & { drafts?: number }): number[];
     /** The next token's logits `(vocab,)`, for a caller choosing it. */
     logits(): MoquiTensor;
+    /** The state of the last token run `(1, width)`, as the output head reads it. */
+    hidden(): MoquiTensor;
     /** The caller's choice of the next token, after `logits()`. */
     accept(id: number): void;
     drop_pending(): void;
@@ -3352,6 +3354,7 @@ interface MoquiMl {
                 second_device?: string;
                 context?: number;
                 contexts?: number;
+                contexts_least?: number;
                 kv_cache?: "auto" | "f32" | "f16" | "fp8";
                 mtp?: boolean;
                 prefill_chunk?: number;

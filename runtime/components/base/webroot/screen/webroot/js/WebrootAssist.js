@@ -1730,7 +1730,7 @@
         // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
         listen: { on: false, state: "off", followUntil: 0 },
         // talking with the voice (js/WebrootAssistLive.js)
-        talk: { on: false, state: "off", muted: false },
+        talk: { on: false, state: "off", muted: false, showing: "" },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,

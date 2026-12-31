@@ -892,6 +892,7 @@ fn try_live(
             text => text.to_string(),
         },
         tools: Vec::new(),
+        silent: true,
     };
     let mut session = engine.open_live(model, &options, call)?;
     let mut said = String::new();
@@ -922,7 +923,8 @@ fn try_live(
 }
 
 /// Application-defined features may use any mode. The framework's own features have a known contract.
-pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
+/// `talks`: the model holds live conversations, whatever its mode.
+pub(super) fn mode_problem(feature: &str, mode: &str, talks: bool) -> Option<String> {
     let wanted = match feature {
         "embed" => "embed",
         "classify" => "classify",
@@ -934,7 +936,8 @@ pub(super) fn mode_problem(feature: &str, mode: &str) -> Option<String> {
         "assist" | "title" | "summarize" | "ai-field" | "text-action" | "auto-approve" | "outside-answer" => "chat",
         _ => return None,
     };
-    (mode != wanted).then(|| format!("Feature {feature} needs a {wanted} model, but the selected model is {mode}"))
+    (mode != wanted && !(talks && wanted == "live"))
+        .then(|| format!("Feature {feature} needs a {wanted} model, but the selected model is {mode}"))
 }
 
 /// `bind#LocalModel`: binds `featureId` to built-in model `localModelId` (AgentAdmin), writing the `LlmFeatureBinding`
@@ -968,7 +971,8 @@ pub(crate) fn bind_local_model(parameters: &Parameters, facade: &EntityFacade) -
         let mode = Here::of_current()
             .and_then(|here| here.catalog.get(&id).map(|entry| entry.mode.name().to_string()))
             .or(rows::read(facade, &id)?.and_then(|row| row.mode));
-        if let Some(why) = mode.and_then(|mode| mode_problem(&feature, &mode)) {
+        let talks = super::engine::active().is_ok_and(|engine| engine.live_of(&id).is_some());
+        if let Some(why) = mode.and_then(|mode| mode_problem(&feature, &mode, talks)) {
             add_error(why);
             return Ok(BTreeMap::new());
         }
