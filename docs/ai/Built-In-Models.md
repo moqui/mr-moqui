@@ -115,6 +115,7 @@ a revision and names the files its script reads.
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `nemochonk-nano-95b-a7b-concise-v2-q3_k` | `chat` | `nemochonk.js` | Mistral 5 Nano Concise v2, a preview: measured on Vulkan only, and it sees no images. `max_tokens` 65536, `contexts` 1, `mtp_drafts` 0, `second_device` (none; a second Vulkan GPU takes more of its experts, the rest run on the CPU), `parked_mb` 2048 and `reasoning_effort` high: `detectivevoke/Mistral-5-Nano-Concise-GGUF`'s Q3_K, two files of 45.7 GB, so it wants 64 GB of memory |
 | `nemochonk-nano-95b-a7b-preview-mxfp4_moe` | `chat` | `nemochonk.js` | the same for the original NemoChonk Nano Preview, `lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF`'s with MXFP4 experts, two files of 55.2 GB |
+| `minicpm-o-5.5-q4_k_m` | `chat` | `minicpm_o.js` | [MiniCPM-o 5.5](#a-model-that-hears-too), which sees and hears: `places_itself`, `max_tokens` (32768), `kv_cache` (auto), `second_device` (auto), `slices` (9), `encoder_device` (auto; cpu) and Qwen4's sampling settings: its makers' Q4_K_M (21.2 GB) and audio encoder (0.6 GB), and its vision file (1.1 GB) on request |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (3), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
@@ -464,6 +465,27 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
 - **In memory.** An image's embeddings wait in RAM (up to 17 MB each) and go up with the piece of the prompt that has
   them, within the working area the plan keeps; they are let go when the prompt has run.
 - **A model added from disk** sees with an `mmproj*.gguf` beside its files.
+
+### A model that hears too
+
+MiniCPM-o 5.5 (`ml/minicpm_o.js`, on `ml/qwen4.js` and `ml/lib/minicpm_o.js`) takes images, sounds and the frames of a video
+in a message. It answers in text: its own voice, and talking with it live, are not built
+([the plan](../../plans/ML-Helper-Initial.md#live-conversation-and-video)). What is above of images holds, but for these:
+
+- **Images.** A token is 56 by 56 pixels, not 32 by 32. An image is seen whole at about 448 by 448 and, when it is larger,
+  also in up to 9 slices of about that size, so small text is read: 60 tokens for the whole of a 1000 by 620 page and 60 for
+  each of its 4 slices. The setting `slices` at 1 sees every image whole only.
+- **Sounds.** WAV or Ogg Opus, up to 10 minutes, 10 tokens a second. The encoder hears in pieces of 30 seconds. A question
+  may be spoken, with no text beside it.
+- **Video.** Frames, about 64 tokens each, one a second or slower, each followed by its stretch of the sound. The caller
+  takes the frames from the file: nothing here does that yet.
+- **How to send them.** To a helper's own API, a sound is an `input_audio` part
+  ([Ml-Helper](../interfaces/Ml-Helper.md)). The assistant, `ec.llm` and the gateway send it images and no sound yet.
+- **Where it goes.** The two encoders are on the first GPU, 1.6 GiB at half precision, and the model is placed in what they
+  leave. On two GPUs of 16 GB all of it is on them; on one, the experts of 18 of its 40 layers are in RAM (8.2 GiB).
+  `encoder_device` cpu leaves the GPU to the model: a sliced page then takes about 5 seconds, a frame 1.
+- **How fast** (an RTX 5070 Ti with CUDA): a frame 26 ms, a page of 5 parts 0.11 s, 30 seconds of sound 0.12 s. The first
+  word came after 0.3 to 0.4 seconds with an image, 0.1 with a short sound, and 0.5 with a video of 9 frames and its sound.
 
 ## Making images
 

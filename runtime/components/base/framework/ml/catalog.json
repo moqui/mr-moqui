@@ -3064,6 +3064,84 @@
       }
     },
     {
+      "id": "minicpm-o-5.5-q4_k_m",
+      "mode": "chat",
+      "name": "MiniCPM-o 5.5 (Q4_K_M)",
+      "description": "A chat model that sees and hears: images, sound and the frames of a video beside its text, and tool use. A mixture of experts (35B weights, about 3B active a token) at 4 bits. For two GPUs of 16 GB, or one with 9 GB of RAM beside it. 32768 tokens of context. It does not speak yet.",
+      "script": "component://framework/ml/minicpm_o.js",
+      "settings": {
+        "places_itself": true,
+        "make_room": "step-aside",
+        "max_tokens": 32768,
+        "kv_cache": "auto",
+        "second_device": "auto",
+        "top_k": 20,
+        "batches": true
+      },
+      "repository": "openbmb/MiniCPM-o-5_5-gguf",
+      "revision": "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+      "files": [
+        {
+          "path": "MiniCPM-o-5_5-Q4_K_M.gguf",
+          "sha256": "20988ab7be8e2236c7d6fd3eed3647bb2ff240d09a8c02a3c0e94f63d194389b",
+          "size": 21166323776
+        },
+        {
+          "path": "audio/MiniCPM-o-5_5-audio-F16.gguf",
+          "sha256": "b7e0f0c105a0acfd4da33c858c50e69a2bb57f68f81d8fdf89f26cd386f45cef",
+          "size": 630791392
+        }
+      ],
+      "vision": {
+        "path": "mmproj-MiniCPM-o-5_5-vision-F16.gguf",
+        "url": "https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf/resolve/002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b/vision/MiniCPM-o-5_5-vision-F16.gguf",
+        "sha256": "f7db92342114362372ad502159ff1ed2f457c04d2de0145a48ad57bfed8c7d6b",
+        "size": 1106898496
+      },
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "MiniCPM-o 5.5 by OpenBMB (Apache-2.0), as its makers' GGUF",
+      "languages": ["en", "zh"],
+      "devices": ["gpu"],
+      "keeps_up_on": ["cuda", "vulkan"],
+      "working_memory_mb": 12288,
+      "settings_offered": [
+        {"name": "contexts", "title": "Contexts on the GPUs", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPUs hold beside the weights, 1 to 8", "description": "Conversations held on the GPUs at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
+        {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on a GPU and f32 on the CPU; fp8 takes half of f16's memory, for 262144 tokens of context on two GPUs."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto tries another CUDA or discrete Vulkan GPU for the first layers when the primary GPU lacks room. Choose none to keep their experts in RAM."},
+        {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it, which takes 1 GiB of the first GPU."},
+        {"name": "slices", "title": "Slices of a large image", "type": "integer", "min": 1, "max": 9, "unset": "9", "description": "A large image is seen whole and in up to so many slices, which is what reads small text: about 64 tokens each. 1 sees it whole only."},
+        {"name": "encoder_device", "title": "Seeing and hearing", "type": "choice", "choices": ["auto", "cpu"], "unset": "auto", "description": "Where images and sound are turned into tokens. auto: the first GPU, 1.6 GiB of it. cpu: leaves that to the model, and takes about 5 seconds for a page."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "unset": "the server's ml@parked-mb (8192)", "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
+        {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
+        {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
+        {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
+        {"name": "make_room", "title": "When another model needs its GPU memory", "type": "choice", "choices": ["unload", "step-aside", "stay"], "description": "unload: an idle one is unloaded. step-aside: for a speech, embedding or reranking model it first moves the experts of as many layers to RAM as that needs, running or idle, and answers more slowly until they go back; it is unloaded where that is not enough. stay: neither."},
+        {"name": "reserve_others_mb", "title": "Kept for other models (MiB)", "type": "integer", "min": 0, "max": 262144, "unset": "8192 a GPU: the 1.7B speech models and the embedder", "description": "Memory on each GPU it uses that the contexts its plan chooses leave for the other models; the first context, and contexts set here, are not held to it."},
+        {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
+        {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 1.0 thinking, 0.7 not", "description": "Sampling temperature, when a call gives none."},
+        {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "unset": "the model card's: 0.95 thinking, 0.8 not", "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
+        {"name": "min_p", "type": "number", "min": 0, "max": 1, "unset": "0", "description": "Leaves out the tokens less likely than this share of the most likely one."},
+        {"name": "presence_penalty", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 0 thinking, 1.5 not", "description": "Makes a token already in the reply less likely, when a call gives none."},
+        {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 8000,
+        "reasoning": {
+          "none": {"enable_thinking": false},
+          "low": {"enable_thinking": false},
+          "medium": {"enable_thinking": true},
+          "high": {"enable_thinking": true},
+          "max": {"enable_thinking": true}
+        }
+      }
+    },
+    {
       "id": "qwen4-35b-a3b-ud-q4_k_xl",
       "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",

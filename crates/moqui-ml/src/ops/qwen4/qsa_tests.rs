@@ -13,7 +13,7 @@
  */
 
 use super::*;
-use crate::ops::qwen4::positions::{HeldImage, Images, Rope};
+use crate::ops::qwen4::positions::{HeldImage, Images, Layout, Rope};
 use crate::ops::qwen4::test_util::{seq, tensor};
 
 const D_MODEL: usize = 6;
@@ -216,7 +216,7 @@ fn an_image_turns_the_queries_and_the_block_keys() {
     images
         .push(HeldImage {
             start: 6,
-            grid: (3, 5),
+            layout: Layout::Grid(3, 5),
             hash: [1; 32],
         })
         .unwrap();

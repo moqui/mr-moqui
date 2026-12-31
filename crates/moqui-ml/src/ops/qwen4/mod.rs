@@ -55,7 +55,7 @@ pub use mtp::{DraftStats, GenerateOptions, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
 pub use placement::{ContextsLimit, KvCache, ModelSizes, PlacementConfig, Plan, VisionPlace, VisionSizes};
 pub use ple::{Ple, PleState};
-pub use positions::{common_prefix, HeldImage, Images, Rope};
+pub use positions::{common_prefix, HeldImage, Images, Layout, Placed, Rope};
 pub use qsa::{Indexer, IndexerState};
 pub use row_cache::{CacheStats, RowCache};
 pub use vision::{check_spans, EncodedImage, ImageSpan};

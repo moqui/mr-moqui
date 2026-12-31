@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use super::{check_spans, EncodedImage, ImageSpan};
+use crate::ops::qwen4::{Layout, Placed};
 use crate::tensor::{DType, Device, Tensor};
 
 const IMAGE: u32 = 9;
@@ -57,4 +58,24 @@ fn spans_cover_the_prompts_image_tokens_and_nothing_else() {
     // two images back to back are told apart by their spans
     assert!(check_spans(&[IMAGE; 4], &[span(0, &a), span(2, &a)], IMAGE).is_ok());
     assert!(check_spans(&[IMAGE; 4], &[span(0, &b), span(2, &a)], IMAGE).is_err());
+}
+
+/// Tokens between the image tokens of a picture that is laid out by its positions are its own marks.
+#[test]
+fn a_placed_picture_has_image_tokens_where_its_embeddings_are() {
+    let placed = Placed::new(vec![[0; 3]; 5], 3, vec![1..2, 3..4]).unwrap();
+    let embeds = Tensor::zeros((2, 4), DType::F32, &Device::Cpu).unwrap();
+    let image = EncodedImage::laid_out([0; 32], Layout::Placed(Arc::new(placed)), embeds.clone()).unwrap();
+    let spans = [span(1, &Arc::new(image))];
+    let ok = |ids: &[u32]| check_spans(ids, &spans, IMAGE).is_ok();
+    assert!(ok(&[1, 5, IMAGE, 6, IMAGE, 7, 2]));
+    assert!(
+        !ok(&[1, IMAGE, IMAGE, 6, IMAGE, 7, 2]),
+        "an image token before the first"
+    );
+    assert!(!ok(&[1, 5, IMAGE, IMAGE, IMAGE, 7, 2]), "one between them");
+    assert!(!ok(&[1, 5, IMAGE, 6, IMAGE, IMAGE, 2]), "one after the last");
+    assert!(!ok(&[1, 5, IMAGE, 6, 6, 7, 2]), "a mark for an image token");
+    let five = Layout::Grid(1, 5);
+    assert!(EncodedImage::laid_out([0; 32], five, embeds).is_err());
 }

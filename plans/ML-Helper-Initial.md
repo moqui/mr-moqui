@@ -217,6 +217,18 @@ What was learned from AmphionLive's source (`d6449ca0e`):
   On the 5070 Ti alone, 12 layers' experts in RAM, 8.8 ms and 0.4 s. On the CPU alone 46 ms and 3 s.
 - It loads in 9 s. As a chat model it answered, went on from its kept context and called a tool in Qwen's format.
 
+**MO2, measured**
+
+- The two encoders are scripts on `ec.ml`, checked against the makers' code on their weights: at full precision the same to
+  0.00001, on CUDA, Vulkan and the CPU. At half precision, as a GPU has them, the least alike of 700 tokens is 0.996 of the same
+  direction, in half the memory and 1.6 times as fast.
+- How 14 shapes of picture are cut, and where each token lies on the canvas they share, is the makers' to the token.
+- The engine takes tokens with positions of their own now (`Layout::Placed`), so a picture with its marks, or a sound, is one
+  image of a conversation: kept, parked and told apart from another as Qwen4's images are.
+- It copied a page of text without a mistake, wrote down a recording with "Phileas" and "Saville Row" right, answered a
+  question that was only spoken, told what happens in a video from 9 frames, and called a tool with a number read off a picture.
+- It is not measured on the evaluation tasks for agents, nor against Glimmer and Qwen4 for what it reads.
+
 **Steps**
 
 | | Work | State |
@@ -224,15 +236,15 @@ What was learned from AmphionLive's source (`d6449ca0e`):
 | LC1 | The 4B offline, on `ec.ml`: the encoder, projector, fusion, stop head and frame loop, checked against the makers' code on a recording | done (2026-12-30): `ml/amphionlive.js`, with a voice detector and quantizing left to LC2 |
 | LC2 | A `live` mode: a session that takes sound at any time and sends events at any time, in the engine, the protocol, the helper and `LocalEngine`; the catalog entry, the `live` binding, its place in memory beside the others. The time of each step, and falling behind, in its status. A voice detector (Silero's), as loudness alone takes noise for speech. The language model held at 8 or 4 bits on a GPU: the release is bf16, 8 GB, and quantizing at load is for a CPU only | done (2026-12-30): `crates/moqui-llm/src/local/live.rs`, the catalog's `amphionlive-1.0-4b`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#live-conversation) |
 | LC3 | Talking in the Assist drawer: sound both ways between page and server, `ask_assist`, captions of both sides, the browser's echo canceling, one conversation a person, a limit for each server | done (2026-12-30): `crates/moqui-llm/src/assist/live.rs`, `GET /assist/live`, `WebrootAssistLive.js`; how it works is in [Assist](../docs/ai/Assist.md#talking) |
-| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the leg of the director who called it, and its words become captions | done (2026-12-31): `crates/moqui-llm/src/call_live.rs`, `rtc/worker/talking.rs`; how it works is in [Assist](../docs/ai/Assist.md#talking-in-a-call) |
-| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | done (2026-12-31): `crates/moqui-ml/src/ops/delta_layer.rs`, the catalog's `amphionlive-1.0-9b` |
+| LC4 | Assist in a call through the live model, in place of the chain where the host picks it: it hears the leg of the director who called it, and its words become captions | done (2026-12-30): `crates/moqui-llm/src/call_live.rs`, `rtc/worker/talking.rs`; how it works is in [Assist](../docs/ai/Assist.md#talking-in-a-call) |
+| LC5 | The 9B: Qwen3.5's layers. MiniCPM-o's language model needs the same | done (2026-12-30): `crates/moqui-ml/src/ops/delta_layer.rs`, the catalog's `amphionlive-1.0-9b` |
 | LC6 | Their Talker, if Qwen3-TTS starts too late | open |
 | VI1 | The media helper gives the frames of a file at chosen times, small JPEGs, and the sound beside them (protocol 6). `pcm` gives the sound already | open |
 | VI2 | A video as a part of a message, for any model that sees pictures: frames with their times, and the transcript. A long file is sampled evenly, and a tool looks closer at a part of it. In Drive's files, and one item at a time in HOME's Media | open |
 | VI3 | Transcribing a video in HOME's Media, which only Files has now | open |
-| MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-31): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
-| MO2 | Its vision and hearing: pictures, sound and video files | next |
-| MO3 | Its voice, and live sessions with pictures, in the drawer first | open |
+| MO1 | MiniCPM-o 5.5's language model, from the makers' GGUF | done (2026-12-30): Qwen4's engine runs it (`crates/moqui-ml/src/ops/qwen4/arch.rs`), and `ml/qwen4.js` chats with it; no catalog entry until MO2 |
+| MO2 | Its vision and hearing: pictures, sound, and a video's frames with its sound | done (2026-12-30): `ml/minicpm_o.js` and `ml/lib/minicpm_o.js`, the catalog's `minicpm-o-5.5-q4_k_m`; how it works is in [Built-In-Models](../docs/ai/Built-In-Models.md#a-model-that-hears-too). Pictures reach it from the whole server, sound only through a helper's own API: a sound or a video in a message of the server is VI2 |
+| MO3 | Its voice, and live sessions with pictures, in the drawer first | next |
 | VI4 | Video in calls: about a picture a second of a camera or a shared screen to the live model | after MO3 |
 
 VI1 to VI3 do not need MiniCPM-o and can go beside the LC steps. A model that sees pictures gets a video's frames as

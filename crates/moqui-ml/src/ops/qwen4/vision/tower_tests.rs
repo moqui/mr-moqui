@@ -18,6 +18,7 @@ use candle_core::quantized::{GgmlDType, QTensor};
 use super::super::prepare::{prepare_rgb, ImageLimits};
 use super::*;
 use crate::ops::qwen4::test_util::{close, seq, tensor};
+use crate::ops::qwen4::Layout;
 
 const D: usize = 16;
 const HEADS: usize = 2;
@@ -269,7 +270,8 @@ fn the_tower_is_its_definition() {
             Ok(())
         })
         .unwrap();
-    assert_eq!((encoded.grid, encoded.embeds.dims()), ((rows, cols), &[10, WIDTH][..]));
+    let grid = Layout::Grid(rows, cols);
+    assert_eq!((encoded.layout, encoded.embeds.dims()), (grid, &[10, WIDTH][..]));
     assert_eq!(encoded.hash, tower.hash(&image));
     close(
         &encoded.embeds.flatten(0, 1).unwrap().to_vec1::<f32>().unwrap(),

@@ -39,7 +39,7 @@
 //! token about every chunk's time, and a context alone runs its prompt in the chunks [`Context::prefill`] would.
 //!
 //! **Images.** A prompt's images come with it ([`Context::prefill_images`], [`Context::queue_images`]) and their
-//! embeddings go once they have run; what is kept of one is its place, its grid and its hash ([`Context::images`]). What
+//! embeddings go once they have run; what is kept of one is its place, its layout and its hash ([`Context::images`]). What
 //! a context holds is its tokens and those, so whether a prompt goes on from it is asked of it
 //! ([`Context::common`]), never of its tokens alone. A piece may end inside an image, and nothing else may: a context
 //! whose prompt was dropped there ([`Context::inside_image`]) goes no further and shares nothing.
@@ -159,6 +159,19 @@ fn before(model: &Qwen4, last: &Option<Tensor>) -> Result<Tensor> {
 }
 
 impl Qwen4 {
+    /// Sets the token that stands for an embedding ([`Self::image_token`]), for a file that does not name one.
+    ///
+    /// # Errors
+    ///
+    /// The file has no sections for an image's positions.
+    pub fn set_image_token(&mut self, token: u32) -> Result<()> {
+        if !self.turns_images {
+            return Err(Error::op(OP, &[], NO_IMAGES));
+        }
+        self.image_token = Some(token);
+        Ok(())
+    }
+
     /// A context before any token, for at most `max_len` positions, its draws seeded by `seed`.
     pub fn context(&self, max_len: usize, seed: u64) -> Result<Context> {
         let mtp = match &self.mtp {
@@ -258,7 +271,7 @@ impl Context {
         // said here, not by a step that runs others' tokens too
         for image in images {
             let embeds = &image.image.embeds;
-            if embeds.dims() != [image.image.tokens(), self.d] {
+            if embeds.dims() != [image.image.layout.embedded(), self.d] {
                 let message = format!("an image's embeddings do not fit the decoder's {}", self.d);
                 return Err(Error::op(OP, &[("embeds", embeds)], message));
             }

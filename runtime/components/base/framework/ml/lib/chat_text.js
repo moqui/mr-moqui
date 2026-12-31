@@ -145,7 +145,8 @@ function neutral_message(model, m, all) {
     return message
 }
 
-function prompt_of(model, messages, tools, thinking, all, base, extra) {
+// `expand`: what makes the rendered text the prompt's, where the messages hold marks for it (a picture's place).
+function prompt_of(model, messages, tools, thinking, all, base, extra, expand) {
     const safe = messages.map(m => neutral_message(model, m, all))
     // `extra`: other arguments the template takes (Qwen4's `reasoning_effort`)
     const opts = Object.assign({}, extra || {}, {add_generation_prompt: true, enable_thinking: thinking, bos_token: model.bos_token})
@@ -158,10 +159,12 @@ function prompt_of(model, messages, tools, thinking, all, base, extra) {
         if (!model.context || !String((e && e.message) || e).includes("the rendered text passes")) throw e
         return {text: "", ids: new Array(model.context).fill(0), base: 0}
     }
+    if (expand) text = expand(text)
     const ids = model.tok.encode(text, {add_special_tokens: false})
     if (!base) return {text, ids}
     // the messages alone (no generation prompt): the part of the prompt a later turn starts with
-    const messages_only = ec.ml.chat_template(model.template, safe, Object.assign({}, opts, {add_generation_prompt: false}))
+    const rendered = ec.ml.chat_template(model.template, safe, Object.assign({}, opts, {add_generation_prompt: false}))
+    const messages_only = expand ? expand(rendered) : rendered
     const head = model.tok.encode(messages_only, {add_special_tokens: false})
     return {text, ids, base: common_prefix(head, ids)}
 }
@@ -292,6 +295,8 @@ function reply(model, o, tools, ids, started, onToken) {
             r.finish = "stop"
             return false
         }
+        // a mark for a voice that does not speak here (`silent`, a model's own): no part of the text
+        if (model.silent && model.silent.has(id)) return !stopped
         if (atem && thinking_now && id !== eom) r.reasoning++
         let final_answer = false
         if (id === eom) {

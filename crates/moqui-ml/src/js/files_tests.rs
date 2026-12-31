@@ -53,6 +53,22 @@ fn a_script_reads_an_image_it_is_given() {
         .error("ec.ml.read_image(new Uint8Array([1, 2, 3]))")
         .contains("image refused: "));
     assert!(js.error("ec.ml.read_image('a.png')").contains("not a Uint8Array"));
+    // a size of its own, whatever its shape
+    assert_eq!(read(&png(40, 36), "{width: 28, height: 56}"), "1,3,56,28");
+    assert!(js
+        .error(&format!("ec.ml.read_image({}, {{width: 28}})", png(4, 4)))
+        .contains("height"));
+    let size = js.text(&format!(
+        "const z = ec.ml.image_size({}); `${{z.width}} ${{z.height}}`",
+        png(40, 36)
+    ));
+    assert_eq!(size, "40 36");
+    assert!(js
+        .error("ec.ml.image_size(new Uint8Array([1]))")
+        .contains("image refused: "));
+    let same = "const [h, b] = [ec.ml.sha256, new Uint8Array([97, 98])];\
+        `${h('ab') === h(b)} ${h('a', 'b') === h('ab')} ${h('ab').length}`";
+    assert_eq!(js.text(same), "true false 64");
     assert!(js
         .error("ec.ml.read_image(new Uint8Array(1), {max_area: 100, multiple: 16})")
         .contains("max_area"));

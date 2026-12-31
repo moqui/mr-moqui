@@ -1645,6 +1645,37 @@ fn a_stop_reaches_a_call_in_its_prompt() {
     });
 }
 
+/// A sound in a message, which a template leaves out in silence, reaches only a script that says it hears.
+#[test]
+fn a_sound_reaches_only_a_model_that_hears() {
+    let scratch = Scratch::new("hears");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let ask = |id: &str, hears: &str| {
+        let script = format!(
+            "({{ {hears} load() {{ return {{}} }}, info() {{ return {{}} }}, generate(m, messages, opts) {{ \
+             const [part] = messages[0].content; return {{text: `${{part.type}} ${{opts.images[part.audio].length}}`}} }} }})"
+        );
+        let model = spec(&scratch, id, Mode::Chat, &script, 1);
+        let session = engine.open(&model, id, serde_json::json!({})).expect("opens");
+        session.call(Request::Generate {
+            messages: serde_json::json!([{"role": "user", "content": [{"type": "audio", "audio": 0}]}]),
+            options: serde_json::json!({}),
+            images: vec![vec![1, 2, 3]],
+        })
+    };
+    match ask("deaf", "") {
+        Err(error) => assert!(
+            error.request_refusal().is_some_and(|why| why.contains("no sound")),
+            "{error}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    match ask("hearing", "hears: true,") {
+        Ok(Response::Generated { result, .. }) => assert_eq!(result["text"], "audio 3"),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A pipeline can poll several times in one step. A late poll and a late token must both see the deadline,
 /// even when the step returns a completed response before yielding to the scheduler.
 #[test]

@@ -327,6 +327,8 @@ pub struct Qwen4 {
     /// The token that stands for an image's, which the n-gram lookups hash (`ple.image_token_id`); none in a file that
     /// names none, whose model takes no images.
     pub image_token: Option<u32>,
+    /// Whether the file has the sections by which an image's positions turn.
+    pub(super) turns_images: bool,
     pub layers: Vec<Layer>,
     pub head_hc: Before,
     pub output: Linear,
@@ -756,6 +758,7 @@ impl Qwen4 {
             )?,
             engram,
             rope: Rope::new(rope_dims, rope_theta, [time, row, column]),
+            turns_images,
             image_token: g
                 .usize("ple.image_token_id")
                 .ok()

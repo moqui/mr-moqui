@@ -69,7 +69,9 @@ use super::generate::sample_options;
 use super::tensor::wrap;
 use super::{class, func, getter, weights, Fail, LogLevel, Ml, Res};
 use crate::ops::qwen4::vision::{EncodedImage, ImageSpan, Vision, Work};
-use crate::ops::qwen4::{Context, HeldImage, KvCache, Parked, PlacementConfig, Qwen4, VisionPlace, VisionSizes};
+use crate::ops::qwen4::{
+    Context, HeldImage, KvCache, Layout, Parked, Placed, PlacementConfig, Qwen4, VisionPlace, VisionSizes,
+};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -100,15 +102,17 @@ struct ParkedSequence {
     parked: Parked,
 }
 
-/// An image: what it is, and its embeddings or what makes them.
+/// An image, or a sound: what it is, and its embeddings or what makes them.
 struct Image {
     hash: [u8; 32],
-    grid: (usize, usize),
+    layout: Layout,
     rows: RefCell<Rows>,
 }
 
 enum Rows {
     Encoded(Arc<EncodedImage>),
+    /// The script gives them later (`fill`).
+    Awaited,
     /// Encoded by the model's tower, at its first use or a turn at a time before it.
     Bytes {
         bytes: Vec<u8>,
@@ -122,7 +126,7 @@ impl Image {
     fn held(&self, start: usize) -> HeldImage {
         HeldImage {
             start,
-            grid: self.grid,
+            layout: self.layout.clone(),
             hash: self.hash,
         }
     }
@@ -138,6 +142,10 @@ impl Image {
         let mut rows = self.rows.borrow_mut();
         let (bytes, work, vision, model) = match &mut *rows {
             Rows::Encoded(image) => return Ok(Some(Arc::clone(image))),
+            Rows::Awaited => {
+                let why = "Qwen4Image: its embeddings are not there yet (fill)";
+                return Err(Fail::Error(why.to_string()));
+            }
             Rows::Bytes {
                 bytes,
                 work,
@@ -337,10 +345,63 @@ fn hash_of(text: &str) -> Option<[u8; 32]> {
     Some(hash)
 }
 
+/// The rows and columns a script sees: none where the tokens' positions were given.
+fn sides(layout: &Layout) -> (Option<usize>, Option<usize>) {
+    match layout {
+        Layout::Grid(rows, cols) => (Some(*rows), Some(*cols)),
+        Layout::Placed(_) => (None, None),
+    }
+}
+
+/// The layout an image's options give: `rows` and `cols`, or `positions` (three numbers a token), `advance` and
+/// `embedded` (`[from, to)` pairs of tokens, all of them by default).
+fn layout_at(s: &mut Scope<'_>, o: Option<&ObjectRef>) -> Res<Layout> {
+    const WHAT: &str = "Qwen4.image";
+    let whole = |n: f64, name: &str| usize_of(n, &format!("{WHAT} {name}"));
+    let positions = get(s, o, "positions")?;
+    if is_nullish(&positions) {
+        let rows = get_num(s, o, "rows")?.unwrap_or(0.0);
+        let cols = get_num(s, o, "cols")?.unwrap_or(0.0);
+        return Ok(Layout::Grid(whole(rows, "rows")?, whole(cols, "cols")?));
+    }
+    let numbers = numbers_of(s, &positions, WHAT)?;
+    let (triples, []) = numbers.as_chunks::<3>() else {
+        return Err(Fail::Range(format!("{WHAT}: positions are three numbers a token")));
+    };
+    let within = |n: f64| n.fract() == 0.0 && n.abs() <= 1e6;
+    if !numbers.iter().all(|&n| within(n)) {
+        return Err(Fail::Range(format!(
+            "{WHAT}: a position is not a whole number within 1000000"
+        )));
+    }
+    let positions: Vec<[i32; 3]> = triples.iter().map(|t| t.map(|n| n as i32)).collect();
+    let advance = get_num(s, o, "advance")?.unwrap_or(positions.len() as f64);
+    let embedded = get(s, o, "embedded")?;
+    let runs = match is_nullish(&embedded) {
+        true => std::iter::once(0..positions.len()).collect(),
+        false => {
+            let ends = numbers_of(s, &embedded, WHAT)?;
+            let (pairs, []) = ends.as_chunks::<2>() else {
+                return Err(Fail::Range(format!(
+                    "{WHAT}: embedded are pairs of tokens, from and to"
+                )));
+            };
+            let run = |[from, to]: &[f64; 2]| Ok(whole(*from, "embedded")?..whole(*to, "embedded")?);
+            pairs.iter().map(run).collect::<Res<Vec<_>>>()?
+        }
+    };
+    let placed = Placed::new(positions, whole(advance, "advance")?, runs)?;
+    Ok(Layout::Placed(Arc::new(placed)))
+}
+
 fn held_value(s: &mut Scope<'_>, images: &[HeldImage]) -> Res<Value> {
     let list = images
         .iter()
-        .map(|i| serde_json::json!({"start": i.start, "rows": i.grid.0, "cols": i.grid.1, "hash": hex(&i.hash)}))
+        .map(|i| {
+            let (rows, cols) = sides(&i.layout);
+            let tokens = i.layout.tokens();
+            serde_json::json!({"start": i.start, "tokens": tokens, "rows": rows, "cols": cols, "hash": hex(&i.hash)})
+        })
         .collect();
     super::convert::json_to_js(s, &serde_json::Value::Array(list))
 }
@@ -386,7 +447,15 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             config.vision = sizes.map_err(without).ok();
         }
         let meta: BTreeMap<String, GgufValue> = meta.into_iter().collect();
-        let (model, plan) = Qwen4::load_with(&body, engram.as_deref(), &config, ml.env.map_weights)?;
+        let (mut model, plan) = Qwen4::load_with(&body, engram.as_deref(), &config, ml.env.map_weights)?;
+        // the token that stands for an embedding, for a body whose file does not name it
+        if let Some(text) = get_string(s, o.as_ref(), "image_token")? {
+            let tokens = meta.get("tokenizer.ggml.tokens").and_then(|v| v.to_vec().ok());
+            let is_it = |v: &GgufValue| v.to_string().is_ok_and(|t| *t == text);
+            let id = tokens.and_then(|tokens| tokens.iter().position(is_it));
+            let id = id.ok_or_else(|| Fail::Range(format!("Qwen4: the body has no token {text}")))?;
+            model.set_image_token(id as u32)?;
+        }
         let contexts = plan.contexts;
         let place: Option<VisionPlace> = plan.vision.as_ref().map(|(place, _)| place.clone());
         let vision_text = plan.vision_text();
@@ -562,21 +631,25 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     })?;
     func(context, ml, &model_proto, "image", 2, |s, ml| {
         this_model(s, "image")?;
-        let embeds = arg_tensor(s, 0, "Qwen4.image embeds")?;
-        let o = opts_at(s, 1)?;
-        let mut side = |name: &str| -> Res<usize> {
-            let n = get_num(s, o.as_ref(), name)?;
-            usize_of(n.unwrap_or(0.0), &format!("Qwen4.image {name}"))
+        let embeds = match is_nullish(&s.arg(0)) {
+            true => None,
+            false => Some(arg_tensor(s, 0, "Qwen4.image embeds")?),
         };
-        let grid = (side("rows")?, side("cols")?);
+        let o = opts_at(s, 1)?;
+        let layout = layout_at(s, o.as_ref())?;
         let hash = get_string(s, o.as_ref(), "hash")?
             .as_deref()
             .and_then(hash_of)
             .ok_or_else(|| Fail::Range("Qwen4.image: the hash is not 64 hexadecimal digits".to_string()))?;
-        let bytes = embeds.elem_count() * embeds.dtype().size_in_bytes();
-        let encoded = Arc::new(EncodedImage::new(hash, grid, embeds)?);
-        let rows = RefCell::new(Rows::Encoded(encoded));
-        image_value(s, ml, Image { hash, grid, rows }, bytes)
+        let bytes = embeds
+            .as_ref()
+            .map_or(0, |e| e.elem_count() * e.dtype().size_in_bytes());
+        let rows = match embeds {
+            Some(embeds) => Rows::Encoded(Arc::new(EncodedImage::laid_out(hash, layout.clone(), embeds)?)),
+            None => Rows::Awaited,
+        };
+        let rows = RefCell::new(rows);
+        image_value(s, ml, Image { hash, layout, rows }, bytes)
     })?;
     func(context, ml, &model_proto, "is_image", 1, |s, _| {
         this_model(s, "is_image")?;
@@ -603,7 +676,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let held = bytes.len() + named.prepared.as_ref().map_or(0, |p| p.rgb().2.len());
         let image = Image {
             hash: named.hash,
-            grid: named.grid,
+            layout: Layout::Grid(named.grid.0, named.grid.1),
             rows: RefCell::new(Rows::Bytes {
                 bytes,
                 work: Work::new(named.prepared),
@@ -634,18 +707,29 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         };
         Ok(Value::Bool(image.run(ml, ms)?.is_some()))
     })?;
+    func(context, ml, &image_proto, "fill", 1, |s, _| {
+        let image = this_image(s, "fill")?;
+        let embeds = arg_tensor(s, 0, "Qwen4Image.fill embeds")?;
+        if !matches!(&*image.rows.borrow(), Rows::Awaited) {
+            return Err(Fail::Error("Qwen4Image.fill: it has its embeddings".to_string()));
+        }
+        let encoded = EncodedImage::laid_out(image.hash, image.layout.clone(), embeds)?;
+        *image.rows.borrow_mut() = Rows::Encoded(Arc::new(encoded));
+        Ok(Value::Undefined)
+    })?;
     getter(context, ml, &image_proto, "hash", |s, _| {
         super::string(&hex(&this_image(s, "hash")?.hash))
     })?;
     getter(context, ml, &image_proto, "rows", |s, _| {
-        Ok(Value::from(this_image(s, "rows")?.grid.0 as f64))
+        let (rows, _) = sides(&this_image(s, "rows")?.layout);
+        Ok(rows.map_or(Value::Null, |n| Value::from(n as f64)))
     })?;
     getter(context, ml, &image_proto, "cols", |s, _| {
-        Ok(Value::from(this_image(s, "cols")?.grid.1 as f64))
+        let (_, cols) = sides(&this_image(s, "cols")?.layout);
+        Ok(cols.map_or(Value::Null, |n| Value::from(n as f64)))
     })?;
     getter(context, ml, &image_proto, "tokens", |s, _| {
-        let (rows, cols) = this_image(s, "tokens")?.grid;
-        Ok(Value::from((rows * cols) as f64))
+        Ok(Value::from(this_image(s, "tokens")?.layout.tokens() as f64))
     })?;
     getter(context, ml, &model_proto, "mtp", |s, _| {
         Ok(Value::Bool(this_model(s, "mtp")?.model.borrow().mtp.is_some()))
@@ -696,7 +780,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         let d = q.model.borrow().d;
         for (_, image) in &images {
             if let Rows::Encoded(image) = &*image.rows.borrow() {
-                if image.embeds.dims() != [image.tokens(), d] {
+                if image.embeds.dims() != [image.layout.embedded(), d] {
                     let why = format!("Qwen4Context.check: an image's embeddings do not fit the decoder's {d}");
                     return Err(Fail::Range(why));
                 }

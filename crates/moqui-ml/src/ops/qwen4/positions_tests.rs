@@ -14,11 +14,12 @@
 
 use super::*;
 use crate::ops::qwen4::test_util::{close, seq, tensor};
+use crate::ops::qwen4::vision::EncodedImage;
 
 fn held(start: usize, grid: (usize, usize), hash: u8) -> HeldImage {
     HeldImage {
         start,
-        grid,
+        layout: Layout::Grid(grid.0, grid.1),
         hash: [hash; 32],
     }
 }
@@ -165,4 +166,74 @@ fn an_image_tokens_heads_turn_by_their_parts() {
     }
     close(&fused.flatten_all().unwrap().to_vec1().unwrap(), &want, 1e-5);
     close(&plain.flatten_all().unwrap().to_vec1().unwrap(), &want, 1e-5);
+}
+
+/// Tokens with positions of their own, `embedded` of them image tokens, that take `advance` positions.
+fn placed(start: usize, positions: &[[i32; 3]], advance: usize, embedded: Vec<Range<usize>>) -> HeldImage {
+    let placed = Placed::new(positions.to_vec(), advance, embedded).unwrap();
+    HeldImage {
+        start,
+        layout: Layout::Placed(Arc::new(placed)),
+        hash: [7; 32],
+    }
+}
+
+/// A picture between its marks, the first mark a step back from it, and a sound after it that goes on as text.
+#[test]
+fn placed_tokens_have_the_positions_given_and_text_goes_on_past_what_they_take() {
+    let marks = [[0, -1, -1], [0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1], [0, 2, 2]];
+    let sound = [[0, 0, 0], [1, 1, 1], [2, 2, 2]];
+    let images = images(&[
+        placed(2, &marks, 3, std::iter::once(1..5).collect()),
+        placed(9, &sound, 3, std::iter::once(0..3).collect()),
+    ]);
+    let want = [
+        [0, 0, 0],
+        [1, 1, 1],
+        [2, 1, 1],
+        [2, 2, 2],
+        [2, 2, 3],
+        [2, 3, 2],
+        [2, 3, 3],
+        [2, 4, 4],
+        [5, 5, 5],
+        [6, 6, 6],
+        [7, 7, 7],
+        [8, 8, 8],
+        [9, 9, 9],
+    ];
+    let got: Vec<[usize; 3]> = (0..want.len()).map(|p| images.at(p)).collect();
+    assert_eq!(got, want);
+    let refused = |positions: usize, advance, runs| Placed::new(vec![[0; 3]; positions], advance, runs).is_err();
+    let run = |r: Range<usize>| vec![r];
+    assert!(refused(0, 0, run(0..1)), "no tokens");
+    assert!(refused(2, 3, run(0..1)), "more positions than tokens");
+    assert!(refused(2, 2, run(1..3)), "a run past the tokens");
+    assert!(refused(2, 2, run(1..1)), "an empty run");
+    assert!(refused(4, 4, vec![2..3, 0..1]), "runs out of order");
+    assert!(refused(2, 2, Vec::new()), "no embedding");
+}
+
+/// The embeddings go over the image tokens alone, whatever piece of the sequence runs.
+#[test]
+fn placed_embeddings_go_over_their_runs_in_any_piece() {
+    let layout = Placed::new(vec![[0; 3]; 7], 7, vec![1..3, 4..6]).unwrap();
+    let embeds = tensor(&[1., 2., 3., 4., 5., 6., 7., 8.], &[4, 2]);
+    let image = EncodedImage::laid_out([1; 32], Layout::Placed(Arc::new(layout)), embeds).unwrap();
+    let spans = [ImageSpan {
+        start: 2,
+        image: Arc::new(image),
+    }];
+    let want: Vec<f32> = [0, 0, 0, 1, 3, 0, 5, 7, 0, 0]
+        .iter()
+        .flat_map(|&v| if v == 0 { [0., 0.] } else { [v as f32, v as f32 + 1.] })
+        .collect();
+    for piece in [1, 2, 3, 10] {
+        let rows = Tensor::zeros((10, 2), DType::F32, &Device::Cpu).unwrap();
+        for place in (0..10).step_by(piece) {
+            write_embeds(&rows, place, place, piece.min(10 - place), &spans).unwrap();
+        }
+        let got = rows.flatten_all().unwrap().to_vec1::<f32>().unwrap();
+        assert_eq!(got, want, "pieces of {piece}");
+    }
 }

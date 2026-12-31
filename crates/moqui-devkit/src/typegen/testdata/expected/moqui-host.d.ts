@@ -2926,9 +2926,18 @@ interface MoquiMlQwen4 {
     readonly image_token: number | null;
     /**
      * An image from its embeddings `(rows * cols, width)`, one row for each of its tokens, and its identity: `hash`, 64
-     * hexadecimal digits that no other image has.
+     * hexadecimal digits that no other image has. With `null` the embeddings come later (`fill`).
      */
-    image(embeds: MoquiTensor, options: { rows: number; cols: number; hash: string }): MoquiMlQwen4Image;
+    image(embeds: MoquiTensor | null, options: { rows: number; cols: number; hash: string }): MoquiMlQwen4Image;
+    /**
+     * Tokens laid out another way, a picture with its marks or a sound: `positions`, the time, row and column of each from
+     * the position the first would have as text; `advance`, the positions they take (one a token by default); and
+     * `embedded`, which of them are image tokens with an embedding, as pairs from and to (all by default).
+     */
+    image(
+        embeds: MoquiTensor | null,
+        options: { positions: ArrayLike<number>; advance?: number; embedded?: ArrayLike<number>; hash: string },
+    ): MoquiMlQwen4Image;
     /**
      * An image of a PNG, JPEG, GIF or WebP file, named and sized now and encoded by the vision tower (the option
      * `vision`, its file) when a prompt that has it is run or queued. Throws `image refused: ...` for one it does not read.
@@ -2958,10 +2967,13 @@ interface MoquiMlQwen4 {
 interface MoquiMlQwen4Image {
     /** Its identity: two images of a size have the same tokens, so nothing is found by the tokens alone. */
     readonly hash: string;
-    readonly rows: number;
-    readonly cols: number;
-    /** The image tokens it takes in a prompt: `rows * cols`. */
+    /** Null where its tokens' positions were given. */
+    readonly rows: number | null;
+    readonly cols: number | null;
+    /** The tokens it takes in a prompt: `rows * cols`, or one for each position given. */
     readonly tokens: number;
+    /** Gives one made with none its embeddings, before a prompt that has it is run or queued. */
+    fill(embeds: MoquiTensor): void;
     /** A turn of about `ms` at encoding it (all of it with none given): whether it is encoded. */
     run(ms?: number): boolean;
 }
@@ -2970,7 +2982,7 @@ interface MoquiMlQwen4Image {
 type MoquiMlQwen4ImageSpans = { start: number; image: MoquiMlQwen4Image }[];
 
 /** An image a context holds: its place in the context's tokens, its size in tokens and its identity. */
-type MoquiMlQwen4HeldImage = { start: number; rows: number; cols: number; hash: string };
+type MoquiMlQwen4HeldImage = { start: number; tokens: number; rows: number | null; cols: number | null; hash: string };
 
 /** A sequence of a Qwen4 model: the tokens run, and the one decided after them. */
 interface MoquiMlQwen4Context {
@@ -3349,6 +3361,10 @@ interface MoquiMl {
                 reserve_mb?: number;
                 reserve_others_mb?: number;
                 decode_threads?: number;
+                /** The vision tower's GGUF. */
+                vision?: string;
+                /** The text of the token that stands for an embedding, for a body whose file names none. */
+                image_token?: string;
             },
         ): MoquiMlQwen4;
     };
@@ -3365,6 +3381,12 @@ interface MoquiMl {
      * `max_area` pixels, never enlarged for it, and cut at its middle to sides that are whole multiples of `multiple`.
      */
     read_image(bytes: Uint8Array, options?: MoquiMlPlace & { max_area?: number; multiple?: number }): MoquiTensor;
+    /** The same resampled to just this size, whatever its shape. */
+    read_image(bytes: Uint8Array, options: MoquiMlPlace & { width: number; height: number }): MoquiTensor;
+    /** Such an image's upright size in pixels, from its headers alone. */
+    image_size(bytes: Uint8Array): { width: number; height: number };
+    /** The SHA-256 of the parts, 64 hexadecimal digits: no two lists of parts have the same. */
+    sha256(...parts: (string | Uint8Array)[]): string;
     // memory
     /** Runs `fn`; every tensor made meanwhile is freed when it returns, except those in its result (in arrays and plain objects). */
     scope<T>(fn: () => T): T;

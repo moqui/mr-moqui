@@ -418,14 +418,18 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   script steps its other calls in between. `vision_seconds(tokens)` is about how long one takes where the tower is on the
   CPU, null on a GPU; `vision` says where the plan
   put the tower, null without one (a tower that does not load is logged and left out). `image(embeds, {rows, cols,
-  hash})` gives one of embeddings made elsewhere, a row for each token. Messages are a caller's JSON, so ask
+  hash})` gives one of embeddings made elsewhere, a row for each token; with `null` for them it is named now and `fill(embeds)`
+gives them before it runs. `{positions, advance, embedded, hash}` in place of the rows and columns lays its tokens out any
+other way: the time, row and column of each from the position the first would have as text, how many positions they take, and
+which of them have an embedding (as pairs from and to), the others being ordinary tokens between them. So a picture with its
+marks is one image, and so is a sound. For a body whose file names no image token the option `image_token` gives its text. Messages are a caller's JSON, so ask
   `is_image(value)`, never an object's shape. A prompt has `image_token` once for each of
   its tokens, between the vision start and end tokens, and `prefill(ids, images)` and `queue(ids, images)` take where
   each is, `[{start, image}]`; an image token that is no image's is refused, and `check(ids, images)`
   refuses the same of a whole prompt before its first piece is queued. **Two images of a size have the same
   tokens**, so never compare `tokens` to see whether a prompt goes on from a context: `common(ids, images)` says how many
   of the context's tokens the prompt starts with, its images' hashes compared and never a part of one counted, and the
-  prompt goes on from it when that is all of them. `images` are those it holds (`[{start, rows, cols, hash}]`).
+  prompt goes on from it when that is all of them. `images` are those it holds (`[{start, tokens, rows, cols, hash}]`).
   `inside_image` is true of a context whose prompt was dropped inside an image: nothing goes on from it. A
   `Qwen4Parked` has `images` and `common` too. Past an image a token's position is less than its place (an image takes
   as many positions as its longer side), which the model sees to.
@@ -473,7 +477,9 @@ model's directory, or absolute inside it.
 GIF or WebP file, as a tensor `(1, 3, height, width)` of -1 to 1. It is brought to at most `max_area` pixels with its
 proportions kept (one within them keeps its size), then cut at its middle to sides that are whole multiples of
 `multiple` (1), upright, on white where it is transparent. A file past the limits of a chat's images, or
-that does not decode, is refused as the caller's mistake.
+that does not decode, is refused as the caller's mistake. With `{width, height}` in place of those two it is resampled to
+just that size, whatever its shape. `ec.ml.image_size(bytes)` is its upright `{width, height}`, from its headers alone, and
+`ec.ml.sha256(...parts)` names strings and `Uint8Array`s in 64 hexadecimal digits (an image's identity, above).
 
 ## Libraries
 
@@ -505,6 +511,11 @@ own names and its `config.json`:
   model that hears live. `load(state_dict, config, {prime_frames, lag_frames})`, then `open()` gives a stream whose
   `push(pcm16k)` takes sound of any length and gives a row of 1024 for each 80 ms, two at a time, equal however the sound
   is cut. A row hears at most 80 ms past its own. It has no text of its own: the transducer is not here.
+
+- `lib/minicpm_o.js`: MiniCPM-o 5.5's eyes and ears. `load({vision, audio}, {device, vision_dtype, audio_dtype})` opens its
+  two GGUF files; `picture(bytes, {slices})`, `sound(bytes, {every})` and `video(frames, sound, {every})` each give the text
+  they are in the prompt, their spans of tokens with the positions of each, and `run(ms)`, a turn of encoding them.
+  `ml/minicpm_o.js` hands them to `ml/qwen4.js` (its `load`'s third argument, `senses`).
 
 `lib/duplex_heads.js` is what AmphionLive adds to a language model so that it hears while it writes: `project`, `fuse` and
 `stop` over a stream's `state()`. `ml/amphionlive.js` is written on both and `lib/transformer.js`.

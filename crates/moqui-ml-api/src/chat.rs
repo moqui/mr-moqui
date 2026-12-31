@@ -87,10 +87,12 @@ pub struct Ask {
     /// Hugging Face's chat messages: `role` (`system`, `user`, `assistant`, `tool`) and `content` text, an assistant's
     /// `tool_calls` with object `arguments`, a tool result's `tool_call_id` and `name`. The content of a user's message
     /// or a tool's result with images is a list of parts, `{"type": "text", "text"}` and `{"type": "image", "image"}`
-    /// with the image's place in [`Ask::images`].
+    /// with the image's place in [`Ask::images`], or `{"type": "audio", "audio"}` with a sound's.
     pub messages: Vec<Json>,
-    /// The images' files, not decoded nor held to any limit here.
+    /// The images' files and the sounds', not decoded nor held to any limit here.
     pub images: Vec<Vec<u8>>,
+    /// How many of [`Ask::images`] are sounds, which few models hear.
+    pub sounds: usize,
     /// Chat Completions' function tools: `{"type": "function", "function": {"name", "description", "parameters"}}`.
     pub tools: Vec<Json>,
     pub choice: Choice,
@@ -371,13 +373,13 @@ fn plain_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// The content of a user's message or a tool's result: its text as [`text_of`] has it, or with images a list of its
-/// parts, the images' bytes put in `images`.
+/// The content of a user's message or a tool's result: its text as [`text_of`] has it, or with images or sounds a list
+/// of its parts, their bytes put in `images`.
 fn content_of(content: Option<&Json>, at: &str, images: &mut Images) -> Result<Json, ApiError> {
     let is_image = |part: &Json| matches!(part["type"].as_str(), Some("image_url" | "input_image"));
     let parts = content
         .and_then(Json::as_array)
-        .filter(|parts| parts.iter().any(is_image));
+        .filter(|parts| parts.iter().any(|part| is_image(part) || part["type"] == "input_audio"));
     let Some(parts) = parts else {
         return Ok(json!(text_of(content, at)?));
     };
@@ -385,6 +387,10 @@ fn content_of(content: Option<&Json>, at: &str, images: &mut Images) -> Result<J
     for part in parts {
         if is_image(part) {
             out.push(images.take(part, at)?);
+            continue;
+        }
+        if part["type"] == "input_audio" {
+            out.push(images.take_sound(part, at)?);
             continue;
         }
         let text = text_of(Some(&json!([part])), at)?;
@@ -731,6 +737,7 @@ pub fn read_chat(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let choice = choice_of(fields, &tools)?;
     Ok(Ask {
         messages,
+        sounds: images.sounds,
         images: images.bytes,
         choice,
         schema: schema_of(fields.get("response_format"), "response_format")?,
@@ -855,6 +862,7 @@ fn responses_ask(fields: &Map<String, Json>) -> Result<Ask, ApiError> {
     let choice = choice_of(fields, &tools)?;
     Ok(Ask {
         messages,
+        sounds: images.sounds,
         images: images.bytes,
         choice,
         schema: schema_of(fields.get("text").and_then(|text| text.get("format")), "text.format")?,

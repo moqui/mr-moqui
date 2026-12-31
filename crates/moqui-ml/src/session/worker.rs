@@ -929,7 +929,7 @@ fn call(
         }
         _ => {
             let callable = function(&mut cx, &script, request.function()).map_err(contract)?;
-            let args = arguments(&mut cx, &request, options, model, None).map_err(contract)?;
+            let args = arguments(&mut cx, &script, &request, options, model, None).map_err(contract)?;
             (callable, Value::Object(script), args)
         }
     };
@@ -1069,6 +1069,7 @@ fn call(
 /// the caller).
 fn arguments(
     cx: &mut Context,
+    script: &ObjectRef,
     request: &Request,
     options: &serde_json::Value,
     model: Value,
@@ -1112,6 +1113,14 @@ fn arguments(
             // checked here for every caller: the helper's API, the protocol and this process
             moqui_ml_proto::image::check(images.iter().map(Vec::len))?;
             moqui_ml_proto::image::check_parts(messages, images.len())?;
+            // a template would leave out a part it does not know, and the model answer as if it had heard it
+            if moqui_ml_proto::image::has_sound(messages) {
+                let hears = get(cx, &Value::Object(script.clone()), "hears")?;
+                if !matches!(hears, Value::Bool(true)) {
+                    let refused = moqui_ml_proto::types::REQUEST_REFUSED;
+                    return Err(format!("{refused}this model takes no sound and no video"));
+                }
+            }
             let mut own = merged(options, own.clone());
             if let Some(own) = own.as_object_mut() {
                 // the images are the request's files alone, never what its options say, and the time it has the worker's

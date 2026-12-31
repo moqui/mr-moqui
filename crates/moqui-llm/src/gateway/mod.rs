@@ -1126,6 +1126,11 @@ fn call(
                 _ => local_chat::read_responses(&prepared.fields),
             }
             .map_err(|error| Answer::Reply(error.into()))?;
+            if ask.sounds > 0 {
+                let why = "the gateway takes text and images for the built-in engine's chat models, and no sound yet";
+                let field = moqui_ml_api::chat::messages_field(kind);
+                return Err(Answer::Reply(invalid(Some(field), "unsupported_content", why)));
+            }
             #[cfg(feature = "ml")]
             moqui_ml_proto::image::check(ask.images.iter().map(Vec::len)).map_err(|why| {
                 let field = moqui_ml_api::chat::messages_field(kind);
