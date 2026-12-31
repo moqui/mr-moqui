@@ -254,7 +254,7 @@ tokens, nonces), by directory.
 - `crates/moqui-ml-helper/src/api`: `keys.rs` hash
 - `crates/moqui-ml-helper/src/standalone`: `mod.rs` hash; `pull.rs` hash; `scripts.rs` hash
 - `crates/moqui-ml-meta/src/store`: `checked.rs` hash; `hand.rs` hash; `mod.rs` hash; `shared.rs` hash
-- `crates/moqui-ml/src/js`: `library.rs` hash; `weights.rs` hash
+- `crates/moqui-ml/src/js`: `files.rs` hash; `library.rs` hash; `weights.rs` hash
 - `crates/moqui-ml/src/ops/qwen4/vision`: `held.rs` hash; `prepare.rs` hash
 - `crates/moqui-ml/src/session`: `engine.rs` hash; `worker.rs` hash
 - `crates/moqui-ml/src/weights`: `cache.rs` hash; `mod.rs` hash
@@ -274,6 +274,7 @@ tokens, nonces), by directory.
 - `crates/tauri-plugin-sim-sms/android/src/main/java/org/moqui/simsms`: `SimNotifications.kt` random
 - `crates/tauri-plugin-sim-sms/src`: `entry.rs` random; `keys.rs` hash; `share.rs` random; `state.rs` random
 - `runtime/components/base/basic-comms/service/org/moqui/comms`: `BoardFile.js` random; `ChatScreenServices.xml` hash
+- `runtime/components/base/framework/ml/lib`: `minicpm_live.js` hash; `minicpm_o.js` hash
 - `runtime/components/base/framework/service/org/moqui`: `OperationReceipt.js` hash
 - `runtime/components/base/framework/service/org/moqui/admin`: `Access.js` hash; `ConfigurationConnections.js` hash; `ConfigurationProviders.js` hash; `DataTransferBatch.js` random; `DataTransferExports.js` random; `DataTransferLib.js` hash
 - `runtime/components/base/framework/service/org/moqui/call`: `CallRecordings.js` hash; `Calls.js` hash, random; `MeetingBoardAccess.js` hash
