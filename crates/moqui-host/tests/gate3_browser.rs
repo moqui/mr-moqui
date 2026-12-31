@@ -625,7 +625,7 @@ fn the_suite_shell_tray_shows_the_theme_screens_in_chromium() {
         "document.getElementById('m-tray').innerText.indexOf('Archetype 3.1') >= 0",
         WAIT,
     );
-    browser.eval("(document.querySelectorAll('#m-tray .m-tray-body')[0].firstElementChild.dataset.kept = 'yes'), true");
+    browser.eval("(document.querySelector('#m-tray .m-tray-body[data-tray-tab=today]').firstElementChild.dataset.kept = 'yes'), true");
     browser.click("the Today tab", &by_text("#m-tray .q-tab", "Today"));
     browser.wait_for(
         "Today again, the same content",
@@ -1651,6 +1651,12 @@ fn qapps_fixture(browser: &mut Browser, base: &str, gate: &common::Gate, descrip
         "document.body.innerText.indexOf('SYSTEM_APP_ADMIN') >= 0",
         WAIT,
     );
+    // each list asks for its rows by itself
+    browser.wait_for(
+        "the rows of the members",
+        "document.body.innerText.indexOf('component://tools/screen/System.xml') >= 0",
+        WAIT,
+    );
     browser.eval(FETCH_SPY);
     // a single m-drop-down shows the selected option's label in the page (hide-selected is only for multiple)
     let text = browser.eval(
@@ -2221,20 +2227,20 @@ fn html_fixture(browser: &mut Browser, base: &str) {
     );
     assert_clean(browser, &page);
 
-    // the form posts with the token of the page, the transition redirects back, and the page shows the new value
+    // the form (background-submit) posts with the token of the page, which stays as it is; the server has the new value
     browser.eval(
         "(() => { document.getElementById('ArtifactGroupForm_description').value = 'Posted from Chromium'; \
          document.getElementById('ArtifactGroupForm').requestSubmit(); return true; })()",
     );
-    browser.wait_event("Page.loadEventFired", WAIT);
     browser.wait_for(
-        "the page after the post shows the new value",
-        "(document.getElementById('ArtifactGroupForm_description') || {}).value === 'Posted from Chromium'",
+        "the page asked for again has the new value",
+        "(() => { const again = new XMLHttpRequest(); again.open('GET', location.href, false); again.send(); \
+         return again.responseText.indexOf('value=\"Posted from Chromium\"') >= 0; })()",
         WAIT,
     );
     assert_eq!(
         browser.eval("location.pathname + location.search"),
-        format!("/apps{FIXTURE}?artifactGroupId=SYSTEM_APP")
+        format!("/apps{FIXTURE}.html?artifactGroupId=SYSTEM_APP")
     );
     assert_clean(browser, "the fixture after the post");
 }
@@ -3407,15 +3413,21 @@ mod assist {
             )],
         );
         send(&mut browser, "Show a picture");
-        browser.wait_for("the second answer", &format!("{ANSWERS}.indexOf('done') >= 0"), WAIT);
+        // as the run ends the text is the one the server stored: the image and the link are their labels
+        browser.wait_for(
+            "the second answer",
+            "document.querySelectorAll('#m-assist-thread [data-assist-item=done]').length === 2 && \
+             Array.from(document.querySelectorAll('#m-assist-thread [data-assist-item=assistant] .m-assist-markdown')).pop().innerText.indexOf('chart <image') === 0",
+            WAIT,
+        );
         assert_eq!(
             browser.eval(
                 "(() => { const last = Array.from(document.querySelectorAll('#m-assist-thread [data-assist-item=assistant] .m-assist-markdown')).pop(); \
                  return [last.querySelectorAll('img, image, svg, iframe').length, last.querySelectorAll('[onerror], a[href^=javascript]').length, \
-                 !!last.querySelector('.m-assist-image[data-assist-image=\"127.0.0.2\"]'), !last.querySelector('a') && last.innerText.indexOf(' ok done') >= 0, \
+                 !last.querySelector('a') && last.innerText.indexOf(' ok done') >= 0, \
                  last.innerText.indexOf('<image src=') >= 0, window.__pwned === undefined].join(','); })()"
             ),
-            "0,0,true,true,true,true"
+            "0,0,true,true,true"
         );
         assert_clean(&mut browser, "a static-only page");
     }
@@ -3462,9 +3474,10 @@ mod assist {
             "Edit in screen",
             &format!("document.querySelector('{card} [data-assist-action=edit]')"),
         );
+        // the hand-off loads the form anew and fills each field the call sends, Phone too, which the agent's own step did not
         browser.wait_for(
             "the hand-off: the form filled and Save ringed",
-            "(() => { const form = document.querySelector('[name=contactName]'); return !!form && form.value === 'Ann Example' \
+            "(() => { const form = document.querySelector('[name=contactName]'); return !!form && !!document.querySelector('[data-assist-touched=phone]') && form.value === 'Ann Example' \
              && document.querySelector('[name=emailAddress]').value === 'ann@example.com' && !!document.querySelector('[data-assist-save]') \
              && !!document.querySelector('#m-assist-drawer [data-assist-card=handoff][data-status=watching]'); })()",
             WAIT,

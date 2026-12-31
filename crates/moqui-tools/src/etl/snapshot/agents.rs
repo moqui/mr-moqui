@@ -21,6 +21,7 @@
 //! draft, Superseded, Deprecated and Rejected retired; a person's skill is the site's `admin` one, any other
 //! `learned`), the risk goes to the front matter, the world success count is the success count, and the summary is the
 //! description where Java had none. Java's speaker, warrant, superseding skill and simulated count have no MR field.
+//! Only a Java with the agent tools has these tables: a source without them has no mappings, and nothing to import.
 
 use std::collections::BTreeMap;
 
@@ -42,8 +43,8 @@ const LESSON: &str = "moqui.agent.AgentLesson";
 const SKILLS: &str = "llm_skill";
 const LESSONS: &str = "llm_lesson";
 
-pub(super) fn prepare(installed: &dyn Installed) -> (Vec<Mapping>, impl Mapper + '_) {
-    let mappings = vec![
+pub(super) fn mappings() -> Vec<Mapping> {
+    vec![
         primary(
             SKILL,
             table(
@@ -61,14 +62,26 @@ pub(super) fn prepare(installed: &dyn Installed) -> (Vec<Mapping>, impl Mapper +
                 "skill_id title body status_id created_date last_updated_stamp",
             ),
         ),
-    ];
-    (
-        mappings,
+    ]
+}
+
+pub(super) fn prepare<'a>(
+    source: &mut dyn SnapshotSource,
+    installed: &'a dyn Installed,
+) -> Result<(Vec<Mapping>, impl Mapper + 'a), Error> {
+    let mut present = Vec::new();
+    for mapping in mappings() {
+        if source.has_table(&mapping.table.schema, &mapping.table.name)? {
+            present.push(mapping);
+        }
+    }
+    Ok((
+        present,
         Agents {
             installed,
             names: BTreeMap::new(),
         },
-    )
+    ))
 }
 
 struct Agents<'a> {

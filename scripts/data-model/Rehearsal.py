@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import binary as build  # noqa: E402
 from dispositions import classify  # noqa: E402
+from postgres_single import programs  # noqa: E402
 import xml.etree.ElementTree as ET  # noqa: E402
 
 
@@ -219,8 +220,7 @@ class Rehearsal:
         self.work.mkdir(parents=True, exist_ok=False)
         self.maps = (args.maps or self.work / "maps").resolve()
         self.maps.mkdir(parents=True, exist_ok=True)
-        pg, = (ROOT / "runtime/install/postgres").glob("*/bin/pg_restore")
-        self.pg = pg.parent
+        self.pg = programs(ROOT / "runtime")
         self.times = {}
         self.space = {"peak": 0}
         self.failures = []

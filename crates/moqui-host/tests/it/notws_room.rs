@@ -293,7 +293,10 @@ mod voices {
             assert!(
                 Instant::now() < until,
                 "not {what}: {:?}",
-                pages.iter().map(|page| &page.state).collect::<Vec<_>>()
+                pages
+                    .iter()
+                    .map(|page| (page.heard, &page.slots, &page.state))
+                    .collect::<Vec<_>>()
             );
             pages.iter_mut().for_each(Voice::turn);
         }

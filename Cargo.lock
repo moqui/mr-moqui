@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "dev-aide"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "moqui-core",
@@ -2130,7 +2130,7 @@ dependencies = [
 
 [[package]]
 name = "example"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "moqui-core",
  "moqui-lib",
@@ -5324,7 +5324,7 @@ dependencies = [
 
 [[package]]
 name = "moqui"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "dev-aide",
  "example",
@@ -5336,7 +5336,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-audio"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "opus-rs",
  "tracing",
@@ -5344,7 +5344,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-browser"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "jiff",
  "moqui-core",
@@ -5359,7 +5359,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-calc"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "csv",
@@ -5379,7 +5379,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-channels"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -5400,7 +5400,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-client"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -5431,7 +5431,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-code"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "getrandom 0.4.4",
  "inventory",
@@ -5447,7 +5447,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-collab"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "jiff",
  "moqui-core",
@@ -5462,7 +5462,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-core"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "aes-gcm",
  "ammonia",
@@ -5532,7 +5532,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-dav"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -5547,7 +5547,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-db"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "moqui-lib",
  "rust_decimal",
@@ -5557,7 +5557,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-devkit"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "jiff",
@@ -5581,7 +5581,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-drivers"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5609,7 +5609,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-embedded"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "flate2",
  "inventory",
@@ -5618,7 +5618,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-embedded-data"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "flate2",
  "moqui-embedded",
@@ -5627,7 +5627,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-entity"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -5658,7 +5658,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-git"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5691,7 +5691,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-helper"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "landlock",
  "libc",
@@ -5707,7 +5707,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-host"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "ab_glyph",
  "arc-swap",
@@ -5812,7 +5812,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-instance"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-lib"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "ammonia",
  "base64 0.23.1",
@@ -5876,7 +5876,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-llm"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -5912,7 +5912,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-mail"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -5931,6 +5931,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "socket2",
  "tokio",
  "tracing",
  "webpki-roots",
@@ -5938,7 +5939,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-maps"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "flate2",
  "jiff",
@@ -5952,7 +5953,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-media"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "moqui-helper",
  "moqui-media",
@@ -5962,7 +5963,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-mesh"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "moqui-helper",
  "moqui-mesh",
@@ -5976,7 +5977,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "bytemuck",
  "candle-core",
@@ -6007,7 +6008,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml-api"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "png",
@@ -6017,7 +6018,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml-helper"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -6047,7 +6048,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml-meta"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "rustix",
  "serde",
@@ -6060,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-ml-proto"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "moqui-helper",
  "moqui-ml-meta",
@@ -6070,7 +6071,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-release"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "jiff",
@@ -6084,7 +6085,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-report"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -6105,7 +6106,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-rtc"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
@@ -6122,7 +6123,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-sip"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6145,7 +6146,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-tools"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "csv",
  "flate2",
@@ -6167,7 +6168,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-tui"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "inventory",
@@ -6183,7 +6184,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-vault"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -6202,7 +6203,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-vault-server"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "moqui-core",
  "moqui-lib",
@@ -6214,7 +6215,7 @@ dependencies = [
 
 [[package]]
 name = "moqui-xmpp"
-version = "0.1.0"
+version = "0.1.0-rc3"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",

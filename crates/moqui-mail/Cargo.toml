@@ -18,6 +18,8 @@ moqui-core = { workspace = true }
 moqui-lib = { workspace = true }
 tracing = { workspace = true }
 lettre = { workspace = true }
+# the reset of a connection that is cut off (src/relay.rs)
+socket2 = { workspace = true }
 # rustls reads the extra CA file (email-client tls-ca-file) for SMTP, and wraps the IMAP and POP3 streams; lettre links
 # it already.
 rustls = { workspace = true }

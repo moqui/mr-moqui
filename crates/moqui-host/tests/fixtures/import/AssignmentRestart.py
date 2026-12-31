@@ -18,7 +18,7 @@ ROOT = Path.cwd()
 WORK = ROOT / "target/data-model"
 JAVA = WORK / "java"
 sys.path.insert(0, str(ROOT / "scripts/data-model"))
-from postgres_single import execute, report
+from postgres_single import execute, programs, report
 
 os.umask(0o077)
 binary = Path(sys.argv[1]).resolve()
@@ -395,8 +395,7 @@ def target(name):
 
 
 # Build a private database from the schema alone. Keep every source primary key in its Java order.
-pg, = (ROOT / "runtime/install/postgres").glob("*/bin/pg_restore")
-pg = pg.parent
+pg = programs(ROOT / "runtime")
 database = work / "source"
 dbpass = secrets.token_hex(20)
 subprocess.run(

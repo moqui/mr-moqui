@@ -315,6 +315,24 @@ test("card lifecycles: an approval requested and decided, a question asked and a
     assert.equal(state.status, "");
 });
 
+test("a snapshot read before a card came does not take it away; one read after it says what there is", () => {
+    const state = assist.emptyState();
+    const read = (lastEventSeq, pending) => assist.snapshot(state, { conversation: { conversationId: "C1" }, items: [],
+        activeRun: { runId: "R1", state: "TASK_STATE_WORKING", lastEventSeq }, runs: [], pending: pending || {} }, ctx);
+    read(0);
+    assist.apply(state, "R1", ev(1, "run.state", { state: "TASK_STATE_WORKING" }), ctx);
+    assist.apply(state, "R1", ev(2, "approval.requested", { approvalId: "AP1", toolCallId: "T1" }), ctx);
+    assist.apply(state, "R1", ev(3, "question.asked", { questionId: "Q1", toolCallId: "T2", text: "Which one?" }), ctx);
+    // asked for as the run before it ended, and answered late
+    read(1);
+    assert.deepEqual([state.approvals.AP1.status, state.questions.Q1.status], ["pending", "open"]);
+    assist.apply(state, "R1", ev(4, "approval.decided", { approvalId: "AP1", decision: "approve" }), ctx);
+    read(3, { approvals: [{ approvalId: "AP1", toolCallId: "T1" }], questions: [{ questionId: "Q1", toolCallId: "T2" }] });
+    assert.deepEqual([state.approvals.AP1.status, state.questions.Q1.status], ["approved", "open"], "not asked for again once it is decided");
+    read(4);
+    assert.deepEqual([state.approvals, state.questions], [{}, {}], "what the server no longer has goes");
+});
+
 test("follow: only the owner tab, with follow on, for its page version and past the replay floor; the rest are chips", () => {
     const state = streaming();
     state.contextVersion = 4;

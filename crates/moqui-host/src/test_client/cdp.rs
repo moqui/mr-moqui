@@ -568,7 +568,7 @@ impl Browser {
         .map(|_| ())
     }
 
-    /// One message, or `None` when nothing came within the read timeout. Events are kept.
+    /// One message, or `None` when nothing came within the read timeout or a signal ended the wait. Events are kept.
     fn read(&mut self) -> Result<Option<Value>, String> {
         match self.ws.read() {
             Ok(Message::Text(text)) => {
@@ -583,7 +583,7 @@ impl Browser {
             Err(tungstenite::Error::Io(err))
                 if matches!(
                     err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
                 ) =>
             {
                 Ok(None)

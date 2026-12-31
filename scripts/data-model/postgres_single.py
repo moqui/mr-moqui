@@ -5,9 +5,17 @@ import re
 import subprocess
 
 
+def programs(runtime):
+    """The folder of a runtime's PostgreSQL programs: of the newest version, as an update leaves the one before it there."""
+    versions = [path.parent for path in runtime.glob("install/postgres/*/bin/postgres")]
+    if not versions:
+        raise RuntimeError(f"no PostgreSQL in {runtime / 'install/postgres'}: start moqui with its embedded database once")
+    return max(versions, key=lambda path: [int(part) for part in re.findall(r"\d+", path.parent.name)])
+
+
 def execute(runtime, statements, database="moqui"):
     # Each standalone process starts with empty PostgreSQL buffers and no listening socket.
-    postgres, = runtime.glob("install/postgres/*/bin/postgres")
+    postgres = programs(runtime) / "postgres"
     commands = ["SET timezone='UTC'", *statements]
     process = subprocess.run(
         [postgres, "--single", "-j", "-D", runtime / "db/embedded/data", database],
