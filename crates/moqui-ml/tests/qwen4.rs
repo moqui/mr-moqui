@@ -505,7 +505,7 @@ fn log_softmax(logits: &[f32]) -> Vec<f32> {
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and about 35 GB of memory"]
 fn agrees_with_llama_cpp() {
     let started = std::time::Instant::now();
-    let model = Qwen4::load(&body(), &engram()).unwrap();
+    let model = Qwen4::load(&body(), Some(&engram())).unwrap();
     println!("loaded in {:.1}s", started.elapsed().as_secs_f32());
     let mut worst = 0f32;
     for r in references() {
@@ -549,7 +549,7 @@ fn trace_against_llama_cpp() {
             }
         }
     }
-    let model = Qwen4::load(&body(), &engram()).unwrap();
+    let model = Qwen4::load(&body(), Some(&engram())).unwrap();
     let mut state = model.state(64).unwrap();
     let mut trace = |name: &str, t: &moqui_ml::tensor::Tensor| {
         let sum = t
@@ -608,7 +608,7 @@ fn agrees_on_gpu() {
     let placement = placed(ONE_GPU_CPU_LAYERS, false);
     let device = placement.device.clone();
     let started = std::time::Instant::now();
-    let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     println!(
         "loaded on {} with {} layers' experts on the CPU in {:.1}s",
         gpu_name(),
@@ -676,7 +676,7 @@ fn decode_on_gpu() {
     let placement = placed(ONE_GPU_CPU_LAYERS, false);
     let device = placement.device.clone();
     let loading = std::time::Instant::now();
-    let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     println!(
         "load {:.2}s, {:.2} GiB mapped; {}",
         loading.elapsed().as_secs_f32(),
@@ -752,7 +752,7 @@ fn decode_on_gpu() {
             candle_core::vulkan::fallback_counts()
         );
     }
-    if let Some(stats) = model.engram.cache_stats() {
+    if let Some(stats) = model.engram.as_ref().and_then(|e| e.table.cache_stats()) {
         println!("engram cache: hit rate {:.1}%", stats.hit_rate() * 100.0);
     }
 
@@ -961,7 +961,7 @@ fn placement_plans() {
 #[test]
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and about 24 GB of memory"]
 fn prefill_on_cpu() {
-    let model = Qwen4::load(&body(), &engram()).unwrap();
+    let model = Qwen4::load(&body(), Some(&engram())).unwrap();
     let prefill = env("MOQUI_QWEN4_PREFILL", 512);
     let prompt: Vec<u32> = references()
         .iter()
@@ -1045,7 +1045,7 @@ fn default_placement_on_gpu() {
     let device = gpu();
     let free = || free_gib(&device);
     let before = free();
-    let (model, plan) = Qwen4::load_with(&body(), &engram(), &config, true).unwrap();
+    let (model, plan) = Qwen4::load_with(&body(), Some(&engram()), &config, true).unwrap();
     println!("plan: {}", plan.describe());
     let loaded = free();
     let prompt: Vec<u32> = references()
@@ -1107,7 +1107,7 @@ fn default_placement_on_gpu() {
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn rollback_on_gpu() {
     let placement = placed(0, false);
-    let model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     let prompt = references()[1].prompt;
     let (x, y, w) = (
         references()[1].generated[0],
@@ -1155,7 +1155,7 @@ fn rollback_on_gpu() {
 #[ignore = "needs the Qwen4 GGUFs (36 GB) and a GPU"]
 fn mtp_on_gpu() {
     let placement = placed(0, true);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     let n = env("MOQUI_QWEN4_TOKENS", 128);
     let argmax = |l: &[f32]| (0..l.len()).fold(0, |b, i| if l[i] > l[b] { i } else { b }) as u32;
@@ -1274,7 +1274,7 @@ fn parks_on_gpu() {
     let reference = long_reference(env("MOQUI_QWEN4_LONG", 3000));
     let long = prompt_of(&reference);
     let placement = placed(0, true);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     let opts = moqui_ml::ops::SampleOptions {
         temperature: 1.0,
@@ -1370,7 +1370,7 @@ fn batches_on_gpu() {
     let reference = long_reference(3000);
     let long = prompt_of(&reference);
     let placement = placed(0, true);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     let b = env("MOQUI_QWEN4_BATCH", 4);
     let n = env("MOQUI_QWEN4_TOKENS", 128);
@@ -1471,7 +1471,7 @@ fn long_prompt_beside_decoding_on_gpu() {
     let long: Vec<u32> = text.iter().copied().cycle().take(len).collect();
     let short = references()[0].prompt;
     let placement = placed(0, true);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     let opts = moqui_ml::ops::SampleOptions {
         temperature: 0.0,
@@ -1728,7 +1728,7 @@ fn long_context_on_gpu() {
         .map(|p| (p[0].as_u64().unwrap() as u32, p[1].as_f64().unwrap() as f32))
         .collect();
     let placement = placed(0, false);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     let mut state = model.state(prompt.len() + 64).unwrap();
     let started = std::time::Instant::now();
@@ -1814,7 +1814,7 @@ fn needle_on_gpu() {
     };
     let (prompt, answer) = (tokens("prompt"), tokens("answer"));
     let placement = placed(0, false);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     let free = |what: &str| {
         let second = placement.split.as_ref().map(|(d, _)| free_gib(d));
@@ -2562,7 +2562,7 @@ fn tokenizes_as_llama_cpp() {
 #[ignore = "needs the Qwen4 GGUFs, two Vulkan devices and MOQUI_QWEN4_SPLIT"]
 fn pipelined_prompt_on_gpu() {
     let placement = placed(0, false);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     assert!(model.device.is_vulkan());
     assert!(!model.layers[0].device.same_device(&model.device));
@@ -2670,7 +2670,7 @@ fn pipelined_mtp_on_gpu() {
     use std::time::Instant;
 
     let placement = placed(0, true);
-    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    let mut model = Qwen4::load_on(&body(), Some(&engram()), &placement).unwrap();
     model.prefill_chunk = 512;
     assert!(model.device.is_vulkan() && !model.layers[0].device.same_device(&model.device));
     assert!(model.layers.last().unwrap().device.same_device(&model.device));

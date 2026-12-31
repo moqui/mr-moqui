@@ -106,10 +106,12 @@ pub enum Mode {
     Chat,
     Image,
     Video,
+    /// A conversation that hears while it speaks or writes.
+    Live,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 8] = [
+    pub const ALL: [Mode; 9] = [
         Mode::Embed,
         Mode::Classify,
         Mode::Stt,
@@ -118,6 +120,7 @@ impl Mode {
         Mode::Chat,
         Mode::Image,
         Mode::Video,
+        Mode::Live,
     ];
 
     pub fn name(self) -> &'static str {
@@ -130,6 +133,7 @@ impl Mode {
             Mode::Chat => "chat",
             Mode::Image => "image",
             Mode::Video => "video",
+            Mode::Live => "live",
         }
     }
 

@@ -379,6 +379,111 @@ fn the_bridge_drives_a_worker_over_a_websocket() {
     the_bridge_drives_a_worker("CS-AGENT-WS", Box::new(bridge), worker);
 }
 
+/// With `hear` `live` the worker hears the leg the server names and no other, what it said before that first, until its
+/// conversation ends; what it asks for goes out with its leg.
+#[test]
+fn a_live_worker_hears_only_the_leg_it_talks_with() {
+    let _one = lock(&super::super::CHANNEL_TESTS);
+    let _media = FakeMedia::start();
+    let room = "CS-AGENT-LIVE";
+    let (bridge, mut worker) = pair();
+    let (commands, inbox) = mpsc::channel();
+    let (asks, asked) = mpsc::channel();
+    let runner = std::thread::spawn(move || {
+        let mut options = StartOptions {
+            call: "CS1".to_string(),
+            leg: "AG".to_string(),
+            ..StartOptions::default()
+        };
+        options.session.insert("hear".to_string(), json!("live"));
+        let mut agent = Agent::attach(room, &options, Box::new(bridge)).expect("the agent attached");
+        agent.live.as_mut().expect("live").asks = Some(Box::new(move |said| {
+            let _ = asks.send(said);
+        }));
+        agent.run(&inbox, room, &EventSink { queue: None })
+    });
+    // PH speaks at one level and OTHER at twice that, all the time
+    let speaking = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let people: Vec<_> = [("PH", 4_000i16), ("OTHER", 8_000)]
+        .into_iter()
+        .map(|(leg, level)| {
+            let speaking = Arc::clone(&speaking);
+            let mut source = super::super::media::add_pcm_source(room, leg).expect("a person's leg");
+            std::thread::spawn(move || {
+                let frame: Vec<i16> = (0..FRAME)
+                    .map(|at| (f32::from(level) * (at as f32 * std::f32::consts::TAU / 48.0).sin()) as i16)
+                    .collect();
+                let mut next = Instant::now();
+                while speaking.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = source.push(&frame);
+                    next += Duration::from_millis(FRAME_MS);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                }
+            })
+        })
+        .collect();
+    /// The loudest sample of the next messages: whether one was a lead, and the last 5 of the others.
+    fn loudest(worker: &mut dyn Transport, count: usize) -> (Option<i16>, i16) {
+        let (mut lead, mut frames, mut peak) = (None, 0, 0);
+        let until = Instant::now() + Duration::from_secs(5);
+        while frames < count && Instant::now() < until {
+            match worker.try_recv() {
+                Received::Msg(Msg::Binary(bytes)) => {
+                    let top = message_pcm(&bytes)
+                        .into_iter()
+                        .map(i16::saturating_abs)
+                        .max()
+                        .unwrap_or(0);
+                    if bytes[0] == LEAD_BYTE {
+                        lead = Some(top);
+                    } else {
+                        frames += 1;
+                        if frames + 5 > count {
+                            peak = peak.max(top);
+                        }
+                    }
+                }
+                Received::Msg(Msg::Text(_)) => {}
+                _ => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        assert_eq!(frames, count);
+        (lead, peak)
+    }
+    let near = |top: i16, level: i16| (i32::from(top) - i32::from(level)).abs() < i32::from(level) / 4;
+    // everyone, for the barge-in of what it says
+    let (lead, all) = loudest(&mut worker, 40);
+    assert!(lead.is_none() && near(all, 12_000), "both: {all}");
+    let open = json!({"type": "live.open", "leg": "PH", "name": "Pip", "text": ""});
+    commands.send(AgentCommand::Send(open.to_string())).expect("sent");
+    let (lead, one) = loudest(&mut worker, 40);
+    let lead = lead.expect("what PH said before");
+    assert!(near(lead, 4_000) && near(one, 4_000), "PH alone: {lead}, {one}");
+    // the end of an earlier opening is not this one's
+    let event = |worker: &mut dyn Transport, event: Json| {
+        worker.send(Msg::Text(event.to_string())).expect("sent");
+    };
+    event(&mut worker, json!({"type": "live.ended", "leg": "PH", "n": 0}));
+    let (_, one) = loudest(&mut worker, 20);
+    assert!(near(one, 4_000), "still PH: {one}");
+    event(
+        &mut worker,
+        json!({"type": "live.ask", "leg": "PH", "kind": "task", "text": "open orders"}),
+    );
+    let said = asked.recv_timeout(Duration::from_secs(5)).expect("it was asked");
+    assert_eq!(
+        (said.leg.as_str(), said.text.as_str(), said.ask.as_deref()),
+        ("PH", "open orders", Some("task"))
+    );
+    event(&mut worker, json!({"type": "live.ended", "leg": "PH", "n": 1}));
+    let (_, all) = loudest(&mut worker, 30);
+    assert!(near(all, 12_000), "everyone again: {all}");
+    speaking.store(false, std::sync::atomic::Ordering::Relaxed);
+    people.into_iter().for_each(|person| person.join().expect("ended"));
+    commands.send(AgentCommand::Stop).expect("sent");
+    assert_eq!(runner.join().expect("the bridge ended"), "stopped");
+}
+
 /// Room for a test's built-in worker sessions, counted apart from the node's.
 #[cfg(feature = "llm")]
 fn test_limits() -> super::super::worker::Limits {

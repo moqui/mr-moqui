@@ -41,6 +41,7 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
+| `live` | `open(model, {instructions, tools})` giving `hear(pcm16k, notes) -> {events, slots, used}` and `finish()`: a conversation, `notes` being `{tell: 'user' or 'tool', text}` or `{heard: reply}`, and the events those in the header of `ml/amphionlive.js`. A session has one at a time; `reset` ends one left open |
 | `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep) -> {pixels, width, height, seed}`, `pixels` RGB bytes row by row; `images`, the files' bytes of the images to change, only for a model whose settings have `max_images` (`ml/z_image.js`, `ml/flux2_klein.js`) |
 | `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart) -> {width, height, frames, fps, seed}`; `onPart` gets each step (`{step, steps}`), then the frames in order, as many at a time as the script likes (`{pixels, frames, width, height}`, `pixels` RGB bytes) (`ml/wan_video.js`) |
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
@@ -189,7 +190,8 @@ not tell is an option.
 | `GroupNorm` | `weight`, `bias` | `num_groups`, `eps` |
 | `BatchNorm1d` | `running_mean`, `running_var`, `weight`, `bias` | `eps` |
 | `LSTM` | `weight_ih_l{k}`, `weight_hh_l{k}`, `bias_ih_l{k}`, `bias_hh_l{k}`, `_reverse` | `batch_first`, `num_layers`; `forward(x, [h0, c0])` gives `[output, [h, c]]` |
-| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `names`; `forward(h, {cos, sin, layout, cache, attn_mask, chunk, style})` |
+| `DecoderLayer` | Hugging Face's Llama and Qwen names under the layer's prefix (below) | `heads`, `kv_heads`, `head_dim`, `eps`, `act`, `gated`, `norm_offset`, `names`; `forward(h, {cos, sin, layout, cache, attn_mask, chunk, style})` |
+| `DeltaLayer` | Hugging Face's Qwen3.5 names under the layer's prefix (below) | `k_heads`, `v_heads`, `head_dim`, `eps`, `norm_offset`; `forward(h, {state})` |
 
 Weight norm (`weight_g` and `weight_v`, or `parametrizations.weight.original0` and `original1`) is folded into the
 weight when the module is made, along the dim `weight_g` keeps (the one it does not reduce to 1).
@@ -213,13 +215,19 @@ chunks of queries) and the output projection. The parts are `input_layernorm`, `
 `v_proj`, `o_proj`, `self_attn.q_norm`, `k_norm`, `post_attention_layernorm`, `mlp.gate_proj`, `up_proj` and
 `down_proj`; `names: {q_proj: 'attention.wq', ...}` renames any of them. `heads` is required; `kv_heads` defaults to
 it, `head_dim` to the query projection's features over `heads`, `eps` to 1e-6 and `act` to `'silu'` (`'gelu'`,
-`'gelu_tanh'`). Plain RMSNorm only: another option (norms that scale by `1 + weight`, capped scores, a sliding
-window) is refused, not ignored. A call that fails after the append leaves the cache's length as it was. It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
+`'gelu_tanh'`). `gated: true` is for a query projection that gives a gate beside each head's query, whose sigmoid
+multiplies the attention's output; `norm_offset: 1` for norms that scale by `1 + weight` (Qwen3.5 has both). Another
+option (capped scores, a sliding window) is refused, not ignored. A call that fails after the append leaves the cache's length as it was. It holds the checkpoint's own tensors (it declares no bytes) and computes what the separate calls
 compute, in the same order. `lib/transformer.js` builds one per layer unless its `fused` setting is `false`.
+
+`DeltaLayer` is the same with linear attention, a Gated DeltaNet, in the place of the full one: three layers in four of
+Qwen3.5. In the place of a cache it moves on `state`, a `new ec.ml.DeltaState()` for each layer and sequence (`bytes`,
+`reset()`), which has the same size however long the sequence is. The state has no positions: it cannot go back, and a
+call takes one sequence with no padding. `k_heads`, `v_heads` and `head_dim` are required.
 
 ## Weights
 
-`ec.ml.load(files, {dtype, device, verify, quantize, only})` reads one or more `.safetensors` files, a
+`ec.ml.load(files, {dtype, device, verify, quantize, quantize_gpu, only})` reads one or more `.safetensors` files, a
 `model.safetensors.index.json` or one `.gguf` and gives a state dict: `get(name)`, `has(name)`, `is_quantized(name)`,
 `shape(name)`, `keys()`, `prefix(p)`, `meta(key?)`, `config()`, and `format`, `dtype`, `device`, `quantize`.
 `only: 'decoder.'` loads only the tensors whose names start with it (a speech codec's decoder without its encoder). A relative name is under the model's directory; an
@@ -253,7 +261,10 @@ weight against f32's 4); `get` reads the dense tensor at the load's dtype and ke
 quantized gives a copy it does not keep; `nn.Embedding`'s `hold: 'file'` keeps a table at the file's bf16 (a tied
 output head keeps both, the table and the q8_0 head); a tensor nothing takes is never read. `is_quantized` answers true once a
 layer took the weight quantized. A quantizing load is its own in the cache: a session loading the same files dense
-does not share it. On a GPU and for a GGUF the option changes nothing. Nothing is written: the publisher's
+does not share it. `quantize` is for the CPU: on a GPU it changes nothing. `quantize_gpu` does the same on a GPU (the
+blocks made on the CPU, then held there), for a model too large for the card at its files' dtype. Either may be `q4_k`
+too (blocks of 256, 0.5625 bytes a weight), which is less faithful than a published GGUF of that size, made as it is with
+no importance matrix. For a GGUF neither changes anything. Nothing is written: the publisher's
 files are read as they are. Qwen3-ASR's step is about twice as fast with the same transcripts, in about a quarter of
 f32's memory; Qwen3-TTS keeps up in real time on a CPU but speaks less faithfully (plans/archive/Machine-Learning.md
 D35, D40); the catalog sets it for both.
@@ -327,6 +338,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
     its words, `{text, start, end, join}` in seconds (`join`: no space before it). `open({language, beam, phrases, low_cpu})`
     is a live one: `push(pcm)` and `finish()` return `{committed, open}`, the pieces that no longer change and the open
     piece's words (`null`: as they were), and `dispose()` lets it go. Audio is at 16 kHz.
+  - `new ec.ml.VoiceDetector({file})` opens Silero's detector alone. `open()` gives one sound, whose `push(pcm)` answers how
+    likely a voice is, from 0 to 1: the most of the 32 ms windows that end in it, or `null` when none does.
   - `new ec.ml.Phonon({config, weights, tokenizer, language, quantize})`: `sample_rate`, `add_voice(name, file)`, and
     `speak(text, {voice, temperature, seed, max_tokens}, on_audio)`, which returns whether it came to its end. It puts
     numbers in words by itself.
@@ -358,7 +371,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
   cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
-  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device`
+  engram's GGUF, or a Qwen3.5 MoE (`qwen35moe`, MiniCPM-o 5.5's language model) from its one, with null for the engram and
+  no drafting block, placed by its own plan on `device` (the session's by default), `second_device`
   (`auto` for another CUDA or discrete Vulkan GPU by default, `none`, `cuda:N` or `vulkan:N`) and RAM.
   An automatic Vulkan split respects `cpu_expert_layers` and keeps experts in RAM if the peer lacks room.
   The attention cache is sized for
@@ -487,8 +501,16 @@ own names and its `config.json`:
   that throws leaves the stream as it was. `finish()` and `reset()` start it again. A push costs a fixed part (every
   layer's weights are read) and a part per frame, so pushing a few frames at a time is cheaper per frame than one.
 
+- `lib/nemotron_encoder.js`: the streaming encoder of NVIDIA's Nemotron 3.5 ASR 0.6B (a cache-aware FastConformer), for a
+  model that hears live. `load(state_dict, config, {prime_frames, lag_frames})`, then `open()` gives a stream whose
+  `push(pcm16k)` takes sound of any length and gives a row of 1024 for each 80 ms, two at a time, equal however the sound
+  is cut. A row hears at most 80 ms past its own. It has no text of its own: the transducer is not here.
+
+`lib/duplex_heads.js` is what AmphionLive adds to a language model so that it hears while it writes: `project`, `fuse` and
+`stop` over a stream's `state()`. `ml/amphionlive.js` is written on both and `lib/transformer.js`.
+
 The framework's `ml/lib/transformer.js` is a decoder-only transformer with settings (Qwen3 first, Llama-like models
-by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
+and Qwen3.5's text model, with `DeltaLayer`s, by the same settings): `config(json, overrides)` from a checkpoint's `config.json` or a GGUF's `sd.config()` (linear and
 Llama 3 rotary scaling; a GGUF's `rope_freqs.weight`), `load(sd, settings)` by the
 checkpoint's own weight names, `pad(rows, {pad_id, side})`, and `forward(model, ids, {attention_mask, cache,
 logits_at, vocab_rows})` for a batched prefill or a decode step over `new_cache(model)`, with logits only at the

@@ -15,12 +15,12 @@
 //! Text prefill across a contiguous Vulkan layer split. Only the worker touches the
 //! prefix caches. The caller runs the suffix while the worker prepares the next chunk.
 
-use super::{DType, Device, Error, OpContext, Qwen4, Qwen4State, Result, Segment, Tensor, Turns, OP};
+use super::{no_engram, DType, Device, Error, OpContext, Qwen4, Qwen4State, Result, Segment, Tensor, Turns, OP};
 use std::{sync::mpsc::sync_channel, thread};
 
 struct Handoff {
     residual: Tensor,
-    engram: Tensor,
+    engram: Option<Tensor>,
 }
 
 impl Qwen4 {
@@ -76,8 +76,10 @@ impl Qwen4 {
                         let rows: Vec<_> = tokens.iter().copied().map(u64::from).collect();
                         let emb = self.embed.gather(&rows, &self.layers[0].device)?;
                         let res = self.initial(&emb, tokens.len())?;
-                        let rows = history.rows(&self.hash, tokens);
-                        let engram = self.engram.gather(&rows, &Device::Cpu)?;
+                        let engram = match &self.engram {
+                            Some(e) => Some(e.table.gather(&history.rows(&e.hash, tokens), &Device::Cpu)?),
+                            None => None,
+                        };
                         let mut batch = [Segment {
                             start: 0,
                             len: tokens.len(),
@@ -86,7 +88,13 @@ impl Qwen4 {
                             ple: early_ple,
                             check: None,
                         }];
-                        let h = self.run_layers(&mut batch, 0, res, || Ok((engram.clone(), None)), &mut |_, _| {})?;
+                        let h = self.run_layers(
+                            &mut batch,
+                            0,
+                            res,
+                            || Ok((engram.clone().ok_or_else(no_engram)?, None)),
+                            &mut |_, _| {},
+                        )?;
                         let residual = (|| h.to_dtype(DType::F16)?.to_device(&Device::Cpu))().op(OP, &[("res", &h)])?;
                         if send.send(Handoff { residual, engram }).is_err() {
                             break;
@@ -108,7 +116,13 @@ impl Qwen4 {
                     ple: late_ple,
                     check: None,
                 }];
-                let h = self.run_layers(&mut batch, split, res, || Ok((engram.clone(), None)), &mut |_, _| {})?;
+                let h = self.run_layers(
+                    &mut batch,
+                    split,
+                    res,
+                    || Ok((engram.clone().ok_or_else(no_engram)?, None)),
+                    &mut |_, _| {},
+                )?;
                 consume(tokens, &h, images)?;
                 last = Some(h);
             }

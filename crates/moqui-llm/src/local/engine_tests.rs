@@ -1794,6 +1794,9 @@ fn a_model_sees_images_once_its_vision_file_is_here() {
     assert_eq!(takes_no_images(&hello), None);
     hello.protocol.1 = moqui_ml_proto::IMAGES - 1;
     assert!(takes_no_images(&hello).unwrap().contains("./moq build"));
+    assert!(holds_no_conversation(&hello).unwrap().contains("./moq build"));
+    hello.protocol.1 = moqui_ml_proto::LIVE;
+    assert_eq!(holds_no_conversation(&hello), None);
 }
 
 /// A family's variant on the GPU `auto` takes may go to another that has room; one tried on the CPU, set to a device by its

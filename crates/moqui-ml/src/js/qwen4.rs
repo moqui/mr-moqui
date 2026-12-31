@@ -354,7 +354,13 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     let made_model = model_proto.clone();
     class(context, ml, target, "Qwen4", 3, &model_proto, move |s, ml| {
         let body = weights::inside(ml, &weights::resolve(ml, &arg_string(s, 0, "Qwen4 body")?))?;
-        let engram = weights::inside(ml, &weights::resolve(ml, &arg_string(s, 1, "Qwen4 engram")?))?;
+        let engram = match is_nullish(&s.arg(1)) {
+            true => None,
+            false => Some(weights::inside(
+                ml,
+                &weights::resolve(ml, &arg_string(s, 1, "Qwen4 engram")?),
+            )?),
+        };
         let o = opts_at(s, 2)?;
         let mut config = placement(s, ml, o.as_ref())?;
         let mmproj = match get_string(s, o.as_ref(), "vision")? {
@@ -380,7 +386,7 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             config.vision = sizes.map_err(without).ok();
         }
         let meta: BTreeMap<String, GgufValue> = meta.into_iter().collect();
-        let (model, plan) = Qwen4::load_with(&body, &engram, &config, ml.env.map_weights)?;
+        let (model, plan) = Qwen4::load_with(&body, engram.as_deref(), &config, ml.env.map_weights)?;
         let contexts = plan.contexts;
         let place: Option<VisionPlace> = plan.vision.as_ref().map(|(place, _)| place.clone());
         let vision_text = plan.vision_text();

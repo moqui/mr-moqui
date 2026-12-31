@@ -19,6 +19,7 @@
 
 pub(crate) mod a2a;
 pub(crate) mod gateway;
+pub(crate) mod live;
 pub(crate) mod mcp;
 pub(crate) mod sandbox;
 #[cfg(feature = "tui")]
@@ -32,8 +33,8 @@ use axum::Router;
 
 use crate::http::HttpState;
 
-/// Add `GET /assist/runs/{runId}/events` (SSE), `GET /assist/runs/{runId}/events.json` and `GET /assist/sandbox` (the
-/// Vue SFC frame document, [`sandbox`]) to `app`, and behind their switches (plans/archive/Runtime-Config.md §3.8: each mounted
+/// Add `GET /assist/runs/{runId}/events` (SSE), `GET /assist/runs/{runId}/events.json`, `GET /assist/live` (the socket
+/// of a live conversation, [`live`]) and `GET /assist/sandbox` (the Vue SFC frame document, [`sandbox`]) to `app`, and behind their switches (plans/archive/Runtime-Config.md §3.8: each mounted
 /// always, answering as an unknown path while it is off) the A2A server's `/a2a`, `/a2a/{*rest}` and
 /// `/.well-known/agent-card.json` ([`a2a`]), the MCP server's `/mcp`, its public documents and its OAuth routes
 /// ([`mcp`]), and the
@@ -62,6 +63,7 @@ pub(crate) fn routes(app: Router<Arc<HttpState>>, state: &Arc<HttpState>) -> Rou
         .route("/llm/v1/{*rest}", any(gateway::handle));
     app.route("/assist/runs/{run_id}/events", get(sse::events))
         .route("/assist/runs/{run_id}/events.json", get(sse::events_json))
+        .route("/assist/live", get(live::upgrade).connect(live::upgrade))
         .route("/assist/sandbox", get(sandbox::frame))
         .route("/assist/sandboxHost", get(sandbox::host))
         .merge(gated(state, Carried::A2a, a2a_routes))

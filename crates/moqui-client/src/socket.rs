@@ -36,7 +36,7 @@ use moqui_lib::sync::lock;
 use crate::lan::{Routes, Target, Tried};
 
 /// The paths a page may open a socket to.
-pub const PATHS: [&str; 4] = ["/notws", "/callws", "/termws", "/agentws"];
+pub const PATHS: [&str; 5] = ["/notws", "/callws", "/termws", "/agentws", "/assist/live"];
 
 /// How long a read waits before the thread looks for frames to send and for a close.
 const POLL: Duration = Duration::from_millis(50);

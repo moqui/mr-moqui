@@ -2700,7 +2700,7 @@ interface MoquiMlStateDict {
     readonly dtype: string;
     readonly device: string;
     /** The quantization the load makes of its linear weights (`q8_0` on candle's CPU); `null` elsewhere. */
-    readonly quantize: "q8_0" | null;
+    readonly quantize: "q8_0" | "q4_k" | null;
     get(name: string): MoquiTensor;
     has(name: string): boolean;
     is_quantized(name: string): boolean;
@@ -2832,6 +2832,12 @@ interface MoquiMlTinyAsr {
     open(options: MoquiMlHearOptions & { low_cpu?: boolean }): MoquiMlTinyAsrStream;
 }
 
+/** Silero's voice activity detector (a build with small-speech). Audio is mono at 16 kHz. */
+interface MoquiMlVoiceDetector {
+    /** A sound of its own. `push` gives how likely a voice is, the most of the 32 ms windows that end in `pcm`, or null when none does. */
+    open(): { push(pcm: Float32Array | Int16Array): number | null };
+}
+
 /** Phonon, English text to speech on the CPU (a build with small-speech). */
 interface MoquiMlPhonon {
     readonly sample_rate: number;
@@ -2888,7 +2894,7 @@ interface MoquiMlGlimmerContext {
     dispose(): void;
 }
 
-/** Qwen4, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
+/** Qwen4, or a Qwen3.5 MoE, whole in Rust (`ml/qwen4.js`): placed by its own plan over the GPUs and the RAM. */
 interface MoquiMlQwen4 {
     /** What its plan put where. */
     readonly plan: string;
@@ -3084,8 +3090,35 @@ type MoquiMlDecoderLayerOptions = {
     head_dim?: number;
     eps?: number;
     act?: "silu" | "gelu" | "gelu_tanh";
+    /** The query projection gives a gate beside each head's query (Qwen3.5's). */
+    gated?: boolean;
+    /** What the norms' weights are held less (1 for Qwen3.5's). */
+    norm_offset?: number;
     /** Other names for the parts under the prefix, by the Hugging Face names (`q_proj`, `input_layernorm` ...). */
     names?: Record<string, string>;
+};
+
+/** A pre-norm layer with linear attention (Qwen3.5's Gated DeltaNet) in one call, for one sequence. */
+interface MoquiMlDeltaLayer {
+    readonly weight: null;
+    readonly bias: null;
+    /** `h (1, seq, hidden)` to the next hidden state, moving `state` on past the new positions. */
+    forward(h: MoquiTensor, options?: { state?: MoquiMlDeltaState | null }): MoquiTensor;
+}
+
+/** What a `DeltaLayer` carries between calls: a fixed size, nothing until the first. It cannot be shortened. */
+interface MoquiMlDeltaState {
+    readonly bytes: number;
+    reset(): void;
+}
+
+type MoquiMlDeltaLayerOptions = {
+    k_heads: number;
+    v_heads: number;
+    head_dim: number;
+    eps?: number;
+    /** What the norms' weights are held less (1 for Qwen3.5's). */
+    norm_offset?: number;
 };
 
 type MoquiMlConvOptions = {
@@ -3114,6 +3147,7 @@ interface MoquiMlNN {
     BatchNorm1d: MoquiMlModuleClass<{ eps?: number }>;
     LSTM: MoquiMlModuleClass<{ num_layers?: number; batch_first?: boolean }, MoquiMlLSTM>;
     DecoderLayer: MoquiMlModuleClass<MoquiMlDecoderLayerOptions, MoquiMlDecoderLayer>;
+    DeltaLayer: MoquiMlModuleClass<MoquiMlDeltaLayerOptions, MoquiMlDeltaLayer>;
 }
 
 /** `torch.nn.functional`'s names; keyword arguments in PyTorch's positional order or a trailing options object. */
@@ -3230,7 +3264,7 @@ interface MoquiMl {
     devices(): { name: string; kind: string; engine: string; default: boolean; [key: string]: unknown }[];
     // weights
     /** Safetensors (one, several, or `model.safetensors.index.json`) or one GGUF, under the model's directory; loaded once per process. */
-    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0"; only?: string }): MoquiMlStateDict;
+    load(files: string | string[], options?: MoquiMlPlace & { verify?: boolean; quantize?: "q8_0" | "q4_k"; quantize_gpu?: "q8_0" | "q4_k"; only?: string }): MoquiMlStateDict;
     /** A state dict of tensors (tests, derived weights). */
     state_dict(tensors: Record<string, MoquiTensor>): MoquiMlStateDict;
     /** A shared library of the model scripts (`lib/transformer.js`): its value, run once per runtime. */
@@ -3240,6 +3274,7 @@ interface MoquiMl {
         new (options?: { dim?: number; max_len?: number }): MoquiMlKVCache;
         new (dim?: number, max_len?: number): MoquiMlKVCache;
     };
+    DeltaState: { new (): MoquiMlDeltaState };
     Sampler: { new (seed?: number): MoquiMlSampler };
     Grammar: {
         new (
@@ -3251,6 +3286,7 @@ interface MoquiMl {
     };
     sample(logits: MoquiTensor, options?: MoquiMlSampleOptions): number | number[];
     TinyAsr: { new (files: { recognizer: string; vad: string; detector?: string }): MoquiMlTinyAsr };
+    VoiceDetector: { new (options: { file: string }): MoquiMlVoiceDetector };
     Phonon: {
         new (files: { config: string; weights: string; tokenizer: string; language?: string; quantize?: string }): MoquiMlPhonon;
     };
@@ -3298,7 +3334,7 @@ interface MoquiMl {
     Qwen4: {
         new (
             body: string,
-            engram: string,
+            engram: string | null,
             options?: {
                 device?: string;
                 second_device?: string;

@@ -158,7 +158,7 @@ fn load() -> Qwen4 {
     if device == "cpu" {
         return Qwen4::load_on(
             &shard(1),
-            &shard(2),
+            Some(&shard(2)),
             &Placement {
                 mtp: true,
                 ..Placement::cpu()
@@ -175,7 +175,7 @@ fn load() -> Qwen4 {
         reserve_others: 0,
         ..PlacementConfig::default()
     };
-    let (model, plan) = Qwen4::load_with(&shard(1), &shard(2), &config, true).unwrap();
+    let (model, plan) = Qwen4::load_with(&shard(1), Some(&shard(2)), &config, true).unwrap();
     println!("{}", plan.describe());
     model
 }
@@ -198,7 +198,10 @@ fn answer(model: &Qwen4, context: &mut Context, n: usize, drafts: usize) -> Vec<
     let mut out: Vec<u32> = Vec::new();
     while out.len() < n {
         out.extend(context.step(model, &greedy(), drafts).unwrap());
-        if let Some(end) = out.iter().position(|&t| t == model.hash.eos || t == 248046) {
+        if let Some(end) = out
+            .iter()
+            .position(|&t| t == model.engram.as_ref().expect("Qwen4's").hash.eos || t == 248046)
+        {
             out.truncate(end + 1);
             break;
         }

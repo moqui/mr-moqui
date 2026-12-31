@@ -53,6 +53,7 @@ fn layer(heads: usize, kv: usize, d: usize, qk_norm: bool, bias: bool, act: Acti
         heads,
         kv_heads: kv,
         head_dim: d,
+        gated: false,
         eps: 1e-6,
         act,
         input_norm: norm(hidden, 1),

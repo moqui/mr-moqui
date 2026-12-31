@@ -15,8 +15,8 @@
 //! What a model needs in memory (plans/archive/Machine-Learning.md §2.1.4, admission; §2.1.1, Precision): its weights
 //! at the dtype they run in, plus the working memory its catalog entry gives. On the CPU floating point weights are
 //! held at f32, so a bf16 checkpoint takes twice its file's size; a GGUF's quantized tensors stay as they are. With
-//! `quantize` on the CPU, the only place a load quantizes, the figure follows what the framework's scripts hold: a
-//! linear weight at q8_0 (1.0625 bytes a weight), a token or codec table (`embed_tokens`, `…_embedding`,
+//! `quantize` on the CPU, or `quantize_gpu` on a GPU ([`Quantized`]), the figure follows what the framework's scripts hold: a
+//! linear weight at q8_0 (1.0625 bytes a weight) or q4_k (0.5625), a token or codec table (`embed_tokens`, `…_embedding`,
 //! `…_embedding.<n>`, which `nn.Embedding(…, {hold: 'file'})` holds) at the file's dtype, a table that is also the
 //! output head (an `embed_tokens` with no `lm_head` beside it) at both, and the rest at the load's. A catalog file's
 //! `only` counts the tensors under it and its `quantize: false` counts it dense, as its script loads it. A safetensors
@@ -105,9 +105,73 @@ impl HeldOn {
         self != HeldOn::Gpu
     }
 
-    /// Whether a load's `quantize` quantizes here (weights::load quantizes on candle's CPU only).
+    /// Whether a load's `quantize` quantizes here: on candle's CPU only.
     pub fn quantizes(self) -> bool {
         self == HeldOn::Cpu
+    }
+}
+
+/// The blocks a load quantizes its linear weights to, as `ec.ml.load` names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocks {
+    /// `q8_0`: 34 bytes a block of 32.
+    Q8,
+    /// `q4_k`: 144 bytes a block of 256.
+    Q4,
+}
+
+impl Blocks {
+    fn of(setting: Option<&serde_json::Value>) -> Option<Blocks> {
+        // a name `ec.ml.load` does not know fails there
+        setting?
+            .as_str()
+            .map(|name| if name == "q4_k" { Blocks::Q4 } else { Blocks::Q8 })
+    }
+
+    /// The bytes of `numel` weights in rows of `cols`; `None` when a row is not whole blocks, which stays dense.
+    fn bytes(self, numel: u64, cols: u64) -> Option<u64> {
+        let (weights, bytes) = match self {
+            Blocks::Q8 => (32, 34),
+            Blocks::Q4 => (256, 144),
+        };
+        cols.is_multiple_of(weights)
+            .then(|| (numel / weights).saturating_mul(bytes))
+    }
+}
+
+/// How a model's script asks its linear weights to be quantized, by its settings: `quantize` on the CPU, `quantize_gpu` on a
+/// GPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Quantized {
+    pub cpu: Option<Blocks>,
+    pub gpu: Option<Blocks>,
+}
+
+impl Quantized {
+    pub fn of(settings: &serde_json::Value) -> Quantized {
+        Quantized {
+            cpu: Blocks::of(settings.get("quantize")),
+            gpu: Blocks::of(settings.get("quantize_gpu")),
+        }
+    }
+
+    /// What a load held `on` makes.
+    fn on(self, on: HeldOn) -> Option<Blocks> {
+        if on.is_cpu() {
+            self.cpu.filter(|_| on.quantizes())
+        } else {
+            self.gpu
+        }
+    }
+}
+
+/// `true` is `quantize` at 8 bits.
+impl From<bool> for Quantized {
+    fn from(quantize: bool) -> Quantized {
+        Quantized {
+            cpu: quantize.then_some(Blocks::Q8),
+            gpu: None,
+        }
     }
 }
 
@@ -138,14 +202,13 @@ pub fn weight_bytes(path: &Path, dtype: Option<&str>, cpu: bool) -> Result<u64, 
     weight_bytes_with(path, dtype, HeldOn::of_cpu(cpu), false, &FileLoad::default())
 }
 
-/// [`weight_bytes`] held `on`, loaded as `load` says, with the model's `quantize` (q8_0) where it quantizes (candle's
-/// CPU, a file not loaded dense): a float matrix whose rows are whole blocks of 32 at 1.0625 bytes a weight, a table
-/// at the file's dtype (the module doc).
+/// [`weight_bytes`] held `on`, loaded as `load` says, quantized as the model asks there (a file not loaded dense): a float
+/// matrix whose rows are whole blocks at their size, a table at the file's dtype (the module doc).
 pub fn weight_bytes_with(
     path: &Path,
     dtype: Option<&str>,
     on: HeldOn,
-    quantize: bool,
+    quantize: impl Into<Quantized>,
     load: &FileLoad,
 ) -> Result<u64, StoreError> {
     weight_bytes_on(path, dtype, on.into(), quantize, load)
@@ -156,11 +219,11 @@ pub fn weight_bytes_on(
     path: &Path,
     dtype: Option<&str>,
     on: LoadOn<'_>,
-    quantize: bool,
+    quantize: impl Into<Quantized>,
     load: &FileLoad,
 ) -> Result<u64, StoreError> {
     let cpu = on.held.is_cpu();
-    let quantize = quantize && load.quantize && on.held.quantizes();
+    let quantize = quantize.into().on(on.held).filter(|_| load.quantize);
     let only = load.only.as_deref();
     let dtype = load.dtype_for(dtype, on.class);
     let dtype = dtype.as_deref();
@@ -297,7 +360,7 @@ impl<'de> Deserialize<'de> for Shape {
 /// none is kept but the token tables and output heads, which are few.
 struct Tally<'a> {
     target: Target<'a>,
-    quantize: bool,
+    quantize: Option<Blocks>,
     only: Option<&'a str>,
 }
 
@@ -338,19 +401,23 @@ impl<'de> Visitor<'de> for Tally<'_> {
                 "F16" | "BF16" | "I16" | "U16" => (2, dtype.starts_with('F') || dtype == "BF16"),
                 _ => (1, dtype.starts_with("F8")),
             };
-            let matrix = shape.dims == 2 && shape.last % 32 == 0;
-            if self.quantize && float && matrix {
-                // q8_0: 34 bytes a block of 32
-                let q8 = numel / 32 * 34;
+            let blocks = self.quantize.filter(|_| float && shape.dims == 2);
+            if let Some(quantized) = blocks.and_then(|blocks| blocks.bytes(numel, shape.last)) {
                 if !is_table(&name) {
-                    total = total.saturating_add(q8);
+                    total = total.saturating_add(quantized);
                     continue;
                 }
+                let own = if dtype == "BF16" && !self.target.cpu && !self.target.bf16 {
+                    // at f32, unless its script asks for something else
+                    asked.unwrap_or(4)
+                } else {
+                    own
+                };
                 total = total.saturating_add(numel.saturating_mul(own));
                 if let Some(root) = name.strip_suffix("embed_tokens.weight") {
                     let root = root.strip_suffix("model.").unwrap_or(root);
                     let head = tied.entry(format!("{root}lm_head.weight")).or_default();
-                    *head = head.saturating_add(q8);
+                    *head = head.saturating_add(quantized);
                 }
                 continue;
             }
@@ -367,7 +434,12 @@ impl<'de> Visitor<'de> for Tally<'_> {
     }
 }
 
-fn safetensors_bytes(path: &Path, target: Target<'_>, quantize: bool, only: Option<&str>) -> Result<u64, StoreError> {
+fn safetensors_bytes(
+    path: &Path,
+    target: Target<'_>,
+    quantize: Option<Blocks>,
+    only: Option<&str>,
+) -> Result<u64, StoreError> {
     let mut file = File::open(path).map_err(io_error(path))?;
     let mut len = [0u8; 8];
     file.read_exact(&mut len).map_err(io_error(path))?;
@@ -396,7 +468,7 @@ impl Store {
             working_bytes: entry.working_bytes,
             exact: true,
         };
-        let quantize = entry.settings.get("quantize").is_some_and(|q| q.is_string());
+        let quantize = Quantized::of(&entry.settings);
         for file in entry.weight_files() {
             if !on.held.is_cpu() && file.load.on_cpu(&entry.settings) {
                 continue;
@@ -435,7 +507,7 @@ pub fn need_of_files_with(
     files: &[(PathBuf, FileLoad)],
     dtype: Option<&str>,
     on: HeldOn,
-    quantize: bool,
+    quantize: impl Into<Quantized>,
     working_bytes: u64,
 ) -> Result<Need, StoreError> {
     need_of_files_on(files, dtype, on.into(), quantize, working_bytes)
@@ -446,9 +518,10 @@ pub fn need_of_files_on(
     files: &[(PathBuf, FileLoad)],
     dtype: Option<&str>,
     on: LoadOn<'_>,
-    quantize: bool,
+    quantize: impl Into<Quantized>,
     working_bytes: u64,
 ) -> Result<Need, StoreError> {
+    let quantize = quantize.into();
     let mut weights_bytes = 0;
     for (file, load) in files {
         weights_bytes = u64::saturating_add(weights_bytes, weight_bytes_on(file, dtype, on, quantize, load)?);

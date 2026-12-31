@@ -83,7 +83,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
 </entity-facade-xml>"#;
 
 /// A browser session of `username`: its cookie and the session token of a page.
-fn browser(address: SocketAddr, username: &str) -> (String, String) {
+pub(crate) fn browser(address: SocketAddr, username: &str) -> (String, String) {
     let cookie = sign_in(address, username, "moqui");
     let (status, headers, html) = exchange(
         address,

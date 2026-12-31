@@ -560,6 +560,60 @@ hyphens, the variants of Japanese names, a byte order mark. One at the very begi
 edit of that file. Auto-approve never approves such a write by itself, and its classifier
 reads the same marks where the facts or an earlier call have some.
 
+## Talking
+
+With a model bound to the feature `live` and one to `speak`, the composer has a button to talk
+(`webroot/js/WebrootAssistLive.js`, `crates/moqui-llm/src/assist/live.rs`). The microphone goes to the server all the time. A
+[live model](Built-In-Models.md#live-conversation) there hears it, also while it speaks, and is the assistant's voice: it
+answers small talk itself and hands everything else to the agent. Talk over it and it stops.
+
+- **A request** is what the voice understood you to ask. The page sends it as a turn of the conversation in the drawer, so the
+  agent, its mode, its approvals and what it may see are those of a typed message. It is marked `heard`: Auto-approve does not
+  take it for words you wrote. A voice cannot approve anything; the card waits on the screen, and the voice says so.
+- **To correct or stop**, say so: a correction stops the run and sends the new request, and "stop" stops it (with a question
+  after it, that is asked). Anything else asked while it works is queued, as a typed message is.
+- **The answer** is on the screen whole. The voice is told its first 1,200 characters or so as plain text, and tells it shortly.
+- **What is kept.** Requests are messages. What else was said, by you and by the voice, stands between them in small text
+  (`AgentSpokenLine`), goes to the agent with your next message, is in the exported conversation, and is deleted with it. The
+  sound is not kept. Your own words besides the requests are there only with a local model bound to `transcribe-live` or
+  `transcribe`.
+- **A [private conversation](#private-conversations)** can be talked in when the model that speaks is on this server, or at the
+  endpoint you were told of; made private while you talk, it ends otherwise. The live model is always on this server.
+- **On a screen [opted out of AI](#ai-opt-out)** the microphone's sound is not sent.
+- **It ends** when you stop it, open another conversation or talk in another window (one a person), after
+  `llm-facade/assist@live-quiet-minutes` (5) with nobody speaking, when the model's own length is reached (about 20 minutes
+  for the 4B) or when the server cannot keep up. `assist@live-limit` (2) people may talk at once on a node; 0 turns it off.
+  Each conversation holds a session of the built-in engine (`ml@max-concurrent`) and some GB of a GPU.
+- **Its use** is on record as calls of the client `assist:live`, and counts against the user's quota.
+
+The voice's instructions are `framework/prompt/live-voice.md`. Its one tool has the name and the kinds the AmphionLive models were
+trained with. A small model now and then asks for something nobody said, so a call with no voice since the last one is refused.
+
+### `GET /assist/live`
+
+The socket of a conversation (`crates/moqui-host/src/llm/live.rs`), checked as [the event stream](#the-event-stream) is. JSON
+in text frames, sound in binary ones.
+
+| From the page | |
+|---|---|
+| `{type: "start", conversationId}` | first; for a conversation to come, `private` and `privateTold` as [`POST turn`](#post-turn) has them |
+| binary | the microphone: 16 kHz mono, 16-bit little-endian, all the time (silence while muted), no faster than time passes |
+| `{type: "heard", reply}` | the reply was played to its end |
+| `{type: "asked", call, runId}` | the request was sent as this run, whose answer the voice is told when it is the user's |
+| `{type: "done", call, text}`, `{type: "refused", call, text}` | the request was done by the page (a stop), or could not be sent |
+
+| To the page | |
+|---|---|
+| `loading`, `ready` | the model loads; sound is heard from now |
+| `{type: "reply", reply}`, `{type: "text", reply, delta}`, `{type: "written", reply}` | a reply begins, its words, its last word |
+| binary | the reply's number (u32, little-endian), then its speech: 24 kHz mono, 16-bit |
+| `{type: "spoken", reply}` | all of its speech was sent |
+| `{type: "stop", reply}` | the user talks over it: play no more of it |
+| `{type: "ask", call, kind, text, with}` | a request: `task`, `interrupt` or `cancel`; `with` is the reply that answered to it already |
+| `{type: "said", text}` | the user's words besides requests |
+| `{type: "mute", text}` | the voice could not be made; its words still come |
+| `{type: "end", reason, text}` | last, with why |
+
 ## Private conversations
 
 An administrator can have a model review the system from its conversations ([Self audit](Self-Audit.md)); a private one is never read by it.
@@ -1040,7 +1094,7 @@ What the drawer needs before anything else.
   "defaultAgentId": "assist",
   "tiers": ["fast", "balanced", "thorough"],
   "features": {"enabled": true, "screenFollow": true, "preview": true, "canvas": true, "canvasExternal": false,
-               "attachments": true, "transcribe": false, "browserDictation": false, "speak": false, "textActions": true,
+               "attachments": true, "transcribe": false, "browserDictation": false, "speak": false, "live": false, "textActions": true,
                "saveSkill": true, "memory": true, "admin": true, "audit": false},
   "limits": {"maxMessageChars": 64000, "maxForms": 20, "maxFormValues": 100, "maxValueChars": 4000,
              "approvalTtlMinutes": 30, "planTtlMinutes": 240, "maxSteps": 100, "maxRunSeconds": 1800, "maxAttachmentBytes": 10485760,
@@ -1077,6 +1131,7 @@ What the drawer needs before anything else.
   (`llm-facade assist browser-dictation="true"`: it sends the audio to the browser's vendor, so it is off by default);
   `speak` when a model is bound to the `speak` feature (an answer's Read aloud posts `speak`, where the page has no
   speech of its own: the desktop shell's model or gateway);
+  `live` when the user can [talk](#talking) with the voice;
   `languages` (`[{code, name}]`, the languages a Translate may target, the user's first);
   `textActions` when a model can take the `text-action` feature (its binding, else the fast tier); `saveSkill` is the
   user's `AgentSkillAuthor`. The attachment, audio and text action limits are the conf's `assist` element.
@@ -3606,6 +3661,35 @@ acceptance test `rtc::agent::tests::acceptance_assist_in_a_call` (the real speec
   (`hear` `barge`), so the captions alone run speech to text, and Assist's own words are never transcribed: each say is
   its leg's caption, when it plays. Its speech counts against the host who turned Assist on.
 - **Not yet.** The terminal's call screen has no Assist button (it has the captions and the Transcript menu).
+
+#### Talking in a call
+
+A host may let Assist talk instead (`start#CallAssist` with `live`; "Talk with who calls it" at the Assist button). It is
+offered with a model on this server bound to `live` ([Live conversation](Built-In-Models.md#live-conversation)),
+`llm-facade/assist@live-limit` over 0, and the built-in speech worker (`calls/agent@url` `local:`); else it is refused
+(`noLive`). The code: `crates/moqui-llm/src/call_live.rs` (the requests and their answers) and `assist/live.rs` (the
+conversation, as in the drawer), and on the media node `rtc/worker/talking.rs` and `rtc/leads.rs`. Tests: `call_live_tests.rs`,
+`rtc/worker/talking_tests.rs`, `rtc/agent_tests.rs`, `CallCaptions.spec.js`, `WebrootCall.spec.js`.
+
+- **The name opens it.** A director is heard through the captions as above. Their assistant's name does not start a run but a
+  live conversation with their leg. It begins with the sound of what they said, of which the media node keeps the last
+  20 seconds of each leg in memory. The model hears that leg's voice alone, never another's and never a shared sound, so
+  whose request it is does not depend on what the model makes of it.
+- **Then no name is needed**, until nothing was said for `calls/assist@follow-seconds` (20) by them or by Assist. A request at
+  work keeps it open, at most two minutes. The name opens it again. Another director's name takes the conversation over.
+- **Everyone sees with whom it talks**, in the captions' box, and the captions' notice says that it goes on listening.
+- **A request** is the director's own run as above, with what they may do, checked again for each: one who directs no more is
+  refused. A correction stops the runs asked for before by that leg, and "stop" only stops them.
+  So does a plain "stop" or "never mind" in the captions, as a small model does not always ask for it.
+- **The answer** is posted in the chat as above. The voice is told it, shortened, and says it in its own words. If the
+  conversation is over by then, it is said as it is. That a card waits on the director's screen is told too, and that Assist
+  looks at a shared screen is always said.
+- **Talking over it** stops it when the one it talks with does. Others are not heard, so they do not. Between conversations
+  anyone's voice stops what it says, as above.
+- **When it cannot begin** (no place under `live-limit`, the quota used up, the model does not load) the request heard with
+  the name is asked for as without it, and answered aloud.
+- **What is kept** is what the captions keep. Its use is on record under `call-agent:<call>` and counts against the host who
+  turned Assist on. Its speech runs on the media node: an edge node needs its own models bound.
 
 #### A shared screen
 

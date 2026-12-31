@@ -277,7 +277,7 @@ fn moving_layers_on_gpu() {
     };
     let started = Instant::now();
     let (mut model, plan) =
-        Qwen4::load_with(&file("-00001-of-00002"), &files.dir.join(engram), &config, true).expect("loads");
+        Qwen4::load_with(&file("-00001-of-00002"), Some(&files.dir.join(engram)), &config, true).expect("loads");
     println!(
         "loaded in {:.1} s: {}",
         started.elapsed().as_secs_f64(),

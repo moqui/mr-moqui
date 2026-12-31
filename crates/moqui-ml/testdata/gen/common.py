@@ -57,3 +57,31 @@ def window_audio_encoder(tower):
 
         attn.forward = windowed
     return tower
+
+
+def fnv1a(text):
+    h = 0x811C9DC5
+    for b in text.encode():
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def weights(name, shape):
+    """A tensor's values from its name, as the Rust test makes them (tests/qwen3_text.rs, `values`)."""
+    import torch
+
+    n = int(np.prod(shape))
+    i = np.arange(n, dtype=np.uint64)
+    m = np.uint64(0xFFFFFFFF)
+    x = (i * np.uint64(2654435761) + np.uint64(fnv1a(name)) * np.uint64(40503) + np.uint64(12345)) & m
+    x ^= x >> np.uint64(15)
+    x = (x * np.uint64(2246822519)) & m
+    x ^= x >> np.uint64(13)
+    u = x.astype(np.float64) / 4294967296.0 - 0.5
+    if name.endswith("norm.weight"):
+        v = 1.0 + u * 0.5
+    elif "embed_tokens" in name:
+        v = u * 2.0
+    else:
+        v = u * 0.4
+    return torch.from_numpy(v.astype(np.float32).reshape(shape))

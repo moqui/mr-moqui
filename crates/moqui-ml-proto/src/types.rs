@@ -39,7 +39,7 @@ pub use moqui_ml_meta::catalog::{CatalogEntry, FileLoad, Mode};
 pub use moqui_ml_meta::device::DeviceKind;
 pub use moqui_ml_meta::hardware::Memory;
 use moqui_ml_meta::store::checked::CheckedFile;
-use moqui_ml_meta::store::need::need_of_files_with;
+use moqui_ml_meta::store::need::{need_of_files_with, Quantized};
 pub use moqui_ml_meta::store::need::{HeldOn, Need};
 use moqui_ml_meta::store::{Store, StoreError};
 
@@ -93,6 +93,12 @@ pub enum Request {
     Push {
         #[serde(skip)]
         pcm: Pcm,
+    },
+    /// From [`crate::LIVE`] on: more of what a live conversation hears, and what happened since.
+    Hear {
+        #[serde(skip)]
+        pcm: Pcm,
+        notes: Value,
     },
     Finish,
     Voices,
@@ -179,6 +185,8 @@ pub enum Response {
     Transcript(Transcript),
     StreamOpened,
     Speech(Vec<SpeechEvent>),
+    /// From [`crate::LIVE`] on: a live conversation's events, as its script gives them.
+    Heard(Value),
     Voices(Vec<Value>),
     Spoken {
         frames: usize,
@@ -218,6 +226,7 @@ impl Response {
             Response::Transcript(_) => "a transcript",
             Response::StreamOpened => "a stream",
             Response::Speech(_) => "speech events",
+            Response::Heard(_) => "what it heard",
             Response::Voices(_) => "voices",
             Response::Spoken { .. } => "speech",
             Response::Info(_) => "its info",
@@ -631,9 +640,9 @@ impl OwnSettings {
     }
 }
 
-/// Whether a model's settings ask its script to quantize (`quantize: "q8_0"`), as the store's need reads them.
-pub fn quantizes(settings: &Value) -> bool {
-    settings.get("quantize").is_some_and(Value::is_string)
+/// How a model's settings ask its script to quantize (`quantize`, `quantize_gpu`), as the store's need reads them.
+pub fn quantizes(settings: &Value) -> Quantized {
+    Quantized::of(settings)
 }
 
 /// A catalog model's weight files in `store` (only those there when `present`), each with how its script loads it.

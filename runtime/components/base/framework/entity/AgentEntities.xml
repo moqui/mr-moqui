@@ -633,6 +633,20 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_MSG_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
+    <entity entity-name="AgentSpokenLine" package="moqui.agent" use="transactional" cache="never">
+        <description>A line said aloud in a live conversation of the Assist drawer besides the requests, which are messages:
+            by the voice that speaks for the assistant (saidBy voice), or by the user as speech to text heard it (user). It
+            stands after the message afterMessageSeq of the conversation, and is deleted with it. The sound is not kept.</description>
+        <field name="spokenLineId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="afterMessageSeq" type="number-integer"/>
+        <field name="saidBy" type="text-short"/>
+        <field name="textValue" type="text-very-long"/>
+        <field name="saidDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
+        <index name="AGENT_SPOKEN_CONV"><index-field name="conversationId"/></index>
+    </entity>
+
     <entity entity-name="AgentMessagePart" package="moqui.agent" use="transactional" cache="never">
         <description>A part of a message, A2A-shaped, one of: text (textValue), data (dataJson, with mediaType), file
             (fileName, mediaType, fileLocation or fileUrl), tool call (toolCallId, the tool and its arguments in dataJson),

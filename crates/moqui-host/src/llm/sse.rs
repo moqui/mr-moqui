@@ -116,7 +116,7 @@ fn busy(full: &Full) -> Response {
 
 /// What a stream was opened with, and the address it came from, asked about again while it is open.
 #[derive(Clone)]
-struct Opened {
+pub(super) struct Opened {
     credential: Credential,
     client: String,
 }
@@ -130,7 +130,7 @@ enum Credential {
 
 impl Opened {
     /// Whether it is still `user_id`'s, whose account is open and holds `AgentUse`. Read in the context in place.
-    fn stands(&mut self, factory: &ExecutionContextFactory, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
+    pub(super) fn stands(&mut self, factory: &ExecutionContextFactory, user_id: &str) -> Result<bool, moqui_lib::error::Error> {
         let user = match &mut self.credential {
             Credential::Session(id) => {
                 // a re-authentication gives the session a new id, which the stream stands on from then
@@ -146,7 +146,7 @@ impl Opened {
 }
 
 /// The user of the request, as `/notws` finds it, and what it came with; else the response to send.
-async fn user_of(
+pub(super) async fn user_of(
     state: &HttpState,
     headers: &HeaderMap,
     site: &RequestSite,

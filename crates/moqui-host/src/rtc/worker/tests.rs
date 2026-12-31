@@ -53,7 +53,7 @@ pub(crate) fn fake_target(name: &str, config: Json) -> Target {
 const HEARD: &str = "hello agent";
 
 /// Room for every test's sessions, its own count, the production pacing.
-fn limits() -> Limits {
+pub(crate) fn limits() -> Limits {
     Limits {
         legs: 100,
         running: Arc::new(AtomicUsize::new(0)),
@@ -85,7 +85,7 @@ impl Default for Setup {
 }
 
 /// `session.start` with `fields`, to `bridge`.
-fn start_session(bridge: &mut ChannelTransport, fields: Json) {
+pub(crate) fn start_session(bridge: &mut ChannelTransport, fields: Json) {
     let mut start = json!({"type": "session.start", "in_rate": IN_RATE, "out_rate": OUT_RATE});
     if let (Some(start), Json::Object(fields)) = (start.as_object_mut(), fields) {
         start.extend(fields);
@@ -134,7 +134,7 @@ fn start_on(voices: Arc<dyn Voices>) -> ChannelTransport {
 
 /// What the worker sent.
 #[derive(Debug)]
-enum Got {
+pub(crate) enum Got {
     Event(Json),
     Audio,
 }
@@ -149,7 +149,7 @@ impl Got {
 }
 
 /// The worker's messages until `done` holds for the last one (or `wait` passes).
-fn take_until(bridge: &mut ChannelTransport, wait: Duration, done: impl Fn(&Got) -> bool) -> Vec<Got> {
+pub(crate) fn take_until(bridge: &mut ChannelTransport, wait: Duration, done: impl Fn(&Got) -> bool) -> Vec<Got> {
     let until = Instant::now() + wait;
     let mut got = Vec::new();
     while Instant::now() < until {
@@ -169,15 +169,15 @@ fn take_until(bridge: &mut ChannelTransport, wait: Duration, done: impl Fn(&Got)
     got
 }
 
-fn is(kind: &'static str) -> impl Fn(&Got) -> bool {
+pub(crate) fn is(kind: &'static str) -> impl Fn(&Got) -> bool {
     move |got| got.kind() == kind
 }
 
-fn kinds(got: &[Got]) -> Vec<&str> {
+pub(crate) fn kinds(got: &[Got]) -> Vec<&str> {
     got.iter().map(Got::kind).filter(|kind| *kind != "audio").collect()
 }
 
-fn event<'a>(got: &'a [Got], kind: &str) -> &'a Json {
+pub(crate) fn event<'a>(got: &'a [Got], kind: &str) -> &'a Json {
     got.iter()
         .find_map(|got| match got {
             Got::Event(event) if event["type"] == kind => Some(event),
@@ -187,7 +187,7 @@ fn event<'a>(got: &'a [Got], kind: &str) -> &'a Json {
 }
 
 /// `n` frames of 16 kHz audio: a loud tone, or silence.
-fn send_frames(bridge: &mut ChannelTransport, n: usize, loud: bool) {
+pub(crate) fn send_frames(bridge: &mut ChannelTransport, n: usize, loud: bool) {
     for _ in 0..n {
         let frame: Vec<i16> = (0..320)
             .map(|at| {

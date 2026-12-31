@@ -255,6 +255,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "browserDictation": !transcribe && conf.assist.browser_dictation,
             // reading answers aloud through the model bound to speak (POST speak)
             "speak": speak,
+            // talking with a voice that hears all the time (GET /assist/live)
+            "live": super::live::offered(&registry, conf.assist.live_limit),
             "textActions": registry.resolve(&crate::registry::Want {
                 feature: Some("text-action"),
                 tier: Some(crate::conf::Tier::Fast),
@@ -989,6 +991,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         "activeRun": active,
         "runs": runs,
         "items": items,
+        // what was said aloud with the voice, besides the requests (POST live)
+        "spoken": super::spoken::shown(facade, &conversation_id),
         "hasEarlier": has_earlier,
         "pending": {
             "approvals": approvals,

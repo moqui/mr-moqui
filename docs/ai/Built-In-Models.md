@@ -60,7 +60,7 @@ downloaded (D6, D15). An operator may name a mirror ([below](#a-mirror)).
 | --- | --- |
 | `format` | 1. A file of another format is refused whole. |
 | `id` | Lower case letters, digits, `.`, `_` and `-`, at most 64: the model's directory in the store. Unique across all catalogs. |
-| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image` or `video`: the contract its script implements (below). |
+| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`, `video` or `live`: the contract its script implements (below). |
 | `name`, `description` | For System; `name` defaults to the id. |
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
@@ -87,7 +87,7 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen, TinyASR, Phonon, Pocket TTS, Z-Image, FLUX.2 klein, FastWan, Glimmer and Mistral 5 Nano models. Each entry pins
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen, TinyASR, Phonon, Pocket TTS, Z-Image, FLUX.2 klein, FastWan, AmphionLive, Glimmer and Mistral 5 Nano models. Each entry pins
 a revision and names the files its script reads.
 
 | Id | Mode | Script | Settings |
@@ -101,6 +101,8 @@ a revision and names the files its script reads.
 | `tinyasr-en-es-it-pt` | `stt` | `tinyasr.js` | [TinyASR](#small-speech-models) for English, Spanish, Italian and Portuguese: `language` (none: told from the speech), `beam` (4) and `live_beam` (1), `phrases` (names it should prefer), `low_cpu` (true), `detect_ms` (2000) |
 | `phonon-31m-en` | `tts` | `phonon.js` | [Phonon 31M](#small-speech-models), English, twelve voices: `voice` (easton), `quantize` (none; q8_0 halves its memory and doubles its time) |
 | `pocket-tts-en`, `-fr`, `-de`, `-es`, `-it`, `-pt` | `tts` | `pocket_tts.js` | [Pocket TTS](#small-speech-models), a model for each language: `voice`, `model_language`, `quantize` (as Phonon's) |
+| `amphionlive-1.0-4b` | `live` | `amphionlive.js` | [AmphionLive 1.0 4B](#live-conversation), for a GPU: `quantize_gpu` (q8_0; q4_k for a smaller card), `slots` (16384, about 20 minutes), `reply_after` (1.6 seconds), `encoder_dtype` (float16 on a GPU) |
+| `amphionlive-1.0-9b` | `live` | `amphionlive.js` | [AmphionLive 1.0 9B](#live-conversation), for a GPU of 16 GB: the same settings |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 | `z-image-turbo-q4_k_m` | `image` | `z_image.js` | [Z-Image-Turbo](#making-images) for a GPU of 8 GB: `transformer_file`, `encoder_file` (Qwen3-4B's Q4_K_M, the file of `qwen3-4b-q4_k_m`), `encoder_device` (cpu; gpu), `vae_tile` (512: a larger image is decoded in parts of this size), `max_side` (1536), `steps` (8), `width` and `height` (1024), `max_text_tokens` (512), `vae_dtype` (float16 on a GPU) |
@@ -588,6 +590,41 @@ smears and an object that turns may change its shape, so do not use it to show a
   needs 3.7 GB of memory there. No CPU is meant for the rest.
 - **Beside speech and chat** it behaves as an image does: speech goes first between its steps, which take up to 8 seconds each
   on CUDA and 20 on Vulkan, and chat on the same card slows down. Where that matters, give it another GPU (its `device`).
+
+## Live conversation
+
+A model of mode `live` hears while it answers, and decides itself when to speak, stop or say nothing. Bind it to the
+feature `live`, and with a model bound to `speak` people can [talk with Assist](Assist.md#talking) in its drawer and
+[in a call](Assist.md#talking-in-a-call). Try it on the Built-in page answers a recording.
+
+**The two there are**, AmphionLive 1.0 4B and 9B, take a step for each 80 ms of sound. They write text and make no sound, so a
+text to speech model says their words. They can call a tool, and are told the result as text. The 9B is the better one at
+what to ask for: the makers measured 52% of a benchmark's tool calls right, and 38% for the 4B.
+
+- **It needs a GPU.** At 8 bits the 4B holds about 7 GB at first and 10 GB when the conversation has filled its 16,384 slots
+  (about 20 minutes, less what its instructions, calls and results take). At 4 bits it holds about 2 GB less, but it
+  made calls with no words in them and asked for something nobody said.
+- **The 9B needs a GPU of 16 GB.** At 8 bits it holds about 10 GB at first and 11.5 GB when the conversation is full, and
+  2 GB of main memory for its token embeddings, which are only looked up. On Vulkan more is kept for reuse, and given back
+  when something needs it. The engine keeps 14.3 GiB for it, so other large models go to another card. 4 bits is far less
+  exact: another token is the most likely one in 12% of a text's places, for 2% at 8 bits.
+- **On an RTX 5070 Ti** a step takes 16 ms of its 80 at 8 bits on CUDA and 21 ms on Vulkan. One that writes a whole tool
+  call takes about 330 and 460 ms, which it then catches up. The 9B takes 20 and 21 ms, and about 500 for such a step.
+- **A CPU does not keep up:** 490 ms a step on a Ryzen 9 9900X.
+- **It does not speak first**, and calls its tool once for each thing said, typed or answered: left alone, it answers a
+  silence and repeats its calls (`unasked` lets it, as the makers' own code does).
+- **Whether somebody speaks** is told by Silero's detector, one of its files.
+
+**In Rust** it is `LocalEngine::open_live` (`crates/moqui-llm/src/local/live.rs`). `hear` takes sound of any length with what
+happened since (typed text, a tool's result, a reply played to its end) and gives back what the model did: a reply
+begins, its text, its last word, stop speaking, a tool call. A reply counts as being spoken until `Heard` says otherwise, so
+that a voice over it stops it. A conversation holds a session, and so one of `ml@max-concurrent`, until it is dropped.
+
+**How it keeps up** is on the Built-in page beside a loaded model: the part of the time it works, how far it fell behind
+the sound, and how full it is.
+
+A script of this mode has `open(model, {instructions, tools})`, which gives `hear(pcm16k, notes)` and `finish()`
+([JS-ML](../dev/JS-ML.md)). It needs a helper of protocol version 8.
 
 ## Performance
 
@@ -1430,7 +1467,8 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   (WAV or Ogg Opus); text to speech a sentence, which plays on the page (the last one per user, under the runtime's
   `tmp/ml-try/`, named by a hash of the user id; a Try removes the user's last file and any file there older than a
   day); a chat model a message, which it answers (128 tokens at most, no thinking) with the time to its first token and
-  its tokens a second. The rate (texts a second, times real time, or tokens a second) is kept per model and device
+  its tokens a second; a live model a recording, which it answers as a conversation with the text as its instructions.
+  The rate (texts a second, times real time, or tokens a second) is kept per model and device
   (`LlmLocalModelSpeed`) and shown in Installed. A model named `fake` or `fake:<mode>` is tried on the fake engine.
 - **Bind** writes the `LlmFeatureBinding` the Models page edits, to the `LlmModel` on the local endpoint that names the
   model, made with the model's id (else `local-<id>`) when there is none.

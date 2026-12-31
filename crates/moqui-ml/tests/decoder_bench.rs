@@ -107,6 +107,7 @@ fn qwen3_layer() -> DecoderLayer {
         heads,
         kv_heads: kv,
         head_dim: d,
+        gated: false,
         eps: 1e-6,
         act: Activation::Silu,
         input_norm: norm(hidden),

@@ -34,7 +34,10 @@
 //! - `agentMessage` (`send#AgentLeg`) sends a JSON message to the worker (`say`, `clear`);
 //! - a say's text is the leg's caption ([`super::captions::said`]) when its audio starts to play on the leg's played
 //!   clock (its `say.first_audio` there), so the call's captions never transcribe the agent
-//!   (plans/archive/Machine-Learning.md §2.8); a say cleared before it plays has none.
+//!   (plans/archive/Machine-Learning.md §2.8); a say cleared before it plays has none;
+//! - with `hear` `live` (the built-in worker's alone; docs/ai/Assist.md, "Talking in a call") the server's `live.open` names a
+//!   leg, and until the worker's `live.ended` the worker hears that leg's voice and no other, what it said just before first
+//!   ([`super::leads`]). What the leg asks for (`live.ask`) goes to `hear#CallAssist`.
 //!
 //! The thread ends with `stopAgent` (`leave#AgentLeg`), when the room closes, or when the worker goes; then the event
 //! service gets `{type: 'agent.ended', reason}` and, when the agent did not stop on its own, `leave#AgentLeg` closes
@@ -65,6 +68,8 @@ use super::Command;
 pub(crate) const IN_RATE: u32 = 16_000;
 /// The rate the worker's audio comes at.
 pub(crate) const OUT_RATE: u32 = 24_000;
+/// The first byte of a message with what a leg said before its conversation began; that of all others is the leg, 0.
+pub(crate) const LEAD_BYTE: u8 = 1;
 /// The media rate.
 const ROOM_RATE: u32 = 48_000;
 /// The most frames that wait in the source: what a `clear` cannot take back.
@@ -91,7 +96,15 @@ const DEFAULT_EVENTS: &[&str] = &[
     "say.error",
 ];
 /// The events every leg gets when `roomEvents` is not given.
-const DEFAULT_ROOM_EVENTS: &[&str] = &["say.visemes", "clear", "barge", "vad.start", "vad.end"];
+const DEFAULT_ROOM_EVENTS: &[&str] = &[
+    "say.visemes",
+    "clear",
+    "barge",
+    "vad.start",
+    "vad.end",
+    "live.began",
+    "live.ended",
+];
 
 /// What `startAgent` carries.
 #[derive(Debug, Clone, Default)]
@@ -406,8 +419,22 @@ fn names(given: Option<&Vec<String>>, default: &[&str]) -> Vec<String> {
         .unwrap_or_else(|| default.iter().map(|s| (*s).to_string()).collect())
 }
 
+/// Whom the worker talks with, with `hear` `live`.
+#[derive(Default)]
+struct Live {
+    leads: super::leads::Leads,
+    /// The leg it hears, and the number of the last `live.open` of it.
+    ear: Option<(String, u64)>,
+    opened: u64,
+    /// Where what the leg asks for goes.
+    asks: Option<Asks>,
+}
+
+type Asks = Box<dyn FnMut(super::captions::Said) + Send>;
+
 struct Agent {
     leg: String,
+    live: Option<Live>,
     transport: Box<dyn Transport>,
     source: PcmSource,
     consumer: super::media::Consumer,
@@ -446,7 +473,9 @@ impl SaidLines {
     pub(crate) fn event(&mut self, event: &Json, clock: &Clock) {
         match event.get("type").and_then(Json::as_str).unwrap_or_default() {
             "say.first_audio" => {
-                if let Some(text) = self.texts.remove(&say_id(event)) {
+                // a say of the worker's own comes with its text
+                let own = || event.get("text").and_then(Json::as_str).map(str::to_string);
+                if let Some(text) = self.texts.remove(&say_id(event)).or_else(own) {
                     let from = event.get("from_ms").and_then(Json::as_f64).unwrap_or(0.0);
                     let frame = (clock.played_ms(from).max(0.0) / FRAME_MS as f64) as u64;
                     self.waiting.push_back((frame, text));
@@ -490,7 +519,15 @@ impl Agent {
             options,
             &moqui_core::context::conf_env::setting_or_property,
         )?;
-        Agent::attach(room, options, transport)
+        let mut agent = Agent::attach(room, options, transport)?;
+        if let Some(live) = &mut agent.live {
+            let call = options.call.clone();
+            let hearer = super::captions::Hearer::start(factory, room, &call).ok_or("refused")?;
+            live.asks = Some(Box::new(move |said| {
+                hearer.hear(&call, said);
+            }));
+        }
+        Ok(agent)
     }
 
     /// Starts the worker's session over `transport` (`session.start`, this side's rates over `options.session`) and
@@ -508,6 +545,7 @@ impl Agent {
         let consumer = super::media::attach(room, Kinds::Audio, CONSUMER_QUEUE)?;
         Ok(Agent {
             leg: options.leg.clone(),
+            live: wants_live(options).then(Live::default),
             transport,
             source,
             consumer,
@@ -520,6 +558,38 @@ impl Agent {
             room_events: names(options.room_events.as_ref(), DEFAULT_ROOM_EVENTS),
             captions: SaidLines::default(),
         })
+    }
+
+    /// A `live.open` for the worker: it hears that leg from here on. Out: what the leg said just before; none for another
+    /// message.
+    fn opens(&mut self, message: &mut Json) -> Option<Vec<i16>> {
+        let live = self.live.as_mut().filter(|_| message["type"] == "live.open")?;
+        let leg = message["leg"].as_str().unwrap_or_default().to_string();
+        live.opened += 1;
+        message["n"] = json!(live.opened);
+        let lead = live.leads.said(&leg);
+        live.ear = Some((leg, live.opened));
+        Some(lead)
+    }
+
+    /// A worker event of the live voice.
+    fn talks(&mut self, kind: &str, event: &Json) {
+        let Some(live) = &mut self.live else { return };
+        let text = |name: &str| event[name].as_str().unwrap_or_default().to_string();
+        match kind {
+            // one opened again since then goes on
+            "live.ended" if live.ear.as_ref().is_some_and(|(_, n)| event["n"] == *n) => live.ear = None,
+            "live.ask" => {
+                if let Some(asks) = &mut live.asks {
+                    asks(super::captions::Said {
+                        leg: text("leg"),
+                        text: text("text"),
+                        ask: Some(text("kind")),
+                    });
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Runs until stopped, the room closes or the worker goes: the reason.
@@ -541,11 +611,19 @@ impl Agent {
                     return "stopped".to_string();
                 }
                 Ok(AgentCommand::Send(text)) => {
-                    if let Ok(message) = serde_json::from_str::<Json>(&text) {
-                        self.captions.sent(&message);
-                    }
+                    let mut message = serde_json::from_str::<Json>(&text).unwrap_or_default();
+                    self.captions.sent(&message);
+                    let lead = self.opens(&mut message);
+                    let text = if lead.is_some() { message.to_string() } else { text };
                     if self.transport.send(Msg::Text(text)).is_err() {
                         return "workerClosed".to_string();
+                    }
+                    if let Some(lead) = lead {
+                        let mut bytes = pcm_message(&lead);
+                        bytes[0] = LEAD_BYTE;
+                        if self.transport.send(Msg::Binary(bytes)).is_err() {
+                            return "workerClosed".to_string();
+                        }
                     }
                     continue;
                 }
@@ -567,6 +645,16 @@ impl Agent {
             heard.resize(FRAME, 0);
             down.clear();
             self.down.process(&heard, &mut down);
+            if let Some(live) = &mut self.live {
+                live.leads.tick(&self.room, &self.leg);
+                if let Some((leg, _)) = &live.ear {
+                    down.fill(0);
+                    if let Some(voice) = live.leads.now(leg) {
+                        down.clear();
+                        down.extend_from_slice(voice);
+                    }
+                }
+            }
             if self.transport.send(Msg::Binary(pcm_message(&down))).is_err() {
                 return "workerClosed".to_string();
             }
@@ -596,6 +684,7 @@ impl Agent {
                             self.captions.cleared(self.source.played_frames());
                         }
                         self.captions.event(&event, &self.clock);
+                        self.talks(&kind, &event);
                         if self.events.contains(&kind) {
                             sink.send(event.clone());
                         }
@@ -653,6 +742,11 @@ impl Agent {
     }
 }
 
+/// Whether the leg's worker is to hold live conversations.
+fn wants_live(options: &StartOptions) -> bool {
+    options.session.get("hear").and_then(Json::as_str) == Some("live")
+}
+
 /// The transport to the worker of the settings: a WebSocket to a `ws://` worker, or the built-in worker's channels
 /// for `local:`.
 fn connect(
@@ -662,6 +756,10 @@ fn connect(
     property: &dyn Fn(&str) -> String,
 ) -> Result<Box<dyn Transport>, &'static str> {
     let (url, authorization) = endpoint(property)?;
+    // what a live voice asks for is a director's request: from this process alone
+    if wants_live(options) && !url.starts_with(super::worker::SCHEME) {
+        return Err("notBuiltIn");
+    }
     if url.starts_with(super::worker::SCHEME) {
         let leg = super::worker::Leg {
             call: options.call.clone(),

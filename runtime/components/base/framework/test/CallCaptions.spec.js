@@ -109,6 +109,23 @@ function provider(present) {
     })
 }
 
+/** A model of this server bound to live (the conversation is moqui-llm's and the worker's tests), or none. */
+function liveModel(present) {
+    sys(() => {
+        ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "live", modelId: "SPEC_LIVE"}).deleteAll()
+        ec.entity.find("moqui.llm.LlmModel").condition("modelId", "SPEC_LIVE").deleteAll()
+        if (!present) return
+        for (const [entity, fields] of [
+            ["moqui.llm.LlmModel", {modelId: "SPEC_LIVE", llmEndpointId: "local", providerModel: "fake:live", tier: "fast"}],
+            ["moqui.llm.LlmFeatureBinding", {featureId: "live", modelId: "SPEC_LIVE", reasoningLevel: "none"}],
+        ]) {
+            const row = ec.entity.makeValue(entity)
+            row.setFields(fields, true, null, null)
+            row.create()
+        }
+    })
+}
+
 /** A WAV of `samples` of 16 kHz mono silence. */
 function silentWav(samples) {
     const bytes = new Uint8Array(44 + samples * 2)
@@ -404,13 +421,36 @@ feature("a host lets Assist listen and chooses the members who may ask it, never
             const restarted = captions(A, "start#CallAssist", theCall)
             const captionsOff = captions(B, "stop#Captions", theCall)
             const afterCaptionsOff = {row: row(), legs: agentLegs()}
+            // talking: with a model here bound to live and the built-in worker alone, and off with Assist
+            const talk = {callSessionId: id, live: true}
+            const noLive = captions(A, "start#CallAssist", talk)
+            liveModel(true)
+            const live = {}
+            try {
+                live.elsewhere = withConf("calls/agent@url", "ws://127.0.0.1:9", () => captions(A, "start#CallAssist", talk))
+                live.offered = captions(A, "get#CaptionState", theCall)
+                live.started = captions(A, "start#CallAssist", talk)
+                live.row = row()
+                live.stopped = captions(A, "stop#CallAssist", theCall)
+                live.after = row()
+                captions(A, "stop#Captions", theCall)
+            } finally { liveModel(false) }
             sys(() => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", guestId).deleteAll())
             return {noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view,
-                host, guest, stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}
+                host, guest, stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff, noLive, live}
         }))
     },
     then({noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view, host, guest,
-          stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}) {
+          stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff, noLive, live}) {
+        noLive.reasonCode == "noLive"
+        live.elsewhere.reasonCode == "noLive"
+        live.offered.captions.assistLiveAllowed == true
+        live.started.errors == ""
+        live.started.captions.assistLive == true
+        live.row.assistLive == "Y"
+        live.stopped.captions.assistLive == false
+        live.after.assistLive == "N"
+        started.captions.assistLive == false
         noRoom.reasonCode == "noRoom"
         byMember.reasonCode == "notAllowed"
         noVoice.reasonCode == "noVoice"
