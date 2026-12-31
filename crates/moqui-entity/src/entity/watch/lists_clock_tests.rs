@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use super::super::super::now;
-use super::super::super::read::pause_lists;
+use super::super::super::read::{self, pause_lists};
 use super::super::{limited, live, part, session, tab, text, THING};
 use super::grounds::{by_map, things_of};
 use super::waits::strike;
@@ -53,6 +53,10 @@ fn a_part_with_a_list_that_is_not_held_is_looked_at_by_the_clock() {
     );
     page(&facade, "ann", || drop(find(&facade, BUSY).use_cache(false).list()));
     assert_eq!(unheld(&facade, "ann"), main, "not followed");
+    page(&facade, "ann", || open_tasks(&facade));
+    // as a nearest find says it before its query
+    page(&facade, "ann", || read::not_followed(&facade, TASK));
+    assert_eq!(unheld(&facade, "ann"), main, "nor is a nearest find");
 
     // what is no list, one of what is not watched at all, and one that is read for a write
     page(&facade, "ann", || {
