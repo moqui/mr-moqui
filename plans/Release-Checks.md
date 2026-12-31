@@ -97,8 +97,8 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
 - **Without any request,** the app knows its own build date. A build older than a set age says so in the same
   places, so an app that never asks still tells its user to look.
 - **Web tabs** ([Autofill-Tools §3.2](archive/Autofill-Tools.md#32-isolation-of-a-web-tab)): an app that is behind a
-  `security` release, or past the age, shows a warning in the browser's chrome on every web tab. It does not turn
-  them off. A setting can make it do so (links then open the system browser), off by default (D3).
+  `security` release, or past the age, shows a warning in the browser's chrome on every website's tab. It does not turn
+  them off. They are the user's choice in the first place, off by default (D3).
 - **A build with no update feed** (a distribution's package, a build of one's own) reads the product feed for the
   notice alone, and describes it the same way: that feed's URL, which has no variables.
 - **A node in the app** is updated with the app, so the server's check (§2.4) is not offered there and the app's
@@ -175,7 +175,7 @@ hand. Each is checked on its own: one that fails is logged by name and shown as 
 |---|---|---|
 | RC1 | **The project's watch and the feed:** the scheduled pipeline for Chromium and CEF; the release feed written by the release process, with `security` and the app's Chromium version | A behind pin opens an issue; a release updates the feed |
 | RC2 | **Servers and components:** the `release-check` conf (off), the check by hand, the job, `ReleaseStatus`, the readiness provider, the notification, the component sources with `source-url` and `release-feed`, the columns on System › Components, a manager's Instances | With the check on, a newer framework or component release is in "Needs attention" and notified once; with it off, the server makes no request |
-| RC3 | **Apps:** the daily check, its switch and its description (Privacy), built as the release tag check (§2.3); left: the `security` mark from the notice feed, the age notice, the warning on web tabs when behind and the setting that turns them off, the client older than its server | An app behind a security release says so in the tray and on every web tab |
+| RC3 | **Apps:** the daily check, its switch and its description (Privacy), built as the release tag check (§2.3); left: the `security` mark from the notice feed, the age notice, the warning on web tabs when behind, the client older than its server | An app behind a security release says so in the tray and on every web tab |
 
 RC2 depends on nothing else. RC1 and RC3 were to be done before Autofill-Tools' web tabs (AT3) are in a release; for
 0.1.0 the web tabs ship with links to the system browser by default and a warning by the setting that sends them to
@@ -199,12 +199,12 @@ D2, D3 and D7 are the user's of 2026-11-30, D8 and D9 of 2026-12-17; the rest ar
 |---|---|---|
 | D1 | A check never installs: updating stays an administrator's or a user's act | |
 | D2 | A server's release check is off by default, an option for those who want it | Private by default: a server asks nobody anything unasked |
-| D3 | An app behind a security release warns on web tabs and does not turn them off; turning them off is a setting, off by default | The user decides |
+| D3 | An app behind a security release warns on web tabs and does not turn them off. Websites in tabs are a setting, off until the user turns it on (2026-12-30; MR Moqui's own tabs are always there) | The user decides |
 | D4 | A component is checked through its git remote's refs and version tags; a release feed only adds the security mark and notes | One mechanism for every git host, no API and no token for a public repository |
 | D5 | Results are readiness checks, shown in "Needs attention" and Health, with one notification per release | No new screen; the places administrators already read |
 | D6 | The app also warns by its own build's age, with no request | A notice that needs no network and tells nobody |
 | D7 | The desktop app's daily check is on by default, with the tray's switch, and the app and Privacy say exactly what it asks: the URLs, what a request carries, when, and what is done with the answer | It is a browser, so it should learn of a security release; those who check on such things can see and verify it |
-| D8 | For 0.1.0, links from the desktop app open in the system browser by default; the setting that sends them to web tabs carries the warning that the tabs' Chromium can fall behind its security releases | The public internet goes to the user's own browser until the project watches Chromium (RC1) |
+| D8 | For 0.1.0, links from the desktop app open in the system browser by default, also with websites in tabs on; the second setting that sends them to web tabs carries the warning that the tabs' Chromium can fall behind its security releases | The public internet goes to the user's own browser until the project watches Chromium (RC1) |
 | D9 | The apps' daily check compares the app's version with the release repository's latest version tag, whether or not the release has a download of the app's kind | A build from source, or for a system with no download, learns of a release too |
 
 ## 6. Open points

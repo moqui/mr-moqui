@@ -60,10 +60,10 @@ Android checks at each update.
 
 ## Before you use them
 
-- **The built-in browser.** The desktop app has a built-in browser (web tabs) on its own copy of Chromium, the version
-  the app was built with. Until the project's update pipeline follows Chromium's security releases, that copy can fall
-  behind them. Links from the app open in your regular browser by default; if you turn on "Open links to other sites in
-  a tab" (the tabs' menu, ⋯, Settings), use the built-in browser for your MR Moqui servers and sites you trust, and your
+- **The built-in browser.** The desktop app can open websites in its tabs on its own copy of Chromium, the version
+  the app was built with, once you turn that on ("Websites in tabs…" in the tray). Until the project's update pipeline follows Chromium's security releases, that copy can fall
+  behind them. Links from the app open in your regular browser by default; if you turn on "Open the
+  app's links to websites there too" as well, use the built-in browser for your MR Moqui servers and sites you trust, and your
   regular browser for the public internet.
 - **The macOS app has no Apple Developer ID.** The app is signed ad hoc, and is not notarized, so macOS refuses to
   open it at first: open it once, then choose Open Anyway in System Settings › Privacy & Security. For the server

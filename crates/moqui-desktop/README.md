@@ -12,7 +12,7 @@ a remote server (configuration 3, MD3 and MD4).
   and SSH are off at first in both, and search runs on Postgres.
 - The window shows a splash page, then the node's `/qapps`. Links to other sites, and `mailto:`, `tel:` and `sip:`
   links, open in the system browser or handler.
-- Closing the window hides it to the tray, which a notification says the first time (`closed-told` in the config
+- Every window has tabs of the app's pages ([Windows and tabs](#windows-and-tabs)). Closing the main window hides it to the tray, which a notification says the first time (`closed-told` in the config
   directory); a left click on the tray icon (on macOS the menu's Show MR Moqui) brings it back. Quit (tray menu or ⌘Q)
   stops the node and its Postgres.
 
@@ -157,7 +157,7 @@ The node and a signed-in remote app window get `moquiDesktop.printing` with `set
 The host fetches each allowed shipment file with the account's credentials. PNG needs the physical
 width and height. Automatic jobs use the issued label ID once per account on the workstation. An
 uncertain submission requires checking the queue before manually reprinting. A queue receipt
-confirms submission only. Web tabs and the bundled client home have no desktop printing command.
+confirms submission only. Websites in tabs and the bundled client home have no desktop printing command.
 
 ## Client of a server
 
@@ -243,18 +243,31 @@ shows, never a server's page.
   page by `moqui.call.hostAction`, so the page owns the call and its media; only the mini window's page may call its
   `call_mini_*` commands.
 
-## Web tabs
+## Windows and tabs
 
-Choose "Web tabs…" from the tray (the menu bar icon on macOS) to open a first tab or change where links open.
-Links to other sites open in the system browser by default.
+What the user sees is in [Desktop-Client, Windows and tabs](../../docs/ui/Desktop-Client.md#windows-and-tabs). Windows are
+`main` and `win-<n>`; each has a strip, the webview `chrome` or `chrome-win-<n>` (`splash/chrome.html`). A webview's label
+says what its page may do: `main` (Home), `page-<n>` (the node's page in a tab), `remote-<n>` (a client's server's) and
+`web-<n>` (a website, nothing).
+
+- `src/pages.rs`: opens MR Moqui's pages in tabs and windows, their capability, links that ask for a new window, closing
+  (the page is asked, and its tab goes once CEF has closed it), moving a tab.
+- `src/browser/mod.rs`: the tabs of each window, the layout and what is in front; `keys.rs`: the keys, which a page of the
+  app gets first.
+- Home stays covered behind a tab in front, never hidden, so calls and timers go on; the other tabs behind are hidden.
+
+## Websites in tabs
+
+Off until the user turns it on (`websites` in `browser/settings.json`; `store::migrate` keeps it for who used web tabs
+before the setting). Links to other sites open in the system browser by default even then.
 
 `src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/archive/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
-pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its
+pages in child webviews `web-<n>` of any window, under its chrome (`browser/chrome.rs`, `splash/chrome.html`, its
 `browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
 IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
 `*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
 or incognito for a private tab) and its new windows tabs. The runtime's hooks (`web_hooks`, `browser/site.rs`) give the
-chrome a tab's keys before the page (⌘F or Ctrl+F finds, ⌘L, ⌘T, ⌘W), the find's count, its permission requests with
+chrome a website's keys before the page (⌘F or Ctrl+F finds, ⌘L, ⌘N, ⌘T, ⌘W, the tab keys), the find's count, its permission requests with
 their origin (camera, microphone and location asked in the chrome, answered once, for the site or blocked, kept in the
 profile's `permissions.json`; anything else refused) and a server's HTTP authentication (the vault's sign-ins for that
 origin, or typed). An account's tabs close when it signs out. On macOS the render processes are the
@@ -264,7 +277,7 @@ covers the app's webview under the tab in front, never hides it, or shows it as 
 `moqui-browse` and opens its tray, or the screen of a count, and goes back when the column ends). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
 stays_on`) open in the system browser unless the setting says a tab (off by default, with a warning beside it: the
 tabs' Chromium can fall behind its security releases). History, bookmarks and the settings are JSON
-under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromium's sandbox is off
+under `browser/` in the config folder (`browser/store.rs`). No website opens in a tab where Chromium's sandbox is off
 (`os::sandbox::web_tabs_allowed`). A webview is made and a window asked off the main thread: every command of the
 tools and the browser is async, as a getter called from an IPC command on the main thread waits on itself.
 
@@ -412,7 +425,7 @@ in a Flatpak):
 The Flatpak's launcher gives Chromium its process sandbox through zypak ([Build-Test, The
 Flatpak](../../docs/Build-Test.md#the-flatpak)); the `.deb` installs `chrome-sandbox` setuid root. An AppImage needs a usable user namespace or an external
 sandbox helper ([Build-Test](../../docs/Build-Test.md#desktop-app)). On Windows this runtime lacks a sandbox broker.
-When Chromium starts without its process sandbox, the app disables web tabs, shows a warning once per config directory
+When Chromium starts without its process sandbox, the app opens no website in its tabs, shows a warning once per config directory
 (`src/os/sandbox.rs`, the file `sandbox-warned`) and logs it at every start.
 
 ## Test
