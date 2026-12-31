@@ -599,8 +599,8 @@ pub(crate) fn forget(app: &AppHandle, profile: &str, origin: &str, name: &str) -
     Ok(())
 }
 
-/// What a key of a tab does in the chrome, before the page sees it: `find` (⌘F or Ctrl+F), `address` (⌘L), `new-tab`
-/// (⌘T), `close-tab` (⌘W); any other key is the page's.
+/// What a key of a website does in the chrome, before the page sees it: `find` (⌘F or Ctrl+F), `address` (⌘L); any other
+/// key is the tabs' (`keys::action`) or the page's.
 pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
     if !key.down || !key.primary() || key.alt {
         return None;
@@ -608,8 +608,6 @@ pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
     match (key.key_code, key.shift) {
         (70, false) => Some("find"),
         (76, false) => Some("address"),
-        (84, false) => Some("new-tab"),
-        (87, false) => Some("close-tab"),
         _ => None,
     }
 }
@@ -617,6 +615,9 @@ pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
 /// A key of tab `label`: the chrome's when it names one of its actions (or Escape while a find is open), else the
 /// page's.
 fn tab_key(app: &AppHandle, label: &str, key: &WebKey) -> bool {
+    if super::keys::pressed(app, label, key) {
+        return true;
+    }
     let Some(tab) = super::tab_of(app, label) else {
         return false;
     };
@@ -632,9 +633,7 @@ fn tab_key(app: &AppHandle, label: &str, key: &WebKey) -> bool {
         let window = super::window_of(&handle, tab);
         if let Some(chrome) = handle.get_webview(&chrome::label_in(&window)) {
             let _ = chrome.eval(format!("window.browserKey && window.browserKey({})", json!(action)));
-            if action != "close-tab" {
-                let _ = chrome.set_focus();
-            }
+            let _ = chrome.set_focus();
         }
     });
     true

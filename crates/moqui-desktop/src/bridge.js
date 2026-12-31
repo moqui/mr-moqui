@@ -361,6 +361,14 @@
         // Comms app the OS's links open is the node's conf's, which the host reads, never a page's (SEC-CLI-05)
         const own = { printing };
         if (inProcess) own.socket = (url) => new HostSocket(url);
+        // a page in a tab beside Home (src/pages.rs), which owns the calls, the notifications, the counts and the presence:
+        // as in an app window, a call opens there (WebrootCall.js inAppWindow)
+        if (window.__moquiPageTab) {
+            if (pageCommands.secureScreen) own.secureScreen = pageCommands.secureScreen;
+            window.moquiDesktop = Object.freeze(Object.assign({ openExternal: pageCommands.openExternal,
+                openInShell: (path) => ask("open_in_shell", { path: String(path || "") }) }, capture, own));
+            return;
+        }
         window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands, own));
         // A sidecar asks every caller for its first administrator's setup secret, its window too (any account of the
         // computer reaches its loopback port, SEC-CLI-101): the host made it and hands it here only, to the Login form.

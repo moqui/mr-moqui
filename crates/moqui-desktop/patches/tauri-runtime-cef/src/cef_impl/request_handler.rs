@@ -164,9 +164,49 @@ wrap_with_args! {
     request_filter: Option<Arc<crate::WebRequestFilter>>,
     // MR Moqui patch: a web content browser's HTTP authentication, to the application
     auth_hook: Option<Arc<crate::WebAuthHook>>,
+    // MR Moqui patch: the application's handler of new windows, for a link opened in a new tab
+    new_window_handler: Option<Arc<tauri_runtime::webview::NewWindowHandler<T, crate::CefRuntime<T>>>>,
   }
 
   impl RequestHandler {
+    /// MR Moqui patch: a link opened with Ctrl, Shift or the middle button is a new window the application decides on, as
+    /// `window.open` is (`on_before_popup`). Unhandled, Chromium put the new page in this browser's place. There is no
+    /// opener to keep, so an answer of `Allow` opens nothing.
+    fn on_open_urlfrom_tab(
+      &self,
+      browser: Option<&mut Browser>,
+      _frame: Option<&mut Frame>,
+      target_url: Option<&CefString>,
+      target_disposition: WindowOpenDisposition,
+      user_gesture: ::std::os::raw::c_int,
+    ) -> ::std::os::raw::c_int {
+      use cef::sys::cef_window_open_disposition_t as Disposition;
+      let elsewhere = [
+        Disposition::CEF_WOD_SINGLETON_TAB,
+        Disposition::CEF_WOD_NEW_FOREGROUND_TAB,
+        Disposition::CEF_WOD_NEW_BACKGROUND_TAB,
+        Disposition::CEF_WOD_NEW_POPUP,
+        Disposition::CEF_WOD_NEW_WINDOW,
+        Disposition::CEF_WOD_OFF_THE_RECORD,
+        Disposition::CEF_WOD_SWITCH_TO_TAB,
+        Disposition::CEF_WOD_NEW_SPLIT_VIEW,
+      ];
+      if !elsewhere.contains(target_disposition.as_ref()) {
+        return 0;
+      }
+      let url = target_url.and_then(|url| url::Url::parse(&url.to_string()).ok());
+      if let (Some(handler), Some(url)) = (&self.new_window_handler, url) {
+        let source = browser
+          .and_then(|browser| browser.main_frame())
+          .and_then(|frame| url::Url::parse(&CefString::from(&frame.url()).to_string()).ok());
+        let opener = crate::NewWindowOpener::new(source);
+        crate::web_hooks::deciding_by(user_gesture != 0, || {
+          handler(url, tauri_runtime::webview::NewWindowFeatures::new(None, None, opener))
+        });
+      }
+      1
+    }
+
     /// MR Moqui patch: a server's (or a proxy's) request for HTTP authentication, answered by the application's hook
     /// later; with none, cancelled at once, as the published runtime did.
     fn auth_credentials(

@@ -29,6 +29,7 @@ mod client;
 mod download;
 mod node;
 mod os;
+mod pages;
 mod pdf;
 mod printing;
 mod runtime_dir;
@@ -45,8 +46,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use node::{Event, Node};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_runtime_cef::WebviewWindowBuilderCefExt;
 
 /// The node of this app, until it quits, and what it was started with, for a restart.
 #[derive(Default)]
@@ -241,7 +242,6 @@ fn cef() -> tauri_runtime_cef::Cef {
 /// The window, on the splash page until the node answers. Links off the node go to the system browser.
 fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<WebviewWindow> {
     let navigation = Arc::clone(origin);
-    let popup = Arc::clone(origin);
     let linking = app.clone();
     let popping = app.clone();
     // Where the window opens, known before it does: its first navigation is checked against it.
@@ -254,21 +254,15 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
         .on_download(bridge::on_download)
         .on_permission_request(bridge::on_permission)
         .on_page_load(|window, payload| {
-            // a page of the node in process loses its sockets when it loads again
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                if let Some(sockets) = window.app_handle().try_state::<moqui_client::bridge::Sockets>() {
-                    sockets.close_for(window.label());
-                }
+                bridge::page_left(window.app_handle(), window.label());
             }
         })
         .on_navigation(move |url| stays_in_app(&linking, url, navigation.get()))
-        .on_new_window(move |url, _features| {
-            if stays_in_app(&popping, &url, popup.get()) {
-                NewWindowResponse::Allow
-            } else {
-                NewWindowResponse::Deny
-            }
+        .on_new_window(move |url, features| {
+            pages::new_window(&popping, browser::MAIN, &url, features.size().is_some())
         })
+        .web_hooks(pages::hooks(app, browser::MAIN))
         .build()?;
     if let Ok(opened) = window.url() {
         if matches!(opened.scheme(), "http" | "https") && opened.origin() != splash::base().origin() {
@@ -723,6 +717,8 @@ fn node_listens(app: &AppHandle, origin: &OnceLock<Url>, qapps: &str) {
                     start_failed(app, &format!("could not open {qapps}: {err}"));
                 }
             }
+            pages::reload(app);
+            browser::chrome::tell(app);
         }
         Err(err) => start_failed(app, &format!("{qapps} is not a URL: {err}")),
     }

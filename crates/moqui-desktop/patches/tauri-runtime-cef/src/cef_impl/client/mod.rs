@@ -152,6 +152,7 @@ wrap_with_args! {
           },
           request_filter: self.request_filter.clone(),
           auth_hook: self.web_hooks.as_ref().and_then(|hooks| hooks.auth.clone()),
+          new_window_handler: self.handlers.new_window_handler.clone(),
         },
       ))
     }

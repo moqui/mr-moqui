@@ -32,6 +32,7 @@ use std::sync::Arc;
 use tauri::ipc::CapabilityBuilder;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl, WebviewWindowBuilder};
+use tauri_runtime_cef::WebviewWindowBuilderCefExt;
 
 use moqui_client_tauri::shell_load::{nonce_script, ShellLoad};
 use moqui_client_tauri::{ClientState, ShellHost};
@@ -481,7 +482,10 @@ fn shell_path_for(
 /// that account only while it is current.
 #[tauri::command(async)]
 pub(crate) fn open_in_shell(app: AppHandle, webview: tauri::Webview, path: String) -> Result<(), String> {
-    let client = app.try_state::<Client>().ok_or("Not a client of a server")?;
+    // a node's page in a tab: Home shows it
+    let Some(client) = app.try_state::<Client>() else {
+        return crate::pages::open_in_home(&app, &webview, &path);
+    };
     let label = webview.label().to_string();
     let window_account = moqui_lib::sync::lock(&client.windows)
         .iter()
@@ -557,6 +561,7 @@ pub(crate) fn shell_window(app: &AppHandle) -> tauri::Result<()> {
         let _ = stays_on(&url, SHELL_ORIGIN);
         NewWindowResponse::Deny
     })
+    .web_hooks(crate::pages::hooks(app, super::SHELL_WINDOW))
     .build()?;
     crate::browser::chrome::begin(app, super::SHELL_WINDOW);
     Ok(())

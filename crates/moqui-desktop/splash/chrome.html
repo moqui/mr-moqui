@@ -239,8 +239,9 @@
         }
         for (const tab of state.tabs) {
             const node = el("div", null, "tab" + (tab.id === state.front ? " front" : "") + (tab.private ? " private" : ""));
-            const name = el("span", (tab.loading ? "… " : "") + (tab.title || tab.url), "name");
-            node.title = tab.url;
+            const failed = tab.kind === "page" && tab.failed;
+            const name = el("span", (failed ? "⚠ " : tab.loading ? "… " : "") + (tab.title || tab.url), "name");
+            node.title = failed || (tab.kind === "page" ? tab.title : tab.url);
             const close = el("button", "×", "x");
             close.title = "Close the tab";
             close.addEventListener("click", (event) => { event.stopPropagation(); quiet("browser_close", { id: tab.id }); });
@@ -330,6 +331,7 @@
     }
 
     function renderMenu() {
+        $("new").disabled = !state.ready;
         $("menu").classList.toggle("open", !!state.expanded);
         $("linksInTabs").checked = state.settings.linksInTabs === true;
         $("tabsOff").checked = state.settings.tabsOff === true;
@@ -397,8 +399,6 @@
         if (action === "find") openFind();
         else if (action === "find-close") closeFind();
         else if (action === "address") { $("address").focus(); $("address").select(); }
-        else if (action === "new-tab") $("new").click();
-        else if (action === "close-tab" && current()) quiet("browser_close", { id: current().id });
     };
 
     // ---- what the site asks of the user: a permission, a server's sign-in ----
@@ -773,7 +773,7 @@
 
     // the menu over the window
     const expand = (on) => quiet("browser_expand", { on });
-    $("new").addEventListener("click", () => { expand(true); setTimeout(() => $("newAddress").focus(), 50); });
+    $("new").addEventListener("click", () => quiet("browser_new_tab"));
     $("more").addEventListener("click", () => { picking = null; expand(!state.expanded); renderPicker(); });
     $("menuClose").addEventListener("click", () => { picking = null; expand(false); });
     for (const button of document.querySelectorAll("[data-keep]")) {
@@ -829,8 +829,6 @@
         if (event.key === "Escape" && state.expanded) { picking = null; expand(false); }
         const mod = event.metaKey || event.ctrlKey;
         if (mod && event.key === "l" && front()) { event.preventDefault(); $("address").focus(); }
-        if (mod && event.key === "t") { event.preventDefault(); $("new").click(); }
-        if (mod && event.key === "w" && current()) { event.preventDefault(); quiet("browser_close", { id: current().id }); }
         if (mod && event.key === "f" && front()) { event.preventDefault(); openFind(); }
     });
     function openNew(isPrivate) {

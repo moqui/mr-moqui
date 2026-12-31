@@ -33,6 +33,7 @@ pub(crate) mod capture;
 pub(crate) mod chrome;
 pub(crate) mod fill;
 pub(crate) mod guard;
+pub(crate) mod keys;
 pub(crate) mod passkey;
 pub(crate) mod site;
 pub(crate) mod store;
@@ -78,7 +79,6 @@ pub(crate) struct Area {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A page of the app: the node's, or a client's server's.
-    #[cfg_attr(not(test), expect(dead_code))]
     Page,
     /// A website.
     Web,
@@ -303,6 +303,29 @@ pub(crate) fn last_window(app: &AppHandle) -> String {
     } else {
         MAIN.to_string()
     }
+}
+
+/// Whether tab `id` is the one in front of `window`.
+pub(crate) fn is_front(app: &AppHandle, window: &str, id: u32) -> bool {
+    moqui_lib::sync::lock(&browser(app).tabs)
+        .of(window)
+        .is_some_and(|tabs| tabs.front == Some(id) && !tabs.expanded)
+}
+
+/// Whether the main window shows Home, under no other tab nor its menu: whole, or as the side panel.
+pub(crate) fn home_shows(app: &AppHandle) -> bool {
+    moqui_lib::sync::lock(&browser(app).tabs)
+        .of(MAIN)
+        .is_none_or(|tabs| !tabs.expanded && (tabs.front.is_none() || tabs.column_told))
+}
+
+/// The labels of the tabs that show pages of the app.
+pub(crate) fn page_labels(app: &AppHandle) -> Vec<String> {
+    moqui_lib::sync::lock(&browser(app).tabs)
+        .all()
+        .filter(|(_, tab)| tab.kind == Kind::Page)
+        .map(|(_, tab)| tab.label.clone())
+        .collect()
 }
 
 /// The website in front in `window`; none when that is a page of the app.
@@ -682,7 +705,7 @@ pub(crate) fn window_of(app: &AppHandle, id: u32) -> String {
 }
 
 /// Change the tab of `label`, then tell the chrome in a moment.
-fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
+pub(crate) fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
     {
         let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
         let Some(tab) = tabs.labelled(label) else {
@@ -698,14 +721,31 @@ pub(crate) fn webview_of(app: &AppHandle, id: u32) -> Option<Webview> {
     app.get_webview(&label_of(id))
 }
 
-/// Close the website tab `id`; the tab before it comes in front, or Home when it was the last.
+/// Close tab `id`: a website at once; a page of the app is asked first ([`crate::pages::ask_close`]).
 pub(crate) fn close(app: &AppHandle, id: u32) {
+    let kind = moqui_lib::sync::lock(&browser(app).tabs)
+        .all()
+        .find(|(_, tab)| tab.id == id)
+        .map(|(_, tab)| tab.kind);
+    match kind {
+        Some(Kind::Web) => close_site(app, id),
+        Some(Kind::Page) => crate::pages::ask_close(app, id),
+        None => {}
+    }
+}
+
+fn close_site(app: &AppHandle, id: u32) {
     // what waited for the tab goes, and a grant given once is taken back while its webview is still there
     site::tab_moved(app, &label_of(id), None);
     passkey::tab_closed(app, id);
     if let Some(webview) = webview_of(app, id) {
         let _ = webview.close();
     }
+    gone(app, id);
+}
+
+/// Tab `id` has closed: the tab before it comes in front, or Home when it was the last.
+pub(crate) fn gone(app: &AppHandle, id: u32) {
     let at = window_of(app, id);
     moqui_lib::sync::lock(&browser(app).tabs).of_mut(&at).remove(id);
     relayout(app, &at);
@@ -719,6 +759,7 @@ pub(crate) fn close_profile_tabs(app: &AppHandle, profile: Option<&str>) {
         let tabs = moqui_lib::sync::lock(&browser(app).tabs);
         let ids: Vec<u32> = tabs
             .all()
+            .filter(|(_, tab)| tab.kind == Kind::Web)
             .filter(|(_, tab)| match profile {
                 Some(profile) => tab.profile == profile,
                 None => tab.profile != "node",
@@ -870,6 +911,9 @@ pub(crate) fn relayout(app: &AppHandle, window: &str) {
         moqui_lib::sync::lock(&browser(app).tabs).of_mut(window).column_told = placed.column;
         tell_column(app, placed.column);
     }
+    if window == MAIN {
+        crate::bridge::tell_focus(app, at.is_focused().unwrap_or(false));
+    }
     chrome::tell(app);
 }
 
@@ -914,6 +958,7 @@ pub(crate) fn state(app: &AppHandle, window: &str) -> Value {
     );
     asks["passkeys"] = json!(site.map(|tab| passkey::state_of(app, tab.id)).unwrap_or_default());
     json!({ "home": window == MAIN, "tabs": tabs, "front": front, "panel": panel, "expanded": expanded,
+            "ready": crate::pages::ready(app),
             "settings": settings.to_json(), "chromium": tauri_runtime_cef::chromium_version(), "asks": asks,
             "sandboxed": crate::os::sandbox::web_tabs_allowed() })
 }

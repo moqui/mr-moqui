@@ -60,7 +60,7 @@ const PERMISSIONS: [&str; 17] = [
 ];
 
 /// The sockets of the node's pages in process (`client::sockets`).
-const SOCKET_PERMISSIONS: [&str; 3] = ["allow-socket-open", "allow-socket-send", "allow-socket-close"];
+pub(crate) const SOCKET_PERMISSIONS: [&str; 3] = ["allow-socket-open", "allow-socket-send", "allow-socket-close"];
 
 /// The longest title and body of a notification, in characters; more is cut.
 const TITLE_MAX: usize = 200;
@@ -73,7 +73,7 @@ const URL_MAX: usize = 8192;
 pub(crate) struct Bridge {
     node: OnceLock<Url>,
     tray: Mutex<TrayState>,
-    /// The reasons each window's screen protection is held for, by window label ([`secure_screen`]).
+    /// The reasons a page holds its window's screen protection for, by the page's webview label ([`secure_screen`]).
     secured: Mutex<HashMap<String, BTreeSet<String>>>,
 }
 
@@ -185,6 +185,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::tools::call::call_mini_state,
             crate::tools::call::call_mini_act,
             crate::browser::chrome::browser_state,
+            crate::browser::chrome::browser_new_tab,
             crate::browser::chrome::browser_open,
             crate::browser::chrome::browser_close,
             crate::browser::chrome::browser_select,
@@ -239,6 +240,9 @@ pub(crate) fn node_started(app: &AppHandle, url: &Url) {
     if let Err(err) = app.add_capability(capability(&origin)) {
         tracing::error!("The page bridge is off: no capability for {origin}: {err}");
     }
+    if let Err(err) = app.add_capability(crate::pages::capability(&origin)) {
+        tracing::error!("The pages in tabs have no commands: no capability for {origin}: {err}");
+    }
     on_notification_click(app);
 }
 
@@ -257,6 +261,7 @@ fn on_notification_click(app: &AppHandle) {
             return;
         }
         crate::show_main(&handle);
+        crate::browser::show_app_page(&handle);
         let link = performed
             .notification()
             .and_then(|notification| notification.extra().get("link"));
@@ -299,8 +304,10 @@ pub(crate) fn focus_script(focused: bool) -> String {
     format!("window.__moquiWindowFocused = {focused};")
 }
 
-/// Tell the main window's page whether the user sees it (focused, not hidden to the tray).
+/// Tell Home whether the user sees it: its window `focused`, not hidden to the tray, and no other tab over it, behind
+/// which a message or a call would come unseen.
 pub(crate) fn tell_focus(app: &AppHandle, focused: bool) {
+    let focused = focused && crate::browser::home_shows(app);
     if let Some(window) = app.get_webview("main") {
         if let Err(err) = window.eval(focus_script(focused)) {
             tracing::debug!("The window was not told of its focus: {err}");
@@ -483,7 +490,7 @@ pub(crate) fn node_setup_secret(app: AppHandle) -> Option<String> {
 /// (`WDA_EXCLUDEFROMCAPTURE`); a Linux desktop cannot, where `bridge.js` offers no `secureScreen`.
 const SCREEN_PROTECTION: bool = cfg!(any(target_os = "macos", windows));
 
-/// Screen protection of the asking page's window for `reason` (`viewOnce` while a view-once photo is open, a room's
+/// Screen protection of the asking page's window for the page's `reason` (`viewOnce` while a view-once photo is open, a room's
 /// or the app's while such a setting holds), on or off: the window is kept out of screenshots and screen recording while
 /// any reason holds it, as the phone's `FLAG_SECURE` (plans/archive/Security-Review.md SEC-CLI-117). Whether it is on now:
 /// false where the OS has none, so the page says a screenshot cannot be stopped there.
@@ -493,17 +500,48 @@ pub(crate) fn secure_screen(app: AppHandle, webview: Webview, reason: String, on
     if reason.is_empty() {
         return false;
     }
-    let window = webview.window();
-    let held = {
+    {
         let state = app.state::<Bridge>();
         let mut secured = moqui_lib::sync::lock(&state.secured);
-        hold(secured.entry(window.label().to_string()).or_default(), &reason, on)
-    };
+        hold(secured.entry(webview.label().to_string()).or_default(), &reason, on);
+    }
+    protect(&webview.window()) && SCREEN_PROTECTION
+}
+
+/// Protect `window` while any page in it asks for it; answers whether it is.
+fn protect(window: &tauri::Window) -> bool {
+    let held = protected(window);
     if let Err(err) = window.set_content_protected(held) {
         tracing::warn!("The window's screen protection was not set: {err}");
         return false;
     }
-    held && SCREEN_PROTECTION
+    held
+}
+
+/// Whether a page in `window` holds its screen protection.
+fn protected(window: &tauri::Window) -> bool {
+    let state = window.state::<Bridge>();
+    let secured = moqui_lib::sync::lock(&state.secured);
+    window.webviews().iter().any(|page| holds(&secured, page.label()))
+}
+
+/// Whether the page `label` holds its window's protection for some reason.
+pub(crate) fn holds(secured: &HashMap<String, BTreeSet<String>>, label: &str) -> bool {
+    secured.get(label).is_some_and(|reasons| !reasons.is_empty())
+}
+
+/// The page in the webview `label` goes: it loads again, or its tab closed. Its sockets in the host go, and what it held
+/// its window's screen protection for.
+pub(crate) fn page_left(app: &AppHandle, label: &str) {
+    if let Some(sockets) = app.try_state::<moqui_client::bridge::Sockets>() {
+        sockets.close_for(label);
+    }
+    let held = moqui_lib::sync::lock(&app.state::<Bridge>().secured).remove(label);
+    if held.is_some_and(|reasons| !reasons.is_empty()) {
+        if let Some(webview) = app.get_webview(label) {
+            protect(&webview.window());
+        }
+    }
 }
 
 /// A picture of the asking page's own webview as it shows now, for Assist (js/WebrootAssistPicture.js, which covers what is
@@ -516,10 +554,7 @@ pub(crate) fn capture_page(
     webview: Webview,
     clip: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    let held = moqui_lib::sync::lock(&app.state::<Bridge>().secured)
-        .get(webview.window().label())
-        .is_some_and(|reasons| !reasons.is_empty());
-    if held {
+    if protected(&webview.window()) {
         return Err("The window is kept out of pictures now".to_string());
     }
     let mut params = serde_json::json!({ "format": "png", "fromSurface": true });

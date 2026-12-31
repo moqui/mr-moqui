@@ -1,0 +1,123 @@
+/*
+ * This software is in the public domain under CC0 1.0 Universal plus a
+ * Grant of Patent License.
+ *
+ * To the extent possible under law, the author(s) have dedicated all
+ * copyright and related and neighboring rights to this software to the
+ * public domain worldwide. This software is distributed without any
+ * warranty.
+ *
+ * You should have received a copy of the CC0 Public Domain Dedication
+ * along with this software (see the LICENSE.md file). If not, see
+ * <http://creativecommons.org/publicdomain/zero/1.0/>.
+ */
+
+//! The keys of the tabs, as a browser's: ⌘ or Ctrl with T for a new tab, W to close, 1 to 8 and 9 for a tab by its place
+//! and the last one, and Ctrl+Tab for the next. A page of the app hears them first and may keep them, as a terminal does
+//! its Ctrl+W (the runtime's `key_left` hook); a website does not, as in any browser (`site::hooks`).
+
+use tauri::AppHandle;
+use tauri_runtime_cef::WebKey;
+
+use super::{Tabs, MAIN};
+
+/// What a key does to a window's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    NewTab,
+    CloseTab,
+    Next,
+    Previous,
+    /// The tab at this place, from 0, Home counted.
+    At(usize),
+    Last,
+}
+
+/// What `key` does; none for a key of the page's.
+pub(crate) fn action(key: &WebKey) -> Option<Action> {
+    if !key.down || key.alt {
+        return None;
+    }
+    // Control and Tab on every OS
+    if key.key_code == 9 && key.control && !key.command {
+        return Some(if key.shift { Action::Previous } else { Action::Next });
+    }
+    if !key.primary() || key.shift {
+        return None;
+    }
+    match key.key_code {
+        84 => Some(Action::NewTab),
+        87 => Some(Action::CloseTab),
+        code @ 49..=56 => Some(Action::At(usize::try_from(code - 49).unwrap_or(0))),
+        57 => Some(Action::Last),
+        _ => None,
+    }
+}
+
+/// The tab that `action` goes to in a window's `tabs`, `home` for the window that has Home (`Some(None)`): around the ends
+/// for the next and the one before; none when there is no other.
+pub(crate) fn goes_to(tabs: &Tabs, home: bool, action: Action) -> Option<Option<u32>> {
+    let places: Vec<Option<u32>> = home
+        .then_some(None)
+        .into_iter()
+        .chain(tabs.tabs.iter().map(|tab| Some(tab.id)))
+        .collect();
+    let now = places.iter().position(|place| *place == tabs.front)?;
+    let to = match action {
+        Action::Next => (now + 1) % places.len(),
+        Action::Previous => (now + places.len() - 1) % places.len(),
+        Action::At(place) => place,
+        Action::Last => places.len() - 1,
+        Action::NewTab | Action::CloseTab => return None,
+    };
+    places.get(to).copied().filter(|_| to != now)
+}
+
+/// A key of the webview `label`: done off this thread (CEF's UI thread) when it is one of the tabs'.
+pub(crate) fn pressed(app: &AppHandle, label: &str, key: &WebKey) -> bool {
+    let Some(action) = action(key) else {
+        return false;
+    };
+    let (app, label) = (app.clone(), label.to_string());
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let window = app
+            .get_webview(&label)
+            .map_or_else(|| MAIN.to_string(), |webview| webview.window().label().to_string());
+        run(&app, &window, action);
+    });
+    true
+}
+
+/// Do `action` in `window`. Closing Home does nothing: it is always there.
+pub(crate) fn run(app: &AppHandle, window: &str, action: Action) {
+    let (front, to) = {
+        let tabs = moqui_lib::sync::lock(&super::browser(app).tabs);
+        let tabs = tabs.of(window);
+        (
+            tabs.and_then(|tabs| tabs.front),
+            tabs.and_then(|tabs| goes_to(tabs, window == MAIN, action)),
+        )
+    };
+    match action {
+        Action::NewTab => {
+            if let Err(err) = crate::pages::open(app, window, None) {
+                tracing::info!("No new tab: {err}");
+            }
+        }
+        Action::CloseTab => {
+            if let Some(id) = front {
+                super::close(app, id);
+            }
+        }
+        _ => {
+            if let Some(to) = to {
+                super::select(app, window, to);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "keys_tests.rs"]
+mod tests;

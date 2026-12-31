@@ -26,6 +26,8 @@ use tauri::ipc::CapabilityBuilder;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl, Window};
 
+use tauri_runtime_cef::WebviewBuilderCefExt;
+
 use super::{guard, store};
 
 /// The label of the main window's chrome; another window's ends with that window's (`chrome-win-1`).
@@ -44,8 +46,9 @@ pub(crate) fn label_in(window: &str) -> String {
 const TELL_AFTER: Duration = Duration::from_millis(80);
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 41] = [
+pub(crate) const PERMISSIONS: [&str; 42] = [
     "allow-browser-state",
+    "allow-browser-new-tab",
     "allow-browser-open",
     "allow-browser-close",
     "allow-browser-select",
@@ -149,6 +152,7 @@ pub(crate) fn ensure(app: &AppHandle, window: &Window) -> Result<(), String> {
         .width;
     let builder = WebviewBuilder::new(&label, WebviewUrl::App("chrome.html".into()))
         .on_navigation(move |url| stays(url, &base))
+        .web_hooks(crate::pages::hooks(app, &label))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .position(LogicalPosition::new(0.0, 0.0))
@@ -241,7 +245,14 @@ pub(crate) async fn browser_state(app: AppHandle, webview: Webview) -> Result<Va
     Ok(state(&app, &window))
 }
 
-/// A new tab on `address` (an address typed or picked), private or in the current profile.
+/// A new tab on the app's first page.
+#[tauri::command]
+pub(crate) async fn browser_new_tab(app: AppHandle, webview: Webview) -> Result<(), String> {
+    let window = caller(&webview)?;
+    crate::pages::open(&app, &window, None)
+}
+
+/// A new website tab on `address` (an address typed or picked), private or in the current profile.
 #[tauri::command]
 pub(crate) async fn browser_open(
     app: AppHandle,
