@@ -168,7 +168,7 @@ feature("in Calc a sheet is added, a formula over the data is typed in the bar, 
             return true
         })
         page.waitFor(() => window.walkTexts()[0][1] == window.walkCount)
-        page.evaluate(() => document.querySelector(".m-calc-formula").value) == "=COUNTA(Enumeration[enumId])"
+        page.waitFor(() => document.querySelector(".m-calc-formula").value == "=COUNTA(Enumeration[enumId])")
         // bold from the toolbar, then Undo
         page.evaluate(() => { document.querySelector('.m-calc-toolbar button[aria-label="Bold"]').click(); return true })
         page.waitFor(() => Number(getComputedStyle(document.querySelectorAll(".m-calc-grid .tabulator-row")[0].querySelectorAll(".tabulator-cell")[1]).fontWeight) >= 600)
@@ -273,7 +273,8 @@ feature("in Calc the fill handle fills down, a reference is pointed in from the 
         page.evaluate(() => { window.walkButton("Rows and columns").click(); return true })
         page.waitFor(() => Array.from(document.querySelectorAll(".q-menu .q-item")).some((item) => item.textContent.includes("Merge the cells selected")))
         page.evaluate(() => { Array.from(document.querySelectorAll(".q-menu .q-item")).find((item) => item.textContent.includes("Merge the cells selected")).click(); return true })
-        page.waitFor(() => document.querySelectorAll(".m-calc-grid .tabulator-cell.m-calc-merged").length == 4)
+        // the table is built again with the box, and then reads its cells
+        page.waitFor(() => Array.from(document.querySelectorAll(".m-calc-grid .tabulator-cell.m-calc-merged"), (cell) => cell.textContent).join() == "one box,one box,one box,one box")
         const merged = page.evaluate(() => {
             const slices = Array.from(document.querySelectorAll(".m-calc-grid .tabulator-cell.m-calc-merged .m-calc-box"))
             return { texts: slices.map((box) => box.textContent), lefts: slices.map((box) => box.style.left), width: slices[0].style.width }

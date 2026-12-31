@@ -118,11 +118,16 @@ feature("a page at which the browser stopped is drawn again only when the person
         open("PDF")
         isAt("(")
         page.settle()
-        // its button is in the frame, the first thing after the pages
         page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith("/ended.1.1")))
-        enter()
-        page.keyboard.press("Tab")
-        page.keyboard.press("Enter")
+        // its button is in the frame, the first thing after the pages; whether it is there yet cannot be seen from here, so it is
+        // pressed again when nothing came of it
+        const isAsked = () => page.evaluate(() => !Object.keys(localStorage).some((key) => key.endsWith("/ended.1.1")))
+        for (let tries = 0; tries < 5 && !isAsked(); tries++) {
+            enter()
+            page.keyboard.press("Tab")
+            page.keyboard.press("Enter")
+            for (let waits = 0; waits < 15 && !isAsked(); waits++) sleep(200)
+        }
         isDrawn()
     },
 })

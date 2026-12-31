@@ -248,7 +248,7 @@ fn artifact_group_detail_renders_as_html_with_the_shared_client() {
 
     // the form-single
     assert!(
-        html.contains("<form name=\"ArtifactGroupForm\" id=\"ArtifactGroupForm\" method=\"post\" action=\"/System/Access/ArtifactGroupDetail/updateArtifactGroup\">"),
+        html.contains("<form name=\"ArtifactGroupForm\" id=\"ArtifactGroupForm\" method=\"post\" action=\"/System/Access/ArtifactGroupDetail/updateArtifactGroup\" data-bg>"),
         "{html}"
     );
     assert!(

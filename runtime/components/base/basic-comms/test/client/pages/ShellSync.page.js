@@ -2466,7 +2466,7 @@ test("the strip over the web tabs has one badge for mail and messages where the 
         strip.document.close();
         await until(() => strip.browserChanged, "the strip");
         const shown = (counts) => {
-            strip.browserChanged({ tabs: [{ id: 1, title: "A page", url: "https://example.com/", refused: [], zoom: 1 }], front: 1, counts, call: null, settings: {} });
+            strip.browserChanged({ tabs: [{ id: 1, kind: "web", title: "A page", url: "https://example.com/", refused: [], zoom: 1 }], front: 1, counts, call: null, settings: {} });
             return Array.from(strip.document.querySelectorAll("#right button")).map((el) => [el.textContent, el.title]);
         };
         assert.deepEqual(shown({ chat: 4, email: 3, messages: 2 }), [["chat 4", "Show chat beside the page"], ["mail 5", "Show mail: 3, messages: 2 beside the page"]]);
