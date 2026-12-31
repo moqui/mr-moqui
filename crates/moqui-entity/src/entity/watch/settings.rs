@@ -19,6 +19,9 @@ use moqui_lib::node::MNode;
 /// What one watch costs in the index and its set, for the limit worked out from the memory limit (measured by the
 /// `watch_scale` test).
 pub const BYTES_PER_WATCH: u64 = 48;
+/// The least that the lists of an instance may take together. One of two equalities takes about 3,000 bytes; a page of lists
+/// of work for one whose filter names 50 projects takes 700,000 with all that the filter reads.
+pub(super) const LEAST_LIST_BYTES: usize = 16 * 1_024 * 1_024;
 /// The bounds of a limit that is worked out (`max-records` empty).
 pub const LEAST_RECORDS: usize = 50_000;
 pub const MOST_RECORDS: usize = 2_000_000;
@@ -30,12 +33,21 @@ pub struct Settings {
     pub expire_minutes: u64,
     /// The most watches of the instance; `None` is a share of the memory limit.
     pub max_records: Option<usize>,
-    /// The most of them one user may hold, in percent.
+    /// The most of them one user may hold, in percent, and of the memory of lists.
     pub max_user_percent: usize,
     pub max_tab_records: usize,
     pub max_user_tabs: usize,
     /// Rows of one find that are watched; the rest of a longer one are not.
     pub max_find_rows: usize,
+    /// The lists of one tab watched by their conditions; 0 watches none.
+    pub max_tab_lists: usize,
+    /// The conditions of one entity judged whole; one more is judged by an equality of it alone.
+    pub max_entity_lists: usize,
+    /// The questions to the database in one turn, half a second: whether a list's user may see a row, and whether what a
+    /// filter was made of is another now. So many of one user may wait for the next.
+    pub max_turn_asks: usize,
+    /// Those of one tab.
+    pub max_tab_asks: usize,
     /// Whether forms are edited together.
     pub co_edit: bool,
 }
@@ -50,6 +62,10 @@ impl Default for Settings {
             max_tab_records: 2_000,
             max_user_tabs: 50,
             max_find_rows: 250,
+            max_tab_lists: 100,
+            max_entity_lists: 1_000,
+            max_turn_asks: 100,
+            max_tab_asks: 10,
             co_edit: true,
         }
     }
@@ -79,6 +95,8 @@ impl Settings {
                 .filter(|value| *value > 0)
                 .unwrap_or(standard)
         };
+        // 0 is a limit too
+        let limit = |name: &str, standard: usize| text(name).and_then(|value| value.parse().ok()).unwrap_or(standard);
         Self {
             enabled: switch("enabled", standard.enabled),
             expire_minutes: number("expire-minutes", 15) as u64,
@@ -87,6 +105,10 @@ impl Settings {
             max_tab_records: number("max-tab-records", standard.max_tab_records),
             max_user_tabs: number("max-user-tabs", standard.max_user_tabs),
             max_find_rows: number("max-find-rows", standard.max_find_rows),
+            max_tab_lists: limit("max-tab-lists", standard.max_tab_lists),
+            max_entity_lists: limit("max-entity-lists", standard.max_entity_lists),
+            max_turn_asks: limit("max-turn-asks", standard.max_turn_asks),
+            max_tab_asks: limit("max-tab-asks", standard.max_tab_asks),
             co_edit: switch("co-edit", standard.co_edit),
         }
     }

@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use moqui_db::model::EntityDefinition;
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_vault::keys::Key32;
 
 pub use moqui_entity::entity::watch::*;
 
@@ -49,6 +50,8 @@ const RECORD_VISIBLE: &str = "org.moqui.chat.ChatServices.check#RecordVisible";
 
 /// The label of the key the records are hashed with, derived from the session cookie's, which a cluster shares.
 const HASH_LABEL: &str = "moqui entity watch v1";
+/// So of the key that the keys of rows are sealed with for the other members.
+const SEAL_LABEL: &str = "moqui entity watch row keys v1";
 
 /// A request's tab, as its header says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +114,10 @@ pub(crate) fn share_hash_key(facade: &EntityFacade) {
         Ok(_) => tracing::error!("Entity Watch works on this server alone: records were hashed before it started"),
         Err(err) => tracing::warn!("Entity Watch works on this server alone: {err}"),
     }
+    let seal_key = user::session::derived_cookie_key(SEAL_LABEL);
+    if let Some(key) = seal_key.ok().and_then(|key| Key32::from_slice(&key).ok()) {
+        facade.watches().set_seal_key(key);
+    }
 }
 
 /// What signed the request on this thread in, which its tab's watches end with. None for one with neither a session
@@ -132,21 +139,28 @@ thread_local! {
 
 /// The request on this thread is one of a terminal client in this process, until this is dropped ([`of_link`]).
 #[must_use = "the request is the link's only while this lives"]
-pub struct LinkRequest(Option<check::Check>);
+pub struct LinkRequest {
+    check: Option<check::Check>,
+    _rights: Option<read::Request>,
+}
 
 /// The render on this thread from here on is a request of the terminal client with the link `link`: what it reads is noted
 /// for the tab its header names, as a browser's request is, though it has no web session and no login key. `checks`: it only
-/// looks whether something changed (`watch/check.rs`), so it leaves nothing behind. Its user is signed in already.
-pub fn of_link(link: &Arc<str>, checks: bool) -> LinkRequest {
+/// looks whether something changed (`watch/check.rs`), so it leaves nothing behind. Its user is signed in already, and nothing of
+/// what they may see is read yet.
+pub fn of_link(facade: Option<&EntityFacade>, link: &Arc<str>, checks: bool) -> LinkRequest {
     LINK.with(|held| *held.borrow_mut() = Some(Arc::clone(link)));
-    LinkRequest(checks.then(check::start))
+    LinkRequest {
+        check: checks.then(check::start),
+        _rights: facade.map(read::begin_request),
+    }
 }
 
 impl LinkRequest {
     /// Whether it asked for something a check may not do, so what it answers is not the screen.
     #[must_use]
     pub fn refused(&self) -> bool {
-        self.0.is_some() && check::refused()
+        self.check.is_some() && check::refused()
     }
 }
 
@@ -195,11 +209,11 @@ pub(crate) fn origin() -> Origin {
     }
 }
 
-/// Run `work` and answer the records it read too: those of a render with [`crate::screen::RenderOptions::noted`], for a
-/// watch that stands with no tab. None when watching is off.
+/// Run `work` and answer the records and the lists it read too: those of a render with
+/// [`crate::screen::RenderOptions::noted`], for a watch that stands with no tab. None when watching is off.
 pub fn noted<T>(facade: &EntityFacade, work: impl FnOnce() -> T) -> (T, Option<read::Seen>) {
     let _primary = read::primary_only();
-    let reader = read::start(facade);
+    let reader = read::start_page(facade);
     let out = work();
     (out, reader.map(read::Reader::finish))
 }
@@ -339,6 +353,13 @@ pub(crate) fn ago_words() -> Option<serde_json::Value> {
     (!words.is_empty()).then(|| words.into())
 }
 
+/// A request that may load a part of a tab's page begins on this thread, before anything of its user is known: what it is read by
+/// counts from here on.
+pub(crate) fn begin_request(request: &web::WebRequest, facade: Option<&EntityFacade>) -> Option<read::Request> {
+    request.header(TAB_HEADER)?;
+    facade.map(read::begin_request)
+}
+
 /// Note what the request on this thread reads from now on, when it loads a part of a tab's page for a signed-in user at
 /// a browser or a terminal client: not for an agent's render, a presenter's or a picture's page, or one under a simulation.
 pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -> Option<Reading> {
@@ -364,7 +385,7 @@ pub(crate) fn reading(request: &web::WebRequest, facade: Option<EntityFacade>) -
     if check::checking() && facade.watches().may_check(&part.key, scope) {
         check::set_uncounted();
     }
-    let reader = read::start(&facade)?;
+    let reader = read::start_page(&facade)?;
     Some(Reading {
         facade,
         member: tab.member.to_string(),
@@ -401,12 +422,20 @@ impl Reading {
 
     /// Register what was read, once the answer is whole. A refused or failed one, and a redirect, watches nothing.
     pub(crate) fn done(self) {
-        let seen = self.reader.finish();
+        let mut seen = self.reader.finish();
         if web::output_status() != 200 || check::refused() {
             return;
         }
-        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen) {
-            self.facade.watches().register(self.part, seen);
+        let watches = self.facade.watches();
+        if !cluster::is_elsewhere(&self.facade, &self.member, &self.part) {
+            watches.register(self.part, seen);
+            return;
+        }
+        // its lists stay here, as a condition and the filter of a user leave no server
+        let lists = seen.split_lists();
+        let holds = watches.register_for(&self.member, self.part.clone(), lists);
+        if !cluster::send_part(&self.facade, &self.member, &self.part, &seen, holds) && holds {
+            watches.let_go(&self.member, &[AwayPart::of(&self.part)]);
         }
     }
 }

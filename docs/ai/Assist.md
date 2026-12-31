@@ -1912,8 +1912,9 @@ An agent that works with others on one document, or follows a record, need not r
   of a record watched by itself the names of its fields. Never a value or the text, which it reads with its other tools. The note
   is untrusted content (`<untrusted from="watch">`), as headings and names are written by others.
 - **What it may watch**:
-  - **A record on a screen**: `path`, or `path` with `entity` and `id`. The screen is rendered as the user, so its authorization, its
-    organization and its filters decide what is there. The one record is to be one the screen is about or names by its id: one it only
+  - **A screen, or a record on it**: `path`, or `path` with `entity` and `id`. The screen is rendered as the user, so its authorization, its
+    organization and its filters decide what is there. It is told of the records that the screen reads and of rows that come into its lists or
+    leave them, as a [tab is](../logic/Entity-Watch.md#lists). The one record is to be one the screen is about or names by its id: one it only
     reads is answered as one that is not there. A change is told only when what the screen shows is another, and with no field names.
   - **A record by itself**: `entity` with `id`, for a user with the permission `AgentWatchAll` (administrators have it), who may so
     watch all data. Not the entities that the generic data tools keep back; a field that is encrypted, `ai-opt-out` or named as a secret is
@@ -1938,7 +1939,8 @@ An agent that works with others on one document, or follows a record, need not r
 - **In a chat room** what a run writes after it waited is posted only when nobody from outside the organization has joined meanwhile.
 - **Settings**: `llm-facade/agent-watch` ([Run-Deploy](../Run-Deploy.md)). A watch is a row of `moqui.agent.AgentWatch`, which has the ids of who made a change and
   hashes of what the target was, and no text of it. Every server holds them all, and finds what no server told of by comparing the
-  hashes every five minutes. Another server learns of a new watch within half a minute, so what is changed there in the first
+  hashes every five minutes; of a screen that is not told, as it is another by the time alone too. A list that others write all the time is looked at
+  after three and then twelve times the quiet seconds, once a minute at least, for as long as the screen shows nothing new. Another server learns of a new watch within half a minute, so what is changed there in the first
   moments may be told up to two minutes late. A server holds the 20,000 oldest in force: past that the newest are told of nothing, and the log
   says so.
 - **An agent of another program** (Claude Code, Codex) watches over MCP or with `moqui watch`: [MCP, Watching for changes](MCP.md#watching-for-changes).

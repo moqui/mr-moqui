@@ -319,12 +319,12 @@ fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<Joi
 
 /// The `moqui` binary of this run ([`find_binary`]). A Debian or RPM package installs `bundle.externalBin` as
 /// `/usr/bin/moqui`, not beside the app's executable (`/usr/share/<product>/`); the AppImage, the macOS app and Windows
-/// keep it beside the executable.
+/// keep it beside the executable, as does the Flatpak, whose executable says it is the Debian package's it is made from.
 pub(super) fn binary() -> Result<PathBuf, String> {
     use tauri::utils::{config::BundleType, platform::bundle_type};
     let exe = std::env::current_exe().ok();
     let bin_dir = match bundle_type() {
-        Some(BundleType::Deb | BundleType::Rpm) => Some(Path::new("/usr/bin")),
+        Some(BundleType::Deb | BundleType::Rpm) if !crate::os::flatpak::here() => Some(Path::new("/usr/bin")),
         _ => exe.as_deref().and_then(Path::parent),
     };
     find_binary(

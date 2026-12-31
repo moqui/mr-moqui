@@ -39,6 +39,12 @@ pub enum LinkError {
     Auth(String),
     /// The server refused the call, or the worker did not return one.
     Remote(String),
+    /// A look at a part ([`crate::TabAsk::check`]) was told that the user does not have it, or with `gone` that there is no
+    /// such thing (any more).
+    Refused {
+        text: String,
+        gone: bool,
+    },
     /// The password was right and the account needs a second factor's code: the login dialog asks for it.
     Code(CodeAsk),
 }
@@ -52,7 +58,7 @@ impl std::fmt::Display for LinkError {
         match self {
             Self::Model(err) => write!(f, "{err}"),
             Self::Missing(path) => write!(f, "no screen at {path}"),
-            Self::Auth(text) | Self::Remote(text) => write!(f, "{text}"),
+            Self::Auth(text) | Self::Remote(text) | Self::Refused { text, .. } => write!(f, "{text}"),
             Self::Code(ask) => write!(f, "{}", ask.text),
         }
     }

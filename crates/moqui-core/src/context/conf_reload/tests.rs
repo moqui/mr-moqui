@@ -326,6 +326,36 @@ fn a_put_back_removes_the_element_a_set_made() {
     );
 }
 
+/// As above for an element that is one of several and named by a key, with two of its attributes set: once both are put
+/// back it goes, and one that a file has stays.
+#[test]
+fn a_put_back_removes_a_keyed_element_the_sets_made() {
+    let factory = factory(&RUNNING.replace("<entity-facade>", "<resource-facade/><entity-facade>"));
+    let before = MNode::parse_text("before", &factory.conf_text())
+        .unwrap()
+        .write_string();
+    let (path, read_only) = (
+        "resource-facade/disk-root[spec]@path",
+        "resource-facade/disk-root[spec]@read-only",
+    );
+    super::set_value(&factory, path, Some("/tmp/spec"), false).unwrap();
+    super::set_value(&factory, read_only, Some("false"), false).unwrap();
+    super::set_value(&factory, path, None, false).unwrap();
+    assert!(
+        factory.conf_text().contains("read-only=\"false\""),
+        "{}",
+        factory.conf_text()
+    );
+    super::set_value(&factory, read_only, None, false).unwrap();
+    let after = factory.conf_text();
+    assert!(!after.contains("disk-root"), "{after}");
+    let in_file = "webapp-list/webapp[webroot]@http-host";
+    super::set_value(&factory, in_file, Some("other"), false).unwrap();
+    super::set_value(&factory, in_file, None, false).unwrap();
+    let after = MNode::parse_text("after", &factory.conf_text()).unwrap().write_string();
+    assert_eq!(after, before);
+}
+
 /// A runtime directory of its own for a test that keeps settings in `.env`. Writing it also writes the process's loaded
 /// `.env` table, which a merge with no `.env` file reads (the view's tests): a test puts back what it kept there, and
 /// names elements no other test looks at.

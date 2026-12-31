@@ -91,7 +91,13 @@ fn only_files_and_folders_beneath_the_root_are_there() {
     symlink(scratch.0.join("outside.txt"), scratch.at("films/link.txt")).unwrap();
     symlink("one.mp4", scratch.at("films/same.mp4")).unwrap();
     symlink(&scratch.0, scratch.at("up")).unwrap();
-    let _socket = std::os::unix::net::UnixListener::bind(scratch.at("films/s")).unwrap();
+    // bound by a short name of the folder, as the path of a socket may have about 100 characters and macOS has long ones for
+    // temporary files
+    let short = Path::new("/tmp").join(format!("moqui-disk-{}", std::process::id()));
+    symlink(scratch.at("films"), &short).unwrap();
+    let socket = std::os::unix::net::UnixListener::bind(short.join("s"));
+    std::fs::remove_file(&short).unwrap();
+    let _socket = socket.unwrap();
     let context = world(&scratch);
     let resources = context.factory().resource();
 
@@ -510,7 +516,9 @@ fn a_walk_gives_the_files_that_are_shown() {
         scratch.put(path, path);
     }
     std::os::unix::fs::symlink(&scratch.0, scratch.at("films/up")).unwrap();
-    std::fs::write(scratch.at("films").join(std::ffi::OsStr::from_bytes(b"\xff.mp4")), "x").unwrap();
+    // a name that is no text, which macOS does not take
+    let odd = std::fs::write(scratch.at("films").join(std::ffi::OsStr::from_bytes(b"\xff.mp4")), "x").is_ok();
+    assert!(odd || cfg!(target_os = "macos"));
     let context = world(&scratch);
     let resources = context.factory().resource();
     let walk = |location: &str, after: Option<&str>| {
@@ -524,7 +532,7 @@ fn a_walk_gives_the_files_that_are_shown() {
     let paths: Vec<_> = page.files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(
         (paths, &page.after, page.problems.len()),
-        (vec!["b.mp4", "a/1.mp4"], &None, 2)
+        (vec!["b.mp4", "a/1.mp4"], &None, 1 + usize::from(odd))
     );
     let address = resources.content_address("disk://box/films/b.mp4").unwrap().unwrap();
     assert_eq!(

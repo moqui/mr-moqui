@@ -13,7 +13,7 @@ every other system, package or option is built from the source archive or a clon
 | `mr-moqui-<version>.cdx.json` | The inventory of the third-party components in the server and the ML helper, as CycloneDX JSON: each crate, JavaScript library and bundled program with its version, license and sum |
 | `mr-moqui-<version>-linux-x86_64.tar.gz` | The server for Linux on x86-64: a runtime directory with the `moqui` binary (the Maximal package: every feature, embedded Postgres, the dev tools) and its ML and GPL helpers. Needs glibc 2.39 or later: Ubuntu 24.04 or later, Debian 13, Fedora 40 or later, RHEL 10. The embedded Postgres brings its libraries. `README.txt` in it says how to start it the first time |
 | `mr-moqui-<version>-macos-aarch64.tar.gz` | The same server for macOS on Apple silicon (M1 and later) |
-| `mr-moqui-desktop_<version>_amd64.deb` | The desktop app for Linux on x86-64 (Debian 13, Ubuntu 24.04 or later): `sudo apt install ./mr-moqui-desktop_<version>_amd64.deb` |
+| `mr-moqui-desktop-<version>-linux-x86_64.flatpak` | The desktop app for Linux on x86-64, as a Flatpak for any distribution ([below](#the-desktop-app-on-linux)) |
 | `mr-moqui-desktop-<version>-macos-aarch64.dmg` | The desktop app for macOS on Apple silicon, with no Apple Developer ID (below) |
 | `mr-moqui-mobile-<version>-android.apk` | The Android app (Android 8.0 or later), signed by the project. Install it after allowing your browser or file manager to install unknown apps |
 | `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | The ML helper alone, for a Linux machine with a GPU that serves local models to a server elsewhere ([Ml-Helper, Standalone](interfaces/Ml-Helper.md#standalone)). The server archives already carry it |
@@ -77,9 +77,38 @@ Android checks at each update.
   --enterprise` for external databases, [Packages](Build-Test.md#packages)), sign the apps with your own keys, and
   rebuild for security fixes on your own schedule. The downloads here are full-featured builds for trying MR Moqui and
   for small deployments.
-- **Other systems and packages** (Linux on ARM, Windows, Intel Macs, the AppImage, the CUDA ML helper, the Android phone
+- **Other systems and packages** (Linux on ARM, Windows, Intel Macs, the `.deb` and the AppImage, the CUDA ML helper, the Android phone
   APK, a smaller package): build them from the source archive or a clone ([Build](Build-Test.md#build), [Desktop
   app](Build-Test.md#desktop-app), [Android app](Build-Test.md#android-app)).
+
+## The desktop app on Linux
+
+The app is a [Flatpak](https://flatpak.org/setup/): it runs on any distribution that has Flatpak, in a sandbox, and
+installs for your account with no root password. In the directory of the download:
+
+```sh
+flatpak install --user ./mr-moqui-desktop-<version>-linux-x86_64.flatpak
+```
+
+Then start MR Moqui from the applications menu, or with `flatpak run org.moqui.desktop`.
+
+- **The first install** also gets the GNOME runtime the app runs on, about 1 GB, from Flathub, unless another app has
+  brought it.
+- **A newer release** is installed over it by the same command with the newer file; your data stays. `flatpak update`
+  updates the runtime, not the app, which is not on Flathub.
+- **What it reaches.** The network, sound, cameras and other devices, your printers, the desktop's wallet and
+  notifications. It has no access to your home folder: a file you open or save goes through the desktop's own dialog. Its
+  data is in `~/.var/app/org.moqui.desktop`.
+- **Backups.** The nightly backup is in the app's own data until you choose a folder, in the tray's backup menu: choose
+  one, as removing the app with its data removes those too.
+- **Developer tools** (the Dev AIDE and the terminal) work with your files and with programs on your computer, which the
+  sandbox keeps from the app. Turning them on in the tray shows one command to run in a terminal, which allows both;
+  turning them off takes both back. Allow it only to develop with MR Moqui: until then any flaw in the app stays in its
+  sandbox.
+- **To remove it:** `flatpak uninstall --user org.moqui.desktop`, with `--delete-data` for its data too.
+
+An app installed from an earlier release's `.deb` keeps its data in `~/.local/share/org.moqui.desktop`, which the
+Flatpak does not see: make a backup in that app, and restore it in the Flatpak from the tray, with its backup key.
 
 ## Learning of a new release
 

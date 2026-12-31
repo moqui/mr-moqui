@@ -621,7 +621,10 @@ impl Session {
                     .get(id)
                     .and_then(|info| crate::components::find(&info.name))
                 {
-                    component.receive(&self.index.components[id].props, state, value);
+                    let props = &self.index.components[id].props;
+                    let before = component.items(props, state);
+                    component.receive(props, state, value);
+                    crate::components::follow_item(component, &before, props, state);
                 } else {
                     state.data = Some(value);
                 }

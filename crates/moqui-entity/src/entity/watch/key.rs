@@ -118,6 +118,11 @@ impl KeyMaker {
         })
     }
 
+    /// The names of the primary key's fields.
+    pub(crate) fn names(&self) -> impl ExactSizeIterator<Item = &Arc<str>> {
+        self.fields.iter().map(|(name, _)| name)
+    }
+
     /// The key of the record whose key values are in `values` under their own names; none when one is missing.
     pub(crate) fn key(&self, values: &FieldMap) -> Option<u64> {
         self.key_by(|name| values.get(name))

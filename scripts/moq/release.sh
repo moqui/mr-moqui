@@ -757,7 +757,7 @@ release_archive_files() {
     local version=$1 system=${2:-}
     if [ "$system" != macos ]; then
         printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version.cdx.json" "mr-moqui-$version-linux-x86_64.tar.gz" \
-            "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "mr-moqui-desktop_${version}_amd64.deb" \
+            "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "mr-moqui-desktop-$version-linux-x86_64.flatpak" \
             "mr-moqui-mobile-$version-android.apk"
     fi
     if [ "$system" != linux ]; then
@@ -907,20 +907,20 @@ release_archives_linux_server() {
     done
 }
 
-# release_archives_linux_desktop <version> <dir>: the desktop app's .deb, bundled in the build image, the glibc of every
-# binary in it checked (the app's own is in usr/share, linked from usr/bin; CEF's beside it).
+# release_archives_linux_desktop <version> <dir>: the desktop app's Flatpak. The app is built in the build image as Tauri's
+# .deb, the glibc of every binary in its tree checked, and the tree packed here (desktop_flatpak): flatpak-builder has a
+# sandbox of its own, which a container does not let it make.
 release_archives_linux_desktop() {
-    local version=$1 dir=$2 deb unpacked=$ROOT/target/build-image/release-archives-deb
+    local version=$1 dir=$2 bundle=$ROOT/target/build-image/release/bundle/deb tree
+    tree=$(desktop_deb_tree "$bundle" "$version")
     # an earlier build's is not taken for this one's
-    run_cmd rm -f "$ROOT"/target/build-image/release/bundle/deb/*_"$version"_amd64.deb || die "could not remove the last .deb of $version"
+    run_cmd rm -rf -- "${tree%/data}" || die "could not remove the last build of $version"
     release_in_image ./moq desktop build --bundles deb
-    deb=$(ls -t "$ROOT"/target/build-image/release/bundle/deb/*_"$version"_amd64.deb 2>/dev/null | head -1)
-    [ -n "$deb" ] || die "the build image made no .deb of $version (target/build-image/release/bundle/deb)"
-    command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb unpacks the .deb to check its binaries"
-    run_cmd rm -rf "$unpacked" && run_cmd dpkg-deb -x "$deb" "$unpacked" || die "could not unpack $(rel "$deb")"
-    release_glibc_check "$unpacked"
-    run_cmd rm -rf "$unpacked"
-    run_cmd cp -f "$deb" "$dir/mr-moqui-desktop_${version}_amd64.deb" || die "could not copy $(rel "$deb")"
+    if ! dry_run; then
+        [ -d "$tree" ] || die "the build image left no tree of the app's .deb of $version ($(rel "$tree"))"
+        release_glibc_check "$tree"
+    fi
+    desktop_flatpak "$tree" "$dir/mr-moqui-desktop-$version-linux-x86_64.flatpak" "$version"
 }
 
 # release_archives_android <version> <dir>: the Android app's universal APK, signed (an unsigned one does not install).
@@ -1280,8 +1280,9 @@ task_release_archives() {
     if [ "$system" = linux ] && ! release_skipped android && [ -f "$ROOT/$RELEASE_FIREBASE" ]; then
         die "$RELEASE_FIREBASE is here, and a release's APK has no Firebase, which is for custom builds (docs/Build-Test.md, Release builds and Google Play): move it away, or --skip android"
     fi
-    # now, while someone is there to answer, not after the server's build
+    # now, while someone is there to answer or install, not after the server's build
     [ "$system" != macos ] || release_skipped desktop || ask_finder_for_dmg dmg
+    [ "$system" != linux ] || release_skipped desktop || need_flatpak_tools
     run_cmd mkdir -p "$dir" || die "could not make $(rel "$dir")"
     dir=$(cd "$dir" && pwd)
     if [ "$system" = linux ]; then
@@ -1316,7 +1317,8 @@ Makes the release's downloads (docs/Downloads.md) on this machine, into target/r
                              moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz   --no-data --no-downloads
                                                                       --ml-helper-downloads,
                                                                       in the build image (Debian 13's glibc)
-                             mr-moqui-desktop_<version>_amd64.deb     ./moq desktop build --bundles deb, in the image
+                             mr-moqui-desktop-<version>-linux-x86_64.flatpak   ./moq desktop build --bundles deb in the
+                                                                      image, packed here with flatpak-builder
                              mr-moqui-mobile-<version>-android.apk    ./moq android build --release --apk, signed
   on macOS (Apple silicon)   mr-moqui-<version>-macos-aarch64.tar.gz  ./moq build --release and archive --tgz --no-data
                                                                       --no-downloads
@@ -1331,7 +1333,8 @@ be git clones) must be clean and at its tag v<version> (./moq release-tag), with
 runtime/components and no file git ignores there or in runtime/conf but the build's output (each is named: they
 would be packed too, so make a release from fresh clones), unless --untagged. The Linux binaries are built in
 localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
-target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the APK needs the Android SDK
+target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the Flatpak needs flatpak,
+flatpak-builder and the Flathub remote on this machine (./moq help desktop); the APK needs the Android SDK
 and the signing variables of ./moq help android, and is made without Firebase (no google-services.json).
 
 Options:

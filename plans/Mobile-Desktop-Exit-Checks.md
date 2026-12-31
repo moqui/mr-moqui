@@ -9,13 +9,14 @@ OS and version, app version, pass or what failed), file what fails as a fix in
 milestone's checks all pass.
 
 Build the bundles with `./moq desktop build` (signed and with updates when their variables are set,
-[Build-Test](../docs/Build-Test.md#desktop-app)) and install them as a user would: the `.dmg` on macOS, the `.deb` or the
-AppImage on Linux. A development run (`./moq desktop`) is not an installed app: it uses the repository's runtime and
-never opens the DevTools protocol in a bundle.
+[Build-Test](../docs/Build-Test.md#desktop-app)) and install them as a user would: the `.dmg` on macOS, the
+Flatpak on Linux (`--bundles flatpak`; the `.deb` and the AppImage are for custom builds). A development run (`./moq
+desktop`) is not an installed app: it uses the repository's runtime and never opens the DevTools protocol in a bundle.
 
 Where a check names the app's config directory, it is `~/Library/Application Support/org.moqui.desktop` on macOS and
 `~/.config/org.moqui.desktop` on Linux; the runtime is under the app data directory
-(`~/Library/Application Support/org.moqui.desktop/runtime`, `~/.local/share/org.moqui.desktop/runtime`).
+(`~/Library/Application Support/org.moqui.desktop/runtime`, `~/.local/share/org.moqui.desktop/runtime`). In a Flatpak
+they are `config/org.moqui.desktop` and `data/org.moqui.desktop/runtime` in `~/.var/app/org.moqui.desktop`.
 
 The Android app (MD6) is built with `./moq android build --release` (signed when its variables are set,
 [Build-Test](../docs/Build-Test.md#release-builds-and-google-play)): the APKs are under
@@ -96,9 +97,10 @@ checks marked both, and run them in each mode.
     app, its helpers, `moqui` (sidecar) and Postgres together; then after ten minutes of use (mail, chat, a report, a
     PDF) again. Record the cold start of check 1 and a warm start (quit and open again). Compare the two modes, and
     the web client in a browser against the same node.
-14. **Linux** (both). Run checks 1 to 13 on Linux, from the `.deb` and from the AppImage. Also: the tray, the
-    notifications, Start at login (an XDG autostart entry), and the backup dialogs (the desktop portal, or zenity or
-    kdialog).
+14. **Linux** (both). Run checks 1 to 13 on Linux, from the Flatpak. Also: the tray, the
+    notifications, Start at login (the desktop may ask), the backup dialogs, and Developer tools: off, the terminal is
+    not offered; turned on, the question with its command, then the terminal is this computer's shell and the Dev AIDE
+    has a repository of the home folder; off again, `flatpak override --user --show org.moqui.desktop` allows neither.
 
 ## MD3: the client of a remote server
 

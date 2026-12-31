@@ -15,7 +15,18 @@
 //! CUPS via the system clients on Linux and macOS. Only installed destinations, no implicit default.
 
 use super::{spool, Format, Native, Receipt, Spooler};
+use std::path::Path;
 use std::process::Command;
+
+/// The system's own `lp` or `lpstat`, or a Flatpak's, whose runtime has none (linux/flatpak/org.moqui.desktop.yml).
+fn client(name: &str) -> Command {
+    let dir = if crate::os::flatpak::here() {
+        "/app/bin"
+    } else {
+        "/usr/bin"
+    };
+    Command::new(Path::new(dir).join(name))
+}
 
 fn queues(output: &str) -> Vec<String> {
     output
@@ -27,7 +38,7 @@ fn queues(output: &str) -> Vec<String> {
 }
 
 fn command(queue: &str, role: &str, format: &Format, copies: u8) -> Command {
-    let mut lp = Command::new("/usr/bin/lp");
+    let mut lp = client("lp");
     lp.env("LC_ALL", "C")
         .args(["-d", queue, "-n", &copies.to_string(), "-t", "MR Moqui"]);
     if format == &Format::Zpl {
@@ -74,7 +85,7 @@ fn command(queue: &str, role: &str, format: &Format, copies: u8) -> Command {
 
 impl Spooler for Native {
     fn installed(&self) -> Result<Vec<String>, String> {
-        spool::run(Command::new("/usr/bin/lpstat").env("LC_ALL", "C").arg("-p"), None).map(|out| queues(&out))
+        spool::run(client("lpstat").env("LC_ALL", "C").arg("-p"), None).map(|out| queues(&out))
     }
 
     fn submit(&self, queue: &str, role: &str, format: &Format, copies: u8, data: &[u8]) -> Receipt {

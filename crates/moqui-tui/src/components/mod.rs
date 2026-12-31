@@ -139,6 +139,13 @@ pub struct ComponentState {
     pub pushed: bool,
 }
 
+impl ComponentState {
+    /// An item is picked up, to be put elsewhere.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.choosing.is_some() || self.local.get("lifted").is_some()
+    }
+}
+
 /// A push topic a component wants, with the frames that join and leave it: a CalcGrid room's `calc:<room>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Topic {
@@ -195,6 +202,17 @@ pub trait Component: Sync {
 
     /// A key while the component has focus. None when it is not the component's key, so it goes on to the screen's.
     fn key(&self, props: &Value, state: &mut ComponentState, press: &KeyPress, wide: bool) -> Option<Vec<Act>>;
+
+    /// Whether its items are the rows of a list, which it is a view of.
+    fn shows_rows(&self) -> bool {
+        false
+    }
+
+    /// What tells each item [`ComponentState::at`] can be at from the others, in the order it counts them, so that the
+    /// highlight stays on its item when the data comes again. Empty for a component whose items have no such.
+    fn items(&self, _props: &Value, _state: &ComponentState) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Accept a successful authorized JSON read. Components may merge bounded live data.
     fn receive(&self, _props: &Value, state: &mut ComponentState, value: Value) {
@@ -332,6 +350,25 @@ fn list<'a>(props: &'a Value, state: &'a ComponentState, key: &str) -> Vec<&'a V
         .or_else(|| state.data.as_ref().and_then(Value::as_array))
         .map(|items| items.iter().collect())
         .unwrap_or_default()
+}
+
+/// The highlight of a component whose data came again: `before` is what [`Component::items`] had then. It is on its item
+/// where that is now, else where it was; the move of an item that is gone is given up.
+pub(crate) fn follow_item(component: &dyn Component, before: &[String], props: &Value, state: &mut ComponentState) {
+    let now = component.items(props, state);
+    let Some(item) = before.get(state.at).filter(|_| *before != now[..]) else {
+        return;
+    };
+    let mut there = (0..now.len()).filter(|at| now[*at] == *item && !item.is_empty());
+    match (there.next(), there.next()) {
+        (Some(at), None) => state.at = at,
+        // more than one that cannot be told apart
+        (Some(_), Some(_)) => {}
+        (None, _) => {
+            state.at = state.at.min(now.len().saturating_sub(1));
+            state.choosing = None;
+        }
+    }
 }
 
 /// The data source: the `source` prop and the state's parameters.

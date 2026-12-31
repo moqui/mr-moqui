@@ -454,6 +454,32 @@ impl TransactionManager {
         })
     }
 
+    /// Runs `body` in a transaction of its own that the database holds to reading, each statement of which it ends after
+    /// `most`, as is the wait for a connection: for a question that nobody waits for.
+    ///
+    /// # Errors
+    ///
+    /// Of kind `Unavailable`, with `body` not run, when no connection is free by then; otherwise as [`Self::run`].
+    pub(crate) fn run_reading<T, F>(&self, most: Duration, body: F) -> Result<T, Error>
+    where
+        F: FnOnce() -> Result<T, Error>,
+    {
+        self.run_bounded(true, false, None, || {
+            self.enlist(self.inner.pool.checkout_ordinary_within(most)?)?;
+            {
+                let slot = self.active_conn()?;
+                let mut enlisted = slot
+                    .try_borrow_mut()
+                    .map_err(|_| Error::new("connection already in use"))?;
+                let pooled = enlisted.as_mut().ok_or_else(|| Error::new("no connection enlisted"))?;
+                pooled.conn().set_transaction_read_only()?;
+                // before the first statement would set the time left to the transaction
+                pooled.arm_statement_timeout(most)?;
+            }
+            body()
+        })
+    }
+
     /// Ends the innermost `begin` on this thread. A joined call gives its join back and does nothing else.
     ///
     /// For the call that began the frame: runs the cache-flush and feed-insert hooks, commits, returns the
@@ -521,6 +547,8 @@ impl TransactionManager {
     where
         F: FnOnce(&mut dyn DbConnection) -> Result<T, Error>,
     {
+        // what such a statement reads for the map of an entity filter is not followed
+        crate::entity::watch::grounds::lose("a statement of its own");
         self.with_own_connection(|conn| self.hand_out(conn, body))
     }
 

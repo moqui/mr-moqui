@@ -25,6 +25,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::Value;
 
 use super::ExecutionContextFactory;
+use crate::entity::watch::{LeftOut, ListCounters, Silent};
 
 fn map(entries: Vec<(&str, Value)>) -> Value {
     Value::Map(
@@ -108,24 +109,53 @@ pub fn status_map(factory: &ExecutionContextFactory, include_sensitive: bool) ->
     );
     if let Some(facade) = factory.entity() {
         let watch = facade.watches().stats();
-        out.insert(
-            "EntityWatch".to_string(),
-            map(vec![
-                ("Enabled", Value::Bool(facade.watches().enabled())),
-                ("Tabs", size(watch.tabs)),
-                ("Watches", size(watch.watches)),
-                ("Limit", size(watch.limit)),
-                ("Records", size(watch.records)),
-                ("Memory", mib(u64::try_from(watch.bytes).ok())),
-                ("Evicted", count(watch.counters.evicted)),
-            ]),
-        );
+        let without_authz = facade.watches().lists_without_authz();
+        let mut watched = vec![
+            ("Enabled", Value::Bool(facade.watches().enabled())),
+            ("Tabs", size(watch.tabs)),
+            ("Watches", size(watch.watches)),
+            ("Limit", size(watch.limit)),
+            ("Records", size(watch.records)),
+            ("Memory", mib(u64::try_from(watch.bytes).ok())),
+            ("Evicted", count(watch.counters.evicted)),
+            ("Lists", size(watch.lists)),
+            ("ListsLeftOut", count(watch.of_lists.left_out)),
+            ("ListsLeftOutBy", map(left_out_by(&watch.of_lists))),
+            ("ListsNarrowed", count(watch.of_lists.narrowed)),
+            (
+                "ListsWithoutAuthz",
+                count(without_authz.iter().map(|(_, count)| count).sum()),
+            ),
+            ("Asked", count(watch.of_lists.asked)),
+            ("AskedFound", count(watch.of_lists.found)),
+            ("Silent", count(watch.of_lists.silent)),
+            ("SilentBy", map(silent_by(&watch.of_lists))),
+            ("Late", count(watch.of_lists.late)),
+            ("Ended", count(watch.of_lists.ended)),
+        ];
+        if include_sensitive {
+            let by_entity = without_authz.iter().map(|(entity, of)| (&**entity, count(*of)));
+            watched.push(("ListsWithoutAuthzBy", map(by_entity.collect())));
+        }
+        out.insert("EntityWatch".to_string(), map(watched));
     }
     if include_sensitive {
         out.insert("MoquiFramework".to_string(), Value::string(env!("CARGO_PKG_VERSION")));
         out.insert("DataSources".to_string(), Value::List(data_sources(factory)));
     }
     out
+}
+
+/// The lists that Entity Watch does not judge by their conditions, by the name of the limit.
+fn left_out_by(lists: &ListCounters) -> Vec<(&'static str, Value)> {
+    let counts = LeftOut::ALL.iter().zip(lists.left_out_by);
+    counts.map(|(why, of)| (why.name(), count(of))).collect()
+}
+
+/// The rows that nobody was told of, as nobody could say who may see them, by why that was.
+fn silent_by(lists: &ListCounters) -> Vec<(&'static str, Value)> {
+    let counts = Silent::ALL.iter().zip(lists.silent_by);
+    counts.map(|(why, of)| (why.name(), count(of))).collect()
 }
 
 fn count(value: u64) -> Value {

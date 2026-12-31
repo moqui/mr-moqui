@@ -15,13 +15,13 @@
 //! Cluster membership, the shared certificate, and fan-out of the two in-process topics.
 //! The HTTPS listener and the peer client are installed later. This wave posts through [`Sender`].
 //!
-//! Fan-out is not done on the thread that published: the message goes on a queue, and one sender thread posts it to
-//! the live peers, as `plans/archive/Cluster.md` says. An invalidation joins the one already waiting for its entity, which
+//! Fan-out is not done on the thread that published: the message goes on a queue, and one thread gives it to the live
+//! peers, each of which has a queue and a thread of its own (`lanes`), so a peer that hangs holds up what no other hears. An invalidation joins the one already waiting for its entity, which
 //! then carries every key written, up to [`KEYS_PER_ENTITY`], and the whole entity past it ([`Queue::push`],
 //! plans/archive/High-Level-Review.md HL-017). A peer that may have missed an invalidation (a failed post, a skip while it was
-//! down, a return to the live set) gets a clear of every entity cache before anything else ([`PeerCache::dirty`],
-//! HL-018). Each peer gets what was waiting as one batch, in order
-//! ([`Sender::post_batch`]: one gRPC call, or one POST after another), and several peers are posted to at once. The
+//! down, a message too many for its queue, a return to the live set) gets a clear of every entity cache before anything else ([`PeerCache::dirty`],
+//! HL-018). Each peer gets what was waiting for it as one batch, in order
+//! ([`Sender::post_batch`]: one gRPC call, or one POST after another). The
 //! peer list is kept and read again on each heartbeat.
 //!
 //! The clear of every entity cache is the recovery of a gap in any topic, so a peer is marked for it whatever it missed:
@@ -45,6 +45,7 @@
 
 pub mod conditional;
 mod direct;
+mod lanes;
 mod latest;
 pub mod lock;
 mod membership;
@@ -105,6 +106,8 @@ const RETRY_WAITS: [Duration; 2] = [Duration::from_millis(100), Duration::from_m
 /// Messages of topics other than the entity cache invalidation waiting for the sender thread. Past this one is dropped
 /// and counted. Invalidations are bounded apart, so a burst of other topics does not push them out.
 const OUTBOX_LIMIT: usize = 10_000;
+/// The bytes of those that wait for one peer, and of the messages for it alone ([`send_to`]), less in tests. One message may always wait.
+const PEER_BYTES: usize = if cfg!(test) { 1024 * 1024 } else { 4 * MAX_CLUSTER_BODY };
 /// Entities with an invalidation waiting. Past this the waiting invalidations become one clear of every entity cache.
 const INVALIDATION_ENTITIES: usize = 2_000;
 /// Keys one waiting invalidation carries. Past this it invalidates the whole entity.
@@ -133,7 +136,8 @@ pub(crate) struct ClusterState {
     ready: Condvar,
     peers: Mutex<PeerCache>,
     dropped: AtomicU64,
-    /// Batches the sender thread has taken and not finished, so a test can wait for the posts.
+    /// Batches the sender thread has taken and not yet given to the peers, and recoveries that run (`membership::recover_apart`),
+    /// so a test can wait for them.
     in_flight: AtomicUsize,
     loopback_warned: AtomicBool,
     /// Told when [`PeerCache::cluster`] changes ([`on_membership`]).
@@ -159,9 +163,11 @@ pub(crate) struct ClusterState {
     /// The heartbeat's interval instead of the scheduler's, for tests.
     #[cfg(test)]
     heartbeat_every: Mutex<Option<Duration>>,
-    /// The messages for one member each ([`send_to`]), and their thread.
-    direct: Mutex<direct::DirectQueue>,
-    direct_ready: Condvar,
+    /// What waits for each peer of the fan-out, by its address ([`OUTBOX`]).
+    outbox: lanes::Lanes<Outgoing>,
+    /// The messages for one member each ([`send_to`]), and the addresses of the members.
+    direct: lanes::Lanes<direct::Waiting>,
+    member_urls: Mutex<HashMap<String, (String, Instant)>>,
     /// What waits for each member by its address, the newest of each key ([`send_latest`]), and their threads.
     latest: Mutex<latest::LatestQueues>,
     latest_ready: Condvar,
@@ -170,7 +176,7 @@ pub(crate) struct ClusterState {
 /// The messages waiting for the sender thread, and whether that thread is running.
 #[derive(Default)]
 struct Queue {
-    messages: VecDeque<(&'static str, TopicMessage)>,
+    messages: VecDeque<(&'static str, Arc<TopicMessage>)>,
     /// Where in `messages` each entity's invalidation is, so a later write to the entity joins it.
     invalidations: HashMap<String, usize>,
     /// Where in `messages` a clear of every entity cache is: it covers every invalidation queued after it.
@@ -211,7 +217,8 @@ impl Queue {
     /// it or when a write had no usable key. A clear of every entity cache waiting covers it. With `limits.entities`
     /// entities waiting, the invalidations become one clear of every entity cache. Other topics are kept in order, up to
     /// `limits.others`.
-    fn push(&mut self, topic: &'static str, message: TopicMessage, limits: Limits) -> Queued {
+    fn push(&mut self, topic: &'static str, message: impl Into<Arc<TopicMessage>>, limits: Limits) -> Queued {
+        let mut message = message.into();
         if topic != ENTITY_CACHE_INVALIDATE {
             if self.others >= limits.others {
                 return Queued::Dropped;
@@ -230,27 +237,26 @@ impl Queue {
         let name = entity_of(&message.body).to_string();
         if let Some(&at) = self.invalidations.get(&name) {
             if let Some((_, waiting)) = self.messages.get_mut(at) {
-                join_keys(&mut waiting.body, &message.body, limits.keys);
+                join_keys(&mut Arc::make_mut(waiting).body, &message.body, limits.keys);
             }
             return Queued::Taken;
         }
         if self.invalidations.len() >= limits.entities {
-            let all = TopicMessage {
+            self.collapse(Arc::new(TopicMessage {
+                origin_id: message.origin_id.clone(),
+                message_id: message.message_id.clone(),
                 body: serde_json::json!({ "clearAll": true }),
-                ..message
-            };
-            self.collapse(all);
+            }));
             return Queued::Taken;
         }
-        let mut message = message;
-        whole_without_key(&mut message.body);
+        whole_without_key(&mut Arc::make_mut(&mut message).body);
         self.invalidations.insert(name, self.messages.len());
         self.messages.push_back((topic, message));
         Queued::Taken
     }
 
     /// Put one clear of every entity cache, `all`, in the place of the waiting invalidations.
-    fn collapse(&mut self, all: TopicMessage) {
+    fn collapse(&mut self, all: Arc<TopicMessage>) {
         self.messages.retain(|(topic, _)| *topic != ENTITY_CACHE_INVALIDATE);
         self.invalidations.clear();
         self.clear_all = Some(self.messages.len());
@@ -258,7 +264,7 @@ impl Queue {
     }
 
     /// Everything waiting, in order, leaving the queue empty.
-    fn take(&mut self) -> Vec<(&'static str, TopicMessage)> {
+    fn take(&mut self) -> Vec<(&'static str, Arc<TopicMessage>)> {
         self.invalidations.clear();
         self.clear_all = None;
         self.others = 0;
@@ -266,6 +272,40 @@ impl Queue {
         self.messages.drain(..).collect()
     }
 }
+
+/// What waits for one peer of the fan-out.
+#[derive(Default)]
+struct Outgoing {
+    queue: Queue,
+    /// The bytes of its messages, but for the invalidations, which are bounded by their number.
+    bytes: usize,
+}
+
+impl Outgoing {
+    /// Queue `message`, of `size` bytes. False when the peer has too much waiting already: it does not take in what it is sent.
+    fn push(&mut self, topic: &'static str, message: &Arc<TopicMessage>, size: usize) -> bool {
+        let counts = topic != ENTITY_CACHE_INVALIDATE;
+        if counts && self.bytes > 0 && self.bytes + size > PEER_BYTES {
+            return false;
+        }
+        if self.queue.push(topic, Arc::clone(message), LIMITS) == Queued::Dropped {
+            return false;
+        }
+        if counts {
+            self.bytes += size;
+        }
+        true
+    }
+}
+
+/// How the fan-out goes to each peer.
+static OUTBOX: lanes::Way<Outgoing> = lanes::Way {
+    name: "moqui-cluster-peer",
+    lanes: |state| &state.outbox,
+    post: post_to_peer,
+    // it missed what the post had
+    lost: |state, base_url| lock(&state.peers).mark_dirty(base_url),
+};
 
 /// The entity an invalidation body names; empty for none.
 fn entity_of(body: &serde_json::Value) -> &str {
@@ -383,8 +423,9 @@ impl ClusterState {
             summary_warned: AtomicBool::new(false),
             #[cfg(test)]
             heartbeat_every: Mutex::new(None),
-            direct: Mutex::new(direct::DirectQueue::default()),
-            direct_ready: Condvar::new(),
+            outbox: lanes::Lanes::new(),
+            direct: lanes::Lanes::new(),
+            member_urls: Mutex::new(HashMap::new()),
             latest: Mutex::new(latest::LatestQueues::new()),
             latest_ready: Condvar::new(),
         }
@@ -564,7 +605,8 @@ pub(crate) fn wait_for_sends(factory: &ExecutionContextFactory, timeout: Duratio
             let queue = lock(&state.queue);
             queue.messages.is_empty() && !queue.resync
         };
-        if empty && state.in_flight.load(Ordering::SeqCst) == 0 {
+        // in this order, as what is taken here goes there
+        if empty && state.in_flight.load(Ordering::SeqCst) == 0 && state.outbox.is_idle() {
             return true;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -658,6 +700,7 @@ pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &Entity
     // and so may a change of a record a tab here shows
     facade.watches().all_changed();
     if let Some(factory) = factory {
+        crate::watch::cluster::missed_some(factory);
         // an edge cluster member's host table and what it built from the replicated copies (plans/archive/Edge-Node2.md §4.6)
         crate::edge::cluster_state::recovered(factory, facade);
         match crate::user::session::retire_gone(factory) {
@@ -1333,6 +1376,13 @@ pub(crate) fn reached_by_notify(factory: &ExecutionContextFactory) -> bool {
     cluster_base_url(factory).is_ok_and(|url| url.starts_with(NOTIFY_BASE_URL))
 }
 
+/// Whether what is sent to the members at `addresses` is read by members alone and is stored nowhere on its way: over TLS with
+/// the cluster's certificate at both ends, or over SSH, where each end of a channel proves that it has the cluster's key.
+pub(crate) fn is_private_way(addresses: &[String]) -> bool {
+    let is_private = |url: &String| url.starts_with("https://") || url.starts_with("ssh://");
+    addresses.iter().all(is_private)
+}
+
 /// Whether a `cluster-member@base-url` keeps the members from the transport `notify`, which is set.
 fn notify_is_not_used(factory: &ExecutionContextFactory) -> bool {
     crate::context::conf_env::setting("cluster-member@transport") == "notify" && !reached_by_notify(factory)
@@ -1444,8 +1494,12 @@ fn install_heartbeat(factory: &Arc<ExecutionContextFactory>) {
         // when the next heartbeat is due; the intervals are read again on each pass, so a change applies from the next
         let mut beat_at: Option<Instant> = None;
         loop {
-            let (every, short) = match weak.upgrade() {
-                Some(factory) => (heartbeat_interval(&factory), membership::wake_every(&factory)),
+            let (every, short, in_cluster) = match weak.upgrade() {
+                Some(factory) => (
+                    heartbeat_interval(&factory),
+                    membership::wake_every(&factory),
+                    cluster_detected(&factory),
+                ),
                 None => return,
             };
             let now = Instant::now();
@@ -1456,9 +1510,11 @@ fn install_heartbeat(factory: &Arc<ExecutionContextFactory>) {
                     .unwrap_or(now)
             });
             let wait = membership::next_wake(due.saturating_duration_since(now), short);
-            let Some(factory) = ExecutionContextFactory::sleep_while_running(&weak, wait) else {
+            let Some((factory, stood)) = ExecutionContextFactory::sleep_and_watch(&weak, wait, membership::STOOD_STILL)
+            else {
                 return;
             };
+            membership::after_sleep(&ClusterState::of(&factory), in_cluster, stood);
             let context = factory.new_context();
             let _entered = context.enter();
             if Instant::now() >= due {
@@ -1590,10 +1646,7 @@ fn fan_out(state: &Arc<ClusterState>, topic: &'static str, message: &TopicMessag
     let mut queue = lock(&state.queue);
     if queue.push(topic, message.clone(), LIMITS) == Queued::Dropped {
         drop(queue);
-        let dropped = state.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-        if dropped.is_power_of_two() {
-            tracing::warn!("cluster fan-out queue is full; {dropped} messages dropped");
-        }
+        count_dropped(state, 1, "the fan-out queue is full");
         // Every peer misses it: each gets the recovery of a gap ahead of its next batch (HL-018).
         let mut peers = lock(&state.peers);
         for base_url in peers.urls.clone() {
@@ -1602,6 +1655,14 @@ fn fan_out(state: &Arc<ClusterState>, topic: &'static str, message: &TopicMessag
         return;
     }
     wake_sender(state, &mut queue);
+}
+
+/// Count messages that a peer or all of them will not get, and say so now and then.
+fn count_dropped(state: &ClusterState, count: u64, why: &str) {
+    let before = state.dropped.fetch_add(count, Ordering::Relaxed);
+    if before == 0 || (before + count).ilog2() > before.ilog2() {
+        tracing::warn!("cluster messages dropped, {} so far: {why}", before + count);
+    }
 }
 
 /// Wake the sender thread for what `queue` holds, or start it.
@@ -1621,11 +1682,11 @@ fn wake_sender(state: &Arc<ClusterState>, queue: &mut Queue) {
     }
 }
 
-/// The sender thread: take what is waiting, collapse the invalidations, and post each to every live peer. It ends
-/// after [`SENDER_IDLE`] with nothing to send.
-fn send_loop(state: &ClusterState) {
+/// The sender thread: take what is waiting and give it to every live peer's own queue. It ends after [`SENDER_IDLE`] with
+/// nothing to send.
+fn send_loop(state: &Arc<ClusterState>) {
     loop {
-        let batch: Vec<(&'static str, TopicMessage)> = {
+        let batch: Vec<(&'static str, Arc<TopicMessage>)> = {
             let mut queue = lock(&state.queue);
             while queue.messages.is_empty() && !queue.resync {
                 let (next, waited) = wait_timeout(&state.ready, queue, SENDER_IDLE);
@@ -1647,90 +1708,122 @@ fn send_loop(state: &ClusterState) {
     }
 }
 
-fn send_batch(state: &ClusterState, batch: &[(&'static str, TopicMessage)]) {
+/// Give `batch` to the queue of every live peer, with nothing to those that are to get a clear only.
+fn send_batch(state: &Arc<ClusterState>, batch: &[(&'static str, Arc<TopicMessage>)]) {
     let Some(factory) = lock(&state.factory).upgrade() else {
         return;
     };
     let peers = current_peers(state, &factory);
-    if peers.is_empty() {
+    if peers.is_empty() || sender_or_warn(state).is_none() {
         return;
     }
-    let Some(sender) = state.sender() else {
-        if !state.no_sender_logged.swap(true, Ordering::Relaxed) {
-            tracing::warn!("cluster fan-out has no sender");
-        }
-        return;
-    };
-    let payloads: Vec<(&str, Vec<u8>)> = batch
+    let sized: Vec<(&'static str, &Arc<TopicMessage>, usize)> = batch
         .iter()
         .filter_map(|(topic, message)| match payload_bytes(message) {
-            Ok(bytes) => Some((*topic, bytes)),
+            Ok(bytes) => Some((*topic, message, bytes.len())),
             Err(err) => {
                 tracing::warn!(topic, error = %err, "cluster fan-out message was skipped");
                 None
             }
         })
         .collect();
-    let mut live: Vec<&str> = Vec::new();
     for base_url in &peers {
-        if !peer_down(state, base_url) {
-            live.push(base_url);
-        } else if !payloads.is_empty() {
+        if sized.is_empty() && !lock(&state.peers).dirty.contains_key(base_url) {
+            continue;
+        }
+        let is_private = is_private_way(std::slice::from_ref(base_url));
+        OUTBOX.put(state, base_url, |waiting| {
+            let (mut kept_back, mut dropped) = (0, 0);
+            for (topic, message, size) in &sized {
+                // it was made while every peer was reached in private, and this one has come since
+                if !is_private && has_sealed_keys(topic, message) {
+                    kept_back += 1;
+                } else if !waiting.push(topic, message, *size) {
+                    dropped += 1;
+                }
+            }
+            if kept_back + dropped > 0 {
+                // before its thread can take what waits, so it looks again first
+                lock(&state.peers).mark_dirty(base_url);
+            }
+            if kept_back > 0 {
+                count_dropped(
+                    state,
+                    kept_back,
+                    "the keys of rows go over no transport that stores them",
+                );
+            }
+            if dropped > 0 {
+                count_dropped(state, dropped, "a member does not take in what it is sent");
+            }
+        });
+    }
+}
+
+/// Whether `message` carries sealed keys of rows ([`crate::watch::cluster`]), which may not be stored on their way.
+fn has_sealed_keys(topic: &str, message: &TopicMessage) -> bool {
+    topic == notify::ENTITY_WATCH && message.body.get("salt").is_some_and(serde_json::Value::is_string)
+}
+
+fn sender_or_warn(state: &ClusterState) -> Option<Arc<dyn Sender>> {
+    let sender = state.sender();
+    if sender.is_none() && !state.no_sender_logged.swap(true, Ordering::Relaxed) {
+        tracing::warn!("the cluster has no sender");
+    }
+    sender
+}
+
+/// Post to the peer `base_url` what waited for it, on its own thread.
+fn post_to_peer(state: &ClusterState, base_url: &str, mut waiting: Outgoing) {
+    let batch = waiting.queue.take();
+    let Some(sender) = sender_or_warn(state) else {
+        return;
+    };
+    if peer_down(state, base_url) {
+        if !batch.is_empty() {
             // Skipped while down: it misses these messages.
             lock(&state.peers).mark_dirty(base_url);
         }
+        return;
     }
-    let any_dirty = !lock(&state.peers).dirty.is_empty();
-    let clear_all = if any_dirty {
-        match clear_all_payload() {
-            Ok(payload) => Some(payload),
+    let mut messages: Vec<(&str, Vec<u8>)> = Vec::with_capacity(batch.len());
+    for (topic, message) in &batch {
+        match payload_bytes(message) {
+            Ok(bytes) => messages.push((*topic, bytes)),
             Err(err) => {
-                tracing::warn!("cluster clear of every entity cache could not be made: {err}");
-                None
+                tracing::error!(
+                    topic,
+                    "a message to the cluster member {base_url} could not be made: {err}"
+                );
+                lock(&state.peers).mark_dirty(base_url);
             }
+        }
+    }
+    drop(batch);
+    // A peer that may have missed an invalidation gets a clear of every entity cache first.
+    let mut gap = lock(&state.peers).dirty.get(base_url).copied();
+    if gap.is_some() {
+        match clear_all_payload() {
+            Ok(all) => messages.insert(0, (ENTITY_CACHE_INVALIDATE, all)),
+            Err(err) => {
+                gap = None;
+                tracing::warn!("cluster clear of every entity cache could not be made: {err}");
+            }
+        }
+    }
+    if messages.is_empty() {
+        return;
+    }
+    if post_batch_with_retry(&sender, base_url, &messages) {
+        let mut peers = lock(&state.peers);
+        if gap.is_some() && peers.dirty.get(base_url) == gap.as_ref() {
+            peers.dirty.remove(base_url);
         }
     } else {
-        None
-    };
-    let send = |base_url: &str| {
-        // A peer that may have missed an invalidation gets a clear of every entity cache first.
-        let gap = lock(&state.peers).dirty.get(base_url).copied();
-        let messages: Vec<(&str, Vec<u8>)> = match (gap, &clear_all) {
-            (Some(_), Some(all)) => std::iter::once((ENTITY_CACHE_INVALIDATE, all.clone()))
-                .chain(payloads.iter().cloned())
-                .collect(),
-            _ => payloads.clone(),
-        };
-        if messages.is_empty() {
-            return;
-        }
-        if post_batch_with_retry(&sender, base_url, &messages) {
-            let mut peers = lock(&state.peers);
-            if gap.is_some() && clear_all.is_some() && peers.dirty.get(base_url) == gap.as_ref() {
-                peers.dirty.remove(base_url);
-            }
-        } else {
-            // Whatever the batch held, the peer may have missed some of it.
-            mark_peer_down(state, base_url);
-            lock(&state.peers).mark_dirty(base_url);
-        }
-    };
-    // Each peer gets the whole batch in order; with more than one they are posted to at once, so a slow or unreachable
-    // peer does not hold up the others.
-    match live.as_slice() {
-        [] => {}
-        [only] => send(only),
-        several => std::thread::scope(|scope| {
-            for base_url in several {
-                let spawned = std::thread::Builder::new()
-                    .name("moqui-cluster-peer".to_string())
-                    .spawn_scoped(scope, || send(base_url));
-                if let Err(err) = spawned {
-                    tracing::warn!("cluster peer send thread did not start, so {base_url} is posted to inline: {err}");
-                    send(base_url);
-                }
-            }
-        }),
+        // Whatever the batch held, the peer may have missed some of it, and it misses what came meanwhile.
+        mark_peer_down(state, base_url);
+        lock(&state.peers).mark_dirty(base_url);
+        state.outbox.drop_waiting(base_url);
     }
 }
 

@@ -39,7 +39,26 @@ pub(crate) fn json_fields(entity: &EntityDefinition) -> JsonFields {
 }
 
 /// What each field set since a value was read held then ([`super::EntityValue::read_before`]).
-pub(super) type Before = BTreeMap<Arc<str>, Option<Value>>;
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Before {
+    set: BTreeMap<Arc<str>, Option<Value>>,
+    /// The transaction frame it was read in, when that is known ([`super::EntityValue::read_in`]).
+    pub(super) frame: Option<u64>,
+}
+
+impl Before {
+    pub(super) fn new(set: BTreeMap<Arc<str>, Option<Value>>, frame: Option<u64>) -> Self {
+        Self { set, frame }
+    }
+}
+
+impl std::ops::Deref for Before {
+    type Target = BTreeMap<Arc<str>, Option<Value>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.set
+    }
+}
 
 /// An update's written values on `row`, the row it changes: each field replaced, a json field's keys merged into its
 /// document.

@@ -22,8 +22,12 @@ use moqui_db::model::{EntityDefinition, EntityModel, FilterParents, WatchUse};
 use moqui_lib::error::Error;
 
 use super::super::facade::EntityFacade;
+use super::super::sensitive;
 use super::super::value::FieldMap;
 use super::key::KeyMaker;
+
+/// In the name of a key field they say that who has the key may do something with it.
+const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "loginkey"];
 
 /// Each key field of an owner, and the row's field that holds it.
 type OwnerFields = Vec<(Arc<str>, Arc<str>)>;
@@ -43,6 +47,9 @@ pub(crate) struct Plan {
     pub(crate) maker: KeyMaker,
     /// Whether a new or deleted row is a change of the records it belongs to, and its viewers may be shown.
     pub(crate) full: bool,
+    /// The key of a row may be sent to another member of the cluster, sealed: it is no secret, and generic access reads the
+    /// entity.
+    pub(crate) may_send_keys: bool,
     owners: Vec<Owner>,
 }
 
@@ -85,8 +92,23 @@ impl Plan {
             entity: watches.number(&entity.full_name),
             maker,
             full,
+            may_send_keys: false,
             owners,
         })
+    }
+
+    /// Find out whether the keys of its rows may be sent; not while the entity is read for [`Self::of`].
+    pub(crate) fn with_keys(self, facade: &EntityFacade, entity: &str) -> Self {
+        let mut hidden = sensitive::secret_fields(facade, entity);
+        hidden.extend(sensitive::encrypted_fields(facade, entity));
+        let is_plain = |name: &Arc<str>| {
+            let lower = name.to_ascii_lowercase();
+            !hidden.iter().any(|field| **field == **name) && !SECRET_WORDS.iter().any(|word| lower.contains(word))
+        };
+        Self {
+            may_send_keys: self.maker.names().all(is_plain) && !sensitive::is_restricted_entity_or_view(facade, entity),
+            ..self
+        }
     }
 
     /// Each record the row of `values` belongs to: its key and its entity's number.

@@ -45,6 +45,7 @@ use super::value::{json_fields, FieldMap, JsonFields};
 use super::value::{EntityList, EntityValue};
 use super::watch::plan::Plan;
 use super::watch::rows::MemberPlan;
+use super::watch::written::RowWrite;
 use crate::driver::{DbConnection, DbRow};
 use crate::transaction::{CacheMode, TransactionManager};
 
@@ -1573,9 +1574,8 @@ fn note_localized(facade: &EntityFacade, full_name: &str) {
 /// The transaction flush is separate and runs at commit. The local clear stays the whole entity. Inside a
 /// transaction the clear runs again at commit or rollback, and the publish waits for commit.
 pub fn on_write(facade: &EntityFacade, entity_name: &str, operation: &str, values: &FieldMap) -> Result<(), Error> {
-    let result = write_hooks(facade, entity_name, operation, values, None, || {
-        Arc::new(values.clone())
-    });
+    let write = RowWrite::of(operation, None);
+    let result = write_hooks(facade, entity_name, values, &write, || Arc::new(values.clone()));
     note_changed(facade, Some(entity_name));
     result
 }
@@ -1586,22 +1586,28 @@ pub fn on_write(facade: &EntityFacade, entity_name: &str, operation: &str, value
 pub(crate) fn on_write_shared(
     facade: &EntityFacade,
     entity_name: &str,
-    operation: &str,
     values: &Arc<FieldMap>,
-    columns: Option<&[String]>,
+    write: &RowWrite<'_>,
 ) -> Result<(), Error> {
-    write_hooks(facade, entity_name, operation, values, columns, || Arc::clone(values))
+    write_hooks(facade, entity_name, values, write, || Arc::clone(values))
 }
 
 /// [`on_write_shared`] for the rows one statement of a bulk delete removed, by their primary keys
 /// (plans/archive/High-Level-Review.md HL-002, HL-033): one sweep of the entity's caches for them all ([`evict_keys`]), each
-/// kept for the frame's end, and one cluster invalidation that carries every key.
-pub(crate) fn on_delete_keys(facade: &EntityFacade, entity_name: &str, keys: &[Arc<FieldMap>]) -> Result<(), Error> {
+/// kept for the frame's end, and one cluster invalidation that carries every key. `rows` are the rows as they were read.
+pub(crate) fn on_delete_keys(
+    facade: &EntityFacade,
+    entity_name: &str,
+    keys: &[Arc<FieldMap>],
+    rows: &[EntityValue],
+) -> Result<(), Error> {
     if keys.is_empty() {
         return Ok(());
     }
     let meta = read_meta(facade, entity_name)?;
     let frame = watched_frame(facade, entity_name, &meta.full_name)?;
+    keys.iter()
+        .for_each(|key| super::watch::rights::note(&meta.full_name, key));
     let cached = evict_keys(facade, &meta, "delete", keys)?;
     for key in keys {
         note_frame_write(facade, entity_name, &meta.full_name, || {
@@ -1611,7 +1617,10 @@ pub(crate) fn on_delete_keys(facade: &EntityFacade, entity_name: &str, keys: &[A
             })
         })?;
     }
-    frame.write(facade, &meta.full_name, "delete", keys.iter().map(|key| &**key), None);
+    // with what was read of the rows beside their keys, which the lists of pages go by
+    let mut write = RowWrite::of("delete", None);
+    write.was.sure = rows.first().is_some_and(|row| row.was_read_in(frame.token));
+    frame.write(facade, &meta.full_name, &write, rows.iter().map(EntityValue::fields));
     (crate::hooks::get().cluster_note_writes)(facade, entity_name, &meta.pk_fields, keys).map_err(Error::from)
 }
 
@@ -1625,6 +1634,8 @@ pub(crate) fn on_create_rows(facade: &EntityFacade, entity_name: &str, rows: &[A
     };
     let meta = read_meta(facade, entity_name)?;
     let frame = watched_frame(facade, entity_name, &meta.full_name)?;
+    rows.iter()
+        .for_each(|row| super::watch::rights::note(&meta.full_name, row));
     if evict(facade, &meta, "create", first)? {
         for (at, row) in rows.iter().enumerate() {
             let cached = at == 0 || evict(facade, &meta, "create", row)?;
@@ -1638,19 +1649,21 @@ pub(crate) fn on_create_rows(facade: &EntityFacade, entity_name: &str, rows: &[A
     } else {
         note_frame_write(facade, entity_name, &meta.full_name, || None)?;
     }
-    frame.write(facade, &meta.full_name, "create", rows.iter().map(|row| &**row), None);
+    let created = rows.iter().map(|row| &**row);
+    frame.write(facade, &meta.full_name, &RowWrite::of("create", None), created);
     (crate::hooks::get().cluster_note_writes)(facade, entity_name, &meta.pk_fields, rows).map_err(Error::from)
 }
 
 fn write_hooks(
     facade: &EntityFacade,
     entity_name: &str,
-    operation: &str,
     values: &FieldMap,
-    columns: Option<&[String]>,
+    write: &RowWrite<'_>,
     shared: impl FnOnce() -> Arc<FieldMap>,
 ) -> Result<(), Error> {
+    let operation = write.operation;
     let meta = read_meta(facade, entity_name)?;
+    super::watch::rights::note(&meta.full_name, values);
     let frame = watched_frame(facade, entity_name, &meta.full_name)?;
     // With no cache of the entity's finds or counts there is nothing to evict the write from at the frame's end
     // either, unless one is made meanwhile; the entity is then cleared whole, and its values are not kept.
@@ -1662,7 +1675,7 @@ fn write_hooks(
             values: shared(),
         })
     })?;
-    frame.write(facade, &meta.full_name, operation, std::iter::once(values), columns);
+    frame.write(facade, &meta.full_name, write, std::iter::once(values));
     (crate::hooks::get().cluster_note_write)(facade, entity_name, &meta.pk_fields, values).map_err(Error::from)
 }
 
@@ -1684,6 +1697,7 @@ pub(crate) fn note_changed(facade: &EntityFacade, entity_name: Option<&str>) {
         super::derived::clear(facade);
         kept::forget_answers(None);
         (crate::hooks::get().note_write)(None);
+        facade.watches().rights_moved(None);
         return;
     };
     // A name the model does not know (a write that failed on it) is passed on as given.
@@ -1696,6 +1710,7 @@ pub(crate) fn note_changed(facade: &EntityFacade, entity_name: Option<&str>) {
     super::derived::note_write(facade, full_name);
     kept::forget_answers(Some(full_name));
     (crate::hooks::get().note_write)(Some(full_name));
+    super::watch::rights::changed(facade, full_name);
 }
 
 /// Whether a cluster peer may hold something a write of `entity_name` changes, so the write is worth an invalidation
@@ -1731,7 +1746,10 @@ pub fn peers_may_cache(facade: &EntityFacade, entity_name: &str) -> bool {
 pub fn clear_one_cache(facade: &EntityFacade, entity_name: &str, primary_key: Option<&FieldMap>) -> Result<(), Error> {
     let meta = read_meta(facade, entity_name)?;
     let cleared = match primary_key.filter(|keys| meta.pk_fields.iter().all(|name| keys.contains_key(name.as_str()))) {
-        Some(keys) => evict(facade, &meta, "update", keys).map(|_| ()),
+        Some(keys) => {
+            super::watch::rights::note(&meta.full_name, keys);
+            evict(facade, &meta, "update", keys).map(|_| ())
+        }
         None => clear_named(facade, &meta.full_name),
     };
     // After the evict, as a local write's notice comes after its own.
@@ -1751,6 +1769,8 @@ pub fn clear_keys_cache(facade: &EntityFacade, entity_name: &str, keys: &[FieldM
     let cleared = if whole {
         clear_named(facade, &meta.full_name)
     } else {
+        keys.iter()
+            .for_each(|key| super::watch::rights::note(&meta.full_name, key));
         let writes: Vec<(&str, &FieldMap)> = keys.iter().map(|key| ("update", key)).collect();
         sweep(facade, &meta, &writes).map(|_| ())
     };
@@ -2677,8 +2697,9 @@ pub(crate) fn watch_plan(facade: &EntityFacade, entity_name: &str) -> Result<Opt
         return Ok(plan.clone());
     }
     let plan = facade.with_entity(entity_name, |entity, dialect, model| {
-        Ok(Plan::of(facade, entity, dialect, model).map(Arc::new))
+        Ok(Plan::of(facade, entity, dialect, model))
     })?;
+    let plan = plan.map(|plan| Arc::new(plan.with_keys(facade, entity_name)));
     Ok(meta.watch.get_or_init(|| plan).clone())
 }
 
@@ -2708,7 +2729,8 @@ pub(super) fn note_watch(
     let meta = read_meta(facade, entity_name)?;
     let frame = watched_frame(facade, entity_name, &meta.full_name)?;
     note_frame_write(facade, entity_name, &meta.full_name, || None)?;
-    frame.write(facade, &meta.full_name, operation, std::iter::once(values), fields);
+    let write = RowWrite::of(operation, fields);
+    frame.write(facade, &meta.full_name, &write, std::iter::once(values));
     Ok(())
 }
 
@@ -2747,12 +2769,11 @@ impl WatchedFrame {
         &self,
         facade: &EntityFacade,
         full_name: &str,
-        operation: &str,
+        write: &RowWrite<'_>,
         rows: impl Iterator<Item = &'a FieldMap>,
-        fields: Option<&[String]>,
     ) {
         if self.noting {
-            super::watch::note::write(facade, full_name, operation, rows, fields, self.token, self.wrote);
+            super::watch::note::write(facade, full_name, write, rows, self.token, self.wrote);
         }
     }
 }
@@ -2953,7 +2974,7 @@ fn push_opt_i64(out: &mut String, value: Option<i64>) {
     }
 }
 
-fn write_condition(condition: &Condition, out: &mut String) {
+pub(super) fn write_condition(condition: &Condition, out: &mut String) {
     match condition {
         Condition::Equals(field, value) => write_cmp("eq", field, std::slice::from_ref(value), out),
         Condition::NotEquals(field, value) => write_cmp("ne", field, std::slice::from_ref(value), out),
