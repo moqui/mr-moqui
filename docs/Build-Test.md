@@ -896,6 +896,7 @@ Prerequisites, beyond those of the server build:
   needs ([README](../crates/moqui-desktop/README.md)).
 - **Linux:** the GTK 4 development packages and pkg-config (gtk4-sys); `patchelf` for the AppImage; and `cc`, which
   quick-sharun uses while bundling.
+- **The Flatpak:** `flatpak` and `flatpak-builder`, with Flathub as a remote ([below](#the-flatpak)).
 - **Network on the first build and for each AppImage:** the first build downloads the CEF binary distribution, about
   1 GB, into the `tauri-cef` cache (`~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS,
   `%LOCALAPPDATA%\tauri-cef` on Windows; `CEF_PATH` for another), and checks it by its pinned SHA-256 before the app is
@@ -911,7 +912,7 @@ sudo apt install build-essential pkg-config libgtk-4-dev patchelf
 brew install cmake ninja
 cargo install tauri-cli --version 3.0.0-alpha.7 --locked
 ./moq desktop build                    # target/release/bundle: .deb and .AppImage on Linux, .app and .dmg on macOS
-./moq desktop build --bundles deb      # only those named: deb, appimage or rpm on Linux, app or dmg on macOS
+./moq desktop build --bundles deb      # only those named: flatpak, deb, appimage or rpm on Linux, app or dmg on macOS
 ```
 
 A bundle carries the `moqui` binary for the sidecar node: `./moq desktop build` builds the Maximal release binary (the
@@ -938,7 +939,7 @@ with no updater; `./moq help desktop` lists them:
   `MOQUI_DESKTOP_UPDATER_ENDPOINT` (https URLs, separated by spaces) add `plugins.updater` and
   `createUpdaterArtifacts` to the config; both or neither. `TAURI_SIGNING_PRIVATE_KEY` (the key or its file) and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts. An AppImage, a macOS app and a Windows installer update in
-  place; an app installed from a `.deb` or `.rpm` opens the release page instead, whatever the build has.
+  place; an app installed from a Flatpak, a `.deb` or an `.rpm` opens the release page instead, whatever the build has.
 
 On Linux, `./moq desktop build` sets `STRACE_MODE=0` so quick-sharun does not start a node and its Postgres to
 discover libraries while bundling. The bundler creates the AppImage, and `./moq` makes it again without the bundler's
@@ -947,6 +948,35 @@ rewrites `/usr/share` in the binaries to the AppImage's own), and signs it again
 user namespaces (Ubuntu 23.10 and later) the hook asks for the root password before the app starts. The app needs none:
 when an AppImage cannot use a user namespace or a sandbox helper, Chromium starts without its process sandbox, the app
 disables web tabs and says so once. The `.deb` installs a setuid `chrome-sandbox`.
+
+#### The Flatpak
+
+`./moq desktop build --bundles flatpak` makes the Linux package of a release, in `target/release/bundle/flatpak`:
+
+```sh
+sudo apt install flatpak flatpak-builder
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+./moq desktop build --bundles flatpak
+flatpak install --user target/release/bundle/flatpak/mr-moqui-desktop-<version>-linux-x86_64.flatpak
+```
+
+Tauri has no bundler for it, so it makes the `.deb`, whose tree `scripts/moq/desktop.sh` lays out as the Flatpak's
+`/app` and packs with `flatpak-builder` (work in `target/flatpak`). The first build gets the GNOME runtime and SDK from
+Flathub, about 3 GB. The files are in `crates/moqui-desktop/linux/flatpak`: the manifest `org.moqui.desktop.yml`, with the
+permissions and the versions of what is built beside the app, the launcher, and the desktop's entry and metadata.
+
+- **Chromium's sandbox.** Flatpak lets an app make no namespaces and run nothing setuid, so the launcher starts the app
+  through [zypak](https://github.com/refi64/zypak), by which each of Chromium's processes gets a sandbox of Flatpak's own.
+  To check it in a running app: its `--type=renderer` or `--type=zygote` processes have `Seccomp_filters: 2` in
+  `/proc/<pid>/status` and namespaces that differ from the app's in `/proc/<pid>/ns`.
+- **The runtime** is a GNOME release, which ends about a year after it comes out: take the next one in the manifest, and
+  build, before Flathub marks it as ended.
+- **Added to it,** as the runtime has none: `lp` and `lpstat` of CUPS, and zenity, which shows the app's questions
+  (LGPL: its source archive is in the package, in `share/licenses`).
+- **Developer tools** have the home folder, `/tmp`, the sockets of Podman and Docker and programs outside the sandbox
+  only by an override the person gives, taken back when they go off (`crates/moqui-desktop/src/os/flatpak.rs`). With it
+  the terminal is the person's shell on the computer, and `git`, `cargo`, `podman` and the others that `FLATPAK_OUTSIDE`
+  names in `scripts/moq/desktop.sh` are the computer's, through `outside.sh`.
 
 ### Android app
 
@@ -1427,7 +1457,7 @@ from the source archive or a clone. `./moq release-archives` makes them on the m
 | `mr-moqui-<version>-source.tar.gz` | Linux x86-64 | `./moq source-archive` |
 | `mr-moqui-<version>.cdx.json` | Linux x86-64 | `./moq sbom` |
 | `mr-moqui-<version>-linux-x86_64.tar.gz`, `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | Linux x86-64, in the build image | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads --ml-helper-downloads` |
-| `mr-moqui-desktop_<version>_amd64.deb` | Linux x86-64, in the build image | `./moq desktop build --bundles deb` |
+| `mr-moqui-desktop-<version>-linux-x86_64.flatpak` | Linux x86-64: the app in the build image, the package on the host | `./moq desktop build --bundles deb`, then packed as [the Flatpak](#the-flatpak) |
 | `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed) |
 | `mr-moqui-<version>-macos-aarch64.tar.gz` | macOS, Apple silicon | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads` |
 | `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, signed ad hoc for 0.1.0 |
@@ -1451,11 +1481,13 @@ them again, writes `SHA256SUMS` of them all and signs it with the release's SSH 
   --desktop`, which adds GTK 4's headers, patchelf and the Tauri CLI), through `podman/build.sh --run-in-build-image`:
   its target directory is `target/build-image`, with the host's cargo registry and git dependencies, Postgres archives, CEF and embed
   caches shared. A binary built on a host with a newer glibc (Ubuntu 26.04's 2.43) does not start on Debian 13 or
-  Ubuntu 24.04, so each Linux binary of the set (the server's, its helpers', the .deb's) must need glibc 2.39 or older
+  Ubuntu 24.04, so each Linux binary of the set (the server's, its helpers', the desktop app's) must need glibc 2.39 or older
   (`readelf`), and the server's must start in `debian:13-slim`.
 - **The APK** needs the Android prerequisites ([Android app](#android-app)) and the signing variables: an unsigned
   release APK does not install, so the task refuses to make one.
-- **Not in the set:** the AppImage, the CUDA helper, the phone APK and the Play bundle, Linux on arm64, Windows, Intel
+- **The Flatpak** is packed on the host, since `flatpak-builder` makes a sandbox of its own, which a container does not let
+  it: the host needs `flatpak`, `flatpak-builder` and Flathub as a remote, asked for at the start.
+- **Not in the set:** the `.deb` and the AppImage, the CUDA helper, the phone APK and the Play bundle, Linux on arm64, Windows, Intel
   Macs, Lite and Enterprise. They build from source as described in their sections.
 - **The homes.** [`release-homes`](release-homes) lists the addresses a release is published at, in the order to try them:
   its GitHub release, and any other. Put the same files at each: every file `SHA256SUMS` names with its `.sha256`, then

@@ -373,7 +373,7 @@ complete_task() {
         chromium-download) filter_prefix "$cur" --stable --latest --cache-only ;;
         desktop)
             case $prev in
-                --bundles) filter_prefix "$cur" deb appimage rpm app dmg; return ;;
+                --bundles) filter_prefix "$cur" flatpak deb appimage rpm app dmg; return ;;
             esac
             filter_prefix "$cur" dev build --release --no-gpl-helper --bundles
             ;;

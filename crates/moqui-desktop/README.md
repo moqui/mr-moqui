@@ -36,7 +36,7 @@ process.
 
 - **The sidecar binary:** `MOQUI_DESKTOP_MOQUI`; in a development run `target/release/moqui`, else
   `target/debug/moqui` (`./moq build`); in a bundle, `moqui` beside the app's executable (`bundle.externalBin`), which
-  the .deb installs as `/usr/bin/moqui`.
+  the .deb installs as `/usr/bin/moqui` (the Flatpak, made from it, has them side by side).
 - **Start:** `MOQUI_RUNTIME` and the listen properties as `-D` arguments; started at its `Listening on` line once
   `/health` answers ready. Its output goes to the app's log. It runs in a process group of its own, so a ctrl-c to the
   app's group reaches only the app.
@@ -106,6 +106,9 @@ the node's router in this process (`moqui_host::in_process`), on worker threads 
   sidecar): the Dev AIDE (`/qapps/dev`) and the example component load from the bundle's `components/dev`, and the
   browser terminal offers the command line and shells, local to this computer. Off by default, when the conf says
   (production for a bundle). The default build carries the dev tools (`devtools`); a build without them has no item.
+  In a Flatpak they need the home folder and programs outside the sandbox, which only the person can give the app: the
+  item first shows the command that does, and turning them off, or a start with them off, takes it back
+  (`src/os/flatpak.rs`).
 - **PDF:** where the node finds no Chromium of its own (`screen-facade/pdf@chromium-path`, `runtime/chromium` or an installed one),
   it prints on the app's own CEF (`src/pdf.rs`): a hidden window with no capability, driven over the DevTools Protocol
   with the server's page sequence (`moqui_host::pdf::print_page`), its requests failed. The bundle carries Chromium's
@@ -343,7 +346,7 @@ backup, Save backup key…, and the last backup's time. The folder and whether t
   again and logs the answer. A nightly backup missed in a sleep runs once soon after the wake.
 
 The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdialog), one of which the `.deb` depends on
-(`tauri.conf.json`).
+(`tauri.conf.json`); the Flatpak has zenity.
 
 ## Signing and updates
 
@@ -357,7 +360,7 @@ bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (from `cargo tauri signer generate`) and `MOQUI_DESKTOP_UPDATER_ENDPOINT`
   (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. When
   the release check finds a newer release the feed is asked; installing stops the node first, replaces the app and its
-  sidecar, and restarts (`src/updates.rs`). An app installed from a `.deb` or `.rpm` does not replace itself: it opens
+  sidecar, and restarts (`src/updates.rs`). An app installed from a Flatpak, a `.deb` or an `.rpm` does not replace itself: it opens
   the release page.
 - **The release check** is in every build: the tray's "Check for updates…" and "Check for updates daily" (on by
   default) compare the app's version with the latest `v*` tag of the release repository
@@ -397,7 +400,8 @@ runtime. A release build looks for no runtime in its working directory or beside
 the computer (SEC-CLI-91), so an AppImage runs on a checkout's runtime and its database only with `MOQUI_RUNTIME` set.
 
 A bundled app keeps its runtime in the app data directory (`~/Library/Application Support/org.moqui.desktop/runtime` on
-macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux):
+macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux, `~/.var/app/org.moqui.desktop/data/org.moqui.desktop/runtime`
+in a Flatpak):
 
 - The components and conf are links into the app's resources, so an upgrade replaces them.
 - The database, `.env` (with the node's generated secrets), logs and the rest are written there and kept across
@@ -405,7 +409,8 @@ macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux):
 - The Postgres socket is in `moqui-pg-<hash>` under the temp directory. The data directory's path has a space, and the
   embedded Postgres cannot take one for its socket (`socket_dir_for` in `crates/moqui-drivers/src/embedded.rs`).
 
-The Linux `.deb` installs `chrome-sandbox` setuid root. An AppImage needs a usable user namespace or an external
+The Flatpak's launcher gives Chromium its process sandbox through zypak ([Build-Test, The
+Flatpak](../../docs/Build-Test.md#the-flatpak)); the `.deb` installs `chrome-sandbox` setuid root. An AppImage needs a usable user namespace or an external
 sandbox helper ([Build-Test](../../docs/Build-Test.md#desktop-app)). On Windows this runtime lacks a sandbox broker.
 When Chromium starts without its process sandbox, the app disables web tabs, shows a warning once per config directory
 (`src/os/sandbox.rs`, the file `sandbox-warned`) and logs it at every start.

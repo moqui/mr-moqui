@@ -23,8 +23,8 @@
 //! **Updates** from the update feed the app was built with (`plugins.updater` in the config, which `./moq desktop
 //! build` adds when `MOQUI_DESKTOP_UPDATER_PUBKEY` and `MOQUI_DESKTOP_UPDATER_ENDPOINT` are set), when the check found a
 //! newer release. A build without a feed has no updater: the plugin fails to start on a config with no `pubkey`. Neither
-//! has an app installed from a `.deb` or `.rpm`, whatever feed it was built with ([`installs_in_place`]): its package
-//! belongs to the system, so the item opens the release page.
+//! has an app installed from a `.deb`, a `.rpm` or a Flatpak, whatever feed it was built with ([`installs_in_place`]): its
+//! package belongs to the system or to Flatpak, so the item opens the release page.
 //!
 //! With a feed, a newer release asks the feed: the app reads it itself, over HTTPS and to [`MAX_FEED_BYTES`] at
 //! most ([`fetch_feed`]), as the plugin would read one whole whatever its size, and hands it to the plugin
@@ -280,7 +280,8 @@ impl Phase {
 }
 
 /// Whether an app of this bundle type puts an update in its own place: an AppImage, a macOS app or a Windows installer.
-/// The system's package tools install a `.deb` or `.rpm` as root, so the app does not replace it.
+/// The system's package tools install a `.deb` or `.rpm` as root, so the app does not replace it; nor a Flatpak, which it
+/// cannot write and whose executable says `.deb`, as it is made from that.
 fn installs_in_place(bundle: Option<tauri::utils::config::BundleType>) -> bool {
     use tauri::utils::config::BundleType;
     !matches!(bundle, Some(BundleType::Deb | BundleType::Rpm))
@@ -566,7 +567,7 @@ fn install(app: &AppHandle, version: String) {
         match installed {
             Ok(()) => {
                 tracing::info!("Installed update {version}; restarting");
-                app.request_restart();
+                crate::os::flatpak::request_restart(&app);
             }
             Err(err) => {
                 tracing::error!("Could not install update {version}: {err}");

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MR Moqui
+Comment=MR Moqui on this computer
+Exec=moqui-desktop %u
+Icon=org.moqui.desktop
+Terminal=false
+Categories=Office;
+StartupWMClass=moqui-desktop
+MimeType=x-scheme-handler/mailto;x-scheme-handler/tel;x-scheme-handler/sip;x-scheme-handler/org.moqui.desktop;

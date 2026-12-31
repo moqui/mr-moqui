@@ -20,8 +20,11 @@
 //! package's `.desktop` file, or, from an AppImage or a development run, one the app writes in
 //! `~/.local/share/applications`.
 
-/// Whether this OS has a default handler the app can set.
-pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+/// Whether this OS has a default handler the app can set. A Flatpak cannot: the choice is the desktop's, which offers the
+/// app for the schemes its package names, and no portal sets it.
+pub(crate) fn supported() -> bool {
+    cfg!(any(target_os = "macos", target_os = "linux")) && !super::flatpak::here()
+}
 
 /// Make the app the default handler of the schemes. The error says what did not work.
 #[cfg(target_os = "macos")]
@@ -99,11 +102,14 @@ pub(crate) fn make_default() -> Result<(), String> {
 
 /// The app's own scheme (`org.moqui.desktop:`, an SSO sign-in's hand-back) handled by this app: the installed package's
 /// entry says so already; an AppImage or a development run writes the user's handler entry and makes it the scheme's
-/// handler, which no other app claims. macOS has it from the app's bundle.
+/// handler, which no other app claims. macOS has it from the app's bundle, and a Flatpak from its package's entry.
 #[cfg(target_os = "linux")]
 pub(crate) fn claim_app_scheme() -> Result<(), String> {
     use std::process::Command;
 
+    if super::flatpak::here() {
+        return Ok(());
+    }
     let file = desktop_entry()?;
     if file != super::entries::handler_file_name() {
         return Ok(());

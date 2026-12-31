@@ -729,6 +729,36 @@ fn a_lock_copied_from_another_live_cluster_is_not_adopted() {
     drop(cluster);
 }
 
+/// Process ids begin again in each run of a container or a Flatpak, so the lock a killed server left names whatever has
+/// the id now, a thread of the server itself too. It is no postmaster to adopt, and does not stop the next start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_left_lock_that_names_another_program_does_not_stop_the_start() {
+    let dir = temp_cluster_dir();
+    let _guard = DirGuard(dir.clone());
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    let data_dir = cluster.data_dir().to_path_buf();
+    let lock = std::fs::read_to_string(data_dir.join("postmaster.pid")).unwrap();
+    // the socket has a lock of its own, named by the port and in the directory that the first one says
+    let lines: Vec<&str> = lock.lines().collect();
+    let socket_lock = Path::new(lines[4]).join(format!(".s.PGSQL.{}.lock", lines[3]));
+    let socket_text = std::fs::read_to_string(&socket_lock).unwrap();
+    drop(driver);
+    drop(cluster);
+    // this test's own thread, which is alive and is no process of its own
+    let thread = std::fs::read_link("/proc/thread-self").unwrap();
+    let thread = thread.file_name().unwrap().to_str().unwrap();
+    for (path, text) in [(data_dir.join("postmaster.pid"), &lock), (socket_lock, &socket_text)] {
+        let (_, rest) = text.split_once('\n').unwrap();
+        std::fs::write(path, format!("{thread}\n{rest}")).unwrap();
+    }
+    assert!(process_live(thread.parse().unwrap()) && !postmaster_live(&data_dir));
+    let (cluster, driver) = EmbeddedCluster::start(&dir, 20).unwrap();
+    assert!(postmaster_live(&data_dir));
+    drop(driver);
+    drop(cluster);
+}
+
 /// A lock file with a negative pid is a standalone backend's (initdb's own, `postgres --single`): one of a process that is
 /// gone, as a first start killed at the wrong moment leaves, does not stop the next start; one of a live process does,
 /// and says whose it is.
