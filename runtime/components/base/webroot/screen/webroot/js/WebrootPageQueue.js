@@ -86,7 +86,19 @@
         shown.forEach((one) => { if (!one.fn || (record && one.record !== record)) return; try { one.fn(queue.waiting(one.record)); } catch (err) { console.error("a page was not told of what waits", err); } });
     };
     /** fn(what waits) for a record that the page shows, from now on; answers the function that ends it. Who shows a record so is told of a refusal at its row, and is drawn again after an answer */
-    queue.watch = (record, fn, vm) => { const one = { record: String(record), fn, vm }; shown.add(one); return () => { shown.delete(one); }; };
+    queue.watch = (record, fn, vm) => follow({ record: String(record), fn, vm });
+    // state.shows: read by what is drawn by the records that have a row (queue.rest)
+    const follow = (one) => {
+        const told = () => { state.shows = (state.shows || 0) + 1; };
+        shown.add(one);
+        told();
+        return () => { shown.delete(one); told(); };
+    };
+    /** What waits or was refused of the pages with this name (by) for records that the page shows no row of, as waiting() has it: what was pressed for them is done by somebody else since, or theirs no more */
+    queue.rest = (by) => {
+        const records = state.shows ? Array.from(shown, (one) => one.record) : [];
+        return [].concat(...state.items.filter((item) => item.by === String(by) && !records.includes(item.record)).map(viewsOf));
+    };
     /** The functions of a page by a name, which what waits keeps: {join(first, second), words(values), answered(change, json), refused(change)}. Answers the function that takes them back */
     queue.register = (name, given) => { handlers.set(name, given || {}); return () => { if (handlers.get(name) === given) handlers.delete(name); }; };
     const handled = (item, name, ...args) => {
@@ -362,11 +374,13 @@
         if (kind === "held" && isFresh && answer.status === 401 && moqui.handleAjaxError) moqui.handleAjaxError(answer);
     };
 
+    // by its row, or by what the page has for those without one (m-queued-rest)
+    const isShownBy = (one, item) => one.record === item.record || (!!one.by && one.by === item.by);
     // The pages that show a record of which something arrived are drawn again, once for all that went at a time
     let toDraw = null;
     const arrived = (item, json, isFresh) => {
         const isDrawn = handled(item, "answered", json ? viewsOf(item)[0] : item, json) === true;
-        const at = Array.from(shown).filter((one) => one.record === item.record);
+        const at = Array.from(shown).filter((one) => isShownBy(one, item));
         if (isDrawn) return;
         if (json && moqui.notifyMessages && json.messageInfos) moqui.notifyMessages(json.messageInfos);
         if (at.length) toDraw = (isFresh && (at.find((one) => one.vm) || {}).vm) || toDraw || {};
@@ -382,7 +396,7 @@
     const refused = (item) => {
         const views = viewsOf(item);
         const isTold = views.map((view) => handled(item, "refused", view) === true).every(Boolean);
-        if (isTold || !moqui.notifyMessages || Array.from(shown).some((one) => one.record === item.record)) return;
+        if (isTold || !moqui.notifyMessages || Array.from(shown).some((one) => isShownBy(one, item))) return;
         const why = Array.from(new Set(views.map((view) => view.error)));
         moqui.notifyMessages([Object.assign({ type: "warning", message: L("Not sent: {reason}", { reason: (item.words ? item.words + ". " : "") + why.slice(0, 3).join(" ") + (why.length > 3 ? " …" : "") }) },
             item.link ? { link: item.link } : {})]);
@@ -492,34 +506,41 @@
         });
     };
     const h = root.Vue && root.Vue.h;
+    const textOf = ({ state, error, isAnswered, mayDiscard }) => {
+        if (state === "refused") return L("Not sent: {reason}", { reason: error });
+        if (state === "sending") return L("Sending");
+        if (state === "held") return L("Waiting until you sign in again");
+        if (mayDiscard) return L("Waiting for the server, which may have it already");
+        return isAnswered ? L("Waiting for the server") : L("Waiting for a network");
+    };
+    // The lines of what waits or was refused, each with what can be done about it. label: the record, where the row says it already
+    const linesOf = (list, label) => {
+        const button = (words, onClick, name) => h(root.Vue.resolveComponent("q-btn"), { flat: true, dense: true, noCaps: true, size: "sm", label: words, onClick, ["data-queued-" + name]: "" });
+        // one that goes at once is not told
+        return list.filter((one) => one.state !== "sending" || one.isSlow).map((one) => {
+            const isBad = one.state === "refused", act = label && one.words.startsWith(label + ": ") ? one.words.slice(label.length + 2) : one.words;
+            return h("div", { key: one.clientRef + "/" + one.part, class: "row items-center q-gutter-x-xs text-caption " + (isBad ? "text-negative" : "m-muted"), "data-queued": one.state }, [
+                h(root.Vue.resolveComponent("q-icon"), { name: isBad ? "sym_o_error" : "sym_o_schedule", size: "16px", "aria-hidden": "true" }),
+                h("span", (act ? act + " · " : "") + textOf(one)),
+                isBad ? button(L("Retry"), () => queue.retry(one.clientRef), "retry") : null,
+                one.mayDiscard ? button(L("Discard"), () => queue.discard(one.clientRef, one.part), "discard") : null,
+                !isBad && one.state !== "sending" && !one.isSent ? button(L("Take back"), () => queue.take(one.clientRef), "take") : null]);
+        });
+    };
     /** What waits or was refused for a record, by its row */
     const Rows = {
         name: "mQueuedRows",
         props: { record: { type: String, required: true }, label: { type: String, default: "" } },
-        methods: {
-            textOf({ state, error, isAnswered, mayDiscard }) {
-                if (state === "refused") return L("Not sent: {reason}", { reason: error });
-                if (state === "sending") return L("Sending");
-                if (state === "held") return L("Waiting until you sign in again");
-                if (mayDiscard) return L("Waiting for the server, which may have it already");
-                return isAnswered ? L("Waiting for the server") : L("Waiting for a network");
-            },
-            // what was done, as the row says of what
-            actOf({ words }) { return this.label && words.startsWith(this.label + ": ") ? words.slice(this.label.length + 2) : words; }
-        },
-        render() {
-            const button = (label, onClick, name) => h(root.Vue.resolveComponent("q-btn"), { flat: true, dense: true, noCaps: true, size: "sm", label, onClick, ["data-queued-" + name]: "" });
-            // one that goes at once is not told
-            return queue.waiting(this.record).filter((one) => one.state !== "sending" || one.isSlow).map((one) => {
-                const isBad = one.state === "refused", act = this.actOf(one);
-                return h("div", { key: one.clientRef + "/" + one.part, class: "row items-center q-gutter-x-xs text-caption " + (isBad ? "text-negative" : "m-muted"), "data-queued": one.state }, [
-                    h(root.Vue.resolveComponent("q-icon"), { name: isBad ? "sym_o_error" : "sym_o_schedule", size: "16px", "aria-hidden": "true" }),
-                    h("span", (act ? act + " · " : "") + this.textOf(one)),
-                    isBad ? button(L("Retry"), () => queue.retry(one.clientRef), "retry") : null,
-                    one.mayDiscard ? button(L("Discard"), () => queue.discard(one.clientRef, one.part), "discard") : null,
-                    !isBad && one.state !== "sending" && !one.isSent ? button(L("Take back"), () => queue.take(one.clientRef), "take") : null]);
-            });
-        }
+        render() { return linesOf(queue.waiting(this.record), this.label); }
     };
-    queue.components = { "m-queued-rows": Rows };
+    /** The same of the records that have no row in the page (queue.rest) */
+    const Rest = {
+        name: "mQueuedRestRows",
+        props: { by: { type: String, required: true } },
+        // the page is drawn again once one of them arrived
+        mounted() { this.unfollow = follow({ by: this.by, vm: this }); },
+        beforeUnmount() { this.unfollow(); },
+        render() { return linesOf(queue.rest(this.by), ""); }
+    };
+    queue.components = { "m-queued-rows": Rows, "m-queued-rest-rows": Rest };
 })(typeof window !== "undefined" ? window : globalThis);

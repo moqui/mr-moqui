@@ -38,7 +38,7 @@ const PAGE = `<!doctype html><html><head><link rel="stylesheet" href="/libs/quas
         methods: { getCsrfToken() {}, addNotify() {}, addContainer(id, vm) { this.activeContainers[id] = Vue.markRaw(vm); }, removeContainer(id) { delete this.activeContainers[id]; }, hideContainer() {}, reloadContainer() {},
             getLinkPath: (path) => path, addSubscreen(level) { level.pathIndex = this.activeSubscreens.length; level.loadActive(); this.activeSubscreens.push(Vue.markRaw(level)); }, reloadSubscreens() { asked.push('page'); }, setUrl(url) { asked.push('to ' + url); } } });
     app.use(Quasar, { plugins: moqui.qvt.quasarPlugins(Quasar) }); app.config.globalProperties.moqui = moqui;
-    ['m-form', 'm-text-line', 'm-dialog', 'm-container-dialog', 'm-queued', 'm-subscreens-active'].forEach((name) => app.component(name, moqui.qvt.components[name]));
+    ['m-form', 'm-text-line', 'm-dialog', 'm-container-dialog', 'm-queued', 'm-queued-rest', 'm-subscreens-active'].forEach((name) => app.component(name, moqui.qvt.components[name]));
     window.vm = moqui.webrootVue = app.mount('#app');
     window.row = (id) => document.querySelector('[data-row="' + id + '"]');
     window.button = (within, text) => Array.from((within || document).querySelectorAll('button')).find((el) => (el.querySelector('.block') || el).textContent.trim().replace(/^check(?=.)/, '') === text);
@@ -206,5 +206,49 @@ feature("what was kept is sent whatever page is open, once the connection is bac
         isLoaded == false
         told == "Not sent: C1: Done. Ann did it"
         end == { asked: "done C1 ,done C2 ,open /qapps/Chores?day=1", kept: 1, drawn: 1 }
+    }
+})
+
+feature("what was refused for a record that has no row in the page any more is told apart, with Retry and Discard, and one with a row is not told twice", {
+    when() {
+        const page = browser.newPage({ viewport: { width: 1200, height: 900 }, settleAfterAction: false })
+        page.setContent(PAGE.replace('<m-queued record=', '<m-queued by="chores" record=').replace(`'</h1><m-form id="Note"`, `'</h1><div id="Rest"><m-queued-rest by="chores"></m-queued-rest></div><m-form id="Note"`))
+        page.waitFor(() => !!row("C2") && !!moqui.pageQueue.start)
+        page.evaluate(async () => {
+            window.rest = () => Array.from(document.querySelectorAll("#Rest [data-queued]")).map((el) => el.querySelector(":scope > span").textContent).join()
+            const keep = async (clientRef, choreId, by, name, at) => localStorage.setItem("moqui.pageQueue.BOB/" + clientRef, await moqui.sealUnsent(JSON.stringify({ clientRef, by, record: "Chore:" + choreId, key: "done", path: "/apps/Chores/done",
+                parameters: {}, params: { choreId }, words: name + ": Done", link: "", pressedDate: at, at, attempts: 0, nextDate: 0, error: "Ann did it" })))
+            await keep("r1", "C1", "chores", "Bathroom", 1)
+            await keep("r2", "C2", "chores", "Kitchen", 2)
+            await keep("r3", "C9", "chores", "Cellar", 3)
+            await keep("r4", "C8", "lists", "Milk", 4)
+            await moqui.pageQueue.start()
+            return true
+        })
+        page.waitFor(() => !!said("C1") && !!rest())
+        const both = page.evaluate(() => ({ first: said("C1"), rest: rest() }))
+        // somebody did the first one: its row goes
+        page.evaluate(() => { chores[0].state = "done"; moqui.inPlace.reload(vm.activeSubscreens[0]); return true })
+        page.waitFor(() => said("C1") === "gone" && rest().includes("Bathroom"))
+        const alone = page.evaluate(() => rest())
+        const pressAt = (words, text) => page.evaluate(([words, text]) => { button(Array.from(document.querySelectorAll("#Rest [data-queued]")).find((el) => el.textContent.includes(words)), text).click(); return true }, [words, text])
+        pressAt("Cellar", "Discard")
+        page.waitFor(() => !rest().includes("Cellar"))
+        // refused again it is told there, and not by a notice too
+        page.evaluate(() => { next.push("Ann did it, really"); return true })
+        pressAt("Bathroom", "Retry")
+        page.waitFor(() => rest().includes("really"))
+        const notices = page.evaluate(() => document.querySelectorAll(".q-notification").length)
+        const before = page.evaluate(() => shows())
+        pressAt("Bathroom", "Retry")
+        page.waitFor(() => !rest())
+        page.waitFor((before) => shows() > before, before)
+        return { both, alone, notices, end: page.evaluate(() => ({ asked: asked.join(), kept: moqui.unsentCount(), second: said("C2") })) }
+    },
+    then({ both, alone, notices, end }) {
+        both == { first: "refused: Done · Not sent: Ann did it", rest: "Cellar: Done · Not sent: Ann did it" }
+        alone == "Bathroom: Done · Not sent: Ann did it,Cellar: Done · Not sent: Ann did it"
+        notices == 0
+        end == { asked: "done C1 ,done C1 ", kept: 2, second: "refused: Done · Not sent: Ann did it" }
     }
 })

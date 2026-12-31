@@ -8470,6 +8470,19 @@
         }
     });
 
+    // What waits or was refused in pages with this name (the by of their m-queued) for a record that has no row in this one: it is done or somebody else's
+    // since, and without this nothing would say so
+    component("m-queued-rest", {
+        name: "mQueuedRest",
+        props: { by: { type: String, required: true } },
+        data: () => ({ isReady: !!queue.components }),
+        created() { queue.ready().then(() => { this.isReady = true; }, () => null); },
+        render() {
+            const { h } = root.Vue;
+            return h("div", { class: "m-queued-rest", role: "status" }, this.isReady ? [h(queue.components["m-queued-rest-rows"], { by: this.by })] : []);
+        }
+    });
+
     // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
         loader: () => moqui.loadScript("/js/WebrootBookReader.js", null, () => !!(moqui.bookReader && moqui.bookReader.components)).then(() => moqui.bookReader.ready())
