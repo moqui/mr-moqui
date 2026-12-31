@@ -315,7 +315,7 @@ mod cluster {
             let _starting = starting(&dir)?;
             let turn = owner_turn(&dir);
             let mut cluster = match postmaster_lock(&data_dir)? {
-                Some(lock) if process_live(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
+                Some(lock) if postmaster_process(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
                 _ => {
                     let install_root = options.install_dir.clone().unwrap_or_else(|| dir.join("install"));
                     ensure_major_can_start(&dir, &install_root, &data_dir)?;
@@ -1328,6 +1328,11 @@ mod cluster {
             }
         }
         if adopt_port.is_none() {
+            let settings = server.settings();
+            disown_lock(&settings.data_dir.join("postmaster.pid"))?;
+            if let Some(socket_dir) = &settings.socket_dir {
+                disown_lock(&socket_dir.join(format!(".s.PGSQL.{}.lock", settings.port)))?;
+            }
             // The postmaster outlives a host that is killed, and keeps what it inherited: a program that hosts the node
             // opens descriptors without close-on-exec (the desktop app's CEF, its DevTools listening socket among them),
             // so they are marked before it starts. Rust's own are already.
@@ -1938,7 +1943,44 @@ mod cluster {
 
     /// True when `data_dir/postmaster.pid` names a live process.
     pub(crate) fn postmaster_live(data_dir: &Path) -> bool {
-        matches!(postmaster_lock(data_dir), Ok(Some(lock)) if process_live(lock.pid))
+        matches!(postmaster_lock(data_dir), Ok(Some(lock)) if postmaster_process(lock.pid))
+    }
+
+    /// Whether `pid`, from a lock file, is a live Postgres process. Where a killed server's process ids come again (a
+    /// container or a Flatpak, whose ids begin at 1 in each run) the lock it left may name any program of this run, or one
+    /// of its threads, whose ids `/proc` and `kill` answer for too. Linux only; elsewhere a live process.
+    pub(crate) fn postmaster_process(pid: u32) -> bool {
+        // a name that does not read leaves the process what the lock says it is
+        process_live(pid)
+            && (!cfg!(target_os = "linux")
+                || std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                    .ok()
+                    .is_none_or(|name| name.trim() == "postgres"))
+    }
+
+    /// Free the lock file at `path` (Postgres has one for the data directory and one for its socket) when a postmaster that
+    /// is gone left it and another program has its process id now: Postgres refuses to start while the id it names is live,
+    /// so it gets one that no process has. The rest stays as it is, and Postgres takes the file as it always does, so a
+    /// server that still holds the cluster's shared memory is still seen.
+    fn disown_lock(path: &Path) -> Result<(), Error> {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Ok(());
+        };
+        let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+        // a negative id is a standalone backend's, which `postmaster_lock` has looked at
+        let Ok(pid) = first.trim().parse::<u32>() else {
+            return Ok(());
+        };
+        if !process_live(pid) || postmaster_process(pid) {
+            return Ok(());
+        }
+        std::fs::write(path, format!("{}\n{rest}", i32::MAX))
+            .map_err(|err| Error::new(format!("rewrite {}", path.display())).with_source(err))?;
+        tracing::info!(
+            "{} was left by a postmaster that is gone: its process id {pid} is another program's now",
+            path.display()
+        );
+        Ok(())
     }
 
     /// The directory of the postmaster's Unix socket: the data directory, unless its socket pathname is too long or the shell
