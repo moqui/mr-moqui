@@ -874,10 +874,13 @@
         lookLater(part, from) { part.lookAt = part.look && part.restless < RESTLESS ? (from || watch.now()) + Math.round(part.look * (0.75 + watch.random() / 4)) : 0; },
         // whether something is saved now; not what takes long, as an upload
         isSaving: () => (!!moqui.inPlace && moqui.inPlace.underWay()) || Array.from(watch.posts).some((post) => watch.now() - post.at < 30 * SECOND),
+        // Data with no array in it has no list, as that of a screen that is only a frame for the ones in it. The server names it where its actions
+        // read a list for themselves, as the organizations of the user, which nearly every one does.
+        isListless: (part) => part.kind !== "screen" && !!part.text && !/^\s*</.test(part.text) && !part.text.includes("["),
         // When the part is to be looked at by the clock, 0 for not now: not for what is about to be drawn or loaded anyway, and a little later when
         // something is saved or loaded.
         glanceAt(part) {
-            if (!part.lookAt || part.once || part.refused || (part.pending && (part.pending.unasked || part.pending.reload))) return 0;
+            if (!part.lookAt || part.once || part.refused || watch.isListless(part) || (part.pending && (part.pending.unasked || part.pending.reload))) return 0;
             return watch.isSaving() || watch.flying.size ? Math.max(part.lookAt, watch.now() + SECOND) : part.lookAt;
         },
         // A look by the clock. It is of what lists have, and what is another in one is told with the chip, as others' changes are. All else is left: not

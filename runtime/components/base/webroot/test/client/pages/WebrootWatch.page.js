@@ -1222,6 +1222,9 @@ test("a page that writes as it is made keeps the load that the server holds, and
 });
 
 test("what counts as another list", () => {
+    // which has none is not looked at: the data of a frame around other screens, not a list with nothing in it, nor a page that may show one later
+    const isLookedAt = (kind, text) => !!watch.glanceAt({ kind, text, lookAt: 1, pending: null });
+    assert.deepEqual([isLookedAt("package", "{}"), isLookedAt("package", '{"rows":[]}'), isLookedAt("data", '{"count":3}'), isLookedAt("list", "[]"), isLookedAt("screen", "<p>None</p>")], [false, true, false, true, true]);
     const differ = (kind, one, two) => watch.listsDiffer({ kind }, one, 0, two, 0);
     const list = (title, ...rows) => `<h1>${title}</h1><div class="q-table__container">${rows.map((row) => "<p>" + row + "</p>").join("")}</div>`;
     assert.deepEqual([differ("screen", list("A", 1), list("A", 1)), differ("screen", list("A", 1), list("A", 1, 2)), differ("screen", list("A", 1), list("B", 1, 2)), differ("screen", list("A", 1), list("B", 1))],

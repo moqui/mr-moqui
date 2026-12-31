@@ -2557,7 +2557,8 @@ the part by the clock:
 
 - **When.** Three quarters of that time to all of it after the part was read last, whatever for, one part after the other, and only while the page is
   seen and was used in the last five minutes. One that is used again looks then. It waits while a save or a load is on its way. An answer
-  that a save came between is not used.
+  that a save came between is not used. Data without any array has no list and is not looked at: the server names it too where its
+  actions read a list for themselves.
 - **What is told.** Only what lists have, with the chip. A list is what a table or `m-list-views` shows, the entries of a `section-iterate` where some
   came or went and nothing else is another, and the arrays of objects in an answer that is data. Any other value, and a stamp that a form
   sends, is left for the news of it. When nothing is another the page is not touched, and nothing is ever drawn unasked.
