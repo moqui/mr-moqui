@@ -656,6 +656,8 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-lib/src/geo/overlay/wkt.rs", 1),
         ("crates/moqui-report/src/patterns.rs", 2),
         ("crates/moqui-tui/src/components/code.rs", 1),
+        // the words of a spoken "stop" in a call, not a secret
+        ("crates/moqui-llm/src/name.rs", 1),
         // the id of the image placeholder token in a prompt (Qwen4 vision), not a secret
         ("crates/moqui-ml/src/ops/qwen4/vision/mod.rs", 2),
         // A downloaded file's checksum against the published SHA-256 in the model catalog.
