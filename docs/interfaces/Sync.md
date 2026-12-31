@@ -125,8 +125,10 @@ priority, percent, start, due) and `set#TaskStatus` along the task's status flow
 with open sub-tasks or blockers, is refused with 409; a reopened to-do goes to the first open status the flow
 allows), and a delete ends the user's assignment. One time of a household's chore goes through the chores' own services
 (`ChoreDav.js`): completed is Done and cancelled is Skip, when the to-do says it was pressed, open again is Undo, and a
-delete is "I can't this time"; what they refuse is a 409 and leaves nothing of the put. Not carried: a to-do's alarms,
-attendees a client writes, and the instances a client removes from a series. CardDAV
+delete is "I can't this time". What they refuse is a 409 and leaves nothing of the put when the client sent `If-Match`.
+Without one it is a 204 with no entity tag, for a DELETE too: the to-do gets another tag for this user, and the client
+reads at its next sync what is so (Tasks.org sends no `If-Match`, and an error ends its sync of the whole account). Not
+carried: a to-do's alarms, attendees a client writes, and the instances a client removes from a series. CardDAV
 (`mantle.party.ContactDavServices`): each contact book the user may view, as vCard 3.0 from `export#Contacts`; a personal
 book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names, the
 emails, phones, addresses and websites, and a person's company and title, ORG and TITLE, which are the person's
