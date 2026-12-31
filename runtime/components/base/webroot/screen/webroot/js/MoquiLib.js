@@ -982,14 +982,16 @@
             }
         },
 
-        // What this browser holds of its user that was never sent: drafts (above) and the chat outbox (WebrootChat.js, an entry
-        // for each message, UNSENT_OUTBOX with <userId>/<clientRef>), both as sealUnsent makes them. In the desktop client the host keeps both with the account, and its own sign-out decides. A sign-out removes
+        // What this browser holds of its user that was never sent: drafts (above), the chat outbox (WebrootChat.js, an entry
+        // for each message, UNSENT_OUTBOX with <userId>/<clientRef>) and the changes that wait in a page (UNSENT_CHANGES), all as sealUnsent makes them. In the desktop client the host keeps both with the account, and its own sign-out decides. A sign-out removes
         // them (forgetUnsent; the shell asks first when unsentCount is not 0), and a session that ended another way leaves
         // them for the same user's next sign-in: a sign-in as another user removes them (claimUnsent, as the shell starts).
         // UNSENT_USER holds the user they are of: empty after a sign-out.
         UNSENT_OUTBOX: "moqui.chat.outbox.",
         // where the person is in a video or a book, not sent for want of a connection (WebrootMediaProgress.js), with <userId>/: no loss worth a question at a sign-out
         UNSENT_PLACES: "moqui.mediaProgress.",
+        // the changes made in a page that wait for a network (WebrootPageQueue.js), with <userId>/<clientRef>
+        UNSENT_CHANGES: "moqui.pageQueue.",
         UNSENT_USER: "moqui.unsent.user",
         // this page's user, whoever signs in elsewhere later
         unsentOwner: null,
@@ -1020,12 +1022,13 @@
             return out;
         },
         unsentCount() {
-            if (moqui.drafts.host() || moqui.hostOutbox()) return 0;
-            let count = 0;
+            // the changes that wait in this page alone, as all do in the desktop client
+            let count = moqui.pageQueue && moqui.pageQueue.unkept ? moqui.pageQueue.unkept().length : 0;
+            if (moqui.drafts.host() || moqui.hostOutbox()) return count;
             try {
                 const drafts = moqui.drafts.local();
                 if (drafts) moqui.drafts.IMPORTED.forEach((prefix) => { count += moqui.storageKeys(drafts, prefix).length; });
-                count += moqui.storageKeys(root.localStorage, moqui.UNSENT_OUTBOX).length;
+                [moqui.UNSENT_OUTBOX, moqui.UNSENT_CHANGES].forEach((prefix) => { count += moqui.storageKeys(root.localStorage, prefix).length; });
             } catch (err) { /* no storage */ }
             // and the messages the storage did not take, which wait in this page alone
             return count + (moqui.chat && moqui.chat.unkeptOutbox ? moqui.chat.unkeptOutbox().length : 0);
@@ -1033,8 +1036,8 @@
         removeUnsent(keepOutboxOf) {
             [() => root.localStorage, () => root.sessionStorage].forEach((storageOf) => {
                 try {
-                    const storage = storageOf(), kept = keepOutboxOf ? [moqui.UNSENT_OUTBOX, moqui.UNSENT_PLACES].map((prefix) => moqui.scopedKey(prefix + keepOutboxOf + "/")) : [];
-                    [].concat(...moqui.drafts.prefixes().concat([moqui.UNSENT_OUTBOX, moqui.UNSENT_PLACES]).map((prefix) => moqui.storageKeys(storage, prefix)))
+                    const storage = storageOf(), unsent = [moqui.UNSENT_OUTBOX, moqui.UNSENT_PLACES, moqui.UNSENT_CHANGES], kept = keepOutboxOf ? unsent.map((prefix) => moqui.scopedKey(prefix + keepOutboxOf + "/")) : [];
+                    [].concat(...moqui.drafts.prefixes().concat(unsent).map((prefix) => moqui.storageKeys(storage, prefix)))
                         .filter((key) => !kept.some((prefix) => key.indexOf(prefix) === 0)).forEach((key) => storage.removeItem(key));
                 } catch (err) { /* no storage */ }
             });

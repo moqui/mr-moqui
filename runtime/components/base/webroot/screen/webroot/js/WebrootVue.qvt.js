@@ -3535,7 +3535,7 @@
         // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
         // mInPlace: a page drawn in place draws nothing of the screen in it, which gives its own when it is drawn so too (inPlace.component)
-        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer, mInPlace: null }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer, mInPlace: null, mQueued: null }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
             // The shell's refresh of a container it keeps (a tray tab, on a shellCounts push and the poll while the socket is down):
@@ -3648,7 +3648,7 @@
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
-        provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null, mInPlace: null }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null, mInPlace: null, mQueued: null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
@@ -4586,7 +4586,7 @@
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
         // and the dialog around it, whose opener has the focus after a save (focusBack)
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
-            mAnswer: { default: null }, mDialog: { default: null }, mInPlace: { default: null } },
+            mAnswer: { default: null }, mDialog: { default: null }, mInPlace: { default: null }, mQueued: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             // submitStay (background-submit): the screen stays as it is when the answer is this screen again (staysAfter)
             submitStay: Boolean, submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
@@ -4678,7 +4678,11 @@
                 if (!going) return;
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
-                if (!this.recentAuth || !moqui.reauth) { this.send(going); return; }
+                if (!this.recentAuth || !moqui.reauth) {
+                    // in an m-queued it waits for a network where there is none
+                    if (!(this.mQueued && this.mQueued.takes(this, going))) this.send(going);
+                    return;
+                }
                 this.sendOnce(moqui.reauth.ensure(), going, false, (err) => {
                     if (this.mWizard) this.mWizard.stepRefused(this);
                     if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
@@ -8350,6 +8354,71 @@
     // The marks and notes of a person in a book or an audiobook (docs/ui/Qvt-Client.md, Marks and notes): loaded by a page that has some
     const marks = moqui.mediaMarks = moqui.mediaMarks || {};
     marks.ready = () => moqui.loadScript("/js/WebrootMediaMarks.js", null, () => !!marks.open).then(() => marks);
+
+    // Changes that wait in a page for a network (docs/ui/Qvt-Client.md, Changes that wait): js/WebrootPageQueue.js is loaded by a page that uses
+    // them, and for what was kept here. Until then what a page gives it waits for the file.
+    const queue = moqui.pageQueue = moqui.pageQueue || {};
+    queue.state = root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive({ items: [] }) : { items: [] };
+    queue.ready = () => moqui.loadScript("/js/WebrootPageQueue.js", null, () => !!queue.start).then(() => queue);
+    queue.waiting = () => queue.state.items.slice(0, 0);
+    queue.send = (change) => { const pressedDate = Date.now(); return queue.ready().then(() => queue.send(Object.assign({ pressedDate }, change))); };
+    ["register", "watch"].forEach((name) => {
+        queue[name] = (...args) => {
+            let end = null, isEnded = false;
+            queue.ready().then(() => { if (!isEnded) end = queue[name](...args); }).catch((err) => console.warn("What a page has for changes that wait was not taken", err));
+            return () => { isEnded = true; if (end) end(); };
+        };
+    });
+    // The shell sends what is kept, whatever app is open: as it starts, once the connection is back, and with another tab's
+    const startQueue = () => {
+        if (queue.start || !moqui.keepsUnsent()) return;
+        try { if (!moqui.storageKeys(root.localStorage, moqui.UNSENT_CHANGES + moqui.unsentOwner + "/").length) return; } catch (err) { return; }
+        queue.ready().then(() => queue.start()).catch((err) => console.warn("What waits was not sent", err));
+    };
+    if (root.addEventListener) {
+        root.addEventListener("online", startQueue);
+        root.addEventListener("storage", (event) => { if (event.newValue && String(event.key).startsWith(moqui.scopedKey(moqui.UNSENT_CHANGES))) startQueue(); });
+    }
+    // Around the buttons of a record: the transition that one of them posts waits here while there is no network, and the row says so. label: the
+    // record in words. quiet: another m-queued of the record says what waits. What needs a recent sign-in, has a file or goes elsewhere is posted as ever.
+    component("m-queued", {
+        name: "mQueued",
+        props: { record: { type: String, required: true }, label: { type: String, default: "" }, by: { type: String, default: "" }, second: { type: String, default: "replace" }, quiet: Boolean },
+        provide() { return { mQueued: this }; },
+        data: () => ({ isReady: !!queue.components }),
+        watch: { record() { this.follow(); } },
+        created() {
+            this.unfollow = null;
+            queue.ready().then(() => { this.isReady = true; }, () => null);
+        },
+        mounted() { this.follow(); },
+        beforeUnmount() { if (this.unfollow) this.unfollow(); },
+        methods: {
+            follow() {
+                if (this.unfollow) this.unfollow();
+                this.unfollow = this.quiet ? null : queue.watch(this.record, null, this);
+            },
+            // whether a form's submit (going: what it takes, m-form) is left to the queue
+            takes(form, going) {
+                if (form.recentAuth || form.coEdit || form.mWizard || going.method !== "POST" || moqui.actLoad || Array.from(going.formData.values()).some((value) => !moqui.isString(value))) return false;
+                // as it was pressed: the row may be of another record by the time the file is here
+                const { record, by, second, label } = this;
+                queue.ready().then(() => {
+                    const made = queue.press({ record, by, second, label }, going);
+                    if (Object.keys(going.sent).length) form.settle(going.sent);
+                    inPlace.closeAround(form, this);
+                    return made;
+                }, () => form.send(going)).catch((err) => { console.error("a change was not taken", err); moqui.notifyMessages(null, locText("This was not saved. Try it again.")); });
+                return true;
+            }
+        },
+        render() {
+            const { h } = root.Vue, Rows = this.isReady && !this.quiet && queue.components["m-queued-rows"];
+            // no box of its own, so that the buttons stand as they would without it
+            return h("div", { class: "m-queued", style: { display: "contents" } }, [this.$slots.default ? this.$slots.default() : null,
+                this.quiet ? null : h("div", { role: "status" }, Rows ? [h(Rows, { record: this.record, label: this.label })] : [])]);
+        }
+    });
 
     // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
@@ -17657,7 +17726,7 @@
                 event.preventDefault();
                 const unsent = this.signingOut ? 0 : moqui.unsentCount();
                 if (!unsent) return this.signOutNow();
-                return moqui.confirmAction(locText("This browser keeps drafts or messages you have not sent, and signing out removes them: {count}. Sign out?")
+                return moqui.confirmAction(locText("This browser keeps drafts, messages or changes you have not sent, and signing out removes them: {count}. Sign out?")
                     .replace("{count}", String(unsent)), event.currentTarget).then((confirmed) => (confirmed ? this.signOutNow() : undefined));
             },
             // One sign-out at a time: a second click waits for the first one's answer. Asked again, the server would say that nobody
@@ -17859,6 +17928,8 @@
                 this.moquiSessionToken = token;
                 moqui.sessionToken = token;
                 if (share) this.shareSessionToken();
+                // it may be that the person signed in again, in another tab
+                if (token && moqui.pageQueue.signedIn) moqui.pageQueue.signedIn(true);
             },
             // the token with whose session it is, to the browser's other tabs
             shareSessionToken() {
@@ -17906,6 +17977,7 @@
                 this.addNotify(msg, "positive");
                 // the new session may be another user's view of the apps
                 this.loadShellData();
+                if (moqui.pageQueue.signedIn) moqui.pageQueue.signedIn();
             },
             reLoginSubmit() {
                 moqui.request(this.appRootPath + "/rest/login", { method: "POST", params: { username: this.username, password: this.reLoginPassword } })
@@ -18394,12 +18466,15 @@
                 this.notificationClient.onState((state) => {
                     if (state !== "open") return;
                     if (opened) this.loadShellIndicators();
+                    if (opened && moqui.pageQueue.start) moqui.pageQueue.start(true);
                     opened = true;
                 });
                 if (moqui.watch) moqui.watch.start(this);
             }
             // the chat store: presence, status, heartbeat, the chat pushes (WebrootChat.js)
             if (moqui.chat) moqui.chat.start(this);
+            // the changes made in a page that waited for a network (WebrootPageQueue.js)
+            startQueue();
             // Assist: its bootstrap, the keys, follow and the run signals (WebrootAssist.js)
             if (moqui.assist) moqui.assist.start(this);
             // calls: the pushes of the user's calls and the calls going on after a reload (WebrootCall.js)
