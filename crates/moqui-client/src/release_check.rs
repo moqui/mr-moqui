@@ -138,9 +138,14 @@ pub struct Report {
     pub notify: bool,
 }
 
-/// Whether `latest` is newer than `current`.
+/// Whether `latest` is newer than `current`. An app built from the git head (`0.1.0-head`) is after every prerelease of
+/// its version and before the release: semver has `head` before `rc1`, so its own order would offer it an older build.
 #[must_use]
 pub fn newer(current: &Version, latest: &Version) -> bool {
+    if current.pre.as_str() == "head" && !latest.pre.is_empty() {
+        let numbers = |version: &Version| (version.major, version.minor, version.patch);
+        return numbers(latest) > numbers(current);
+    }
     latest > current
 }
 
