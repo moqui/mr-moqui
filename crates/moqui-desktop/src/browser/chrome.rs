@@ -46,9 +46,10 @@ pub(crate) fn label_in(window: &str) -> String {
 const TELL_AFTER: Duration = Duration::from_millis(80);
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 42] = [
+pub(crate) const PERMISSIONS: [&str; 43] = [
     "allow-browser-state",
     "allow-browser-new-tab",
+    "allow-browser-move",
     "allow-browser-open",
     "allow-browser-close",
     "allow-browser-select",
@@ -188,6 +189,7 @@ pub(crate) fn state(app: &AppHandle, window: &str) -> Value {
         Value::Null
     };
     state["websites"] = json!(super::websites_allowed(app));
+    state["movable"] = json!(moqui_lib::sync::lock(&super::browser(app).tabs).movable(window));
     state
 }
 
@@ -253,6 +255,16 @@ pub(crate) async fn browser_state(app: AppHandle, webview: Webview) -> Result<Va
 pub(crate) async fn browser_new_tab(app: AppHandle, webview: Webview) -> Result<(), String> {
     let window = caller(&webview)?;
     crate::pages::open(&app, &window, None)
+}
+
+/// Move a tab of this window to a new window.
+#[tauri::command]
+pub(crate) async fn browser_move(app: AppHandle, webview: Webview, id: u32) -> Result<(), String> {
+    let window = caller(&webview)?;
+    if super::window_of(&app, id) != window || super::label_of_tab(&app, id).is_none() {
+        return Err("Not a tab of this window".to_string());
+    }
+    crate::pages::move_to_window(&app, id)
 }
 
 /// A new website tab on `address` (an address typed or picked), private or in the current profile.

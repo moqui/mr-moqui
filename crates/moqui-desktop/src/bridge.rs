@@ -186,6 +186,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::tools::call::call_mini_act,
             crate::browser::chrome::browser_state,
             crate::browser::chrome::browser_new_tab,
+            crate::browser::chrome::browser_move,
             crate::browser::chrome::browser_open,
             crate::browser::chrome::browser_close,
             crate::browser::chrome::browser_select,
@@ -511,8 +512,16 @@ pub(crate) fn secure_screen(app: AppHandle, webview: Webview, reason: String, on
     protect(&webview.window()) && SCREEN_PROTECTION
 }
 
+/// The page `label` goes to the window `to`: that window has the protection the page holds before the page shows there.
+pub(crate) fn protect_for(app: &AppHandle, label: &str, to: &tauri::Window) -> Result<(), String> {
+    if holds(&moqui_lib::sync::lock(&app.state::<Bridge>().secured), label) {
+        to.set_content_protected(true).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 /// Protect `window` while any page in it asks for it; answers whether it is.
-fn protect(window: &tauri::Window) -> bool {
+pub(crate) fn protect(window: &tauri::Window) -> bool {
     let held = protected(window);
     if let Err(err) = window.set_content_protected(held) {
         tracing::warn!("The window's screen protection was not set: {err}");

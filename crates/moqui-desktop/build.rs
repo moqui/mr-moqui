@@ -117,6 +117,7 @@ fn main() {
         "call_mini_act",
         "browser_state",
         "browser_new_tab",
+        "browser_move",
         "browser_open",
         "browser_close",
         "browser_select",

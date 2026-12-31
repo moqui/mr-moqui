@@ -233,6 +233,19 @@ fn the_tabs_of_two_windows_stay_apart() {
     windows.of_mut(MAIN).remove(second);
     assert_eq!(windows.of(MAIN).unwrap().front, None, "Home");
     assert_eq!(windows.of("win-1").unwrap().front, Some(other));
+
+    // a tab moved to a new window: in front there, and gone here; a window's only tab stays where it is
+    let mut windows = Windows::default();
+    assert!(!windows.movable(MAIN), "Home stays in the main window");
+    let first = add(&mut windows, MAIN, Kind::Page);
+    let second = add(&mut windows, MAIN, Kind::Web);
+    assert!(windows.transfer(second, "win-2"));
+    assert_eq!(windows.window_of(second).as_deref(), Some("win-2"));
+    assert_eq!(windows.of("win-2").and_then(Tabs::in_front).unwrap().id, second);
+    assert_eq!(windows.of(MAIN).and_then(Tabs::in_front).unwrap().id, first);
+    assert!(!windows.movable("win-2") && !windows.transfer(second, "win-3"));
+    assert!(windows.transfer(first, "win-3") && windows.of(MAIN).unwrap().front.is_none());
+    assert!(!windows.transfer(99, "win-3"));
 }
 
 /// D8: the history keeps the newest first, at most its limit, a reload once; a bookmark toggles; the settings default

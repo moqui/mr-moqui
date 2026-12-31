@@ -167,22 +167,53 @@ pub(crate) fn open_window(app: &AppHandle, url: Option<&Url>, size: Option<Logic
         crate::show_main(app);
         return Err("No page to open yet".to_string());
     }
-    let number = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let label = format!("win-{number}");
     // the strip is over the page, which gets the size it asked for
     let (width, height) = size.map_or((1280.0, 860.0), |size| {
         (size.width.max(400.0), size.height.max(300.0) + browser::STRIP_HEIGHT)
     });
-    let window = WindowBuilder::new(app, &label)
+    let window = make_window(app, width, height)?;
+    if let Err(err) = open(app, window.label(), url) {
+        let _ = window.destroy();
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// A new window of the app, with nothing in it yet.
+fn make_window(app: &AppHandle, width: f64, height: f64) -> Result<tauri::Window, String> {
+    let number = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    WindowBuilder::new(app, format!("win-{number}"))
         .title("MR Moqui")
         .inner_size(width, height)
         .min_inner_size(400.0, 300.0)
         .build()
-        .map_err(|err| err.to_string())?;
-    if let Err(err) = open(app, &label, url) {
-        let _ = window.destroy();
-        return Err(err);
+        .map_err(|err| err.to_string())
+}
+
+/// Move the tab `id` to a new window of its window's size, the page as it is: nothing loads again. Never on the main
+/// thread.
+pub(crate) fn move_to_window(app: &AppHandle, id: u32) -> Result<(), String> {
+    let page = browser::label_of_tab(app, id)
+        .and_then(|label| app.get_webview(&label))
+        .ok_or("The tab has closed")?;
+    let from = page.window();
+    if !moqui_lib::sync::lock(&browser::browser(app).tabs).movable(from.label()) {
+        return Ok(());
     }
+    let size = from
+        .inner_size()
+        .map_err(|err| err.to_string())?
+        .to_logical::<f64>(from.scale_factor().unwrap_or(1.0));
+    let window = make_window(app, size.width.max(400.0), size.height.max(300.0))?;
+    let moved = browser::chrome::ensure(app, &window)
+        .and_then(|()| crate::bridge::protect_for(app, page.label(), &window))
+        .and_then(|()| page.reparent(&window).map_err(|err| err.to_string()));
+    if let Err(err) = moved {
+        let _ = window.destroy();
+        return Err(format!("The tab did not move: {err}"));
+    }
+    browser::moved(app, id, window.label());
+    crate::bridge::protect(&from);
     Ok(())
 }
 

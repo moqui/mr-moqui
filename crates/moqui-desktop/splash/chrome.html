@@ -29,6 +29,8 @@
     .tab.front { background: var(--tab); }
     .tab .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .x { padding: 0 5px; line-height: 18px; }
+    .tab .out { display: none; }
+    .tab.front .out, .tab:hover .out { display: inline-block; }
     .tab.app { font-weight: 600; min-width: 0; }
     .tab.private .name::before { content: "🕶 "; }
     .right { display: flex; align-items: center; gap: 4px; height: 36px; margin-left: auto; }
@@ -253,7 +255,14 @@
             close.addEventListener("click", (event) => { event.stopPropagation(); quiet("browser_close", { id: tab.id }); });
             node.addEventListener("click", () => quiet("browser_select", { id: tab.id }));
             node.addEventListener("auxclick", (event) => { if (event.button === 1) quiet("browser_close", { id: tab.id }); });
-            node.append(name, close);
+            node.append(name);
+            if (state.movable) {
+                const out = el("button", "⧉", "x out");
+                out.title = "Move to a new window";
+                out.addEventListener("click", (event) => { event.stopPropagation(); quiet("browser_move", { id: tab.id }); });
+                node.append(out);
+            }
+            node.append(close);
             box.appendChild(node);
         }
     }

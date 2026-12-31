@@ -236,6 +236,29 @@ pub(crate) struct Windows {
 }
 
 impl Windows {
+    /// Tab `id` goes from its window to `to`, in front there. A window's only tab stays: it has a window of its own.
+    pub(crate) fn transfer(&mut self, id: u32, to: &str) -> bool {
+        let Some(from) = self.window_of(id).filter(|from| self.movable(from)) else {
+            return false;
+        };
+        let tabs = self.of_mut(&from);
+        let Some(tab) = tabs.tabs.iter().find(|tab| tab.id == id).cloned() else {
+            return false;
+        };
+        tabs.remove(id);
+        let tabs = self.of_mut(to);
+        tabs.front = Some(id);
+        tabs.tabs.push(tab);
+        true
+    }
+
+    /// Whether a tab of `window` can go to a window of its own: Home stays in the main one, and another window's only
+    /// tab has it already.
+    pub(crate) fn movable(&self, window: &str) -> bool {
+        self.of(window)
+            .is_some_and(|tabs| tabs.tabs.len() > usize::from(window != MAIN))
+    }
+
     pub(crate) fn next_id(&mut self) -> u32 {
         self.next += 1;
         self.next
@@ -775,6 +798,17 @@ pub(crate) fn gone(app: &AppHandle, id: u32) {
     }
     relayout(app, &at);
     focus_front(app, &at);
+}
+
+/// Tab `id` was put in the window `to` ([`crate::pages::move_to_window`]): it is that window's now, in front.
+pub(crate) fn moved(app: &AppHandle, id: u32, to: &str) {
+    let from = window_of(app, id);
+    if !moqui_lib::sync::lock(&browser(app).tabs).transfer(id, to) {
+        return;
+    }
+    relayout(app, &from);
+    relayout(app, to);
+    focus_front(app, to);
 }
 
 /// Whether `window` has tabs still, which close before it does ([`close_window`]).
