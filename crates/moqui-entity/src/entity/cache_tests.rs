@@ -1035,6 +1035,8 @@ fn a_new_llm_or_agent_entity_is_in_the_sim_list_or_named_absent() {
         "moqui.agent.AgentSkill",
         "moqui.agent.AgentSkillPin",
         "moqui.agent.AgentSkillUse",
+        // what is said in a live conversation of the drawer, kept by that session, never by a run's sim
+        "moqui.agent.AgentSpokenLine",
         "moqui.agent.AgentSuggestedPrompt",
         "moqui.agent.AgentToolExposure",
         "moqui.agent.AgentToolPolicy",
