@@ -11,6 +11,7 @@
  *   - Over the notification socket the page says what it shows (live), and is told which parts to look at again (hold, news).
  *   - A part told of is checked: the same request again, marked as a check. Only when its answer differs from what is shown
  *     is anything said: a window that moves and never takes the focus (notice), or a chip when only rows of a list changed.
+ *   - A part with a list of which the server cannot tell is looked at by the clock too (glance), while the page is used and seen.
  *   - Apply puts the checked answer in the part's place. What was typed stays: a field only the user changed keeps the typed
  *     value, one that both changed is asked about (conflicts), and a list's row is found by its record, never by its place.
  *   - What was typed stays too when the client itself loads the page or its data again (keepWhile, taking), and that also when
@@ -31,6 +32,8 @@
     const TAB = "X-Moqui-Tab";
     const CHECK = "X-Moqui-Watch-Check";
     const WATCHED = "X-Moqui-Watch";
+    // the mark of a check whose page writes as it is made: the answer is not the page, and nothing is held for its load
+    const REFUSED = "refused";
     const KIND = "watch";
     const PEOPLE = "watchPeople";
     const SECOND = 1000;
@@ -39,6 +42,8 @@
     const MAX_PARTS = 64;
     // the wait before a part is looked at again while changes to it go on
     const WAITS = [0, 5 * SECOND, 15 * SECOND, MINUTE];
+    // how often in a row a list may be another at each of two looks before the clock lets it be
+    const RESTLESS = 3;
     // what was typed and has not found its field by now has none
     const KEPT_FOR = 4 * SECOND;
 
@@ -197,6 +202,9 @@
         flying: new Set(),
         // how many saves were answered: what was read before one of them may lack what it saved
         saves: 0,
+        // the requests that may write something and have no answer yet, and how many were sent
+        posts: new Set(),
+        posted: 0,
         partNo: 0,
         heard: null,
         client: null,
@@ -344,6 +352,11 @@
                 taking: null,
                 // the last load before the user's own changes or those of a lapse were taken, by a load of the part: that draws the rows, unasked too
                 quiet: 0, due: 0, checkedAt: 0, step: 0, at: 0,
+                // the first load that news may still be of
+                from: 0,
+                // looked at by the clock: how often (0: not), when next (0: not in this load), what a list had that is to be seen once more before it
+                // is told, and how often in a row it was another then
+                look: 0, lookAt: 0, doubt: null, restless: 0,
                 // it may show what the record had before the user's own save; "asked": and is to be looked at for that
                 passed: false,
                 // it could not be looked at: nothing the server would tell of, until it is loaded again
@@ -438,7 +451,14 @@
             try { url = new URL(target, root.location.href); } catch (_) { return null; }
             if (url.origin !== root.location.origin) return null;
             const part = opts.watch || (method === "GET" ? watch.followed(url.pathname) : null);
-            if (!part) { headers[TAB] = watch.header(); return null; }
+            if (!part) {
+                headers[TAB] = watch.header();
+                if (method === "GET") return null;
+                const post = { post: true, at: watch.now() };
+                watch.posts.add(post);
+                watch.posted++;
+                return post;
+            }
             // more than one thing was asked for at the path
             part.varied = part.varied || (!!part.asked && part.asked !== target);
             part.asked = target;
@@ -449,6 +469,7 @@
             return { part, load, ask: { url: target, method, body: method === "GET" ? undefined : opts.params, accept: headers.Accept, headers: kept } };
         },
         answered(asked, result) {
+            if (asked.post) { watch.posts.delete(asked); return; }
             const { part, load } = asked;
             watch.flying.delete(load);
             if (watch.parts.get(part.id) !== part) return;
@@ -456,7 +477,9 @@
             if (part.taking && load > part.taking.after) part.taking = null;
             if (load < part.load) return;
             const mark = result.headers.get(WATCHED);
-            Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false, refused: false, at: watch.now(), passed: !!part.passed });
+            Object.assign(part, { load, live: mark === "1" || mark === "once", once: mark === "once", ask: asked.ask, told: null, pending: null, due: 0, lapsed: false,
+                refused: false, at: watch.now(), passed: !!part.passed, from: load, doubt: null, restless: 0 });
+            watch.lookLater(part);
             part.text = part.live && !part.once ? result.text : null;
             part.textAt = watch.madeAt(result);
             watch.showNotice();
@@ -464,6 +487,7 @@
         },
         // err: the refusal, or the error of a request with no answer
         failed(asked, err) {
+            if (asked.post) { watch.posts.delete(asked); return; }
             const { part, load } = asked;
             watch.flying.delete(load);
             const { taking } = part;
@@ -503,6 +527,7 @@
             if (message.watch === "hold") {
                 watch.member = String(message.member || "");
                 if (message.expire > 0) watch.expireMs = message.expire * MINUTE;
+                watch.looksAt(message.look || {});
                 // What the server has nothing for: after its restart every tab asks, so not all at once. One that ran out is looked at
                 // anyway, by an idle page when it is used again.
                 (message.missing || []).map((id) => watch.parts.get(id)).filter((part) => part && !part.lapsed)
@@ -517,7 +542,7 @@
                     // the page showed then. It is offered with it, as any other.
                     const isOthers = (!!news.changed || (news.documents || []).length > 0) && !!pending && pending.unasked === OWN && news.load >= pending.from;
                     if (isOthers) part.pending = null;
-                    if (isOthers || news.load >= part.load) watch.tell(part, news, 1.5 * SECOND, message.number);
+                    if (isOthers || news.load >= part.from) watch.tell(part, news, 1.5 * SECOND, message.number);
                     if (isOthers) watch.look(part, true);
                 });
             } else if (message.watch === "people") watch.peopleTold(message.records);
@@ -684,21 +709,23 @@
         pump() {
             clearTimeout(watch.pumpTimer);
             if (!watch.on || watch.checking || !watch.visible()) return;
-            // an idle page does not ask for what only ran out; it does when it is used again
+            // an idle page does not ask for what only ran out, nor by the clock; it does when it is used again
             const idle = watch.now() - watch.usedAt > 5 * MINUTE;
             let next = null;
+            let at = 0;
             watch.parts.forEach((part) => {
-                if (!part.live || !part.due || (idle && part.lapsed && !(part.told && part.told.changed))) return;
-                if (!next || part.due < next.due) next = part;
+                if (!part.live || (idle && (!part.due || (part.lapsed && !(part.told && part.told.changed))))) return;
+                const due = part.due || watch.glanceAt(part);
+                if (due && (!next || due < at)) [next, at] = [part, due];
             });
             if (!next) return;
-            const wait = next.due - watch.now();
+            const wait = at - watch.now();
             if (wait > 0) { watch.pumpTimer = setTimeout(watch.pump, Math.min(wait, MINUTE)); return; }
-            watch.checking = watch.check(next).catch((err) => console.error("Entity Watch: a check failed", err)).then(() => { watch.checking = null; watch.pump(); });
+            watch.checking = (next.due ? watch.check(next) : watch.glance(next)).catch((err) => console.error("Entity Watch: a check failed", err)).then(() => { watch.checking = null; watch.pump(); });
         },
         async check(part) {
             const told = part.told || nothingTold();
-            const { load: shown, ask, text, textAt } = part;
+            const { from: shown, text, textAt } = part;
             // The next is looked at later, but not for a save of the user's own: that comes of what they do in the page, else it may be of what
             // the page asks for itself as it is drawn.
             const isOwn = !!told.own && !told.changed && watch.usedAt >= part.checkedAt;
@@ -709,58 +736,40 @@
             if (told.changed && !told.lapsed && text && text.includes("<m-page-refresh")) return;
             // what is shown only once is not in another answer, so all that is asked is whether the user may still see the page
             if (part.once && !told.lapsed) { if (told.changed) watch.pend(part, { told, reload: true }); return; }
-            const load = ++watch.loadNo;
             const { saves } = watch;
-            watch.flying.add(load);
-            let result = null;
-            let failed = null;
-            try {
-                result = await moqui.request(ask.url, { method: ask.method, params: ask.body, accept: ask.accept, watch: false,
-                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: watch.viewsIn(text) || "1" }) });
-            } catch (err) { failed = err || {}; }
-            watch.flying.delete(load);
-            // loaded again or gone meanwhile
-            if (watch.parts.get(part.id) !== part || part.load !== shown) {
-                // the server knows the later request of the two: once more
-                if (watch.parts.get(part.id) === part && load > part.load) watch.tell(part, told, SECOND);
-                watch.say();
-                return;
-            }
+            const found = await watch.readAgain(part, told);
+            if (!found) return;
+            const { load, result, failed } = found;
             // no answer now (no network, a busy server): what was told is still to be looked at
             if (failed && unanswered(failed)) {
                 watch.still(part, told, Math.max(WAITS[part.step], 15 * SECOND));
                 watch.say();
                 return;
             }
-            const mark = result && result.status === 200 ? result.headers.get(WATCHED) : null;
+            if (failed) { watch.turnedAway(part, told, failed); return; }
+            const mark = watch.markOf(result);
             // The server holds nothing for it now, and is not asked again and again: when it is loaded again, or the socket opens again.
             part.refused = !mark;
-            if (failed) {
-                // The page may not be seen any more, or is gone. Any other refusal is the session's (signed out), which the next use of the page says.
-                if (failed.status === 403 || (told.lapsed && failed.status === 404)) watch.pend(part, { told, reload: true, unasked: LAPSED });
-                watch.say();
-                return;
-            }
             // one that sends the user elsewhere, or has nothing for them
             const isShown = result.status === 200 && (part.kind !== "screen" || /^\s*</.test(result.text || ""));
-            if (told.lapsed && !isShown) { watch.pend(part, { told, reload: true, unasked: LAPSED }); watch.say(); return; }
+            if (told.lapsed && (!isShown || mark === REFUSED)) { watch.pend(part, { told, reload: true, unasked: LAPSED }); watch.say(); return; }
             if (part.once || (mark !== "1" && !told.lapsed)) {
-                if (mark) Object.assign(part, { load, at: watch.now() });
-                watch.say();
+                watch.isHeld(part, load, mark);
                 // a page that cannot be looked at quietly: the user loads it again or not
                 if (told.changed) watch.pend(part, { told, reload: true });
                 return;
             }
-            if (mark) Object.assign(part, { load, at: watch.now() });
-            watch.say();
+            watch.isHeld(part, load, mark);
             // a form was saved while this was on its way: it may show what the record had before that
             if (watch.saves !== saves) { watch.still(part, told, SECOND); return; }
             // what waits to be drawn without asking gives way to this
             const waits = part.pending && part.pending.unasked ? part.pending : null;
+            part.doubt = null;
             const isLapsed = !!told.lapsed || (!!waits && waits.unasked === LAPSED);
             const before = waits ? null : part.pending;
-            // what ran out goes by what the user sees, else by what they were told of last
-            const [base, baseAt] = before && !isLapsed ? [before.text, before.textAt] : [text, textAt];
+            // what ran out goes by what the user sees, else by what they were told of last; so does what the clock's look found, as that told of lists alone
+            const isOfClock = !!before && !!before.clock;
+            const [base, baseAt] = before && !isLapsed && !isOfClock ? [before.text, before.textAt] : [text, textAt];
             const madeAt = watch.madeAt(result);
             const alike = (one, two) => watch.alike(one, baseAt, two, madeAt);
             // the rows of a view read on their own are a list, and a page's text as a screen is
@@ -774,7 +783,7 @@
             const { passed } = part;
             part.passed = false;
             if (!what && (passed || (told.changed && watch.undone(part)))) what = "page";
-            if (!what && part.pending && (waits || isLapsed)) { part.pending = null; watch.showNotice(); }
+            if (!what && part.pending && (waits || isLapsed || isOfClock)) { part.pending = null; watch.showNotice(); }
             if (!what) {
                 if (part.pending) Object.assign(part.pending, { text: result.text, textAt: madeAt });
                 else {
@@ -809,6 +818,153 @@
             watch.pend(part, change);
         },
 
+        // The part is read again as a check: {load, result, failed}, or null when it was loaded again or went meanwhile.
+        async readAgain(part, told) {
+            const { load: shown, ask, text } = part;
+            const load = ++watch.loadNo;
+            watch.flying.add(load);
+            let result = null;
+            let failed = null;
+            try {
+                result = await moqui.request(ask.url, { method: ask.method, params: ask.body, accept: ask.accept, watch: false,
+                    headers: Object.assign({}, ask.headers, { [TAB]: watch.header(part, load), [CHECK]: watch.viewsIn(text) || "1" }) });
+            } catch (err) { failed = err || {}; }
+            watch.flying.delete(load);
+            if (watch.parts.get(part.id) === part && part.load === shown) return { load, result, failed };
+            // the server knows the later request of the two: once more
+            if (watch.parts.get(part.id) === part && load > part.load) watch.tell(part, told, SECOND);
+            watch.say();
+            return null;
+        },
+        markOf: (result) => (result.status === 200 ? result.headers.get(WATCHED) : null),
+        // The check was refused.
+        turnedAway(part, told, failed) {
+            part.refused = true;
+            // The page may not be seen any more, or is gone. Any other refusal is the session's (signed out), which the next use of the page says.
+            if (failed.status === 403 || (told.lapsed && failed.status === 404)) watch.pend(part, { told, reload: true, unasked: LAPSED });
+            watch.say();
+        },
+        // What the server holds for the part is of this load now. Of a page that writes as it is made it is of the one before still, until that runs
+        // out: named with this load the part would be one that the server has nothing for, which passes for a change.
+        isHeld(part, load, mark) {
+            if (mark === REFUSED) {
+                part.lookAt = 0;
+                if (watch.now() - part.at > watch.expireMs - 2 * MINUTE) part.refused = true;
+            } else if (mark) {
+                Object.assign(part, { load, from: load, at: watch.now() });
+                watch.lookLater(part);
+            }
+            watch.say();
+        },
+
+        // ---- looks by the clock ----
+
+        // How often the server says that each part is looked at: those with a list of which it cannot tell when a row comes in.
+        looksAt(seconds) {
+            watch.parts.forEach((part) => {
+                const look = own(seconds, part.id) && seconds[part.id] > 0 ? seconds[part.id] * SECOND : 0;
+                if (look === part.look) return;
+                part.look = look;
+                watch.lookLater(part, part.at);
+            });
+            watch.pump();
+        },
+        // The next look of the clock goes by the last time that the part was read, whatever for, and by nothing that was written. Not all tabs that were
+        // read at once look at once again.
+        lookLater(part, from) { part.lookAt = part.look && part.restless < RESTLESS ? (from || watch.now()) + Math.round(part.look * (0.75 + watch.random() / 4)) : 0; },
+        // whether something is saved now; not what takes long, as an upload
+        isSaving: () => (!!moqui.inPlace && moqui.inPlace.underWay()) || Array.from(watch.posts).some((post) => watch.now() - post.at < 30 * SECOND),
+        // Data with no array in it has no list, as that of a screen that is only a frame for the ones in it. The server names it where its actions
+        // read a list for themselves, as the organizations of the user, which nearly every one does.
+        isListless: (part) => part.kind !== "screen" && !!part.text && !/^\s*</.test(part.text) && !part.text.includes("["),
+        // When the part is to be looked at by the clock, 0 for not now: not for what is about to be drawn or loaded anyway, and a little later when
+        // something is saved or loaded.
+        glanceAt(part) {
+            if (!part.lookAt || part.once || part.refused || watch.isListless(part) || (part.pending && (part.pending.unasked || part.pending.reload))) return 0;
+            return watch.isSaving() || watch.flying.size ? Math.max(part.lookAt, watch.now() + SECOND) : part.lookAt;
+        },
+        // A look by the clock. It is of what lists have, and what is another in one is told with the chip, as others' changes are. All else is left: not
+        // told, and not taken for seen, so that the news of it find it.
+        async glance(part) {
+            watch.lookLater(part);
+            // what the user does not look at now is read again when they do
+            if (part.vm.watchUnseen && part.vm.watchUnseen()) { part.vm.watchTake(); return; }
+            // a page of live readings reads itself again (m-page-refresh)
+            if (!part.text || part.text.includes("<m-page-refresh")) { part.lookAt = 0; return; }
+            const { from } = part;
+            const { saves, posted } = watch;
+            const found = await watch.readAgain(part, nothingTold());
+            if (!found) return;
+            const { load, result, failed } = found;
+            // no answer now: the next time
+            if (failed && unanswered(failed)) { watch.say(); return; }
+            if (failed) { watch.turnedAway(part, nothingTold(), failed); return; }
+            const mark = watch.markOf(result);
+            part.refused = !mark;
+            watch.isHeld(part, load, mark);
+            // what the page shows is of the load that it was of
+            part.from = from;
+            if (mark !== "1") { part.lookAt = 0; return; }
+            // told of meanwhile, so it is looked at for that
+            if (part.due) return;
+            // it may lack what was saved meanwhile
+            if (watch.saves !== saves || watch.posted !== posted || watch.isSaving()) { part.lookAt = watch.now() + 15 * SECOND; return; }
+            const { pending } = part;
+            const { text } = result;
+            const textAt = watch.madeAt(result);
+            const [base, baseAt] = pending && !pending.clock ? [pending.text, pending.textAt] : [part.text, part.textAt];
+            const differs = watch.listsDiffer(part, base, baseAt, text, textAt);
+            // what waits to be taken is taken as it is by then
+            if (pending && !pending.clock) { if (differs === "list") Object.assign(pending, { text, textAt, result }); return; }
+            const { doubt } = part;
+            part.doubt = null;
+            if (!differs) {
+                part.restless = 0;
+                if (pending) { part.pending = null; watch.showNotice(); }
+                return;
+            }
+            if (pending) { Object.assign(pending, { text, textAt, result }); return; }
+            // it is seen twice before it counts, as some are another each time
+            if (!doubt) { Object.assign(part, { doubt: { text, textAt }, lookAt: watch.now() + SECOND }); return; }
+            if (watch.listsDiffer(part, doubt.text, doubt.textAt, text, textAt)) {
+                if (++part.restless >= RESTLESS) part.lookAt = 0;
+                return;
+            }
+            part.restless = 0;
+            watch.pend(part, { told: nothingTold(), what: "list", text, textAt, result, clock: true });
+        },
+        // Whether two answers of a part have lists that differ: "list" when no more than that does, or "page". Entries that are in no list, as those of a
+        // section-iterate, are one where some came or went and nothing else is another.
+        listsDiffer(part, one, oneAt, two, twoAt) {
+            const alike = (a, b) => watch.alike(a, oneAt, b, twoAt);
+            const isHtml = part.kind === "screen" || /^\s*</.test(two || "");
+            const [was, now] = [one, two].map((text) => (isHtml ? watch.read(text) : watch.dataIn(text)));
+            if (part.kind === "list") return alike(was.all, now.all) ? "" : "list";
+            const isSame = alike(was.page, now.page) || (isHtml && watch.isOfLists(was, now, alike));
+            if (!alike(was.lists, now.lists)) return isSame ? "list" : "page";
+            return !isSame && isHtml && watch.isMore(was.texts(), now.texts()) ? "list" : "";
+        },
+        // Whether one has all that the other has, in its order, and more.
+        isMore(one, two) {
+            const [few, many] = one.length < two.length ? [one, two] : [two, one];
+            let at = 0;
+            many.forEach((text) => { if (at < few.length && few[at] === text) at++; });
+            return few.length < many.length && at === few.length;
+        },
+        // What an answer that is data has in its lists, and beside them.
+        dataIn(text) {
+            const lists = [];
+            let page = String(text || "");
+            try {
+                page = JSON.stringify(JSON.parse(page), (_, value) => {
+                    if (!Array.isArray(value) || !value.every((one) => one && typeof one === "object")) return value;
+                    if (value.length) lists.push(JSON.stringify(value));
+                    return [];
+                });
+            } catch (_) { /* no data: all of it is one text */ }
+            return { all: watch.timeless(text), page: watch.timeless(page), lists: watch.timeless(lists.join("\n")) };
+        },
+
         // A form of the part stays with what the user saved, which is not what the page came with: with another's save since the
         // record may have that again.
         undone: (part) => watch.formsIn(part).some((form) => Object.keys(form.watchSaved_ || {}).some((name) => {
@@ -841,10 +997,10 @@
             return views.toString();
         },
 
-        // The time of the load itself, which is another each time: a report's range that ends now, a link as of now, and the keys
-        // made anew for a save. In a page's text and in the data of a server-static screen. When a job last looked at a mirror or a
-        // subscribed calendar (lastFetchDate, lastFetchText) is no change of it either. A transition's JSON has spaces at its colons.
-        CLOCKS: /("|&quot;)(?:from|thru)\1\s*:\s*\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|&quot;)operationKey\2\s*:\s*\2[^"&]*\2|\basOfDate=\d{12,14}|"lastFetch(?:Date|Text)"\s*:\s*(?:"[^"]*"|\d+|null)/g,
+        // What is another at each load: a report's range that ends now, a link as of now, and the keys made anew for a save, also as a
+        // parameter of a list, a choice or a link. In a page's text and in the data of a server-static screen. When a job last looked at
+        // a mirror or a subscribed calendar (lastFetchDate, lastFetchText) is no change of it either. A transition's JSON has spaces at its colons.
+        CLOCKS: /("|&quot;)(?:from|thru)\1\s*:\s*\1\d{4}-\d\d-\d\dT[\d:.]+Z?\1|("|'|&quot;)\w*[oO]perationKey\w*\2\s*:\s*\2[^"'&]*\2|\b\w*[oO]perationKey\w*=[^&"'#\s<]*|\basOfDate=\d{12,14}|"lastFetch(?:Date|Text)"\s*:\s*(?:"[^"]*"|\d+|null)/g,
         // The text without these, and without the words for how long ago something was, in the viewer's language too.
         timeless(text) {
             if (!watch.ago) {
@@ -937,17 +1093,20 @@
             const all = watch.timeless(doc.body.innerHTML);
             // how many lists have rows, those of a table and those a view is made of
             const filled = Array.from(doc.querySelectorAll(".tbody, m-list-views[\\:rows]")).filter((el) => (el.matches(".tbody") ? el.childElementCount : !/^\s*\[\s*\]\s*$/.test(el.getAttribute(":rows")))).length;
-            doc.querySelectorAll(".q-table__container").forEach((el) => el.remove());
+            const lists = [];
+            doc.querySelectorAll(".q-table__container").forEach((el) => { lists.push(el.innerHTML); el.remove(); });
             // the rows of a list are in its views too: their values, a template for the cells of each, and what it says when it has none
             doc.querySelectorAll("m-list-views").forEach((el) => {
+                lists.push(el.outerHTML);
                 [":rows", ":board", ":calendar", ":tree"].forEach((name) => el.removeAttribute(name));
                 el.replaceChildren();
             });
             // what a link in a row posts is written beside the list
-            doc.querySelectorAll("m-form.m-link-form").forEach((el) => { if (/_[tc]?\d+(?:_|$)/.test(el.getAttribute("name") || "")) el.remove(); });
+            doc.querySelectorAll("m-form.m-link-form").forEach((el) => { if (/_[tc]?\d+(?:_|$)/.test(el.getAttribute("name") || "")) { lists.push(el.outerHTML); el.remove(); } });
             // how many rows can be ticked, and which
             doc.querySelectorAll("m-checkbox-set").forEach((el) => [":checkbox-count", ":checkbox-values"].forEach((name) => el.removeAttribute(name)));
-            return { all, page: watch.timeless(doc.body.innerHTML), hidden, filled, countless: (isFirst) => watch.countless(doc.body, isFirst),
+            return { all, page: watch.timeless(doc.body.innerHTML), lists: watch.timeless(lists.join("\n")), hidden, filled,
+                texts: () => watch.textsIn(doc.body), countless: (isFirst) => watch.countless(doc.body, isFirst),
                 says: () => Array.from(doc.body.querySelectorAll("p, m-link"), (el) => watch.uncounted(watch.timeless(el.textContent).trim())) };
         },
         // What a page says outside its lists without the numbers in its words, as how many are open: in its texts and titles, not in an address, in
@@ -967,6 +1126,16 @@
             says(body.querySelectorAll("m-number-card"), ["value", "delta", "sparkline"]);
             const html = watch.timeless(body.innerHTML);
             return isFirst ? html.replace(/<!--[^]*?-->/g, "").replace(/\s*([<>])\s*/g, "$1").trim() : html;
+        },
+        // the texts of a page one after the other, without the numbers in them
+        textsIn(body) {
+            const out = [];
+            const walker = body.ownerDocument.createTreeWalker(body, 4);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                const text = watch.uncounted(watch.timeless(node.data).trim());
+                if (text && !node.parentElement.closest("textarea, script, style")) out.push(text);
+            }
+            return out;
         },
         uncounted(text) {
             if (!watch.numbers) {
@@ -1178,7 +1347,9 @@
             // the changes that wait to be taken were read before this save: they are read again
             const late = watch.pendingParts().filter((one) => !one.pending.reload && !one.follow);
             late.forEach((one) => {
-                watch.still(one, Object.assign({}, one.pending.told, { changed: one.pending.unasked !== OWN }), SECOND);
+                // of what the clock's look found nobody told
+                if (one.pending.clock) one.lookAt = watch.now() + SECOND;
+                else watch.still(one, Object.assign({}, one.pending.told, { changed: one.pending.unasked !== OWN }), SECOND);
                 one.pending = null;
             });
             if (!late.length) return;
