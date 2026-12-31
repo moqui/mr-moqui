@@ -28,7 +28,7 @@ const groups = {
     assigned: "SPEC_IDP_ASSIGNED"
 }
 const secret = "spec-idp-secret-9f3k"
-// the administrators' password, for the recent sign-in a change of who signs in asks (SEC-ADM-87)
+// the administrators' password: with it they are a path to administer without a provider
 const password = "Spec-idp-admin-5!"
 
 const find = (entityName, conditions = {}) => ec.entity.find(entityName).condition(conditions).disableAuthz()
@@ -39,12 +39,11 @@ const make = (entityName, fields) => {
     row.create()
 }
 // signed in as userId by an internal login: a session with no recent sign-in; with `recent`, one that confirmed who it
-// is by its password (a password user only), as a change of who signs in through a provider asks (SEC-ADM-87)
+// is just now (the two administrators only), as a change of who signs in through a provider asks (SEC-ADM-87)
 function as(userId, action, recent = false) {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
     if (recent && (userId === users.config || userId === users.access)) {
-        ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User").parameters({password}).disableAuthz().call()
-        ec.message.clearErrors()
+        signedInAgo()
     }
     ec.artifactExecution.enableAuthz()
     try {
@@ -296,9 +295,7 @@ feature(
             linkTo(null)
             ec.artifactExecution.enableAuthz()
             try {
-                ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-                    .parameters({password: "moqui"}).disableAuthz().call()
-                ec.message.clearErrors()
+                signedInAgo()
                 out.enabled = invoke(C + "store#IdentityProvider", {
                     authFlowId: liveFlowId,
                     expectedRevision: provider(liveFlowId).revision,

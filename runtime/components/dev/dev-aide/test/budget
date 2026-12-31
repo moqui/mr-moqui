@@ -1,4 +1,5 @@
 # The regression budget in seconds of feature time (docs/Build-Test.md, "The regression budget"), set from
 # the measured ./moq test-all of Nov 4, 2026 (on 4 workers). Raise it only with the user's agreement.
-server = 30
+# Dec 30, 2026: server raised with the user's agreement after a review of its specs: 44 to 57 s before, 31 to 35 s after.
+server = 36
 client = 2

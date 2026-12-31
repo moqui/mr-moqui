@@ -289,15 +289,15 @@ feature("a row rule is bound only as a registered filter set on a registered bin
             {action, artifactGroupId, entityFilterSetId: filterSetId}
         ]
         const asAdmin = as(adminUser, () => {
-            const before = invoke(S + "get#ScopeRules", {userGroupId: looseId})
-            const missing = before.ruleList.find(row => row.state === "missing")
+            // the rules of every group are read for each answer: one before and one after, of all the groups of the launcher
+            const before = invoke(S + "get#ScopeRules", {artifactGroupId: appGroupId})
+            const missing = before.ruleList.find(row => row.userGroupId === looseId && row.state === "missing")
             const unregistered = invoke(S + "preview#Grants", {userGroupId: looseId, grantList: scope(otherSetId)})
             const removal = invoke(S + "preview#Grants", {userGroupId: looseId, grantList: scope(setId, appGroupId, "end")})
             const unbound = invoke(S + "preview#Grants", {userGroupId: bundleId, grantList: scope(setId)})
             const advanced = invoke(S + "preview#Grants", {userGroupId: looseId, grantList: scope(setId, otherAppGroupId)})
             const stale = invoke(S + "apply#Grants", {userGroupId: looseId, grantList: scope(setId), expectedRevision: "stale"})
             const configured = invoke(S + "preview#Grants", {userGroupId: scopedId, grantList: scope(setId)})
-            const scopedRules = invoke(S + "get#ScopeRules", {userGroupId: scopedId})
             const bound = invoke(S + "apply#Grants", {
                 userGroupId: looseId,
                 grantList: scope(setId),
@@ -311,8 +311,7 @@ feature("a row rule is bound only as a registered filter set on a registered bin
                 expectedRevision: missing?.grantRevision
             })
             const again = invoke(S + "preview#Grants", {userGroupId: looseId, grantList: scope(setId)})
-            const after = invoke(S + "get#ScopeRules", {userGroupId: looseId})
-            const team = invoke(S + "get#ScopeRules", {userGroupId: teamId})
+            const after = invoke(S + "get#ScopeRules", {artifactGroupId: appGroupId})
             return {
                 missing,
                 unregistered,
@@ -321,12 +320,13 @@ feature("a row rule is bound only as a registered filter set on a registered bin
                 advanced,
                 stale,
                 configured,
-                scopedRules,
+                scopedRules: before.ruleList.filter(row => row.userGroupId === scopedId),
                 bound,
                 replay,
                 again,
                 after,
-                team
+                looseRules: after.ruleList.filter(row => row.userGroupId === looseId),
+                teamRules: after.ruleList.filter(row => row.userGroupId === teamId)
             }
         })
         // a second bundle registers the launcher with no row rule: a rule asked for beside the launcher taken from it is
@@ -372,7 +372,8 @@ feature("a row rule is bound only as a registered filter set on a registered bin
         replay,
         again,
         after,
-        team,
+        looseRules,
+        teamRules,
         together,
         freshSets,
         sets,
@@ -387,19 +388,18 @@ feature("a row rule is bound only as a registered filter set on a registered bin
         stale.applied == false && stale.reasonCode == "REVISION_CHANGED"
         // a binding scoped on purpose with a rule of its own is not completed, and is not listed as lacking one
         configured.allowed == false && configured.reasonCode == "SCOPE_CONFIGURED"
-        scopedRules.missingCount == 0 && scopedRules.ruleList[0].source == "configuration"
+        scopedRules.length > 0 && scopedRules.every(row => row.state === "bound") && scopedRules[0].source == "configuration"
         // a set holds the records of the set it includes too
-        scopedRules.ruleList[0].entityNames.join() == "moqui.test.TestEntity,moqui.test.TestIntPk"
+        scopedRules[0].entityNames.join() == "moqui.test.TestEntity,moqui.test.TestIntPk"
         bound.applied == true && bound.added == 1
         replay.applied == false && replay.reasonCode == "REVISION_CHANGED"
         sets.join() == setId
         audit.length == 1 && audit[0].newValueText == setId && audit[0].changeReason == "Spec scope"
         again.changeList[0].noChange == true
         together.applied == true && together.added == 2 && freshSets.join() == setId
-        after.missingCount == 0
-        after.ruleList.find(row => row.artifactGroupId === appGroupId).source == "bundle"
+        looseRules.length > 0 && looseRules.every(row => row.state === "bound") && looseRules[0].source == "bundle"
         // the launcher granted from the bundle came with its row rule
-        team.ruleList.length == 1 && team.ruleList[0].state == "bound" && team.ruleList[0].entityFilterSetId == setId
+        teamRules.length == 1 && teamRules[0].state == "bound" && teamRules[0].entityFilterSetId == setId
         // an expression is never part of the answer
         !JSON.stringify(after).includes("applyCond") && !JSON.stringify(after).includes("filterMap")
     }

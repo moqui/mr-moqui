@@ -152,11 +152,13 @@ const keyAdded = (id, description, userId = ANN) => make("moqui.security.UserSsh
 // ann, who gave the password a moment ago, as making codes and keys asks
 const PASSWORD = "Harbor-violet-8!"
 function signedInNow() {
+    ec.user.internalLoginUser("anotspec.ann")
+    signedInAgo()
+}
+function withPassword() {
     const wasOff = ec.artifactExecution.disableEntityEca()
     update(ACCOUNT, {userId: ANN}, {currentPassword: ec.user.hashPassword(PASSWORD), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"})
     if (!wasOff) ec.artifactExecution.enableEntityEca()
-    ec.user.internalLoginUser("anotspec.ann")
-    call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: PASSWORD})
 }
 
 spec({
@@ -368,10 +370,10 @@ feature("a second factor is told when it is added and when it ends, printed code
         const factor = (id, type, fields) => make(FACTOR, {factorId: P + id, userId: ANN, factorTypeEnumId: type, fromDate: Date.now(), needsValidation: "N", ...fields})
         const out = {}
         signedInNow()
-        out.codesMade = call(USERS + "create#SingleUseAuthcCodes", {userId: ANN})
+        out.codesMade = call(USERS + "create#SingleUseAuthcCodes", {userId: ANN, numberOfCodes: 2})
         out.codes = mailed()
         pass(16 * MINUTE)
-        out.madeAgain = call(USERS + "create#SingleUseAuthcCodes", {userId: ANN})
+        out.madeAgain = call(USERS + "create#SingleUseAuthcCodes", {userId: ANN, numberOfCodes: 2})
         out.codesAgain = mailed()
         pass(16 * MINUTE)
         factor("APP", "UafTotp", {factorOption: ec.user.totpSecret(), needsValidation: "Y"})
@@ -768,6 +770,7 @@ feature("an account sends no words of its own to others: two addresses hear of a
 feature("after the address changed the one before it hears of the other changes too, for the days of the setting", {
     when() {
         clean()
+        withPassword()
         signedInNow()
         mailed()
         const out = {}
@@ -781,7 +784,7 @@ feature("after the address changed the one before it hears of the other changes 
         update(ACCOUNT, {userId: ANN}, {emailAddress: "mallory2@example.org"})
         pass(2 * DAY)
         to()
-        call(USERS + "create#SingleUseAuthcCodes", {userId: ANN})
+        call(USERS + "create#SingleUseAuthcCodes", {userId: ANN, numberOfCodes: 2})
         out.codes = to()
         pass(27 * DAY)
         to()
@@ -870,6 +873,7 @@ feature("each address has tries of its own: one that fails is tried again, and o
     }
 })
 
+// A lock on the whole table, which a change waits for some seconds, is the acceptance spec AccountNoticeLock's.
 feature("a notice that cannot be written undoes no change, and none waits for a lock on the notices", {
     when() {
         clean()
@@ -890,6 +894,8 @@ feature("a notice that cannot be written undoes no change, and none waits for a 
         ec.message.clearAll()
         // a notice waits, and another transaction holds it
         update(ACCOUNT, {userId: ANN}, {username: "anotspec.first"})
+        // told before the second is made, which waits then: a slow worker would tell the two together
+        settled()
         update(ACCOUNT, {userId: ANN}, {username: "anotspec.second"})
         mailed()
         sys(() => ec.transaction.runRequireNew(20, "spec", () => {
@@ -901,14 +907,6 @@ feature("a notice that cannot be written undoes no change, and none waits for a 
         out.third = stands()
         settled()
         out.waiting = list(NOTICE, {userId: ANN}).filter(row => !row.toldDate).length
-        // somebody holds the whole table: the change waits some seconds, stands, and the log has what was not told
-        const start = Date.now()
-        sys(() => ec.transaction.runRequireNew(60, "spec", () => {
-            ec.entity.runSqlStatement("transactional", "LOCK TABLE account_notice IN ACCESS EXCLUSIVE MODE", 1)
-            ec.transaction.runRequireNew(60, "spec", () => update(ACCOUNT, {userId: ANN}, {username: "anotspec.fourth"}))
-        }))
-        out.held = Date.now() - start
-        out.fourth = stands()
         return out
     },
     then(out) {
@@ -920,8 +918,6 @@ feature("a notice that cannot be written undoes no change, and none waits for a 
         out.third == "anotspec.third"
         out.took < 5000
         out.waiting == 2
-        out.fourth == "anotspec.fourth"
-        out.held < 10000
     }
 })
 
@@ -1238,8 +1234,11 @@ feature("other accounts take nothing from an owner whose address nobody proved: 
             return mailed().filter(isTagged).length
         }
         const used = others("x")
+        // each told before the next here too
         keyAdded("ANNS", "work laptop")
+        settled()
         update(ACCOUNT, {userId: ANN}, {passwordSetDate: Date.now()})
+        settled()
         stranger(24)
         locked(ANN, 24)
         const own = subjects(mailed().filter(isAnns))

@@ -1,0 +1,86 @@
+# The desktop app as a Flatpak: ./moq desktop build --bundles flatpak (scripts/moq/desktop.sh, desktop_flatpak;
+# docs/Build-Test.md "The Flatpak"). Nothing of the app is compiled here: the tree/ beside a copy of this file is what
+# Tauri's deb bundler made, laid out by desktop_flatpak_tree.
+id: org.moqui.desktop
+branch: stable
+# GTK 4 and CEF's libraries. The GNOME release and its freedesktop SDK move together (51: 26.08); a runtime is supported
+# for about a year.
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: moqui-desktop
+separate-locales: false
+finish-args:
+  - --share=network
+  - --share=ipc
+  # X11 on a Wayland desktop too, not fallback-x11: tauri-runtime-cef puts Chromium's views in X11 windows
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --socket=cups
+  # cameras for calls and the mesh radio's USB serial port, which have no narrower name; the GPU is in it
+  - --device=all
+  # the wallet that keeps the seal's passphrase and the client's keys
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # the vault locks with the screen and at sleep (src/client/screen_lock.rs)
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --system-talk-name=org.freedesktop.login1
+  # No --filesystem and no org.freedesktop.Flatpak (commands on the host): the tray's Developer tools asks the person for
+  # those, as an override of their own (src/os/flatpak.rs).
+build-options:
+  # the binaries are as the release's checks saw them, and moqui carries payloads in it
+  strip: false
+  no-debuginfo: true
+modules:
+  # Chromium's process sandbox: a Flatpak can make no user namespace and has no setuid helper, so zypak gives Chromium
+  # Flatpak's own sub-sandbox (BSD-3-Clause)
+  - name: zypak
+    sources:
+      - type: git
+        url: https://github.com/refi64/zypak
+        tag: v2025.09
+        commit: 693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53
+  # lp and lpstat, which print the app's documents and labels (src/printing/cups.rs); the runtime has only libcups
+  # (Apache-2.0)
+  - name: cups-clients
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app --with-tls=openssl --disable-systemd --with-dnssd=no
+      - make -C cups
+      - make -C systemv lp lpstat
+      - install -Dm755 -t /app/bin systemv/lp systemv/lpstat
+      - install -Dm644 -t /app/share/licenses/org.moqui.desktop/cups-clients LICENSE NOTICE
+    sources:
+      - type: archive
+        url: https://github.com/OpenPrinting/cups/releases/download/v2.4.21/cups-2.4.21-source.tar.gz
+        sha256: 7ec48cf2a818266a31f8c38cb4c986c689f7776605de83b352a55e7281bea70f
+  # the app's questions (rfd's message dialogs), for which there is no portal and the runtime has nothing. It is LGPL-2.1+ and
+  # a program of its own; its source goes with it
+  - name: zenity
+    buildsystem: meson
+    config-opts:
+      - -Dmanpage=false
+    post-install:
+      - install -Dm644 -t /app/share/licenses/org.moqui.desktop/zenity "$FLATPAK_BUILDER_BUILDDIR/zenity-4.2.2.tar.xz"
+    cleanup:
+      - /share/applications
+      - /share/help
+      - /share/icons
+      - /share/metainfo
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/zenity/4.2/zenity-4.2.2.tar.xz
+        sha256: 019186a996096ef4fc356e21577b5673f5baa3a29ac8e3d608b753371c18018d
+      - type: file
+        url: https://download.gnome.org/sources/zenity/4.2/zenity-4.2.2.tar.xz
+        sha256: 019186a996096ef4fc356e21577b5673f5baa3a29ac8e3d608b753371c18018d
+  - name: moqui-desktop
+    buildsystem: simple
+    build-commands:
+      - cp -a tree/. /app/
+    sources:
+      - type: dir
+        path: tree
+        dest: tree

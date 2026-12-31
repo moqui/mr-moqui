@@ -47,11 +47,16 @@ fn the_settings_default_to_the_nightly_backup_in_the_default_folder() {
 fn the_default_folder_is_in_documents_except_in_a_development_run() {
     let documents = Path::new("/home/me/Documents");
     assert_eq!(
-        default_folder(false, Some(documents)),
+        default_folder(false, false, Some(documents)),
         Some(documents.join(DEFAULT_FOLDER))
     );
-    assert_eq!(default_folder(true, Some(documents)), None);
-    assert_eq!(default_folder(false, None), None);
+    assert_eq!(default_folder(true, false, Some(documents)), None);
+    assert_eq!(
+        default_folder(false, true, Some(documents)),
+        None,
+        "a Flatpak's documents are not kept"
+    );
+    assert_eq!(default_folder(false, false, None), None);
 }
 
 #[test]

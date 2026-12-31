@@ -47,8 +47,8 @@ pub(crate) fn first_time_of(dir: &Path, file: &str) -> bool {
 /// What the user is told.
 #[cfg(target_os = "linux")]
 pub(crate) const NOTE: &str = "MR Moqui is running without Chromium's process sandbox. A flaw in a page could let it \
-    access your files. Web tabs are off and external links open in the system browser. The .deb package includes \
-    Chromium's sandbox helper. This note shows once.";
+    access your files. Web tabs are off and external links open in the system browser. The Flatpak of MR \
+    Moqui has Chromium's sandbox. This note shows once.";
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) const NOTE: &str = "MR Moqui is running without Chromium's process sandbox. A flaw in a page could let it \

@@ -198,7 +198,7 @@ The Debian developers will likely want `debian/` kept in a Salsa repository (DEP
 
 ### 7.3 Options
 
-1. **Flathub, plus our own apt repository, now.** A Flatpak may bundle CEF, runs sandboxed, updates itself, and reaches every distribution. Most Chromium-based desktop apps on Linux ship this way. This is the recommendation while Tauri 3 is alpha.
+1. **Flathub, plus our own apt repository, now.** A Flatpak may bundle CEF, runs sandboxed, updates itself, and reaches every distribution. Most Chromium-based desktop apps on Linux ship this way. This is the recommendation while Tauri 3 is alpha. The Flatpak is made, as the Linux download of a release ([Build-Test, The Flatpak](../docs/Build-Test.md#the-flatpak)); Flathub is not begun ([Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps)).
 2. **A Debian build on Debian's own `chromium`.** The shell process (tray, deep links, OS integration, the node in-process or as the sidecar) opens Debian's Chromium in app mode with its own profile directory. The server already drives an external Chromium for PDF. This removes CEF and most of the Tauri stack from the Debian build, at the cost of a different window integration than the CEF build.
 3. **wry on Debian's WebKitGTK** (`libwebkitgtk-6.0-4`). This is Tauri's default Linux runtime. [Mobile-Desktop](archive/Mobile-Desktop.md) §3 moved away from it for the WebRTC and rendering gaps on Linux. It is a fit only if calls in the desktop app can be given up there or WebKitGTK has caught up. That needs a check against the WebKitGTK in forky, and it still leaves the Tauri crates to package.
 

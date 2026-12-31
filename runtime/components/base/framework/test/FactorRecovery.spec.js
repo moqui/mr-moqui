@@ -61,7 +61,7 @@ const failures = userId => Number(list("moqui.security.UserAccount", {userId})[0
 function as(userId, recent = true) {
     ec.user.logoutUser()
     ec.user.internalLoginUser(username(userId))
-    if (recent) call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: PASSWORD})
+    if (recent) signedInAgo()
     ec.message.clearAll()
 }
 // the password alone: a sign-in that waits for its second factor

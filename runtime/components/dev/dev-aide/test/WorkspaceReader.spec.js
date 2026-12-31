@@ -2,7 +2,8 @@
 // not view, find, get or search declares authz-action="view", or its call checks for all actions and a VIEW grant
 // refuses it, as the Workspace tree's list did (plans/ui-review-dev-aide-workspace.md DEVW-UI-003). A user with the
 // same grant and no Dev AIDE permission is refused by the tier. The Overview offers the reader no Publish, which takes the
-// extend tier (HEMP-UI-005): its data says canPublish false, a full-tier user's true. No screen is rendered.
+// extend tier (HEMP-UI-005): its data says canPublish false; a full-tier user's true is in WorkspaceTui.spec.js.
+// No screen is rendered.
 // The root that holds dev-aide is the repository in a checkout and dev-aide itself outside one (a source release), so
 // the paths here are what get#Roots says of its component.xml.
 // Run: ./moq test dev-aide --spec WorkspaceReader
@@ -79,21 +80,18 @@ feature("the roots say where a file named by its location is, and nothing of one
     }
 })
 
-feature("the Overview offers Publish to the extend tier and up, not to a reader of the view tier", {
+feature("the Overview offers no Publish to a reader of the view tier", {
     when() {
-        const overview = () =>
+        ec.user.internalLoginUser("spec.ws.reader")
+        const reader =
             ec.screen
                 .makeTest()
                 .rootScreen("component://dev-aide/screen/DevAide.xml")
                 .render("Overview/overview", {}, null).jsonObject || {}
-        ec.user.internalLoginUser("spec.ws.reader")
-        const reader = overview()
         ec.user.internalLoginUser("john.doe")
-        const full = overview()
-        return {reader, full}
+        return {reader}
     },
-    then({reader, full}) {
+    then({reader}) {
         reader.canPublish === false
-        full.canPublish === true
     }
 })

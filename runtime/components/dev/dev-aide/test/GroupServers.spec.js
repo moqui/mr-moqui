@@ -77,7 +77,7 @@ feature("the app a server offers for its tasks opens them at the server, by its 
     }
 })
 
-feature("Settings shows the group servers and the plan of one", {
+feature("Settings shows the group servers and the plan of one, and the branch whose AGENTS.md is followed of a root", {
     expect() {
         const page = dev().render("Settings", {serverId: "SPEC_SERVER", chooseSignIn: "true"}, null)
         page.status == 200 && page.errorMessages.length == 0
@@ -103,6 +103,17 @@ feature("Settings shows the group servers and the plan of one", {
         page.output.includes("Task apps") && page.output.includes("Spec Render Tracker")
         page.output.includes("Remove the task app Spec Render Tracker?")
         page.output.includes("Add task app")
+        // and the roots, each with the branch whose AGENTS.md is followed, for a repository whose AGENTS.md is: read from the
+        // page, since each branch takes git commands on its root. Without instructions the roots do not have it
+        const read = ec.service.sync().name("org.moqui.devaide.WorkspaceServices.get#Roots").call()
+        const followedNow = root => {
+            const row = page.output.split(`name="id" value="${root.id}" form="RootSettings_`)[1]
+            return row && (/name="followedNow" value="([^"]*)"/.exec(row) || [])[1]
+        }
+        page.output.includes("Followed now")
+        read.roots.length > 0 && read.roots.every(root => !root.followed && page.output.includes(root.label))
+        read.roots.filter(root => !root.worktreeOf).every(root =>
+            (followedNow(root) || "") != "" == (read.gitAvailable && root.kind == "git" && (root.instructionsTrusted ?? root.discovered)))
         // and whether agents' runs have a container here
         page.output.includes("Container for agents") && page.output.includes("Check the image")
     }

@@ -83,7 +83,7 @@ struct NodeStart {
 
 /// Run the app. Returns when it quits.
 pub fn run() {
-    if !os::single_instance() {
+    if os::starts_again_with_less() || !os::single_instance() {
         return;
     }
     let context = tauri::generate_context!();
@@ -183,6 +183,7 @@ pub fn run() {
                 tracing::info!("Quitting: stopping the node");
                 node.stop();
             }
+            os::flatpak::start_again();
         }
         _ => {}
     });
@@ -343,6 +344,9 @@ pub(crate) fn show_main(app: &AppHandle) {
     }
 }
 
+/// The tray's Developer tools, kept to show again what is when the person changes their mind ([`ask_host_access`]).
+struct DevToolsItem(tauri::menu::CheckMenuItem<tauri::DynRuntime>);
+
 /// The tray icon: Show, or a left click on the icon, brings the window back, Restart node stops and starts the node, the
 /// node item switches its mode, Services and ports opens the page that turns the node's listeners on, Developer tools
 /// makes the node a dev instance with the Dev AIDE (a build with `devtools`), the client item makes the app a client of a
@@ -385,6 +389,7 @@ fn tray(app: &AppHandle, mode: node::Mode) -> tauri::Result<()> {
                 None::<&str>,
             )?;
             menu.insert(&dev_tools, 4)?;
+            app.manage(DevToolsItem(dev_tools));
         }
         menu
     };
@@ -455,34 +460,82 @@ fn switch_node_mode(app: &AppHandle) {
     match switched {
         Ok(mode) => {
             tracing::info!("Restarting with the node {}", mode.as_str());
-            app.request_restart();
+            os::flatpak::request_restart(app);
         }
         Err(err) => tracing::error!("Could not switch the node mode: {err}"),
     }
 }
 
-/// Make the node a dev instance (the Dev AIDE and the dev tools), or not, from the next start; restart into it.
+/// Turn the developer tools (the Dev AIDE and the dev tools) on or off from the next start, and restart into it. In a
+/// Flatpak they come with access outside its sandbox, which the person gives first ([`ask_host_access`]) and which is
+/// taken back with them.
 fn switch_dev_tools(app: &AppHandle) {
+    let on = !app.path().app_config_dir().is_ok_and(|dir| node::dev_tools_on(&dir));
+    if on && os::flatpak::here() && !moqui_lib::flatpak::host_commands() {
+        ask_host_access(app);
+        return;
+    }
+    set_dev_tools(app, on);
+}
+
+/// Keep whether the node is a dev instance, and restart into it.
+fn set_dev_tools(app: &AppHandle, on: bool) {
     let switched = app
         .path()
         .app_config_dir()
         .map_err(|err| err.to_string())
-        .and_then(|dir| {
-            let on = !node::dev_tools_on(&dir);
-            node::set_dev_tools(&dir, on)
-                .map(|()| on)
-                .map_err(|err| err.to_string())
-        });
+        .and_then(|dir| node::set_dev_tools(&dir, on).map_err(|err| err.to_string()));
     match switched {
-        Ok(on) => {
-            tracing::info!(
-                "Restarting with the developer tools {}",
-                if on { "on" } else { "off" }
-            );
-            app.request_restart();
+        Ok(()) => {
+            if !on {
+                os::flatpak::revoke();
+            }
+            tracing::info!("Restarting with the developer tools {}", if on { "on" } else { "off" });
+            os::flatpak::request_restart(app);
         }
         Err(err) => tracing::error!("Could not change the developer tools: {err}"),
     }
+}
+
+/// Before the developer tools go on in a Flatpak: say what they need outside its sandbox and give the command that allows
+/// it, which only the person can run. They go on without it too, and then work on what is in the sandbox.
+fn ask_host_access(app: &AppHandle) {
+    let command = os::flatpak::grant_command();
+    let description = format!(
+        "Developer tools work with the files in your home folder and with programs on this computer, such as git and your \
+         shell. MR Moqui runs in a sandbox that has neither, and only you can open it.\n\nRun this once in a terminal, \
+         then choose Restart:\n\n{command}\n\nMR Moqui closes the sandbox again when you turn Developer tools off. Without \
+         the command they work on the files and programs in the sandbox alone."
+    );
+    if let Err(err) = tauri_plugin_clipboard_manager::ClipboardExt::clipboard(app).write_text(command) {
+        tracing::warn!("The command was not copied: {err}");
+    }
+    let handle = app.clone();
+    backup::pick(
+        app,
+        move || {
+            rfd::AsyncMessageDialog::new()
+                .set_level(rfd::MessageLevel::Info)
+                .set_title("Developer tools: the command is copied")
+                .set_description(description)
+                .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                    "Restart".to_string(),
+                    "Cancel".to_string(),
+                ))
+                .show()
+        },
+        move |answer| {
+            // Linux answers Ok for the custom button
+            if matches!(answer, rfd::MessageDialogResult::Ok)
+                || matches!(&answer, rfd::MessageDialogResult::Custom(label) if label == "Restart")
+            {
+                set_dev_tools(&handle, true);
+            } else if let Some(item) = handle.try_state::<DevToolsItem>() {
+                // the click checked it
+                let _ = item.0.set_checked(false);
+            }
+        },
+    );
 }
 
 /// Make the app a client of a server, or from a client a node in process, from the next start; restart into it.
@@ -501,7 +554,7 @@ fn switch_client_mode(app: &AppHandle) {
     match switched {
         Ok(mode) => {
             tracing::info!("Restarting as {}", mode.as_str());
-            app.request_restart();
+            os::flatpak::request_restart(app);
         }
         Err(err) => tracing::error!("Could not switch to or from the client: {err}"),
     }
@@ -614,7 +667,7 @@ fn launch_node(app: &AppHandle, start: NodeStart) {
                 let app = events_app.clone();
                 once_saved(&prompts, move || start_failed(&app, &err));
             }
-            Event::Stopped { restart: true } => events_app.request_restart(),
+            Event::Stopped { restart: true } => os::flatpak::request_restart(&events_app),
             Event::Stopped { restart: false } => events_app.exit(0),
         },
     );
@@ -690,7 +743,7 @@ fn restart(app: &AppHandle) {
         .is_some_and(|start| start.mode == node::Mode::InProcess)
     {
         tracing::info!("Restarting the app to restart the node in process");
-        app.request_restart();
+        os::flatpak::request_restart(app);
         return;
     }
     let app = app.clone();

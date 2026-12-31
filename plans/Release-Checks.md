@@ -75,8 +75,8 @@ The project does, with a scheduled pipeline of the mr-moqui repository:
   user picks the tray item or the account menu's Updates; on by default (D7), with the tray's switch and the Updates
   dialog's. A newer release is a notification once, and the tray's "MR Moqui <version> is available…" (the account
   menu's Updates on the phone) opens its release page; with an update feed, the feed is then asked and the tray's
-  "Install update …" is as before, but in an app installed from a `.deb` or `.rpm`, which opens the release page (to
-  check on Linux at a release: the tray of a `.deb` or `.rpm` build with a feed says "is available…" and never "Install
+  "Install update …" is as before, but in an app installed from a Flatpak, a `.deb` or an `.rpm`, which opens the release page
+  (to check on Linux at a release: the tray of a Flatpak, `.deb` or `.rpm` build with a feed says "is available…" and never "Install
   update"; the AppImage's installs). The `security` mark of a release needs the notice feed (§2.1), not built.
 - **Said exactly.** The tray's "About updates…" and [Privacy](../docs/Privacy.md) describe the check in full, for
   those who look into such things:
@@ -240,7 +240,7 @@ keys, by the same variables.
 | **The desktop app's update key** (Tauri's) | The packages the app installs as updates | Not in use: no build of the project's has an updater, and the daily check links to the release page | Waits for a place to serve the feed ([§6](#6-open-points) item 3). The public half is built into the app, so an app built without it is updated by hand, and a lost key ends the updates of every app that has it |
 | **A Windows certificate** (Authenticode) | A Windows installer | No Windows download | Nothing in the build reads one. It comes with the Windows bundle ([Remaining-Work](Remaining-Work.md)) |
 
-Nothing else of a release is signed by a key of its own: `SHA256SUMS` vouches for the `.deb` and the archives, and no
+Nothing else of a release is signed by a key of its own: `SHA256SUMS` vouches for the Flatpak and the archives, and no
 container image is published. A tag can be signed with the git key of who makes it (`./moq release-tag --sign`).
 
 **With the keys, though they sign nothing:**

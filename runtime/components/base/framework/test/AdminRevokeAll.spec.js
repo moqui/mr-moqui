@@ -6,7 +6,6 @@
 const S = "org.moqui.admin.IdentityServices."
 const operator = "spec.revokeall.operator"
 const operatorId = "SPEC_RVA_OPERATOR"
-const operatorPassword = "Spec-revoke-all-9!"
 const managerId = "SPEC_RVA_MANAGER"
 const targetId = "SPEC_RVA_TARGET"
 const JOB = "SPEC_RVA_JOB"
@@ -17,13 +16,7 @@ const make = (entityName, fields) => {
     row.create()
 }
 const one = (entityName, conditions) => ec.entity.find(entityName).condition(conditions).disableAuthz().one()
-const confirm = () =>
-    ec.service
-        .sync()
-        .name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-        .parameters({password: operatorPassword})
-        .disableAuthz()
-        .call()
+const confirm = () => signedInAgo()
 function as(username, action) {
     ec.user.internalLoginUser(username)
     ec.artifactExecution.enableAuthz()
@@ -53,8 +46,7 @@ spec({
         ec.artifactExecution.disableAuthz()
         const now = ec.user.nowTimestamp
         const later = Number(now) + 86400000
-        make("moqui.security.UserAccount", {userId: operatorId, username: operator, userFullName: "Spec revoke-all operator",
-            currentPassword: ec.user.hashPassword(operatorPassword), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"})
+        make("moqui.security.UserAccount", {userId: operatorId, username: operator, userFullName: "Spec revoke-all operator"})
         make("moqui.security.UserAccount", {userId: managerId, username: "spec.revokeall.manager", userFullName: "Spec manager"})
         make("moqui.security.UserAccount", {userId: targetId, username: "spec.revokeall.target", userFullName: "Spec target"})
         // the operator holds both permissions; the manager only ADMIN_IDENTITY_MANAGE
