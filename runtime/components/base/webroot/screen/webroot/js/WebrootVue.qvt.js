@@ -4576,6 +4576,19 @@
         if (button && !button.disabled) button.click();
     }
 
+    // The scan inputs there are (m-scan-input). scansTaken(form): the form's save took its scans and the page was drawn in place, so they
+    // start again as those of a page loaded anew; true when the cursor goes back to the first for the next scan. Not while the user is
+    // on with the next one already.
+    const scanInputs = new Set();
+    const scansTaken = (form) => {
+        const own = Array.from(scanInputs).filter((scan) => scan.mForm === form);
+        const taken = own.filter((scan) => scan.isTaken());
+        taken.forEach((scan) => scan.startAgain());
+        return taken.length > 0 && own.every((scan) => !scan.last && !scan.text);
+    };
+    qvt.scansTaken = scansTaken;
+    qvt.scanInputs = scanInputs;
+
     // The fields and the buttons of a form. The value a field starts with is the fields-initial, and a changed field is
     // tinted by the widget through fieldChanged.
     component("m-form", {
@@ -4868,7 +4881,8 @@
                 const el = this.$refs.qForm && this.$refs.qForm.$el;
                 if (!el || !el.isConnected || this.mDialog) return;
                 if (this.$refs.qForm.resetValidation) this.$refs.qForm.resetValidation();
-                const target = formFocus.target(el, this.refocusField || this.focusField);
+                const scanned = scansTaken(this);
+                const target = formFocus.target(el, this.refocusField || this.focusField) || (scanned && el.querySelector(".m-scan-text"));
                 const at = root.document.activeElement;
                 if (target && target.focus && (!at || at === root.document.body || el.contains(at))) {
                     target.focus({ preventScroll: true });
@@ -5895,18 +5909,26 @@
     };
     // On a q-select's input: an ENTER or TAB typed while the options of the search are not there yet waits for them
     // (quickKeyWaits), then goes to the q-select, which takes the highlighted option (the first match), and a TAB then
-    // moves to the next field (Shift+TAB the one before). At other times the keys are q-select's own.
+    // moves to the next field (Shift+TAB the one before). At other times the keys are q-select's own. One that waited is dropped
+    // when the user has left the field meanwhile. Answers {typed: when text was last typed, chosen(): an option was chosen, so
+    // nothing typed is waited for, and an ESC that comes next ends the choice, as in a drop-down without a search: it does not
+    // close the dialog that the field is in}.
     const quickEntry = (holder, input, loading) => {
         let lastKey = 0;
-        input.addEventListener("input", () => { lastKey = Date.now(); });
+        let isChosen = false;
+        input.addEventListener("input", () => { lastKey = Date.now(); isChosen = false; });
         holder.addEventListener("keydown", (event) => {
             if (event.moquiReplay || event.target !== input) return;
+            const endsChoice = isChosen && event.key === "Escape";
+            isChosen = false;
+            if (endsChoice) { event.preventDefault(); event.stopPropagation(); return; }
             if (event.key !== "Enter" && event.key !== "Tab") { lastKey = Date.now(); return; }
             if (!qvt.quickKeyWaits(loading(), lastKey, Date.now())) return;
             event.preventDefault();
             event.stopPropagation();
             const started = Date.now();
             const check = () => {
+                if (root.document.activeElement !== input) return;
                 if (qvt.quickKeyWaits(loading(), lastKey, Date.now()) && Date.now() - started < 10000) { root.setTimeout(check, 50); return; }
                 const replay = new root.KeyboardEvent("keydown", { key: event.key, keyCode: event.keyCode || (event.key === "Enter" ? 13 : 9),
                     shiftKey: event.shiftKey, bubbles: true, cancelable: true });
@@ -5916,7 +5938,9 @@
             };
             check();
         }, true);
+        return { get typed() { return lastKey; }, chosen() { isChosen = lastKey > 0; lastKey = 0; } };
     };
+    qvt.quickEntry = quickEntry;
 
     // The form defaults Big-Reviews1 4.3 and 4.4 change are in force: a copy of moqui_lib::form_defaults::FORM_DEFAULTS_V2,
     // which a moqui-core test holds this to. With them a server search starts at no letters (serverMinLength) and its
@@ -6019,10 +6043,18 @@
                 }
             },
             handleInput(value) {
+                this.endSearch();
                 if (this.onSelectGoTo && this.onSelectGoTo.length) {
                     if (value && value[this.onSelectGoTo]) this.$root.setUrl(value[this.onSelectGoTo]);
                 } else this.$emit("update:modelValue", value);
                 this.maybeSubmit();
+            },
+            // An option was chosen: a search still to be sent (the q-select's delay after a key) or answered would open the list again.
+            endSearch() {
+                if (this.multiple || !this.quick_) return;
+                this.searchEnds_ = this.serverSearch && this.quick_.typed ? this.quick_.typed + this.serverDelay + 50 : 0;
+                this.choices_ = (this.choices_ || 0) + 1;
+                this.quick_.chosen();
             },
             maybeSubmit() {
                 if (this.submitOnSelect && this.mForm && this.mForm.submitForm) this.$nextTick(() => this.mForm.submitForm());
@@ -6033,6 +6065,7 @@
                     if (search && search.length && ref.getOptionIndex() === -1 && ref.options && ref.options.length) ref.moveOptionSelection(1, true);
                 });
                 if (this.serverSearch) {
+                    if (!search && this.searchEnds_ > Date.now()) { abortFn(); return; }
                     if (this.lastSearch === search || (this.serverMinLength && (search ? search.length : 0) < this.serverMinLength)) doneFn();
                     else {
                         this.lastSearch = search;
@@ -6075,12 +6108,14 @@
                     return;
                 }
                 this.loading = true;
-                const { starts } = this;
+                const { starts, choices_ } = this;
                 const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
                 moqui.request(this.optionsUrl, { method, params: reqData, load: moqui.loadFor(this) }).then((result) => {
                     // of the page as it was before
                     if (starts !== this.starts) { if (abortFn) abortFn(); return; }
                     this.loading = false;
+                    // the search of a list that an option was chosen from meanwhile: the next opening asks again
+                    if (doneFn && choices_ !== this.choices_) { this.lastSearch = null; if (abortFn) abortFn(); return; }
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;
                     if (!list) return;
@@ -6160,7 +6195,7 @@
         },
         mounted() {
             const input = this.$el && this.$el.querySelector && this.$el.querySelector("input");
-            if (input) quickEntry(this.$el, input, () => this.loading);
+            if (input) this.quick_ = quickEntry(this.$el, input, () => this.loading);
             if (this.serverSearch && !this.optionsUrl) console.error("m-drop-down in form " + this.form + " has no options-url but has server-search");
             if (this.optionsUrl && this.optionsUrl.length) {
                 if (this.fields) {
@@ -6287,7 +6322,8 @@
     // chooser (the number keys or a click pick one, Escape goes back); none is named under the field, the text selected for the
     // next scan. A double scan of the intent filled or in flight says Already scanned. After a submit the text clears and the field
     // keeps the focus; an answer without errors for the form clears the scan's fields, so a later submit of the form does not
-    // reuse the scan id as its operation key. Outside a form it emits update:modelValue with the id. It emits resolved with
+    // reuse the scan id as its operation key, and once the page is drawn in place the form's first scan field has the cursor and
+    // the same text is a new scan (scansTaken). Outside a form it emits update:modelValue with the id. It emits resolved with
     // {match, parsed, scanId, scanText} for a .qvue host.
     component("m-scan-input", {
         name: "mScanInput",
@@ -6479,10 +6515,21 @@
             // the form's answer: one without errors took the scan, so its fields go and a later submit carries no scan id
             onFormAnswer(answer) {
                 if (answer && answer.ok && answer.form === this.mForm && this.done) this.clearScan();
+            },
+            // the last scan is in the form, and nothing was typed since
+            isTaken() { return !!this.last && this.done === this.last.id && (!this.text || this.text.trim() === this.last.text); },
+            startAgain() {
+                this.text = "";
+                this.last = this.done = this.parsed = null;
+                this.say("");
             }
         },
-        created() { this.offFormAnswer = moqui.onFormAnswer((answer) => this.onFormAnswer(answer)); },
+        created() {
+            this.offFormAnswer = moqui.onFormAnswer((answer) => this.onFormAnswer(answer));
+            scanInputs.add(this);
+        },
         beforeUnmount() {
+            scanInputs.delete(this);
             root.document.removeEventListener("keydown", this.onChooserKey, true);
             if (this.offFormAnswer) this.offFormAnswer();
         },

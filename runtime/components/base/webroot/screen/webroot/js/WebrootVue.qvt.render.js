@@ -5058,12 +5058,13 @@
                     : _createCommentVNode("", true)
             }
         } },
-        "m-assist-talk": { hash: "59d8d656", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, normalizeClass: _normalizeClass, createElementBlock: _createElementBlock } = Vue
+        "m-assist-talk": { hash: "263f6281", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, createTextVNode: _createTextVNode, withCtx: _withCtx, createVNode: _createVNode, normalizeClass: _normalizeClass } = Vue
 
             return function render(_ctx, _cache) {
               const _component_q_spinner = _resolveComponent("q-spinner")
               const _component_q_icon = _resolveComponent("q-icon")
+              const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
 
               return (_openBlock(), _createElementBlock("div", {
@@ -5086,6 +5087,31 @@
                   class: "col",
                   role: "status"
                 }, _toDisplayString(_ctx.said), 1),
+                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((_ctx.state.state === 'loading' ? [] : _ctx.shows), (one) => {
+                  return (_openBlock(), _createBlock(_component_q_btn, {
+                    key: one.what,
+                    flat: "",
+                    round: "",
+                    dense: "",
+                    size: "sm",
+                    icon: one.icon,
+                    color: one.on ? 'negative' : undefined,
+                    "aria-label": one.label,
+                    "aria-pressed": one.on ? 'true' : 'false',
+                    "data-assist-action": 'talk-' + one.what,
+                    onClick: $event => (_ctx.show(one.what))
+                  }, {
+                    default: _withCtx(() => [
+                      _createVNode(_component_q_tooltip, null, {
+                        default: _withCtx(() => [
+                          _createTextVNode(_toDisplayString(one.label), 1)
+                        ]),
+                        _: 2
+                      }, 1024)
+                    ]),
+                    _: 2
+                  }, 1032, ["icon", "color", "aria-label", "aria-pressed", "data-assist-action", "onClick"]))
+                }), 128)),
                 (_ctx.state.state !== 'loading')
                   ? (_openBlock(), _createBlock(_component_q_btn, {
                       key: 2,
