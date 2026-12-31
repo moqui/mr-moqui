@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The chrome of the web tabs (plans/archive/Autofill-Tools.md §3.1, D2): the app's own bundled page (`splash/chrome.html`)
-//! in a webview of the main window above the tabs, with the tab strip, the address line, the page's actions, the
-//! side panel's button, the shell's counts and the call chip. It is not a server's page, so what it says about a site
+//! The chrome of a window's tabs (plans/archive/Autofill-Tools.md §3.1, D2): the app's own bundled page
+//! (`splash/chrome.html`) in a webview of the window above the tabs, with the tab strip, and over a website the address
+//! line, the page's actions and the side panel's button; in the main window the shell's counts and the call chip too. It is not a server's page, so what it says about a site
 //! does not depend on code a server sent. Its `browser_*` commands are its webview's alone, on its own page.
 
 use std::collections::BTreeMap;
@@ -28,8 +28,17 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, Webv
 
 use super::{guard, store};
 
-/// The chrome's webview label.
+/// The label of the main window's chrome; another window's ends with that window's (`chrome-win-1`).
 pub(crate) const CHROME: &str = "chrome";
+
+/// The label of the chrome of `window`.
+pub(crate) fn label_in(window: &str) -> String {
+    if window == super::MAIN {
+        CHROME.to_string()
+    } else {
+        format!("{CHROME}-{window}")
+    }
+}
 
 /// How long [`tell_soon`] waits for more.
 const TELL_AFTER: Duration = Duration::from_millis(80);
@@ -95,7 +104,10 @@ pub(crate) const GO: [&str; 9] = [
 /// The chrome's capability: its commands, to the app's own page in its webview (Tauri counts it as local).
 pub(crate) fn capability() -> CapabilityBuilder {
     PERMISSIONS.iter().fold(
-        CapabilityBuilder::new("browser-chrome").local(true).webview(CHROME),
+        CapabilityBuilder::new("browser-chrome")
+            .local(true)
+            .webview(CHROME)
+            .webview(format!("{CHROME}-*")),
         |capability, permission| capability.permission(*permission),
     )
 }
@@ -122,9 +134,11 @@ pub(crate) fn stays(url: &Url, base: &Url) -> bool {
     url.origin() == base.origin() && url.path() == "/chrome.html"
 }
 
-/// The chrome's webview in `window`, made for the first web tab or its menu. Never on the main thread.
+/// The chrome's webview in `window`, made when the window opens. Never on the main thread.
 pub(crate) fn ensure(app: &AppHandle, window: &Window) -> Result<(), String> {
-    if app.get_webview(CHROME).is_some() {
+    let label = label_in(window.label());
+    let _making = moqui_lib::sync::lock(&super::browser(app).making);
+    if app.get_webview(&label).is_some() {
         return Ok(());
     }
     let base = pages_base(app);
@@ -133,33 +147,53 @@ pub(crate) fn ensure(app: &AppHandle, window: &Window) -> Result<(), String> {
         .map_err(|err| err.to_string())?
         .to_logical::<f64>(window.scale_factor().unwrap_or(1.0))
         .width;
-    let builder = WebviewBuilder::new(CHROME, WebviewUrl::App("chrome.html".into()))
+    let builder = WebviewBuilder::new(&label, WebviewUrl::App("chrome.html".into()))
         .on_navigation(move |url| stays(url, &base))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .position(LogicalPosition::new(0.0, 0.0))
-        .size(LogicalSize::new(width, super::CHROME_HEIGHT));
+        .size(LogicalSize::new(width, super::STRIP_HEIGHT));
     let chrome = window.add_child(builder).map_err(|err| err.to_string())?;
     let _ = chrome.set_auto_resize(false);
     Ok(())
 }
 
-/// The chrome's state: the tabs, the settings, the counts and the call.
-pub(crate) fn state(app: &AppHandle) -> Value {
-    let mut state = super::state(app);
+/// The chrome of `window` for a window that just opened: made off the caller's thread, then laid out.
+pub(crate) fn begin(app: &AppHandle, window: &str) {
+    let (app, window) = (app.clone(), window.to_string());
+    tauri::async_runtime::spawn(async move {
+        let Some(at) = app.get_window(&window) else { return };
+        match ensure(&app, &at) {
+            Ok(()) => super::relayout(&app, &window),
+            Err(err) => tracing::error!("The window {window} has no tabs: {err}"),
+        }
+    });
+}
+
+/// The state of the chrome of `window`: the tabs, the settings, and in the main window the counts and the call.
+pub(crate) fn state(app: &AppHandle, window: &str) -> Value {
+    let mut state = super::state(app, window);
+    let main = window == super::MAIN;
     state["counts"] = app
         .try_state::<Counts>()
+        .filter(|_| main)
         .map_or(json!({}), |counts| json!(*moqui_lib::sync::lock(&counts.0)));
-    state["call"] = crate::tools::call::live_json_of(app);
+    state["call"] = if main {
+        crate::tools::call::live_json_of(app)
+    } else {
+        Value::Null
+    };
     state["tabsAllowed"] = json!(super::tabs_allowed(app));
     state
 }
 
-/// Tell the chrome its state changed.
+/// Tell the chrome of every window its state changed.
 pub(crate) fn tell(app: &AppHandle) {
-    if let Some(chrome) = app.get_webview(CHROME) {
-        let script = format!("window.browserChanged && window.browserChanged({})", state(app));
-        let _ = chrome.eval(script);
+    for window in app.windows().keys() {
+        if let Some(chrome) = app.get_webview(&label_in(window)) {
+            let script = format!("window.browserChanged && window.browserChanged({})", state(app, window));
+            let _ = chrome.eval(script);
+        }
     }
 }
 
@@ -177,26 +211,34 @@ pub(crate) fn tell_soon(app: &AppHandle) {
     });
 }
 
-/// Only the chrome's own page calls these: its label and its document.
-fn caller(webview: &Webview) -> Result<(), String> {
+/// Only the chrome's own page calls these: its label and its document. Answers its window's label, whose tabs the
+/// command is about.
+fn caller(webview: &Webview) -> Result<String, String> {
     let at_home = webview
         .url()
         .is_ok_and(|url| stays(&url, &pages_base(webview.app_handle())));
-    if webview.label() == CHROME && at_home {
-        Ok(())
+    let window = webview.window().label().to_string();
+    if webview.label() == label_in(&window) && at_home {
+        Ok(window)
     } else {
         Err("not the browser's chrome".to_string())
     }
 }
 
-fn front(app: &AppHandle) -> Option<u32> {
-    moqui_lib::sync::lock(&super::browser(app).tabs).front
+/// The webview of tab `id`, a website of `window`.
+fn site(app: &AppHandle, window: &str, id: u32) -> Result<Webview, String> {
+    let here = moqui_lib::sync::lock(&super::browser(app).tabs)
+        .of(window)
+        .is_some_and(|tabs| tabs.tabs.iter().any(|tab| tab.id == id && tab.kind == super::Kind::Web));
+    super::webview_of(app, id)
+        .filter(|_| here)
+        .ok_or_else(|| "No such tab".to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn browser_state(app: AppHandle, webview: Webview) -> Result<Value, String> {
-    caller(&webview)?;
-    Ok(state(&app))
+    let window = caller(&webview)?;
+    Ok(state(&app, &window))
 }
 
 /// A new tab on `address` (an address typed or picked), private or in the current profile.
@@ -207,49 +249,51 @@ pub(crate) async fn browser_open(
     address: String,
     private: bool,
 ) -> Result<u32, String> {
-    caller(&webview)?;
+    let window = caller(&webview)?;
     let url = guard::address(&address).ok_or("Enter a web address, as example.com")?;
-    super::open(&app, &url, private)
+    super::open(&app, &window, &url, private)
 }
 
 #[tauri::command]
 pub(crate) async fn browser_close(app: AppHandle, webview: Webview, id: u32) -> Result<(), String> {
-    caller(&webview)?;
-    super::close(&app, id);
+    let window = caller(&webview)?;
+    if super::window_of(&app, id) == window {
+        super::close(&app, id);
+    }
     Ok(())
 }
 
-/// Bring a tab in front, or the app with none.
+/// Bring a tab in front, or Home with none.
 #[tauri::command]
 pub(crate) async fn browser_select(app: AppHandle, webview: Webview, id: Option<u32>) -> Result<(), String> {
-    caller(&webview)?;
-    super::select(&app, id);
+    let window = caller(&webview)?;
+    super::select(&app, &window, id);
     Ok(())
 }
 
 /// The tab `id` goes to `address`.
 #[tauri::command]
 pub(crate) async fn browser_navigate(app: AppHandle, webview: Webview, id: u32, address: String) -> Result<(), String> {
-    caller(&webview)?;
+    let window = caller(&webview)?;
     let url = guard::address(&address).ok_or("Enter a web address, as example.com")?;
     if guard::tab_goes(&url, &super::node_ports(&app)) != guard::TabGoes::Here {
         return Err("A tab does not open that address".to_string());
     }
-    let tab = super::webview_of(&app, id).ok_or("No such tab")?;
+    let tab = site(&app, &window, id)?;
     tab.navigate(url).map_err(|err| err.to_string())
 }
 
 /// One of the page's actions ([`GO`]) on tab `id`.
 #[tauri::command]
 pub(crate) async fn browser_go(app: AppHandle, webview: Webview, id: u32, action: String) -> Result<(), String> {
-    caller(&webview)?;
+    let window = caller(&webview)?;
     if !GO.contains(&action.as_str()) {
         return Err(format!("not a page action: {action}"));
     }
-    let tab = super::webview_of(&app, id).ok_or("No such tab")?;
+    let tab = site(&app, &window, id)?;
     let zoom = |change: fn(f64) -> f64| {
         let mut tabs = moqui_lib::sync::lock(&super::browser(&app).tabs);
-        let Some(entry) = tabs.tabs.iter_mut().find(|tab| tab.id == id) else {
+        let Some(entry) = tabs.labelled(&super::label_of(id)) else {
             return 1.0;
         };
         entry.zoom = change(entry.zoom).clamp(0.25, 5.0);
@@ -286,8 +330,8 @@ pub(crate) async fn browser_panel(
     on: bool,
     tab: Option<String>,
 ) -> Result<(), String> {
-    caller(&webview)?;
-    if on && front(&app).is_none() {
+    let window = caller(&webview)?;
+    if window != super::MAIN || (on && super::front_site(&app, &window).is_none()) {
         return Ok(());
     }
     let column = super::set_panel(&app, on);
@@ -296,7 +340,7 @@ pub(crate) async fn browser_panel(
         tab.filter(|tab| tab.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
     ) {
         if !column {
-            super::select(&app, None);
+            super::select(&app, super::MAIN, None);
         } else if let Some(main) = app.get_webview("main") {
             let _ = main.eval(super::tray_script(&tab));
         }
@@ -307,8 +351,8 @@ pub(crate) async fn browser_panel(
 /// The chrome open over the window (its menu), or back to its strip.
 #[tauri::command]
 pub(crate) async fn browser_expand(app: AppHandle, webview: Webview, on: bool) -> Result<(), String> {
-    caller(&webview)?;
-    super::set_expanded(&app, on);
+    let window = caller(&webview)?;
+    super::set_expanded(&app, &window, on);
     Ok(())
 }
 
@@ -378,9 +422,9 @@ pub(crate) async fn browser_settings(app: AppHandle, webview: Webview, settings:
     }
     if settings.tabs_off {
         let ids: Vec<u32> = moqui_lib::sync::lock(&super::browser(&app).tabs)
-            .tabs
-            .iter()
-            .map(|tab| tab.id)
+            .all()
+            .filter(|(_, tab)| tab.kind == super::Kind::Web)
+            .map(|(_, tab)| tab.id)
             .collect();
         for id in ids {
             super::close(&app, id);
@@ -395,7 +439,7 @@ pub(crate) async fn browser_settings(app: AppHandle, webview: Webview, settings:
 pub(crate) async fn browser_call(app: AppHandle, webview: Webview, action: String) -> Result<(), String> {
     caller(&webview)?;
     match action.as_str() {
-        "show" => super::select(&app, None),
+        "show" => super::show_home(&app),
         action if crate::tools::call::ACTIONS.contains(&action) => crate::tools::call::act(&app, action),
         other => return Err(format!("not a call action: {other}")),
     }
@@ -412,8 +456,8 @@ async fn waiting<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + S
 /// Read the tab in front for a fill (§3.6): its sign-in fields and what the host's vault has for its site.
 #[tauri::command]
 pub(crate) async fn browser_fill_scan(app: AppHandle, webview: Webview) -> Result<Value, String> {
-    caller(&webview)?;
-    waiting(move || super::fill::scan(&app)).await
+    let window = caller(&webview)?;
+    waiting(move || super::fill::scan(&app, &window)).await
 }
 
 /// Fill an item the picker shows into the frame the scan read.
@@ -475,19 +519,20 @@ pub(crate) async fn browser_fill_unlock(app: AppHandle, webview: Webview) -> Res
     Ok(())
 }
 
-/// The fill key: when the app's window is in front with a web tab, the chrome starts a fill (its key button).
+/// The fill key: when a window of the app is in front with a website, its chrome starts a fill (its key button).
 pub(crate) fn fill_key(app: &AppHandle) {
     let handle = app.clone();
     // off the main thread: the window's focus is asked of it
     tauri::async_runtime::spawn(async move {
+        let window = super::last_window(&handle);
         let in_front = handle
-            .get_window("main")
+            .get_window(&window)
             .and_then(|window| window.is_focused().ok())
             .unwrap_or(false);
-        if !in_front || front(&handle).is_none() {
+        if !in_front || super::front_site(&handle, &window).is_none() {
             return;
         }
-        if let Some(chrome) = handle.get_webview(CHROME) {
+        if let Some(chrome) = handle.get_webview(&label_in(&window)) {
             let _ = chrome.eval("window.browserFill && window.browserFill()");
         }
     });
@@ -503,9 +548,9 @@ pub(crate) async fn browser_keep(
     to: String,
     new_page: Option<String>,
 ) -> Result<Value, String> {
-    caller(&webview)?;
+    let window = caller(&webview)?;
     let what = super::capture::What::parse(&what).ok_or("Keep a selection, an article or a link")?;
-    waiting(move || super::capture::keep(&app, what, &to, new_page.as_deref())).await
+    waiting(move || super::capture::keep(&app, &window, what, &to, new_page.as_deref())).await
 }
 
 /// Where to keep a page: the pages changed last, or a search's.
@@ -518,32 +563,32 @@ pub(crate) async fn browser_keep_places(app: AppHandle, webview: Webview, text: 
 /// A screenshot or a PDF of the tab in front, kept in the user's Files.
 #[tauri::command]
 pub(crate) async fn browser_keep_file(app: AppHandle, webview: Webview, kind: String) -> Result<Value, String> {
-    caller(&webview)?;
-    waiting(move || super::capture::to_files(&app, &kind)).await
+    let window = caller(&webview)?;
+    waiting(move || super::capture::to_files(&app, &window, &kind)).await
 }
 
 /// Share the tab in front to a chat room (the app's Chat, with a draft).
 #[tauri::command]
 pub(crate) async fn browser_share(app: AppHandle, webview: Webview) -> Result<(), String> {
-    caller(&webview)?;
-    waiting(move || super::capture::to_chat(&app)).await
+    let window = caller(&webview)?;
+    waiting(move || super::capture::to_chat(&app, &window)).await
 }
 
 /// Hand the tab in front to Assist as untrusted content from the web (§3.11).
 #[tauri::command]
 pub(crate) async fn browser_assist(app: AppHandle, webview: Webview) -> Result<(), String> {
-    caller(&webview)?;
-    waiting(move || super::capture::to_assist(&app)).await
+    let window = caller(&webview)?;
+    waiting(move || super::capture::to_assist(&app, &window)).await
 }
 
 /// The tab in front as the context of a new task, event or note in the app's quick create.
 #[tauri::command]
 pub(crate) async fn browser_quick_create(app: AppHandle, webview: Webview, kind: String) -> Result<(), String> {
-    caller(&webview)?;
+    let window = caller(&webview)?;
     if !["task", "event", "note"].contains(&kind.as_str()) {
         return Err(format!("not a quick create: {kind}"));
     }
-    waiting(move || super::capture::to_quick_create(&app, &kind)).await
+    waiting(move || super::capture::to_quick_create(&app, &window, &kind)).await
 }
 
 /// Fill an identity, a contact or a card into the form the scan read (§3.8).
@@ -608,11 +653,9 @@ pub(crate) async fn browser_find(
     forward: bool,
     next: bool,
 ) -> Result<(), String> {
-    caller(&webview)?;
+    let window = caller(&webview)?;
     let text = crate::bridge::clip(&text, 500);
-    let id = moqui_lib::sync::lock(&super::browser(&app).tabs)
-        .front
-        .ok_or("No web tab is in front")?;
+    let id = super::front_site(&app, &window).ok_or("No website is in front")?.id;
     let tab = super::webview_of(&app, id).ok_or("No such tab")?;
     super::changed(&app, &super::label_of(id), |kept| {
         let same = kept.find.as_ref().is_some_and(|find| find.text == text);
@@ -634,8 +677,8 @@ pub(crate) async fn browser_find(
 /// End the find in the tab in front: its row closes and its selection is cleared.
 #[tauri::command]
 pub(crate) async fn browser_find_stop(app: AppHandle, webview: Webview) -> Result<(), String> {
-    caller(&webview)?;
-    let Some(id) = moqui_lib::sync::lock(&super::browser(&app).tabs).front else {
+    let window = caller(&webview)?;
+    let Some(id) = super::front_site(&app, &window).map(|tab| tab.id) else {
         return Ok(());
     };
     super::changed(&app, &super::label_of(id), |tab| tab.find = None);

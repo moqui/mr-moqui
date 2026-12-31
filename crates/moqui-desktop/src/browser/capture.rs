@@ -109,15 +109,9 @@ pub(crate) fn destination(text: &str) -> Option<(String, String)> {
     (!space.is_empty() && !path.is_empty()).then(|| (space.to_string(), path.to_string()))
 }
 
-/// The tab in front: its id, address and title.
-fn front_tab(app: &AppHandle) -> Result<super::Tab, String> {
-    let tabs = moqui_lib::sync::lock(&super::browser(app).tabs);
-    let id = tabs.front.ok_or("No web tab is in front")?;
-    tabs.tabs
-        .iter()
-        .find(|tab| tab.id == id)
-        .cloned()
-        .ok_or_else(|| "No web tab is in front".to_string())
+/// The website in front in `window`: its id, address and title.
+fn front_tab(app: &AppHandle, window: &str) -> Result<super::Tab, String> {
+    super::front_site(app, window).ok_or_else(|| "No website is in front".to_string())
 }
 
 /// Read `script` in an isolated world of the tab's top document.
@@ -137,8 +131,8 @@ pub(crate) struct Captured {
 }
 
 /// What the user asked to keep, with its images' URLs.
-pub(crate) fn captured(app: &AppHandle, what: What) -> Result<Captured, String> {
-    let tab = front_tab(app)?;
+pub(crate) fn captured(app: &AppHandle, window: &str, what: What) -> Result<Captured, String> {
+    let tab = front_tab(app, window)?;
     let base = Url::parse(&tab.url).map_err(|_| "The page has no web address".to_string())?;
     if !matches!(base.scheme(), "http" | "https") {
         return Err("Only a web page is kept".to_string());
@@ -249,9 +243,15 @@ pub(crate) fn resources(node: &Value) -> Vec<(String, String, String)> {
 
 /// Keep `what` of the tab in front in today's note, or the page named by `to` (`SPACE/path`), or a new page named
 /// `new_page` under it; with the page's images.
-pub(crate) fn keep(app: &AppHandle, what: What, to: &str, new_page: Option<&str>) -> Result<Value, String> {
-    let kept = captured(app, what)?;
-    let tab = front_tab(app)?;
+pub(crate) fn keep(
+    app: &AppHandle,
+    window: &str,
+    what: What,
+    to: &str,
+    new_page: Option<&str>,
+) -> Result<Value, String> {
+    let kept = captured(app, window, what)?;
+    let tab = front_tab(app, window)?;
     let images = loaded_images(app, tab.id, &kept.images);
     let host = crate::tools::host::host(app)?;
     let mut body =
@@ -310,8 +310,8 @@ pub(crate) fn places(app: &AppHandle, text: &str) -> Result<Value, String> {
 
 /// A screenshot of the whole page (`png`) or the page as a PDF (`pdf`), kept in the user's Files
 /// (`FileServices.capture#File`, its Captures folder).
-pub(crate) fn to_files(app: &AppHandle, kind: &str) -> Result<Value, String> {
-    let tab = front_tab(app)?;
+pub(crate) fn to_files(app: &AppHandle, window: &str, kind: &str) -> Result<Value, String> {
+    let tab = front_tab(app, window)?;
     let devtools = tab_devtools(app, tab.id)?;
     let (made, content_type) = match kind {
         "screenshot" => (
@@ -398,20 +398,20 @@ fn selection_text(app: &AppHandle, tab: u32) -> String {
 
 /// Share the tab in front to a chat room: the Comms app's Chat opens with it, the room the user picks takes it as its
 /// draft, and the user sends it, so an encrypted room takes it as any message.
-pub(crate) fn to_chat(app: &AppHandle) -> Result<(), String> {
-    let tab = front_tab(app)?;
+pub(crate) fn to_chat(app: &AppHandle, window: &str) -> Result<(), String> {
+    let tab = front_tab(app, window)?;
     let selection = selection_text(app, tab.id);
-    super::select(app, None);
+    super::show_home(app);
     crate::os::open_share(app, &share_text(&tab.url, &tab.title, &selection))
 }
 
 /// Hand the tab in front to Assist: its readable text (the article, as markdown), on the user's act.
-pub(crate) fn to_assist(app: &AppHandle) -> Result<(), String> {
+pub(crate) fn to_assist(app: &AppHandle, window: &str) -> Result<(), String> {
     if crate::client::active(app) {
         // the client's own shell has no Assist: it is in the server's pages, which open in the app's windows
         return Err("Assist is in the app's windows here: open it there and attach the page as a file".to_string());
     }
-    let kept = captured(app, What::Article)?;
+    let kept = captured(app, window, What::Article)?;
     super::set_panel(app, true);
     let main = app.get_webview("main").ok_or("No app page")?;
     main.eval(assist_script(&kept.url, &kept.title, &kept.markdown))
@@ -427,10 +427,10 @@ pub(crate) fn context_script(url: &str, title: &str, text: &str, open: &str) -> 
 }
 
 /// Hand the tab in front to the app's page as quick create's context, and bring the app in front for it.
-pub(crate) fn to_quick_create(app: &AppHandle, open: &str) -> Result<(), String> {
-    let tab = front_tab(app)?;
+pub(crate) fn to_quick_create(app: &AppHandle, window: &str, open: &str) -> Result<(), String> {
+    let tab = front_tab(app, window)?;
     let text = selection_text(app, tab.id);
-    super::select(app, None);
+    super::show_home(app);
     let main = app.get_webview("main").ok_or("No app page")?;
     main.eval(context_script(&tab.url, &tab.title, &text, open))
         .map_err(|err| err.to_string())

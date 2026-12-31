@@ -138,29 +138,29 @@ fn a_web_profile_is_a_folder_of_its_own_beside_the_app_s() {
     }
 }
 
-/// §3.3: the app alone with no tab; under the chrome with tabs; covered by the page in front, never hidden; a column
-/// beside it when asked and there is room; the chrome over the window for its menu, the page hidden under it.
+/// The strip is always there, the address line only over a website (§3.3); Home is covered by the tab in front, never
+/// hidden, or a column beside a website when asked and there is room; the chrome over the window for its menu, the page
+/// hidden under it.
 #[test]
-fn the_window_lays_out_the_app_the_chrome_and_the_page() {
+fn a_window_lays_out_the_strip_home_and_the_tab_in_front() {
     let area = |x: f64, y: f64, width: f64, height: f64| Area { x, y, width, height };
-    let alone = layout(1200.0, 800.0, false, false, false, false);
-    assert_eq!(
-        (alone.chrome, alone.app, alone.page, alone.column),
-        (None, area(0.0, 0.0, 1200.0, 800.0), None, false)
-    );
-    let content = area(0.0, CHROME_HEIGHT, 1200.0, 800.0 - CHROME_HEIGHT);
-    let app_front = layout(1200.0, 800.0, true, false, true, false);
-    assert_eq!(app_front.chrome, Some(area(0.0, 0.0, 1200.0, CHROME_HEIGHT)));
-    assert_eq!(
-        (app_front.app, app_front.page, app_front.column),
-        (content, None, false)
-    );
-    let covered = layout(1200.0, 800.0, true, true, false, false);
-    assert_eq!(
-        (covered.app, covered.page, covered.column),
-        (content, Some(content), false)
-    );
-    let column = layout(1200.0, 800.0, true, true, true, false);
+    let window = area(0.0, 0.0, 1200.0, 800.0);
+    let under = |top: f64| area(0.0, top, 1200.0, 800.0 - top);
+    for (front, panel, top) in [
+        (None, false, STRIP_HEIGHT),
+        (None, true, STRIP_HEIGHT),
+        (Some(Kind::Page), false, STRIP_HEIGHT),
+        // the side panel is a website's: a page of the app has the window
+        (Some(Kind::Page), true, STRIP_HEIGHT),
+        (Some(Kind::Web), false, CHROME_HEIGHT),
+    ] {
+        let placed = layout(1200.0, 800.0, front, panel, false);
+        assert_eq!(placed.chrome, area(0.0, 0.0, 1200.0, top), "{front:?} {panel}");
+        assert_eq!(placed.app, under(top), "{front:?} {panel}");
+        assert_eq!(placed.page, front.map(|_| under(top)), "{front:?} {panel}");
+        assert!(!placed.column, "{front:?} {panel}");
+    }
+    let column = layout(1200.0, 800.0, Some(Kind::Web), true, false);
     assert!(column.column);
     assert_eq!(
         column.app,
@@ -171,19 +171,68 @@ fn the_window_lays_out_the_app_the_chrome_and_the_page() {
         Some(area(0.0, CHROME_HEIGHT, 800.0, 800.0 - CHROME_HEIGHT))
     );
     // no room for the column: the page takes the window
-    let narrow = layout(PANEL_WIDTH + PAGE_MIN_WIDTH - 1.0, 600.0, true, true, true, false);
+    let narrow = layout(PANEL_WIDTH + PAGE_MIN_WIDTH - 1.0, 600.0, Some(Kind::Web), true, false);
     assert!(!narrow.column);
     assert_eq!(narrow.page.unwrap().width, PANEL_WIDTH + PAGE_MIN_WIDTH - 1.0);
-    // the menu: the chrome over the window, the page hidden, the app where it was
-    let menu = layout(1200.0, 800.0, true, true, true, true);
-    assert_eq!((menu.chrome, menu.page), (Some(area(0.0, 0.0, 1200.0, 800.0)), None));
-    assert_eq!(menu.app, column.app);
-    // Web tabs in the tray opens the menu even before the first tab, without moving the app.
-    let first = layout(1200.0, 800.0, false, false, false, true);
+    // the menu: the chrome over the window, the page hidden, Home where it was
+    let menu = layout(1200.0, 800.0, Some(Kind::Web), true, true);
+    assert_eq!((menu.chrome, menu.page, menu.app), (window, None, column.app));
+    let menu = layout(1200.0, 800.0, None, false, true);
+    assert_eq!((menu.chrome, menu.page, menu.app), (window, None, under(STRIP_HEIGHT)));
+}
+
+/// Each window has its own tabs and its own one in front; an id is one tab's in the whole app. A tab that closes in
+/// front leaves its place to the one before it, else the next, else Home.
+#[test]
+fn the_tabs_of_two_windows_stay_apart() {
+    let mut windows = Windows::default();
+    let add = |windows: &mut Windows, window: &str, kind: Kind| {
+        let id = windows.next_id();
+        let tabs = windows.of_mut(window);
+        tabs.front = Some(id);
+        tabs.tabs.push(Tab {
+            id,
+            kind,
+            label: format!("{kind:?}-{id}"),
+            url: String::new(),
+            title: String::new(),
+            private: false,
+            profile: "node".to_string(),
+            loading: false,
+            failed: None,
+            zoom: 1.0,
+            refused: Vec::new(),
+            find: None,
+        });
+        id
+    };
+    let first = add(&mut windows, MAIN, Kind::Page);
+    let other = add(&mut windows, "win-1", Kind::Web);
+    let second = add(&mut windows, MAIN, Kind::Web);
+    let third = add(&mut windows, MAIN, Kind::Page);
+    assert_eq!(windows.all().count(), 4);
+    assert_eq!(windows.window_of(other).as_deref(), Some("win-1"));
+    assert_eq!(windows.window_of(third).as_deref(), Some(MAIN));
+    assert_eq!(windows.window_of(99), None);
+    assert_eq!(windows.of("win-1").and_then(Tabs::in_front).unwrap().id, other);
+
+    windows.of_mut(MAIN).remove(other);
     assert_eq!(
-        (first.chrome, first.app, first.page),
-        (Some(alone.app), alone.app, None)
+        windows.all().count(),
+        4,
+        "another window's tab is not this one's to close"
     );
+    windows.of_mut(MAIN).remove(third);
+    assert_eq!(windows.of(MAIN).unwrap().front, Some(second));
+    windows.of_mut(MAIN).remove(first);
+    assert_eq!(
+        windows.of(MAIN).unwrap().front,
+        Some(second),
+        "one that was not in front"
+    );
+    windows.of_mut(MAIN).remove(second);
+    assert_eq!(windows.of(MAIN).unwrap().front, None, "Home");
+    assert_eq!(windows.of("win-1").unwrap().front, Some(other));
 }
 
 /// D8: the history keeps the newest first, at most its limit, a reload once; a bookmark toggles; the settings default
@@ -284,7 +333,7 @@ fn the_chrome_s_commands_are_its_own_and_a_web_tab_has_none() {
         .filter(|(_, grants)| {
             grants
                 .iter()
-                .any(|grant| grant.webviews.iter().any(|w| w.matches(chrome::CHROME)))
+                .any(|grant| grant.webviews.iter().any(|w| w.matches(&chrome::label_in(MAIN))))
         })
         .map(|(command, _)| command.as_str())
         .collect();
@@ -295,10 +344,23 @@ fn the_chrome_s_commands_are_its_own_and_a_web_tab_has_none() {
         .collect();
     expected.sort_unstable();
     assert_eq!(chrome_commands, expected);
+    // another window's chrome has the same ones
+    for (command, grants) in &resolved.allowed_commands {
+        let has = |label: &str| {
+            grants
+                .iter()
+                .any(|grant| grant.webviews.iter().any(|w| w.matches(label)))
+        };
+        assert_eq!(
+            has(&chrome::label_in(MAIN)),
+            has(&chrome::label_in("win-2")),
+            "{command}"
+        );
+    }
     // the app's own pages' commands reach no web tab, nor the main window's page (which has the bridge's)
     for grants in resolved.allowed_commands.values() {
         for grant in grants {
-            for other in ["web-1", "web-12", "main"] {
+            for other in ["web-1", "web-12", "main", "page-1", "remote-1", "win-2"] {
                 assert!(!grant.webviews.iter().any(|w| w.matches(other)), "{other}");
             }
         }

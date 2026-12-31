@@ -155,11 +155,14 @@ pub fn run() {
             event: WindowEvent::Focused(focused),
             ..
         } if label == "main" => {
+            if focused {
+                browser::focused(app, &label);
+            }
             bridge::tell_focus(app, focused);
             // the call's mini window while the main window is not in front (plans/archive/Autofill-Tools.md §3.9)
             tools::call::main_focus(app, focused);
         }
-        // the web tabs, the chrome and the side panel follow the window's size
+        // the tabs, the chrome and the side panel follow the window's size
         RunEvent::WindowEvent {
             label,
             event: WindowEvent::Resized(_),
@@ -167,7 +170,7 @@ pub fn run() {
         } if label == "main" => {
             // off the main thread: the window's size is asked of it
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { browser::relayout(&app) });
+            tauri::async_runtime::spawn(async move { browser::relayout(&app, browser::MAIN) });
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_main(app),
@@ -275,6 +278,7 @@ fn main_window(app: &AppHandle, origin: &Arc<OnceLock<Url>>) -> tauri::Result<We
             );
         }
     }
+    browser::chrome::begin(app, browser::MAIN);
     Ok(window)
 }
 

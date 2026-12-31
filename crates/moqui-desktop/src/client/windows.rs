@@ -558,6 +558,7 @@ pub(crate) fn shell_window(app: &AppHandle) -> tauri::Result<()> {
         NewWindowResponse::Deny
     })
     .build()?;
+    crate::browser::chrome::begin(app, super::SHELL_WINDOW);
     Ok(())
 }
 
