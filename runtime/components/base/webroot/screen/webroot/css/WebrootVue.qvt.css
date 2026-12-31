@@ -432,6 +432,8 @@ form.q-form { width:100%; }
 .q-field .q-field { margin:0; }
 /* a group of checkboxes or radios in a borderless field, and a toggle in the after slot of a drop-down (show-not) */
 .m-field-group .q-option-group { margin-left:-4px; }
+/* its label stands above the first line of them: with the 14px of a text field, whose own line is lower, it touches them */
+body:not(.m-density-compact) .m-field-group.q-field--labeled .q-field__control-container { padding-top:18px; }
 .q-field__after .q-toggle__label, .q-field__after .q-checkbox__label { font-size:calc(12px * var(--m-fs-small-scale)); }
 .m-display-field .q-field__control { min-height:40px; }
 
@@ -755,8 +757,8 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-record-main, .m-record-last { min-width:0; }
 .m-record-side { min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items:start; align-content:start; }
 .m-record-side > * { min-width:0; }
-/* the icon of a link as large as that of a button beside it (a link's q-icon has its 24px as an inline style) */
-:is(.m-record-header, .m-record-columns) :is(a, button) .q-icon[style*="24px"] { font-size:1.3em !important; }
+/* the icon of a link as large as that of a button beside it, or above and below it in a menu, where they stand in one line (a link's q-icon has its 24px as an inline style) */
+:is(.m-record-header, .m-record-columns, .m-button-menu) :is(a, button) .q-icon[style*="24px"] { font-size:1.3em !important; }
 @container (min-width:1100px) {
     .m-record-columns { grid-template-columns:minmax(0, 1fr) minmax(20rem, 27%); grid-template-rows:auto 1fr; }
     .m-record-side { grid-area:1 / 2 / span 2; }
@@ -1496,7 +1498,7 @@ body.m-density-handheld .q-header .q-toolbar { min-height:48px; }
 
 /* style="m-touch" on a link or a container: a control a thumb finds, 48 px high on a phone and as the others elsewhere */
 @media (max-width: 599.98px) {
-    .q-btn.m-touch, .m-touch .q-btn { min-height:48px; min-width:48px; }
+    .q-btn.m-touch, .m-touch .q-btn, .q-btn.m-btn-tonal.m-btn-flat.m-touch, .m-touch .q-btn.m-btn-tonal.m-btn-flat { min-height:48px; min-width:48px; }
     a.m-touch, .m-touch > a.m-link-text { display:inline-flex; align-items:center; min-height:48px; }
 }
 
