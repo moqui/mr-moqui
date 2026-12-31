@@ -15,9 +15,9 @@ const until = async (check, what) => {
     assert.fail("waited for " + what);
 };
 // The server: next has what happens to the posts that come, by their order: "lost" (done, its answer lost), "never" (it says nothing), "offline" (never came), a
-// status, or an answer ({status, json}, or {text, type, file} for one that is not JSON). What has a clientRef that it did is answered as before and not done again
+// status, or an answer ({status, json, headers}, or {text, type, file} for one that is not JSON). What has a clientRef that it did is answered as before and not done again
 const server = { posts: [], done: new Map(), next: [], waitMs: 0, now: 0, most: 0 };
-const answer = (status, json) => new Response(json === null ? "" : JSON.stringify(json), { status, headers: { "Content-Type": "application/json" } });
+const answer = (status, json, headers) => new Response(json === null ? "" : JSON.stringify(json), { status, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
 const serve = async (url, init) => {
     const body = Object.fromEntries(new URLSearchParams(init.body)), way = server.next.shift();
     server.posts.push(Object.assign({ path: url, household: new Headers(init.headers).get(moqui.PAGE_PARAMETERS), body }));
@@ -28,7 +28,7 @@ const serve = async (url, init) => {
         if (way === "never") return await new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(Object.assign(new Error("stopped"), { name: "AbortError" }))));
         if (typeof way === "number") return way === 204 ? new Response(null, { status: way }) : answer(way, null);
         if (way && way.text !== undefined) return new Response(way.text, { status: 200, headers: Object.assign(way.type ? { "Content-Type": way.type } : {}, way.file ? { "Content-Disposition": way.file } : {}) });
-        if (way && way !== "lost") return answer(way.status || 200, way.json);
+        if (way && way !== "lost") return answer(way.status || 200, way.json, way.headers);
         if (!server.done.has(body.clientRef)) server.done.set(body.clientRef, body.what);
         if (way === "lost") throw new TypeError("broke off");
         return answer(200, { ok: true });
@@ -231,6 +231,63 @@ test("one that the server has trouble with for ever is given up, and what waited
     await isQuiet();
     assert.equal(does(), "good");
     pageQueue.TIMES.retryMs = retryMs;
+});
+
+test("one that is answered with another text for ever is given up, and what waited for it goes", async () => {
+    reset();
+    const { retryMs } = pageQueue.TIMES;
+    pageQueue.TIMES.retryMs = [150];
+    server.next = Array.from({ length: 20 }, () => ({ text: "<!DOCTYPE html><html>A screen</html>", type: "text/html" }));
+    const { clientRef } = await make("bad");
+    await make("good", { record: "Chore:2" });
+    await until(() => server.posts.length === 2 && says()[0] === "bad waiting", "the second try");
+    assert.equal(await pageQueue.take(clientRef), false);
+    server.next = [];
+    await pageQueue.discard(clientRef);
+    assert.deepEqual(says(), []);
+    await isQuiet();
+    assert.equal(sent() + " " + does(), "bad,bad,good good");
+    pageQueue.TIMES.retryMs = retryMs;
+});
+
+test("a page that does not know yet what the other app declares sends the household all the same", async () => {
+    reset();
+    const names = moqui.pageParameterNames.home;
+    delete moqui.pageParameterNames.home;
+    moqui.pageParameters = { householdPartyId: "H1" };
+    const formData = new FormData();
+    formData.set("what", "pressed");
+    await make("sent");
+    await pageQueue.press({ record: "Chore:2", by: "", second: "replace", label: "" }, { target: "/apps/home/Chores/done", formData });
+    await isQuiet();
+    assert.deepEqual(server.posts.map(({ household, body }) => body.what + " " + household), ["sent householdPartyId=H1", "pressed householdPartyId=H1"]);
+    moqui.pageParameters = {};
+    moqui.pageParameterNames.home = names;
+});
+
+test("Retry of one that was refused for want of a recent sign-in asks for it first, once, and does nothing when it is given up", async () => {
+    reset();
+    const asked = [];
+    let answers = null;
+    moqui.reauth = { ensure: () => { asked.push(server.posts.length); return new Promise((resolve, reject) => { answers = { resolve, reject }; }); } };
+    server.next.push({ status: 400, json: { errors: "Sign in again to do this" }, headers: { "X-Moqui-Reauth": "required" } }, { status: 400, json: { errors: "The list is closed" } });
+    const { clientRef } = await make("Done");
+    await until(() => says()[0] === "Done refused", "the refusal");
+    const first = pageQueue.retry(clientRef);
+    await until(() => answers, "the question");
+    assert.equal(await pageQueue.retry(clientRef), false);
+    answers.reject({ reasonCode: "cancelled" });
+    assert.deepEqual([await first, says(), server.posts.length], [false, ["Done refused"], 1]);
+    const second = pageQueue.retry(clientRef);
+    await pause(20);
+    answers.resolve(true);
+    assert.equal(await second, true);
+    await until(() => (pageQueue.waiting("Chore:1")[0] || {}).error === "The list is closed", "the other refusal");
+    // which is not for want of a sign-in
+    await pageQueue.retry(clientRef);
+    await isQuiet();
+    assert.deepEqual([asked, sent(), does()], [[1, 1], "Done,Done,Done", "Done"]);
+    delete moqui.reauth;
 });
 
 test("a 401 of before the person signed in again, which comes after it, holds nothing", async () => {

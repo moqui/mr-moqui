@@ -17940,7 +17940,7 @@
                 const { token, userId } = event.data || {};
                 if (!token || !userId) return;
                 if (this.userId && this.userId !== userId) this.leaveToUser();
-                else {
+                else if (!this.ofUserBefore) {
                     if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
                     // it may be that the person signed in again there
                     if (moqui.pageQueue.signedIn) moqui.pageQueue.signedIn(true);

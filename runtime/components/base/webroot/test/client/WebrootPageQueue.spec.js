@@ -150,7 +150,7 @@ feature("a button is off until its press has an answer or waits, so that two tap
     }
 })
 
-feature("a row has the buttons that can do something: one that was too large to wait, and one that the server has trouble with", {
+feature("a row has the buttons that can do something: one that was too large to wait, one that the server has trouble with, and one that something else answers", {
     when() {
         const page = open()
         page.evaluate(() => { window.acts = (id) => Array.from(row(id).querySelectorAll("[data-queued] button")).map((el) => el.textContent.trim()).join(); return true })
@@ -163,17 +163,20 @@ feature("a row has the buttons that can do something: one that was too large to 
         page.evaluate(() => {
             const { fetch } = window
             moqui.pageQueue.TIMES.retryMs = [60000]
-            window.fetch = async (url, init) => (String(url).includes("/start") ? new Response("", { status: 500 }) : fetch(url, init))
+            window.fetch = async (url, init) => (String(url).includes("/start") ? (new URLSearchParams(init.body).get("choreId") === "C1" ? new Response("", { status: 500 }) : new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } })) : fetch(url, init))
             online(true)
             return true
         })
         press(page, "C1", "Start")
         page.waitFor(() => said("C1").startsWith("waiting"))
-        return { large, trouble: page.evaluate(() => said("C1") + " " + acts("C1")) }
+        press(page, "C2", "Start")
+        page.waitFor(() => said("C2").startsWith("waiting"))
+        return { large, trouble: page.evaluate(() => said("C1") + " " + acts("C1")), other: page.evaluate(() => said("C2") + " " + acts("C2")) }
     },
-    then({ large, trouble }) {
+    then({ large, trouble, other }) {
         large == "Retry,Discard"
         trouble == "waiting: Start · Waiting for the server, which may have it already Discard"
+        other == trouble
     }
 })
 
