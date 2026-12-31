@@ -164,6 +164,7 @@ pub(crate) fn hooks(app: &AppHandle, label: &str) -> WebContentHooks {
             permission_asked(&permissions, &permission_label, ask)
         })),
         auth: Some(Arc::new(move |ask| auth_asked(&auths, &auth_label, ask))),
+        ..WebContentHooks::default()
     }
 }
 

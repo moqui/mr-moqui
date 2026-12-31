@@ -20,6 +20,8 @@ mod download;
 mod drag;
 // MR Moqui patch: a find's results to the application (web content)
 mod find;
+// MR Moqui patch: when a view last took the keyboard
+mod focus;
 mod frame;
 mod keyboard;
 mod life_span;
@@ -106,6 +108,8 @@ wrap_with_args! {
     opener: Option<crate::popup::PopupRequest>,
     render_handler: Option<cef::RenderHandler>,
     cursor_handler: Option<Arc<crate::CursorHandler>>,
+    // MR Moqui patch: the webview's `AppWebview::focus_turn`
+    focus_turn: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) handlers: TauriCefBrowserClientHandlers<T>,
     sender: Sender<Message<T>>,
   }
@@ -150,6 +154,11 @@ wrap_with_args! {
           auth_hook: self.web_hooks.as_ref().and_then(|hooks| hooks.auth.clone()),
         },
       ))
+    }
+
+    // MR Moqui patch: when the view took the keyboard
+    fn focus_handler(&self) -> Option<FocusHandler> {
+      Some(focus::TauriCefFocusHandler::new(self.focus_turn.clone()))
     }
 
     // MR Moqui patch: a find's results go to the application
@@ -199,6 +208,7 @@ wrap_with_args! {
           opener: Some(opener),
           render_handler: None,
           cursor_handler: None,
+          focus_turn: Arc::default(),
           handlers: TauriCefBrowserClientHandlers {
             // Only the internal navigation observer, never the opener's app
             // observer. A popup is a separate native browser that navigates
@@ -251,6 +261,7 @@ wrap_with_args! {
         popup_family: self.popup_family.clone(),
         opener: self.opener.clone(),
         create_popup,
+        closed_hook: self.web_hooks.as_ref().and_then(|hooks| hooks.closed.clone()),
       }))
     }
 
@@ -289,6 +300,7 @@ wrap_with_args! {
       Some(TauriCefKeyboardHandler::new(
         self.devtools_enabled,
         self.web_hooks.as_ref().and_then(|hooks| hooks.key.clone()),
+        self.web_hooks.as_ref().filter(|_| self.opener.is_none()).and_then(|hooks| hooks.key_left.clone()),
       ))
     }
 

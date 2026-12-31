@@ -91,6 +91,8 @@ wrap_with_args! {
     popup_family: Weak<crate::popup::PopupFamily>,
     opener: Option<crate::popup::PopupRequest>,
     create_popup: Arc<PopupClientFactory>,
+    // MR Moqui patch: the application's hook of the webview's end
+    closed_hook: Option<Arc<crate::WebClosedHook>>,
   }
 
   impl LifeSpanHandler {
@@ -255,6 +257,9 @@ wrap_with_args! {
         .sender
         .send(Message::BrowserClosed(self.window_id, self.webview_id));
       self.context.wake_event_loop();
+      if let Some(hook) = &self.closed_hook {
+        hook();
+      }
     }
   }
 }

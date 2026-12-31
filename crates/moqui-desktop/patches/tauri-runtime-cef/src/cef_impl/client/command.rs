@@ -24,6 +24,10 @@ const WINDOW_AND_TAB_COMMANDS: &[&CStr] = &[
   cef::resources::IDC_NEW_INCOGNITO_WINDOW,
   cef::resources::IDC_NEW_TAB,
   cef::resources::IDC_NEW_TAB_TO_RIGHT,
+  // MR Moqui patch: Chromium's own close takes the browser away behind the application's back (Ctrl+W, Ctrl+F4 and
+  // Ctrl+Shift+W while the keyboard is in the view but not in its page)
+  cef::resources::IDC_CLOSE_TAB,
+  cef::resources::IDC_CLOSE_WINDOW,
   cef::resources::IDC_DUPLICATE_TAB,
   cef::resources::IDC_RESTORE_TAB,
   cef::resources::IDC_MOVE_TAB_TO_NEW_WINDOW,
