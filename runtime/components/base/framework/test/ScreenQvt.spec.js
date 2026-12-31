@@ -389,6 +389,36 @@ feature('a drop-down or a text area of a required field is required, while the f
     assert.match(draw({ required: 'true' }, [], 'textArea'), / required[ >]/);
 })(); } });
 
+feature('a field that its rule hides counts as empty for the rules that name it', { expect() { (function () {
+    const T = readModule('../TemplateSupport.js');
+    const S = readModule('ScreenSupport.js')(T);
+    const node = (name, attrs = {}, children = []) => {
+        const result = { name, attrs, children };
+        children.forEach(child => { child.parent = result; });
+        return result;
+    };
+    const field = (name, when) => node('field', { name }, [node('default-field', {}, [node('text-line'), ...(when ? [node('visible-when', when)] : [])])]);
+    const form = node('form-single', { name: 'Chore' }, [field('kind'), field('repeat', { field: 'kind', value: 'days' }), field('weekdays', { field: 'repeat', value: 'week' }),
+        field('other', { field: 'repeat', operator: 'not-equals', value: 'week' }), field('none', { field: 'repeat', operator: 'empty' })]);
+    const module = readModule('ScreenQvt.js')(T, S);
+    // the rule of each field's box, as the page's code has it
+    const code = module.macros['form-single'](form, []);
+    const whens = Object.fromEntries(['repeat', 'weekdays', 'other', 'none'].map((name, at) => [name, JSON.parse(Array.from(code.matchAll(/\$v\.fieldBox\((\{.*\}), "", false/g), found => found[1])[at])]));
+    let html = '';
+    const context = { sri: { write: text => { html += text; } }, ec: { context: { get: () => null }, resource: { expand: text => text, expandNoL10n: text => text }, l10n: { localize: text => text } } };
+    runInContext(module.runtime, context);
+    const shows = (name, fields) => {
+        html = '';
+        context.$mqQvt.fieldBox(whens[name], '', false);
+        const style = html.match(/:style="([^"]*)"/)[1].replaceAll('&amp;', '&').replaceAll('&gt;', '>').replaceAll('&#39;', "'");
+        return runInContext('(' + style + ')', { formProps: { fields } }).display === '';
+    };
+    const told = fields => ['repeat', 'weekdays', 'other', 'none'].filter(name => shows(name, fields)).join();
+    assert.equal(told({ kind: 'days', repeat: 'week' }), 'repeat,weekdays');
+    assert.equal(told({ kind: 'days', repeat: 'month' }), 'repeat,other');
+    assert.equal(told({ kind: 'any', repeat: 'week' }), 'other,none');
+})(); } });
+
 feature('a visible-when or require-when after a widget leaves the value the widget starts with', { expect() { (function () {
     const module = readModule('ScreenQvt.js')({ stmt: fn => fn, noops: () => ({}) }, support());
     let html = '';

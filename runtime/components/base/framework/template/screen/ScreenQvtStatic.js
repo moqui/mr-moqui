@@ -42,7 +42,19 @@
     const MODE = "qvt";
     const lit = jsString;
 
+    // A visible-when or require-when as a literal, with the visible-when of the field that it names as its child, and so on: a hidden field
+    // counts as empty for the rules that name it (docs/ui/Db-Forms.md); as ScreenQvt.js has it. Of a field with several sub-nodes only where each that shows something has one.
+    const whenLit = (when, below = []) => {
+        const form = when.parent && when.parent.parent && when.parent.parent.parent;
+        const named = form && form.children ? form.children.find((kid) => kid.name === "field" && attr(kid, "name") === attr(when, "field")) : null;
+        const subs = named ? named.children.filter((sub) => ["conditional-field", "default-field", "header-field"].includes(sub.name) && !S.widgetless(sub)) : [];
+        const above = subs.length && subs.every((sub) => child(sub, "visible-when")) ? child(subs[0], "visible-when") : null;
+        const kids = above && above !== when && !below.includes(above) ? `,"children":[${whenLit(above, [...below, when])}]` : "";
+        return `{"name":${lit(when.name)},"attrs":${JSON.stringify(when.attrs || {})}${kids}}`;
+    };
+
     const childLit = (node) => {
+        if (node.name === "visible-when" || node.name === "require-when") return whenLit(node);
         const parts = [`"name":${lit(node.name)}`, `"attrs":${JSON.stringify(node.attrs || {})}`];
         if (node.text) parts.push(`"text":${lit(node.text)}`);
         if (node.children.length) parts.push(`"children":[${node.children.map(childLit).join(",")}]`);
@@ -1364,9 +1376,11 @@
             pop();
         };
 
-        // A visible-when or require-when as the arguments of $mq.shown and $mq.holds: value, the field, the operator.
+        // A visible-when or require-when as the arguments of $mq.shown and $mq.holds: value, the field, the operator. A field that its own
+        // visible-when hides (the child of when, whenLit) counts as empty.
         const whenArgs = (when) => {
-            const target = fieldRef(at(when, "field"));
+            const above = first(when, "visible-when");
+            const target = above ? "($mq.holds(" + whenArgs(above) + ")?" + fieldRef(at(when, "field")) + ":null)" : fieldRef(at(when, "field"));
             const value = at(when, "from") ? X(at(when, "from"), when, "from") : exp(at(when, "value") || "", when, "value", false);
             const operator = at(when, "operator");
             return value + "," + target + (operator && operator !== "equals" ? "," + sq(operator) : "");
