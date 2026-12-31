@@ -18,7 +18,7 @@
     const WAIT = 3500;
 
     /** The long side of a picture while Assist watches, and the most its JPEG has (moqui-host rtc/watch.rs). */
-    const WATCH_SIDE = { screen: 1280, camera: 640 };
+    const WATCH_SIDE = { screen: 1600, camera: 640 };
     const WATCH_MOST = 90000;
 
     const look = moqui.callLook = { wait: WAIT, every: 1000 };

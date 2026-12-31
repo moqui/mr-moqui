@@ -309,13 +309,14 @@ pictures; only MiniCPM-o takes sound with them.
     sent every question about a shared screen to the agent, which has no pictures: now it is told of the one way that holds as the
     conversation opens, to look itself while it may watch, else to ask the agent. Told of both, it did both. The question is
     spoken before the conversation it opens, and went in before the first picture came, so four of four answers saw nothing: that
-    sound now waits for the picture, at most 1.2 s, and eight of eight read the shared invoice itself. Small print is not read
-    safely: of five answers with the total (92.85), four said 98.85, and the number 4711 was said as an amount in half. A live
-    picture is seen whole only, in at most 64 tokens, since it is put into the conversation again each second (`slices: 1` in
-    `lib/minicpm_live.js`); the slices that read small print are used in the chat. Open: slices of a screen that did not change,
-    once and not each second. The time of the voice's own answer counted as quiet, which cut long ones off: it counts from the
-    answer's end now. From the opening of a conversation to the first picture: under 0.1 s. It said what was on the camera (a
-    skier on a snowy slope), and after the refusal no more pictures came while it went on talking.
+    sound now waits for the picture, at most 1.2 s, and eight of eight read the shared invoice itself. Small print was not read
+    safely: of five answers with the total (92.85), four said 98.85. A picture is put into the conversation again each second, so
+    it was seen whole and small only. Now one of a screen that changed is seen once in slices too, and pages send a screen at up
+    to 1600 pixels: the total was right in the next call, and all 12 numbers on the model alone, after changes of the screen too.
+    The makers keep one layout for a whole session; mixing the two did no harm that was seen. The time of the voice's own answer
+    counted as quiet, which cut long ones off: it counts from the answer's end now. From the opening of a conversation to the
+    first picture: under 0.1 s. It said what was on the camera (a skier on a snowy slope), and after the refusal no more pictures
+    came while it went on talking.
   - *A second source later.* The bridge takes a picture with its leg and kind, wherever it came from, so a decoder on the server
     would hand it the same.
 - **VI2 with an outside model.** The frames leave the server and cost tokens. The number is shown before they are sent,

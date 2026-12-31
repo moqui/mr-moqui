@@ -110,7 +110,7 @@ test("asked for pictures, the page sends small ones of what was asked until it i
     const { jpeg, ...frame } = pictures()[0];
     assert.deepEqual(frame, { rtc: "assistPicture", callSessionId: "C1", callLegId: "L1", what: "screen" });
     const bitmap = await createImageBitmap(await (await fetch("data:image/jpeg;base64," + jpeg)).blob());
-    assert.deepEqual([bitmap.width, bitmap.height], [1280, 640]);
+    assert.deepEqual([bitmap.width, bitmap.height], [1600, 800]);
     await call.watchFrame({ rtc: "assistWatch", action: "from", leg: "L1", what: "camera" });
     await until(() => pictures().at(-1).what === "camera");
     call.watchFrame({ rtc: "assistWatch", action: "rest", leg: "L1" });

@@ -656,7 +656,13 @@ ported from its makers' code and checked against it).
   the answer is there it could still make one up: the instructions tell it not to, and no more than that holds it back.
 - **It ends its own turn** when it is talked over, so there is no `stop`: up to a second of what it had said is still heard.
 - **How long.** A second takes about 20 tokens, and about 90 with a picture, of its 32,768: more than 20 minutes of talk, or
-  about 6 with the camera on.
+  about 6 with the camera on. A screen that changed takes up to 700 once.
+- **Small print.** Each second has the picture whole, at about 448 by 448, which says what is there and not its small print.
+  The first picture, and later one that differs from the last seen so once two in a row are alike, is seen for one second in
+  up to 9 slices too, as in a chat, at most one each 5 seconds. A blinking cursor or a clock is no difference. On two lists
+  of 12 orders in small print (12 pixels on a screen of 1600 by 900) it read none of 4 numbers right without that, and 4 with
+  it. Seeing each second in slices read no better there and took 620 tokens a second. `slices` 1 turns it off, and it is off
+  where the vision tower is on the CPU.
 - **On an RTX 5070 Ti and a 5060 Ti** a silent second takes 40 ms, one with a picture 80 and one in which it speaks up to
   440 on CUDA. On Vulkan it is 70, and 340 when it speaks, after a first few that take 2 seconds.
 - **Its voice** is the one its makers ship. It speaks English and Chinese.

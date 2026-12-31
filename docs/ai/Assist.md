@@ -575,7 +575,7 @@ answers small talk itself and hands everything else to the agent. Talk over it a
 - **The answer** is on the screen whole. The voice is told its first 1,200 characters or so as plain text, and tells it shortly.
 - **Showing it something.** With a model that sees ([MiniCPM-o 5.5](Built-In-Models.md#live-conversation)) the line over the
   composer has two more buttons, for your camera and for your screen, one at a time. While one is on, the page sends a picture
-  about each second, at most 672 pixels on its longer side. The model sees the newest until you turn it off. The pictures go to
+  about each second, at most 672 pixels on its longer side, of a screen 1600. The model sees the newest until you turn it off. The pictures go to
   no other model and are kept nowhere, so the agent does not see them: ask the voice about them. What stands in a picture is
   no request: a call with no voice since the last one is refused, as below.
 - **What is kept.** Requests are messages. What else was said, by you and by the voice, stands between them in small text
@@ -3781,12 +3781,13 @@ webroot's `WebrootCallLook.spec.js`.
   person for the call (`CallParticipant.assistWatchOff`), so another device and a page loaded again have it. No host changes it.
   A screen that may not be watched is not made up for by a camera.
 - **How it goes.** The media node chooses, among the legs the server says may be watched, and asks that page alone (the `rtc`
-  frame `assistWatch`, `from` and `rest`). The page draws the track's frame to a JPEG of at most 90 KB (its long side at most 1280
+  frame `assistWatch`, `from` and `rest`). The page draws the track's frame to a JPEG of at most 90 KB (its long side at most 1600
   pixels of a screen, 640 of a camera) and sends it over the call's socket (`assistPicture`). One from any other leg, of
   something else than was asked, or too soon after the last, is dropped. A person connected through another node (an edge node)
   is asked and sends the same way: their node passes the picture to the call's.
-- **Small print** is not read safely. The model sees each picture whole and small, so it says what is on a screen, and may get a
-  digit of a number wrong. For numbers that matter, ask in the drawer about a file or a picture.
+- **Small print.** The model sees each picture whole and small, and one of a screen that changed also in finer parts, once, when
+  the screen rests ([Built-In-Models](Built-In-Models.md#live-conversation)). It then reads most small print, and may still get a
+  digit wrong: for numbers that matter, look yourself.
 - **What is kept**: nothing. The pictures are in memory until the model has seen them, and none leaves this server: a model that
   talks in calls is a built-in one.
 - **Who is never watched**: guests, phones and the phone app, a page of an older version, and anyone in an end-to-end encrypted
