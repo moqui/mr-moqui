@@ -805,6 +805,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="foundTag" type="text-medium"><description>What was at its place at the start: the tag of that content, or
             nothing. replace is for that alone</description></field>
         <field name="versionNote" type="text-long"/>
+        <field name="isArchive" type="text-indicator"><description>Y: unpacked into its folder at the end, and not kept</description></field>
         <field name="targetServiceName" type="text-medium"><description>Says where it goes, at the start and at the end
             (UploadServices.target#Upload)</description></field>
         <field name="writtenServiceName" type="text-medium"><description>Told once it is there (UploadServices.written#Upload)</description></field>

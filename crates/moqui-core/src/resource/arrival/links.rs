@@ -66,13 +66,7 @@ impl Drop for OneRequest {
 /// Whether `content` is an archive that holds a link: false for a file that is none, an error for one that cannot be read
 /// (or is too large to look through).
 pub(super) fn holds_links(head: &[u8], content: &Arc<dyn ByteSource>) -> Result<bool, String> {
-    let reader = || {
-        let from = Seekable {
-            content: Arc::clone(content),
-            at: 0,
-        };
-        BufReader::with_capacity(READ, from)
-    };
+    let reader = || Seekable::buffered(content);
     if is_tar(head) {
         return tar_holds_links(&mut reader());
     }
@@ -283,9 +277,50 @@ fn number(bytes: &[u8], at: usize, size: usize) -> u64 {
 }
 
 /// A file's content as a reader that can go back.
-struct Seekable {
+pub(crate) struct Seekable {
     content: Arc<dyn ByteSource>,
     at: u64,
+}
+
+impl Seekable {
+    /// The content from its start, read [`READ`] bytes at a time.
+    pub(crate) fn buffered(content: &Arc<dyn ByteSource>) -> BufReader<Self> {
+        let from = Self {
+            content: Arc::clone(content),
+            at: 0,
+        };
+        BufReader::with_capacity(READ, from)
+    }
+}
+
+/// The most files any record of a zip's end says it has, without reading its directory, which may be as large as the file.
+pub(crate) fn zip_says_files(content: &Arc<dyn ByteSource>) -> Result<u64, String> {
+    let read = |at: u64, max: usize| content.read_at(at, max).map_err(|err| err.message().to_string());
+    let from = content.len().saturating_sub(END_REACH as u64);
+    let tail = read(from, END_REACH)?;
+    let mut most = 0;
+    for (at, record) in tail.windows(END).enumerate() {
+        if !record.starts_with(b"PK\x05\x06") {
+            continue;
+        }
+        most = most.max(number(record, 10, 2));
+        let Some(before) = (from + at as u64).checked_sub(20) else {
+            continue;
+        };
+        let locator = read(before, 20)?;
+        if locator.starts_with(b"PK\x06\x07") {
+            for at in [Some(number(&locator, 8, 8)), before.checked_sub(56)]
+                .into_iter()
+                .flatten()
+            {
+                let record = read(at, 56)?;
+                if record.starts_with(b"PK\x06\x06") {
+                    most = most.max(number(&record, 32, 8));
+                }
+            }
+        }
+    }
+    Ok(most)
 }
 
 impl Read for Seekable {

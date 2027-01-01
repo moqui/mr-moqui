@@ -359,7 +359,7 @@ fn content_bytes(value: Value) -> Result<Vec<u8>, HostError> {
 }
 
 /// A change's content that is read as it is written: a stream, or an uploaded file that is not in memory.
-fn content_source(value: &Value) -> Result<Option<Arc<dyn ByteSource>>, HostError> {
+pub(super) fn content_source(value: &Value) -> Result<Option<Arc<dyn ByteSource>>, HostError> {
     let Value::Object(object) = value else { return Ok(None) };
     if let Some(stream) = object.downcast::<super::StreamBytes>() {
         return Ok(Some(Arc::clone(&stream.source)));

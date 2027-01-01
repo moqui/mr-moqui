@@ -1348,6 +1348,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileList" type="List"/>
             <parameter name="file" type="Object"/>
             <parameter name="relativePathList" type="List"/>
+            <parameter name="folderList" type="List"><description>Folders to make under the folder, where they are not there</description></parameter>
+            <parameter name="isNoted" type="Boolean" default="true"><description>False leaves the files out of the user's recent ones</description></parameter>
             <parameter name="conflictPolicyList" type="List"><description>For each file, in place of conflictPolicy</description></parameter>
             <parameter name="versionNote"/>
             <parameter name="conflictPolicy" default-value="replace"/>
@@ -1371,7 +1373,8 @@ along with this software (see the LICENSE.md file). If not, see
             path = clean(path)
             if (String(path.split('/')[0]).toLowerCase() === '.trash') { ec.message.addError(ec.l10n.localize('Folder not found')); return }
             const files = fileList ? Array.from(fileList) : (file ? [file] : [])
-            if (!files.length) { ec.message.addError(ec.l10n.localize('No files to upload')); return }
+            const newFolders = Array.from(folderList || [])
+            if (!files.length && !newFolders.length) { ec.message.addError(ec.l10n.localize('No files to upload')); return }
             // an uploaded file was held to the rules and scanned as it arrived; text and bytes, which a request may give too, were not
             const unscanned = files.map((item, index) => ({index, content: item, fileName: String((relativePathList && relativePathList[index]) || '')}))
                     .filter(({content}) => typeof content === 'string' || content instanceof Uint8Array)
@@ -1501,14 +1504,22 @@ along with this software (see the LICENSE.md file). If not, see
                     return
                 }
             }
-            if (!written.length) return
+            let foldersMade = 0
+            for (const given of newFolders) {
+                const full = clean(`${path}/${underPath(given)}`)
+                if (!full || String(given).split('/').includes('..') || inTrash(full) || (drive.storage === 'disk' && hidden(full)) || !reach.mayWrite(full)) continue
+                if (ec.resource.getLastChange(`${root}/${full}`) != null) continue
+                changeSet.mkdir(full)
+                foldersMade++
+            }
+            if (!written.length && !foldersMade) return
             const result = changeSet.commit(versionNote || null)
             versionName = result.versionName ?? null
             const failed = {}
             for (const failure of result.failures) failed[failure.path] = failure.error
             for (const row of written) if (failed[row.path] != null) { row.outcome = 'failed'; row.error = failed[row.path] }
             const done = written.filter((row) => row.outcome !== 'failed').map((row) => row.path)
-            if (ec.user.userId) for (const donePath of done) {
+            if (ec.user.userId && isNoted !== false) for (const donePath of done) {
                 const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
                 recent.setFields({userId: ec.user.userId, driveId: driveId, path: donePath, pathHash: ec.resource.digestText(donePath),
                     lastModifiedDate: ec.user.nowTimestamp}, true, null, null)
@@ -1539,6 +1550,73 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
             }
+        ]]></script></actions>
+    </service>
+
+    <service verb="list" noun="DirectoryTree" type="rust" location="moqui_core::context::directory_tree::list_directory_tree" authz-action="view" allow-remote="false" read-only="true">
+        <description>Internal, for TreeImport.js: the files of a directory of this server and of all below it, to copy them. No link is
+            followed; a link, a special file, what cannot be read and, without includeHidden, a name that starts with a dot is
+            left out. Past 100000 files and folders, 32 folders deep or 4 GB there is a problem, a message to localize, and no
+            list. The caller first asks who may: an answer tells what is on the disk.</description>
+        <in-parameters>
+            <parameter name="location" required="true"/>
+            <parameter name="includeHidden" type="Boolean" default="false"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="fileList" type="List"><description>path, below the directory, and content, a stream</description></parameter>
+            <parameter name="folderList" type="List"><description>The paths of the folders with nothing in them</description></parameter>
+            <parameter name="leftOutList" type="List"><description>path and reason, the first 100</description></parameter>
+            <parameter name="leftOutCount" type="Integer"/>
+            <parameter name="byteCount" type="Long"/>
+            <parameter name="problem"/>
+        </out-parameters>
+    </service>
+
+    <!-- hemp: framework:process/SaveFile -->
+    <service verb="import" noun="Directory" transaction-timeout="3600">
+        <description>Copy a directory of this server, with all below it, into a folder of a drive, for a holder of DATABASE_ADMIN who may
+            write there: directory is its full path, as create#Drive takes one. The files are copied once, by the rules of
+            upload#Resource, in one change set (one commit on a git drive); the directory stays as it is. They go into a folder
+            of the directory's name, or with ownFolder false straight into the folder. What list#DirectoryTree leaves out stays
+            behind. Past its limits, or the drive's quota, nothing is copied. A zip comes by UploadServices.start#Upload with
+            isArchive.</description>
+        <in-parameters>
+            <parameter name="driveId" required="true"/>
+            <parameter name="path"/>
+            <parameter name="directory" required="true"/>
+            <parameter name="ownFolder" type="Boolean" default="true"/>
+            <parameter name="conflictPolicy" default-value="skip"><description>For a file that is there already: skip, replace or keepBoth</description></parameter>
+            <parameter name="versionNote"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="path"><description>The folder the files are in</description></parameter>
+            <parameter name="versionName"/>
+            <parameter name="counts" type="Map"><description>created, replaced, renamed, skipped, failed and leftOut</description></parameter>
+            <parameter name="message"><description>The counts as text</description></parameter>
+            <parameter name="noteList" type="List"><description>What failed or was left out, with why: the first 10, as text</description></parameter>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const into = path
+            path = null; versionName = null; counts = null; message = null; noteList = []
+            // before the disk is looked at: an answer tells what is there
+            if (!ec.user.hasPermission('DATABASE_ADMIN')) {
+                ec.message.addError(ec.l10n.localize('To import a directory of this server needs the DATABASE_ADMIN permission')); return }
+            const {pathWithin, inTrash} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const folder = pathWithin(into)
+            const access = folder == null || inTrash(folder) ? null
+                : ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({driveId, path: folder}).call()
+            if (!access?.drive || access.level < 1) { ec.message.addError(ec.l10n.localize('Folder not found')); return }
+            if (!access.canWrite) { ec.message.addError(ec.l10n.localize('You may not change this folder')); return }
+            const found = ec.service.sync().name('org.moqui.resource.FileServices.check#ServerDirectory').parameter('path', directory).call()
+            if (found.problem) ec.message.addError(ec.resource.expand(ec.l10n.localize(found.problem), '', {path: found.problemPath, reason: found.problemReason}))
+            if (ec.message.hasError()) return
+            const name = found.location.split('/').filter(Boolean).pop()
+            const out = ec.resource.script('component://framework/service/org/moqui/resource/TreeImport.js').put({drive: access.drive, path: folder,
+                folderName: ownFolder === false ? '' : name, location: found.location, conflictPolicy,
+                versionNote: versionNote || ec.resource.expand('Import of ${name}', '', {name})})
+            if (!out) return
+            ec.logger.info(`User ${ec.user.userId} imported the directory ${found.path} into drive ${driveId} at /${out.path}: ${JSON.stringify(out.counts)}`)
+            ec.context.putAll(out)
         ]]></script></actions>
     </service>
 

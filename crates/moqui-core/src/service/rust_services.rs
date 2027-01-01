@@ -86,6 +86,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::backup::register(&mut map),
         super::bucket::register(&mut map),
         crate::document::register(&mut map),
+        crate::context::directory_tree::register(&mut map),
         crate::context::server_directory::register(&mut map),
         super::content::register(&mut map),
         super::object_store::register(&mut map),

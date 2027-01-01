@@ -1012,6 +1012,8 @@ interface MoquiResourceFacade {
     readSqlite(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { wal?: string | Uint8Array | { readAllBytes(): Uint8Array } | null; queries?: Record<string, string | { sql: string; params?: unknown[] }>; maxRows?: number | null; maxBytes?: number | null; maxResultBytes?: number | null; timeoutSeconds?: number | null } | null): { tables: { name: string; type: string; sql: string | null }[]; userVersion: number; results: Record<string, Record<string, unknown>[]> };
     /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet; a spreadsheet not read for want of a slot throws and keeps nothing. */
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
+    /** Unpack a zip, or a tar, gzipped or not (a location or a stream), under a location; past maxEntries (1000000) or maxBytes (4 GB) nothing is written. */
+    extractArchive(source: string | { readAllBytes(): Uint8Array }, target: string, limits?: { maxEntries?: number | null; maxBytes?: number | null } | null): { entries: { path: string; size: number }[]; folders: string[]; skipped: { path: string; reason: string }[] };
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };
     /** The SHA-256 of the bytes, lower-case hex. */

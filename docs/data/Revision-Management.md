@@ -415,7 +415,9 @@ file is not locked, so of two saves in the same instant both may pass, the first
 `create#Folder`, `rename#Resource`, `move#Resource` and `copy#Resource` (within a drive one
 change set; a move across drives is a copy and a trash, and an item with something in it that cannot be copied, which
 `copy#Resource` names in `leftOutList`, is not moved; at most 100,000 files and folders, 32 folders deep and 4 GB at
-once, and what is left of the quota, else nothing is copied), `download#Zip`,
+once, and what is left of the quota, else nothing is copied), `import#Directory` (a directory of this server copied into a
+folder by a holder of `DATABASE_ADMIN`, within the same limits, without links and hidden names; a zip is an
+[upload with `isArchive`](Uploads.md#an-archive-to-unpack)), `download#Zip`,
 `get#Activity` (versions or commits under the path, shares, trash), `get#Preview` (made once per version under
 `runtime://tmp/preview`: an image thumbnail; a PDF's first page and page count, drawn by the vendored pdf.js in the PDF
 engine's Chromium page, nothing without an engine; a spreadsheet's or a SQLite file's first rows by sheet or table; a text

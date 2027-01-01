@@ -794,7 +794,7 @@ macro_rules! tools_js {
     ec.resource.hmac = (key, message, encoding) => host.textHmac(String(key ?? ""), String(message ?? ""), String(encoding || "hex"));
     ec.resource.gunzip = (source, target, maxBytes) => host.resourceGunzip(String(source), String(target),
         maxBytes == null ? 4 * 1024 * 1024 * 1024 : Number(maxBytes));
-    ec.resource.extractArchive = (source, target, limits) => host.resourceExtractArchive(String(source), String(target), limits || {});
+    ec.resource.extractArchive = (source, target, limits) => host.resourceExtractArchive(typeof source === "string" ? source : source == null ? "" : source, String(target), limits || {});
     ec.resource.writeTarGz = (target, entries) => host.resourceWriteTarGz(String(target), Array.from(entries || []));
     ec.resource.readLines = (location, offset, maxLines, maxBytes) => host.resourceReadLines(String(location), Number(offset || 0),
         Number(maxLines || 1000), Number(maxBytes || 16 * 1024 * 1024));

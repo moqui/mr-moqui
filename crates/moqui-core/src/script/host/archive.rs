@@ -23,9 +23,10 @@
 //! ec.resource.hmac(key, message, "hex" | "base64url")         -> HMAC-SHA256 of the message's UTF-8 bytes with the key's,
 //!     lower-case hex (or unpadded base64url): the same value for the same key and message, refused without a key
 //! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes, before anything is written
-//! ec.resource.extractArchive(source, targetDir, limits)        -> {entries: [{path, size}], skipped: [{path, reason}]}
-//!     a tar, gzip-compressed or not; regular files only, no absolute or parent paths, limits {maxBytes, maxEntries}:
-//!     the archive is read through first, and one past a limit is refused with nothing written
+//! ec.resource.extractArchive(source, targetDir, limits)        -> {entries: [{path, size}], folders: [path], skipped: [{path, reason}]}
+//!     a zip, or a tar, gzip-compressed or not, at a location or as a stream; regular files only, no absolute or parent
+//!     paths, a '#' in a name as '_', limits {maxBytes, maxEntries}: the archive is read through first, and one past a
+//!     limit is refused with nothing written; folders are those it names, which are not made
 //! ec.resource.readLines(location, offset, maxLines, maxBytes)  -> {lines, nextOffset, done}
 //!     lines from a byte offset, so a long file is read in checkpointed pieces
 //! ec.resource.writeTarGz(target, [{path, location}])            -> entries written
@@ -33,10 +34,13 @@
 //! ```
 
 use std::io::Read;
+use std::sync::Arc;
 
 use moqui_lib::object::Value;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
+use crate::resource::arrival::{zip_says_files, Seekable};
+use crate::resource::source::{ByteSource, SourceReader};
 
 /// The archive functions of the tools shim.
 pub(super) static METHODS: &[Method] = &[
@@ -47,7 +51,7 @@ pub(super) static METHODS: &[Method] = &[
     method!(
         "tools",
         "resourceExtractArchive",
-        [Text, Text, OptValue],
+        [Value, Text, OptValue],
         resource_extract_archive
     ),
     method!(
@@ -218,17 +222,28 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
     }
 }
 
-/// The tar at a location, gunzipped when it starts as a gzip does whatever its name, which fails past `max_bytes`.
-fn tar_at(source: &str, max_bytes: u64) -> Result<tar::Archive<Limited<Box<dyn Read>>>, HostError> {
-    let mut head = [0u8; 2];
-    let gzip = reader_at(source, 0)?.read(&mut head).unwrap_or(0) == 2 && head == [0x1f, 0x8b];
-    let reader = reader_at(source, 0)?;
-    let inner: Box<dyn Read> = if gzip {
+/// The content of an archive, by its location or as a stream, and what to call it in an error.
+fn archive_content(call: &Call<'_>) -> Result<(String, Arc<dyn ByteSource>), HostError> {
+    let given = call.value_or_null(0);
+    if let Some(source) = super::files::content_source(&given)? {
+        return Ok(("the archive".to_string(), source));
+    }
+    let location = moqui_lib::object::to_plain_string(&given);
+    let opened = with_ec(|ec| ec.factory().resource().open(&location))?
+        .map_err(HostError::Context)?
+        .ok_or_else(|| HostError::message(format!("no file at {location}")))?;
+    Ok((location, opened.source))
+}
+
+/// The tar a content is, gunzipped when it starts as a gzip does whatever its name, which fails past `max_bytes`.
+fn tar_of(content: &Arc<dyn ByteSource>, is_gzip: bool, max_bytes: u64) -> tar::Archive<Limited<Box<dyn Read>>> {
+    let reader = SourceReader::new(Arc::clone(content));
+    let inner: Box<dyn Read> = if is_gzip {
         Box::new(flate2::read::GzDecoder::new(reader))
     } else {
         Box::new(reader)
     };
-    Ok(tar::Archive::new(Limited { inner, left: max_bytes }))
+    tar::Archive::new(Limited { inner, left: max_bytes })
 }
 
 fn tar_entries<'a>(
@@ -240,72 +255,175 @@ fn tar_entries<'a>(
         .map_err(|err| HostError::message(format!("{source} is not a tar archive: {err}")))
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+/// What unpacking writes to, and what it says it did.
+struct Unpacking {
+    source: String,
+    base: String,
+    max_bytes: u64,
+    max_entries: usize,
+    written: Vec<Value>,
+    folders: indexmap::IndexSet<String>,
+    skipped: Vec<Value>,
+}
+
+impl Unpacking {
+    /// The path of an entry as it is written: a `#`, where a location would stop, is `_`, as in an uploaded file's name.
+    fn path(path: &std::path::Path) -> Option<String> {
+        safe_path(path).map(|path| path.replace('#', "_"))
+    }
+
+    fn skip(&mut self, path: String, reason: &str) {
+        let mut map = indexmap::IndexMap::default();
+        map.insert("path".to_string(), Value::String(path));
+        map.insert("reason".to_string(), Value::string(reason));
+        self.skipped.push(Value::Map(map));
+    }
+
+    #[allow(clippy::cast_possible_wrap)]
+    fn write(&mut self, path: String, content: &mut dyn Read, size: u64) -> Result<(), HostError> {
+        let location = format!("{}/{path}", self.base);
+        with_ec(|ec| ec.factory().resource().write_from(&location, content, Some(size)))?
+            .map_err(|err| HostError::message(format!("cannot write {path}: {}", err.message())))?;
+        let mut map = indexmap::IndexMap::default();
+        map.insert("path".to_string(), Value::String(path));
+        map.insert("size".to_string(), Value::I64(size as i64));
+        self.written.push(Value::Map(map));
+        Ok(())
+    }
+
+    fn unreadable(&self, err: impl std::fmt::Display) -> HostError {
+        HostError::message(format!("cannot read {}: {err}", self.source))
+    }
+
+    fn too_many(&self) -> HostError {
+        HostError::message(format!(
+            "{} is not unpacked: it has more than {} files",
+            self.source, self.max_entries
+        ))
+    }
+
+    fn tar(&mut self, content: &Arc<dyn ByteSource>, is_gzip: bool) -> Result<(), HostError> {
+        // the whole archive is read once for its count and size, so one past a limit has written nothing (ASVS 5.2.3)
+        let mut count = 0_usize;
+        let mut archive = tar_of(content, is_gzip, self.max_bytes);
+        for entry in tar_entries(&self.source, &mut archive)? {
+            let entry = entry.map_err(|err| self.unreadable(err))?;
+            count += usize::from(!entry.header().entry_type().is_dir());
+            if count > self.max_entries {
+                return Err(self.too_many());
+            }
+        }
+        let mut archive = tar_of(content, is_gzip, self.max_bytes);
+        for entry in tar_entries(&self.source, &mut archive)? {
+            let mut entry = entry.map_err(|err| self.unreadable(err))?;
+            let raw = entry
+                .path()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let kind = entry.header().entry_type();
+            let path = entry.path().ok().and_then(|p| Self::path(&p));
+            if kind.is_dir() {
+                self.folders.extend(path);
+            } else if !kind.is_file() {
+                self.skip(raw, "not a regular file");
+            } else if let Some(path) = path {
+                let size = entry.size();
+                self.write(path, &mut entry, size)?;
+            } else {
+                self.skip(raw, "an absolute or parent path");
+            }
+        }
+        Ok(())
+    }
+
+    /// As a tar: what the zip says of itself first, then each file is read through, and only then is one written.
+    fn zip(&mut self, content: &Arc<dyn ByteSource>) -> Result<(), HostError> {
+        // the directory is held in memory, so how long it says it is comes first; folders are entries of it too
+        let said = zip_says_files(content).map_err(|err| self.unreadable(err))?;
+        if said > (self.max_entries as u64).saturating_mul(2) {
+            return Err(self.too_many());
+        }
+        let mut archive = zip::ZipArchive::new(Seekable::buffered(content)).map_err(|err| self.unreadable(err))?;
+        if archive.has_duplicate_names() {
+            return Err(self.unreadable("two of its files have one name"));
+        }
+        let mut files: indexmap::IndexMap<String, (usize, u64)> = indexmap::IndexMap::new();
+        let mut total = 0_u64;
+        for at in 0..archive.len() {
+            let entry = archive.by_index_data(at).map_err(|err| self.unreadable(err))?;
+            // some programs of Windows write its own separator
+            let raw = entry.name().map_err(|err| self.unreadable(err))?.replace('\\', "/");
+            let path = Self::path(std::path::Path::new(&raw));
+            if entry.is_symlink() {
+                self.skip(raw, "not a regular file");
+            } else if raw.ends_with('/') {
+                self.folders.extend(path);
+            } else if entry.encrypted() {
+                return Err(self.unreadable("it is protected by a password"));
+            } else if let Some(path) = path {
+                total = total.saturating_add(entry.size());
+                if files.insert(path, (at, entry.size())).is_some() {
+                    return Err(self.unreadable("two of its files have one name"));
+                }
+            } else {
+                self.skip(raw, "an absolute or parent path");
+            }
+        }
+        if files.len() > self.max_entries {
+            return Err(self.too_many());
+        }
+        if total > self.max_bytes {
+            return Err(self.unreadable("the expanded data passes the size limit"));
+        }
+        let mut left = self.max_bytes;
+        for (at, size) in files.values() {
+            let inner = archive.by_index(*at).map_err(|err| self.unreadable(err))?;
+            let mut limited = Limited { inner, left };
+            let read = std::io::copy(&mut limited, &mut std::io::sink()).map_err(|err| self.unreadable(err))?;
+            if read != *size {
+                return Err(self.unreadable("a file is not as long as it says"));
+            }
+            left = limited.left;
+        }
+        for (path, (at, size)) in files {
+            let mut entry = archive.by_index(at).map_err(|err| self.unreadable(err))?;
+            self.write(path, &mut entry, size)?;
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let source = call.text_or_empty(0);
+    let (source, content) = archive_content(call)?;
     let target = call.text_or_empty(1);
     let limits = match call.value(2) {
         Some(Value::Map(map)) => Some(map.clone()),
         _ => None,
     };
     let limit = |name: &str, default: f64| number_of(limits.as_ref().and_then(|map| map.get(name))).unwrap_or(default);
-    let max_bytes = limit("maxBytes", 4.0 * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
-    let max_entries = limit("maxEntries", 1_000_000.0).max(0.0) as usize;
-    // the whole archive is read once for its count and size, so one past a limit has written nothing (ASVS 5.2.3)
-    let mut count = 0_usize;
-    let mut archive = tar_at(&source, max_bytes)?;
-    for entry in tar_entries(&source, &mut archive)? {
-        let entry = entry.map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
-        count += usize::from(!entry.header().entry_type().is_dir());
-        if count > max_entries {
-            return Err(HostError::message(format!(
-                "{source} is not unpacked: it has more than {max_entries} files"
-            )));
-        }
-    }
-    let mut archive = tar_at(&source, max_bytes)?;
-    let entries = tar_entries(&source, &mut archive)?;
-    let base = target.trim_end_matches('/').to_string();
-    let mut written = Vec::new();
-    let mut skipped = Vec::new();
-    let mut skip = |path: String, reason: &str| {
-        let mut map = indexmap::IndexMap::default();
-        map.insert("path".to_string(), Value::String(path));
-        map.insert("reason".to_string(), Value::string(reason));
-        skipped.push(Value::Map(map));
+    let mut unpacking = Unpacking {
+        source,
+        base: target.trim_end_matches('/').to_string(),
+        max_bytes: limit("maxBytes", 4.0 * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64,
+        max_entries: limit("maxEntries", 1_000_000.0).max(0.0) as usize,
+        written: Vec::new(),
+        folders: indexmap::IndexSet::new(),
+        skipped: Vec::new(),
     };
-    for entry in entries {
-        let mut entry = entry.map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
-        let raw = entry
-            .path()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let kind = entry.header().entry_type();
-        if kind.is_dir() {
-            continue;
-        }
-        if !kind.is_file() {
-            skip(raw, "not a regular file");
-            continue;
-        }
-        let Some(path) = entry.path().ok().and_then(|p| safe_path(&p)) else {
-            skip(raw, "an absolute or parent path");
-            continue;
-        };
-        let size = entry.size();
-        let location = format!("{base}/{path}");
-        let result = with_ec(|ec| ec.factory().resource().write_from(&location, &mut entry, Some(size)))?;
-        if let Err(err) = result {
-            return Err(HostError::message(format!("cannot write {path}: {}", err.message())));
-        }
-        let mut map = indexmap::IndexMap::default();
-        map.insert("path".to_string(), Value::String(path));
-        map.insert("size".to_string(), Value::I64(size as i64));
-        written.push(Value::Map(map));
+    let head = content
+        .read_at(0, 4)
+        .map_err(|err| unpacking.unreadable(err.message()))?;
+    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") {
+        unpacking.zip(&content)?;
+    } else {
+        unpacking.tar(&content, head.starts_with(&[0x1f, 0x8b]))?;
     }
+    let folders = unpacking.folders.into_iter().map(Value::String).collect();
     let mut result = indexmap::IndexMap::default();
-    result.insert("entries".to_string(), Value::List(written));
-    result.insert("skipped".to_string(), Value::List(skipped));
+    result.insert("entries".to_string(), Value::List(unpacking.written));
+    result.insert("folders".to_string(), Value::List(folders));
+    result.insert("skipped".to_string(), Value::List(unpacking.skipped));
     Ok(Value::Map(result).into())
 }
 
