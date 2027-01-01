@@ -683,6 +683,8 @@ fn a_secret_is_compared_in_constant_time_or_the_site_is_listed() {
         ("crates/moqui-llm/src/agent_watch/endpoint.rs", 1),
         // public digests: a static file's, an ACME challenge's, a pinned certificate's; a DAV lock token
         ("crates/moqui-core/src/screen/static_files.rs", 1),
+        // the MD5 of a downloaded body against the one the script was told to expect, an error naming both
+        ("crates/moqui-core/src/script/host/web.rs", 1),
         ("crates/moqui-dav/src/dav/locks.rs", 1),
         ("crates/moqui-host/src/acme/challenge.rs", 1),
         ("crates/moqui-host/src/acme/check.rs", 1),
