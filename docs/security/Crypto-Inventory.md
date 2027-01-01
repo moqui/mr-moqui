@@ -191,7 +191,7 @@ tokens, nonces), by directory.
 - `crates/moqui-core/src/resource/malware`: `mod.rs` hash; `services.rs` hash
 - `crates/moqui-core/src/screen`: `static_files.rs` hash
 - `crates/moqui-core/src/screen/statics`: `report.rs` random
-- `crates/moqui-core/src/script/host`: `globals.rs` hash; `sqlite.rs` random
+- `crates/moqui-core/src/script/host`: `globals.rs` hash; `sqlite.rs` random; `web.rs` hash
 - `crates/moqui-core/src/script/theme`: `compose.rs` random
 - `crates/moqui-core/src/seal`: `origin.rs` hash
 - `crates/moqui-core/src/seal/methods`: `kms.rs` hash
