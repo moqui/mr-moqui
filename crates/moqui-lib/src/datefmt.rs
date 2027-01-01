@@ -18,11 +18,11 @@
 //! quoted literals, and `''` for a quote. Any other ASCII letter is an error, so a pattern this
 //! does not understand is reported instead of printed wrong. `u` is the year, as `DateTimeFormatter`
 //! has it (`SimpleDateFormat`'s day number of the week is not used by the screens). Names and the
-//! week fields follow the locale. Every language other than Chinese uses English month and weekday
-//! names and the `en_US` calendar: `Y`, `w` and `W` start the week on Sunday, and week 1 of a year
-//! (or month) is the one that holds its first day. A locale whose language is `zh` prints months as
-//! `1月` and weekdays as `周一`, and counts those week fields from Monday with the same first-day
-//! rule. `G` is `AD`/`BC` and `a` is `AM`/`PM` in every locale. Zone letters follow
+//! week fields follow the locale's language, from its table in `LANGUAGES`: English, Chinese and
+//! Spanish, and English for any other. Another language is another table, here and in the browser's
+//! copy (`DATE_NAMES` in `MoquiL10n.js`). `Y`, `w` and `W` start the week on Sunday, in Chinese on
+//! Monday, and week 1 of a year (or month) is the one that holds its first day. `a` is `AM`/`PM`,
+//! in Spanish `a. m.`/`p. m.`, and `G` is `AD`/`BC` in every locale. Zone letters follow
 //! `SimpleDateFormat`, which `L10nFacade` uses: `z` is the short name (`PST`), `Z` is `-0800` at
 //! any count, and `X`, `XX`, `XXX` are `-08`, `-0800`, `-08:00`.
 
@@ -31,28 +31,108 @@ use jiff::ZonedDateTime;
 
 use crate::error::Error;
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
+/// The words a language writes in a date, and how it counts weeks.
+struct DateNames {
+    /// The language code a locale starts with (`es` of `es_MX`).
+    language: &'static str,
+    months: [&'static str; 12],
+    short_months: [&'static str; 12],
+    /// From Sunday.
+    weekdays: [&'static str; 7],
+    short_weekdays: [&'static str; 7],
+    /// Other names of a weekday that [`parse`] reads and nothing writes.
+    read_weekdays: &'static [&'static str],
+    /// Before noon, and from noon.
+    day_periods: [&'static str; 2],
+    /// Whether the week fields count from Monday rather than Sunday.
+    monday_weeks: bool,
+}
+
+/// English first: a locale of a language with no table here uses it. [`parse`] reads the names of all of them, so a
+/// name that two languages write has to be the same month in both.
+static LANGUAGES: [DateNames; 3] = [
+    DateNames {
+        language: "en",
+        months: [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ],
+        short_months: [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ],
+        weekdays: [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ],
+        short_weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+        read_weekdays: &[],
+        day_periods: ["AM", "PM"],
+        monday_weeks: false,
+    },
+    DateNames {
+        language: "zh",
+        months: [
+            "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+        ],
+        short_months: [
+            "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
+        ],
+        weekdays: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+        short_weekdays: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+        read_weekdays: &["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+        day_periods: ["AM", "PM"],
+        monday_weeks: true,
+    },
+    DateNames {
+        language: "es",
+        months: [
+            "enero",
+            "febrero",
+            "marzo",
+            "abril",
+            "mayo",
+            "junio",
+            "julio",
+            "agosto",
+            "septiembre",
+            "octubre",
+            "noviembre",
+            "diciembre",
+        ],
+        // `sep` as Latin America writes it, not Spain's `sept`: each is three letters, as in English
+        short_months: [
+            "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+        ],
+        weekdays: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+        short_weekdays: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+        read_weekdays: &[],
+        day_periods: ["a.\u{a0}m.", "p.\u{a0}m."],
+        monday_weeks: false,
+    },
 ];
 
-const ZH_MONTHS: [&str; 12] = [
-    "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
-];
-
-/// A locale whose language is Chinese (`zh`, `zh_CN`, `zh-CN`, `zh_TW`).
-fn chinese_locale(locale: &str) -> bool {
-    locale.split(['_', '-']).next().unwrap_or("").eq_ignore_ascii_case("zh")
+/// The names of the language of `locale` (`zh`, `zh_CN`, `es-MX`), else the English ones.
+fn names_of(locale: &str) -> &'static DateNames {
+    let language = locale.split(['_', '-']).next().unwrap_or("");
+    LANGUAGES
+        .iter()
+        .find(|names| names.language.eq_ignore_ascii_case(language))
+        .unwrap_or(&LANGUAGES[0])
 }
 
 /// Format `zoned` with a Java date pattern in English, with weeks from Sunday.
@@ -64,14 +144,14 @@ pub fn format(zoned: &ZonedDateTime, pattern: &str) -> Result<String, Error> {
     format_in(zoned, pattern, "")
 }
 
-/// Format `zoned` with a Java date pattern in `locale`. A language of `zh` uses `1月`, `周一` and
-/// weeks from Monday. Any other locale, including an empty one, uses English names and weeks from Sunday.
+/// Format `zoned` with a Java date pattern in the language of `locale`, one with a table in `LANGUAGES`. Any other locale, including an
+/// empty one, uses English names and weeks from Sunday.
 ///
 /// # Errors
 ///
 /// Returns an error for a pattern letter outside the supported subset or an unclosed quote.
 pub fn format_in(zoned: &ZonedDateTime, pattern: &str, locale: &str) -> Result<String, Error> {
-    let chinese = chinese_locale(locale);
+    let names = names_of(locale);
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len() + 8);
     let mut index = 0;
@@ -110,7 +190,7 @@ pub fn format_in(zoned: &ZonedDateTime, pattern: &str, locale: &str) -> Result<S
         while chars.get(index + count) == Some(&ch) {
             count += 1;
         }
-        field(zoned, ch, count, pattern, chinese, &mut out)?;
+        field(zoned, ch, count, pattern, names, &mut out)?;
         index += count;
     }
     Ok(out)
@@ -121,7 +201,7 @@ fn field(
     letter: char,
     count: usize,
     pattern: &str,
-    chinese: bool,
+    names: &DateNames,
     out: &mut String,
 ) -> Result<(), Error> {
     match letter {
@@ -138,9 +218,8 @@ fn field(
             let month = usize::try_from(zoned.month()).unwrap_or(1).clamp(1, 12);
             match count {
                 1 | 2 => pad(out, month as i64, count),
-                _ if chinese => out.push_str(ZH_MONTHS[month - 1]),
-                3 => out.push_str(&MONTHS[month - 1][..3]),
-                _ => out.push_str(MONTHS[month - 1]),
+                3 => out.push_str(names.short_months[month - 1]),
+                _ => out.push_str(names.months[month - 1]),
             }
         }
         'd' => pad(out, i64::from(zoned.day()), count),
@@ -148,12 +227,12 @@ fn field(
         'F' => pad(out, i64::from((zoned.day() - 1) / 7 + 1), count),
         'W' => {
             let first = zoned.date().first_of_month();
-            let lead = week_origin(first.weekday(), chinese);
+            let lead = week_origin(first.weekday(), names.monday_weeks);
             pad(out, (i64::from(zoned.day()) - 1 + lead) / 7 + 1, count);
         }
-        'w' => pad(out, week_of_year(zoned.date(), chinese).1, count),
+        'w' => pad(out, week_of_year(zoned.date(), names.monday_weeks).1, count),
         'Y' => {
-            let year = week_of_year(zoned.date(), chinese).0;
+            let year = week_of_year(zoned.date(), names.monday_weeks).0;
             if count == 2 {
                 pad(out, year.rem_euclid(100), 2);
             } else {
@@ -161,18 +240,15 @@ fn field(
             }
         }
         'E' => {
-            if chinese {
-                out.push_str(zh_weekday(zoned.weekday()));
+            // 0 to 6, from Sunday
+            let weekday = usize::from(zoned.weekday().to_sunday_zero_offset().unsigned_abs());
+            out.push_str(if count >= 4 {
+                names.weekdays[weekday]
             } else {
-                let name = weekday_name(zoned.weekday());
-                if count >= 4 {
-                    out.push_str(name);
-                } else {
-                    out.push_str(&name[..3]);
-                }
-            }
+                names.short_weekdays[weekday]
+            });
         }
-        'a' => out.push_str(if zoned.hour() < 12 { "AM" } else { "PM" }),
+        'a' => out.push_str(names.day_periods[usize::from(zoned.hour() >= 12)]),
         'H' => pad(out, i64::from(zoned.hour()), count),
         'k' => pad(out, if zoned.hour() == 0 { 24 } else { i64::from(zoned.hour()) }, count),
         'K' => pad(out, i64::from(zoned.hour() % 12), count),
@@ -286,59 +362,55 @@ fn zone_text(zoned: &ZonedDateTime) -> String {
     text
 }
 
-fn weekday_name(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
-    }
-}
-
-fn zh_weekday(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Monday => "周一",
-        Weekday::Tuesday => "周二",
-        Weekday::Wednesday => "周三",
-        Weekday::Thursday => "周四",
-        Weekday::Friday => "周五",
-        Weekday::Saturday => "周六",
-        Weekday::Sunday => "周日",
-    }
-}
-
-/// `1月` through `12月` at the start of `chars`, longer names first so `12月` is not read as `1月`.
-fn zh_month(chars: &[char]) -> Option<(i8, usize)> {
-    if chars.len() >= 3 && chars[2] == '月' && chars[0].is_ascii_digit() && chars[1].is_ascii_digit() {
-        let tens = chars[0].to_digit(10)?;
-        let ones = chars[1].to_digit(10)?;
-        let month = i8::try_from(tens * 10 + ones).ok()?;
-        if (10..=12).contains(&month) {
-            return Some((month, 3));
+/// How many characters of `text` are `name` at its start, in any case. A space in the name reads any spaces or none, so
+/// `a. m.` with its no-break space is also `a.m.`.
+fn name_length(text: &[char], name: &str) -> Option<usize> {
+    let mut at = 0;
+    for expected in name.chars() {
+        if expected.is_whitespace() {
+            while text.get(at).is_some_and(|ch| ch.is_whitespace()) {
+                at += 1;
+            }
+        } else {
+            if !text.get(at)?.to_lowercase().eq(expected.to_lowercase()) {
+                return None;
+            }
+            at += 1;
         }
     }
-    if chars.len() >= 2 && chars[1] == '月' && chars[0].is_ascii_digit() {
-        let month = i8::try_from(chars[0].to_digit(10)?).ok()?;
-        if (1..=9).contains(&month) {
-            return Some((month, 2));
-        }
-    }
-    None
+    Some(at)
 }
 
-/// A weekday token `周一` or `星期一` at the start of `chars`, as a count of characters to skip.
-fn zh_weekday_token(chars: &[char]) -> Option<usize> {
-    const DAYS: [char; 7] = ['一', '二', '三', '四', '五', '六', '日'];
-    if chars.first() == Some(&'周') && chars.get(1).is_some_and(|day| DAYS.contains(day)) {
-        return Some(2);
-    }
-    if chars.len() >= 3 && chars[0] == '星' && chars[1] == '期' && DAYS.contains(&chars[2]) {
-        return Some(3);
-    }
-    None
+/// The longest of `names` at the start of `text`, with its length: `marzo` rather than `mar`.
+fn read_name<T>(text: &[char], names: impl Iterator<Item = (T, &'static str)>) -> Option<(T, usize)> {
+    let found = names.filter_map(|(value, name)| Some((value, name_length(text, name)?)));
+    found.max_by_key(|(_, length)| *length)
+}
+
+/// A month name of any language at the start of `text`: the month from 0, and the name's length.
+fn read_month(text: &[char]) -> Option<(usize, usize)> {
+    let lists = LANGUAGES.iter().flat_map(|names| [&names.months, &names.short_months]);
+    read_name(text, lists.flat_map(|list| list.iter().copied().enumerate()))
+}
+
+/// The length of the weekday at the start of `text`: a name of any language, or a longer word of English letters (the
+/// weekday of a language with no table, or one written without its accents). Zero when there is none.
+fn weekday_length(text: &[char]) -> usize {
+    let word = text.iter().take_while(|ch| ch.is_ascii_alphabetic()).count();
+    let names = LANGUAGES.iter().flat_map(|names| {
+        let written = names.weekdays.iter().chain(&names.short_weekdays);
+        written.chain(names.read_weekdays).copied()
+    });
+    read_name(text, names.map(|name| ((), name))).map_or(word, |((), length)| length.max(word))
+}
+
+/// An AM or PM marker of any language at the start of `text`: whether it is PM, and its length.
+fn read_day_period(text: &[char]) -> Option<(bool, usize)> {
+    let periods = LANGUAGES.iter().flat_map(|names| {
+        let [am, pm] = names.day_periods;
+        [(false, am), (true, pm)]
+    });
+    read_name(text, periods)
 }
 
 /// The fields a Java date pattern read from text. A field the pattern does not have is `None`.
@@ -408,9 +480,9 @@ fn pattern_parts(pattern: &str) -> Option<Vec<PatternPart>> {
 
 /// Read `input` with a Java `SimpleDateFormat` pattern, as `L10nFacade.parseTimestamp(input, format)` does through the
 /// commons validator: the whole text must match. A numeric field right before another field takes exactly as many
-/// digits as its letters (`yyyyMMdd`); otherwise it takes the digits that are there. `yy` is 1970 to 2069. Month
-/// names are English, and also `1月` through `12月`. A weekday field skips English letters or `周一` / `星期一`.
-/// None when the text does not match.
+/// digits as its letters (`yyyyMMdd`); otherwise it takes the digits that are there. `yy` is 1970 to 2069. Month names
+/// and AM/PM markers read in every language of `LANGUAGES`, in any case, so a text reads whatever the locale it was
+/// written in; a weekday is passed over. None when the text does not match.
 pub fn parse(input: &str, pattern: &str) -> Option<ParsedDate> {
     let parts = pattern_parts(pattern)?;
     let text: Vec<char> = input.trim().chars().collect();
@@ -431,42 +503,15 @@ pub fn parse(input: &str, pattern: &str) -> Option<ParsedDate> {
                 let abutting = matches!(parts.get(index + 1), Some(PatternPart::Field(..)));
                 match letter {
                     'M' | 'L' if *count >= 3 => {
-                        if let Some((month, length)) = zh_month(&text[at..]) {
-                            out.month = Some(month);
-                            at += length;
-                        } else {
-                            let rest: String = text[at..].iter().collect::<String>().to_ascii_lowercase();
-                            let (month, length) = MONTHS.iter().enumerate().find_map(|(number, name)| {
-                                let name = name.to_ascii_lowercase();
-                                if rest.starts_with(&name) {
-                                    Some((number, name.len()))
-                                } else if rest.starts_with(&name[..3]) {
-                                    Some((number, 3))
-                                } else {
-                                    None
-                                }
-                            })?;
-                            out.month = Some(i8::try_from(month + 1).ok()?);
-                            at += length;
-                        }
+                        let (month, length) = read_month(&text[at..])?;
+                        out.month = Some(i8::try_from(month + 1).ok()?);
+                        at += length;
                     }
-                    'E' => {
-                        if let Some(length) = zh_weekday_token(&text[at..]) {
-                            at += length;
-                        } else {
-                            while text.get(at).is_some_and(char::is_ascii_alphabetic) {
-                                at += 1;
-                            }
-                        }
-                    }
+                    'E' => at += weekday_length(&text[at..]),
                     'a' => {
-                        let marker: String = text.get(at..at + 2)?.iter().collect::<String>().to_ascii_uppercase();
-                        pm = Some(match marker.as_str() {
-                            "AM" => false,
-                            "PM" => true,
-                            _ => return None,
-                        });
-                        at += 2;
+                        let (is_pm, length) = read_day_period(&text[at..])?;
+                        pm = Some(is_pm);
+                        at += length;
                     }
                     'Z' | 'X' | 'x' => {
                         if *letter == 'X' && text.get(at) == Some(&'Z') {

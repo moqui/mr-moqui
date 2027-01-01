@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use super::{format, format_in, parse};
+use super::{format, format_in, parse, LANGUAGES};
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 
@@ -135,4 +135,80 @@ fn the_patterns_the_components_parse_with_read_their_fields() {
     // The whole text must match, and a short abutting field does not.
     assert!(parse("2024-03-05 junk", "yyyy-MM-dd").is_none());
     assert!(parse("202403", "yyyyMMdd").is_none());
+}
+
+#[test]
+fn what_every_language_writes_reads_back() {
+    for names in &LANGUAGES {
+        for (month, day) in (1..=12).zip(1..) {
+            for hour in [0, 9, 12, 21] {
+                let zoned = date(2026, month, day)
+                    .at(hour, 7, 0, 0)
+                    .to_zoned_datetime(TimeZone::UTC)
+                    .unwrap();
+                for pattern in ["EEE, MMM d, yyyy h:mm a", "EEEE d MMMM yyyy, hh:mm a"] {
+                    let text = format_in(&zoned, pattern, names.language).unwrap();
+                    let read = parse(&text, pattern).unwrap_or_else(|| panic!("{text} does not read by {pattern}"));
+                    assert_eq!(
+                        (read.year, read.month, read.day, read.hour, read.minute),
+                        (Some(2026), Some(month), Some(day), Some(hour), Some(7)),
+                        "{text}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A parse knows no locale, so a name two languages write has to be the same month in both.
+#[test]
+fn a_month_name_is_one_month_in_every_language() {
+    let mut seen = std::collections::HashMap::new();
+    for names in &LANGUAGES {
+        for list in [&names.months, &names.short_months] {
+            for (month, name) in list.iter().enumerate() {
+                let first = *seen.entry(name.to_lowercase()).or_insert(month);
+                assert_eq!(first, month, "{name} of {}", names.language);
+            }
+        }
+    }
+}
+
+#[test]
+fn spanish_reads_as_people_write_it_and_english_still_reads() {
+    let date_of = |text: &str, pattern: &str| {
+        let read = parse(text, pattern)?;
+        Some((read.year?, read.month?, read.day?))
+    };
+    for text in [
+        "mié, mar 4, 2026",
+        "MIÉ, MAR 4, 2026",
+        "Miércoles, Marzo 4, 2026",
+        "miercoles, marzo 4, 2026",
+        "Wed, Mar 4, 2026",
+        "Wednesday, March 4, 2026",
+        // a weekday of a language with no table is passed over
+        "mercredi, mar 4, 2026",
+        "mardi, mar 4, 2026",
+    ] {
+        assert_eq!(date_of(text, "EEE, MMM d, yyyy"), Some((2026, 3, 4)), "{text}");
+    }
+    assert_eq!(
+        date_of("sábado 5 de septiembre de 2026", "EEEE d 'de' MMMM 'de' yyyy"),
+        Some((2026, 9, 5))
+    );
+    for (text, hour) in [
+        ("2:07 p.\u{a0}m.", 14),
+        ("2:07 p. m.", 14),
+        ("2:07 P.M.", 14),
+        ("2:07 pm", 14),
+        ("2:07 PM", 14),
+        ("12:07 a. m.", 0),
+        ("12:07 AM", 0),
+    ] {
+        assert_eq!(parse(text, "h:mm a").and_then(|read| read.hour), Some(hour), "{text}");
+    }
+    assert!(parse("2:07 p.", "h:mm a").is_none());
+    assert!(parse("4 marte 2026", "d MMM yyyy").is_none());
+    assert_eq!(parse("2:07 PM.", "h:mm a'.'").and_then(|read| read.hour), Some(14));
 }
