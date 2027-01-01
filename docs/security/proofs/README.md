@@ -1,5 +1,8 @@
 # Security proofs
 
+> This is the project's own reading of its own code. Nobody outside the project has certified any of it, and it is no
+> assurance: it is here for you to check ([What we do not claim](../../../SECURITY.md#what-we-do-not-claim)).
+
 The framework's standing against the OWASP Application Security Verification Standard (ASVS) 5.0.0, requirement by
 requirement, and the proofs that show it. The plans they were built
 by are archived ([Proofs-Initial](../../../plans/archive/Proofs-Initial.md),

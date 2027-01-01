@@ -1,19 +1,36 @@
 # Security Policy
 
+## What we do not claim
+
+We do not claim that MR Moqui is secure enough for your use, or for anyone's.
+
+- **No institution stands behind it.** It is made by volunteers. Nobody certifies it, insures it, or is on call for it. What
+  you deploy, and whether you deploy it unmodified, is your decision and your responsibility.
+- **The security work is homework.** One security review is finished and a second is under way, and there are a map of the
+  attack surface, a threat model, and tests written against OWASP ASVS and MASVS. They are published so that you can
+  check them. They show what was looked at, and are no evidence that nothing was missed.
+- **It is only as good as the AI that did it.** Most of the looking was done with AI, as most work of this kind now is. The
+  most capable models for finding vulnerabilities are restricted, and this project does not have access to them. Others
+  do. Assume there are vulnerabilities here that someone better equipped can find, and plan for that: limit what an
+  instance can reach, keep it off the public internet where you can, back it up, and have it reviewed by people you
+  trust before you depend on it.
+- **We ship no production-signed apps.** A production-signed app, in any app store, that claims to be Moqui or MR Moqui
+  is not ours, and should not be trusted ([Signed Builds](docs/Signed-Builds.md#what-the-project-signs)).
+
 ## Supported Versions
 
 The primary supported version for this repository is the latest commit in the master (primary) branch.
 
 Moqui Ecosystem projects are maintained by volunteer contributors, primarily people who use and work with the code as part of their employment or professional services. There are periodic community releases but most distributions and releases involve custom code and are managed, internally or publicly, by third parties. Community releases are checkpoint releases, not maintained release branches, and are best for evaluation rather than production use.
 
-Moqui uses a continuous release approach for managing code repositories. Aside from new (work-in-progress) and archived repositories, the master branch in each repository is considered production ready. Rather than running a centrally dictated release schedule and process, the focus is on keeping master branches in a production ready state so that users may use whatever release process and frequency they prefer.
+Moqui uses a continuous release approach: fixes land on the master branch of each repository, and that is where to take them from. No branch or release is declared ready for production. Whether one is ready for yours, with your changes in it, is for you to test and decide, on a release process and schedule of your own.
 
 For most use cases we recommend using code directly from the master branch in each repository. For stabilization and periodic updates (instead of continuous) we recommend using a fork for each git repository with an upstream remote pointing to the Moqui Ecosystem repository for easy upstream updates.
 
 ## Reporting a Vulnerability
 
-**Before 0.1.0.** MR Moqui is not ready for production: run it only on development machines, with no real business
-data or credentials. The first security review is finished (2026-11-27; its register is
+**Before 0.1.0.** Run MR Moqui only on development machines, with no real business data or credentials. The first
+security review is finished (2026-11-27; its register is
 [plans/archive/Security-Review.md](plans/archive/Security-Review.md), its map
 [docs/security/](docs/security/Attack-Surface.md), and what it left in
 [plans/Remaining-Work.md](plans/Remaining-Work.md#sessions-notifications-and-security)). No security

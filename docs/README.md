@@ -1,14 +1,15 @@
 # docs
 
-Reference guides for built features. The two guides most people start with are at the top; the rest are by tier and
-area. Designs, status and reviews are in [`plans/`](../plans/README.md). The security policy is
+Reference guides for built features. The guides most people start with are at the top, after
+[Moq your apps](dev/Customizing.md), on making MR Moqui and its applications your own; the rest are by tier and area. Designs, status and reviews are in [`plans/`](../plans/README.md). The security policy is
 [SECURITY.md](../SECURITY.md) at the repository root.
 
 | Guide | What it covers |
 |---|---|
 | [Build-Test.md](Build-Test.md) | Building from source, native code and C libraries, Windows, the build packages and their features, the `./moq` tasks, the Rust tests and the component specs of `moqui test` |
 | [Run-Deploy.md](Run-Deploy.md) | Running and deploying: the runtime and conf, data and databases, HTTPS, one server, containers, clusters, PASS servers with a BOSS server, and dev instances with a group server |
-| [Downloads.md](Downloads.md) | A release's downloads: the server for Linux x86-64 and macOS, the desktop app's Flatpak and dmg, the Android APK, the ML helper and the source; what to know before using them, and what to build from source instead |
+| [Signed-Builds.md](Signed-Builds.md) | Signing and distributing a build of your own, under your name and app id: `./moq signing`, Android and Google Play, macOS, updates, a release of your own; and what the project itself signs, which is nothing for production |
+| [Downloads.md](Downloads.md) | A release's development builds: the server for Linux x86-64 and macOS, the desktop app's Flatpak and dmg, the Android APK, the ML helper and the source; what to know before using them, and what to build from source instead |
 | [Privacy.md](Privacy.md) | What the desktop and mobile apps keep and send where: the user's server, the device, Google (Firebase, the WebView, Chromium), a UnifiedPush distributor; their permissions; removing the data |
 
 ## data: Data and Resources
@@ -133,7 +134,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [External-Systems.md](security/External-Systems.md) | Every pool and outside system: its limit, its timeouts, its tries, and what is left when it is down |
 | [Third-Party-Components.md](security/Third-Party-Components.md) | The dependencies that are the riskiest, why, and what holds each in |
 | [Vaults.md](security/Vaults.md) | Secrets under keys the server does not hold: personal keys and fingerprints, vaults of both locks, members and rotation, deliveries, `moqui vault`, and the vault crypto (formats, wraps, signatures, leases, shares) |
-| [proofs/README.md](security/proofs/README.md) | The framework against OWASP ASVS 5.0.0, requirement by requirement at levels 1 to 3: what it meets by default, what the deployment or the application must meet, what is a gap, and the proofs that show it |
+| [proofs/README.md](security/proofs/README.md) | The project's own reading of the framework against OWASP ASVS 5.0.0, requirement by requirement at levels 1 to 3: what it meets by default, what the deployment or the application must meet, what is a gap, and the tests to check it with |
 | [proofs/Certifier-Guide.md](security/proofs/Certifier-Guide.md) | How a builder or a certifier checks a deployment with the proofs: the account and parameters a run takes, the opt-in proofs, reading `proofs.md`, the settings each Configuration row asks for, and what the proofs do not cover |
 | [proofs/Cross-References.md](security/proofs/Cross-References.md) | The OWASP Top 10, the API and LLM Top 10s, NIST SP 800-63B and the CWE Top 25, each item mapped to the ASVS rows of the matrix with their status and proofs |
 | [proofs/clients/README.md](security/proofs/clients/README.md) | The desktop and mobile apps against OWASP MASVS v2.1.0, control by control: each app's status and evidence, the weaknesses weighed, and the proofs |
@@ -143,6 +144,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 
 | Guide | What it covers |
 |---|---|
+| [Customizing.md](dev/Customizing.md) | Moq your apps: making the applications your own from a component beside them, from a setting to a fork, with an example and what to do at each upgrade |
 | [Practices-App-Dev.md](dev/Practices-App-Dev.md) | Practices for building applications: entities, services, screens, `.qvue` files and specs |
 | [UI-Review.md](dev/UI-Review.md) | Activity-based UI review: isolated environments, visual and interaction criteria, evidence, refinement and verification |
 | [Practices-Rust.md](dev/Practices-Rust.md) | Practices for Rust: crates, organization, tests and idiom |

@@ -1,5 +1,8 @@
 # Certifying a deployment
 
+> This is the project's own reading of its own code. Nobody outside the project has certified any of it, and it is no
+> assurance: it is here for you to check ([What we do not claim](../../../SECURITY.md#what-we-do-not-claim)).
+
 How to use mr-moqui's security proofs to check an application built on it against the OWASP Application Security
 Verification Standard (ASVS) 5.0.0 at levels 1 to 3. For a builder preparing a deployment, and for a certifier or
 auditor checking one. What the statuses mean is in the [index](README.md); how the proofs run is in
