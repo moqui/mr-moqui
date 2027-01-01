@@ -4588,8 +4588,9 @@
     // start again as those of a page loaded anew; true when the cursor goes back to the first for the next scan. Not while the user is
     // on with the next one already.
     const scanInputs = new Set();
+    const scansOf = (form) => Array.from(scanInputs).filter((scan) => scan.mForm === form);
     const scansTaken = (form) => {
-        const own = Array.from(scanInputs).filter((scan) => scan.mForm === form);
+        const own = scansOf(form);
         const taken = own.filter((scan) => scan.isTaken());
         taken.forEach((scan) => scan.startAgain());
         return taken.length > 0 && own.every((scan) => !scan.last && !scan.text);
@@ -4754,6 +4755,8 @@
                 this.pressed = button || root.document.activeElement;
                 const formData = Object.keys(this.fields).length ? new root.FormData() : new root.FormData(formEl);
                 Object.keys(this.fields).forEach((key) => appendFormValue(formData, key, this.fields[key], true));
+                // a scan that waits for this submit is sent as its field shows it, one that was typed and not entered too
+                scansOf(this).filter((scan) => !scan.autoSubmit).forEach((scan) => formData.set(scan.name + "_scanText", scan.sends()));
                 const sent = Object.assign({}, this.fields);
                 const remove = [];
                 Array.from(formData.entries()).forEach(([fieldName, fieldValue]) => {
@@ -6347,7 +6350,7 @@
         emits: ["update:modelValue", "resolved"],
         data() {
             return { text: "", loading: false, message: "", messageType: "", matches: [], chooser: false, pending: null, done: null, last: null,
-                firstKey: 0, parsed: null };
+                firstKey: 0, parsed: null, sent: "" };
         },
         template:
             '<div class="m-scan-input">' +
@@ -6529,10 +6532,14 @@
             onFormAnswer(answer) {
                 if (answer && answer.ok && answer.form === this.mForm && this.done) this.clearScan();
             },
-            // the last scan is in the form, and nothing was typed since
-            isTaken() { return !!this.last && this.done === this.last.id && (!this.text || this.text.trim() === this.last.text); },
+            // the last scan is in the form, or the form sent what its field shows (auto-submit="false"), and nothing was typed since
+            isTaken() {
+                return (!this.autoSubmit && !!this.sent && this.sent === this.text.trim()) ||
+                    (!!this.last && this.done === this.last.id && (!this.text || this.text.trim() === this.last.text));
+            },
+            sends() { return (this.sent = this.text.trim()); },
             startAgain() {
-                this.text = "";
+                this.text = this.sent = "";
                 this.last = this.done = this.parsed = null;
                 this.say("");
             }

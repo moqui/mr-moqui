@@ -2085,6 +2085,25 @@ test("after a save whose page is drawn in place the scans start again: the same 
     }
 });
 
+test("a scan that waits for the form's own submit sends what its field shows, typed and not entered too, and starts again once that is saved", () => {
+    const form = { fields: {} };
+    const vm = scanVm({ mForm: form, text: " 4006381333931 " });
+    qvt.scanInputs.add(vm);
+    try {
+        assert.equal(vm.sends(), "4006381333931");
+        assert.equal(qvt.scansTaken(form), true);
+        assert.equal(vm.text, "");
+        // another that is typed before the page came stays
+        vm.text = "A1";
+        vm.sends();
+        vm.text = "B2";
+        assert.equal(qvt.scansTaken(form), false);
+        assert.equal(vm.text, "B2");
+    } finally {
+        qvt.scanInputs.delete(vm);
+    }
+});
+
 test("once an option is chosen what was typed is searched for no more: the list does not open again, a waiting Tab goes on, one Escape is the field's", async () => {
     const { methods } = qvt.components["m-drop-down"];
     const makeDropDown = (extra) => {

@@ -2229,7 +2229,8 @@ scan, the same intent with the same id (`qvt.scanIntent`), and while that intent
 scanned. A new intent first clears what the last one put in the form (the id, `name_type`, `name_scanText`, the scan id and a match
 waiting for Confirm), and an answer for an intent that is no longer the current one is dropped. One match fills `name` with its id,
 `name_type` with its identityType, `name_scanText` with the text and the `scan-id-field` (`scanId`) with the intent's id, and
-submits the form; with `auto-submit="false"` the form's own submit does. With `confirm` the match waits under the field with a
+submits the form; with `auto-submit="false"` the form's own submit does, and sends as `name_scanText` what the field shows then, so
+that a code which was typed and not entered is not lost: a transition reads that first. With `confirm` the match waits under the field with a
 Confirm button while the focus stays in the field: Enter on the same text, or the button, confirms; other text is a new scan.
 Several matches open a chooser (a click or the number keys); none is named under the field, the text selected for the next scan.
 After a submit the field clears and keeps the focus, and an answer without errors for the form empties the scan's fields, so a
