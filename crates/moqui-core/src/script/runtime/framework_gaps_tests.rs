@@ -1801,7 +1801,7 @@ fn rest_download_streams_to_a_file_with_limits_and_md5() {
         "HTTP/1.1 404 Not Found\r\nContent-Length: 13\r\nConnection: close\r\n\r\nno such loinc".to_string(),
         "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/nowhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             .to_string(),
-        format!("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreplaced"),
+        "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreplaced".to_string(),
         ok_reply.clone(),
     ];
     let (base, stop, server) = http_stub(replies);
