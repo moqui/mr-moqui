@@ -70,7 +70,7 @@ use super::tensor::wrap;
 use super::{class, func, getter, weights, Fail, LogLevel, Ml, Res};
 use crate::ops::qwen4::vision::{EncodedImage, ImageSpan, Vision, Work};
 use crate::ops::qwen4::{
-    Context, HeldImage, KvCache, Layout, Parked, Placed, PlacementConfig, Qwen4, VisionPlace, VisionSizes,
+    Context, HeldImage, KvCache, Layout, Parked, Placed, PlacementConfig, Qwen4, Take, VisionPlace, VisionSizes,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -560,11 +560,15 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             let o = options_of(s, &value)?;
             let sample = sample_options(s, o.as_ref())?;
             crate::ops::sample::check(&sample)?;
-            let drafts = get_num(s, o.as_ref(), "drafts")?.map_or(0, |d| d.max(0.0) as usize);
-            opts.push((sample, drafts));
+            let take = Take {
+                drafts: get_num(s, o.as_ref(), "drafts")?.map_or(0, |d| d.max(0.0) as usize),
+                until: get_num(s, o.as_ref(), "until")?.map(|id| id as u32),
+                logits: get_bool(s, o.as_ref(), "logits", false)?,
+            };
+            opts.push((sample, take));
         }
         let mut contexts: Vec<std::cell::RefMut<'_, Context>> = seqs.iter().map(|q| q.context.borrow_mut()).collect();
-        let mut steps: Vec<(&mut Context, &crate::ops::SampleOptions, usize)> = contexts
+        let mut steps: Vec<(&mut Context, &crate::ops::SampleOptions, Take)> = contexts
             .iter_mut()
             .zip(&opts)
             .map(|(c, (o, d))| (&mut **c, o, *d))
@@ -586,6 +590,8 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
         }
         value_array(s, values)
     })?;
+    // whether `step` takes `until` and `logits`, for a script newer than its helper
+    getter(context, ml, &model_proto, "takes_logits", |_, _| Ok(Value::Bool(true)))?;
     getter(context, ml, &model_proto, "contexts", |s, _| {
         Ok(Value::from(this_model(s, "contexts")?.contexts as f64))
     })?;

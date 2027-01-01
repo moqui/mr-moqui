@@ -179,9 +179,8 @@ pub fn probabilities(logits: &[f32], opts: &SampleOptions, previous: &[u32]) -> 
         *l /= t;
     }
     if let Some(k) = opts.top_k.filter(|&k| k > 0 && k < row.len()) {
-        let mut sorted = row.clone();
-        sorted.sort_unstable_by(|a, b| b.total_cmp(a));
-        let kth = sorted[k - 1];
+        // the k-th highest, the vocabulary not sorted for it
+        let kth = *row.clone().select_nth_unstable_by(k - 1, |a, b| b.total_cmp(a)).1;
         for l in row.iter_mut() {
             if *l < kth {
                 *l = f32::NEG_INFINITY;
@@ -192,7 +191,8 @@ pub fn probabilities(logits: &[f32], opts: &SampleOptions, previous: &[u32]) -> 
     if let Some(p) = opts.top_p.filter(|&p| p < 1.0) {
         // transformers' order: ascending, a token goes while the probability up to and including it is at most
         // 1 - p, and the highest always stays.
-        let mut order: Vec<usize> = (0..probs.len()).collect();
+        // (those with no probability, a top-k's rest or a mask's, would come first and change nothing)
+        let mut order: Vec<usize> = (0..probs.len()).filter(|&i| probs[i] != 0.0).collect();
         order.sort_by(|&a, &b| probs[a].total_cmp(&probs[b]));
         let mut cum = 0.0f64;
         let last = order.len().saturating_sub(1);

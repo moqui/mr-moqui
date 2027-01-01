@@ -41,8 +41,8 @@
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
 //   option or a setting; the defaults are the model card's: thinking 1.0, 20, 0.95, 0, 0, 1; without thinking 0.7,
 //   20, 0.8, 0, 1.5, 1. With the block, the drafts are kept by speculative sampling, so the reply follows the main
-//   model's distribution. While a tool call's or a schema's grammar holds the reply, a token at a time, by itself;
-//   in the thought before a schema's, a token a step with the other calls' tokens; no drafts in either.
+//   model's distribution. While a tool call's or a schema's grammar holds the reply, a token a step, chosen
+//   under its mask, the model run with the other calls' tokens; the thought before a schema's drafts up to its end.
 // - **The cache between turns.** A call's conversation (its key, `cache`) is kept after it: the whole of it, with a
 //   snapshot where the messages end (before the generation prompt), where a next turn's prompt starts when the template
 //   renders the reply otherwise (Qwen's drops the reasoning of earlier turns). A call of the same key goes on from the
@@ -767,14 +767,22 @@ function step(model, jobs) {
     }
 }
 
-// Whether a call is taken by itself, a token at a time: a grammar holds its reply, so its mask chooses each one.
+// Whether a call is taken a token at a time: a grammar holds its reply, so its mask chooses each one.
 const one_by_one = j => !!j.r.grammar
 
+// What a call takes of the model's step: a token's logits alone where a mask chooses, else its drafts; those of a thought
+// before a schema's reply end with the thought, as what comes after is the mask's to choose (a helper from before that takes
+// neither, so there a masked call is no part of the step and such a thought has no drafts).
+function take_of(model, j) {
+    if (!j.prompting && one_by_one(j)) return {logits: true}
+    const waits = !!j.r && j.r.schema_waits
+    const ends = model.q.takes_logits && given(model.think_close)
+    return Object.assign({drafts: waits && !ends ? 0 : drafts_of(j)}, j.sampling, waits && ends ? {until: model.think_close} : {})
+}
+
 // The drafts of a call's next step: as many as pay, within the setting and the room left (a helper from before the count
-// followed them has no `drafts`: the setting itself). None in a thought before a schema's reply: a draft kept past the
-// thought's end would be a token of the reply that no mask chose.
+// followed them has no `drafts`: the setting itself).
 function drafts_of(j) {
-    if (j.r && j.r.schema_waits) return 0
     const most = Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))
     return j.ctx.drafts ? j.ctx.drafts(most) : most
 }
@@ -806,11 +814,12 @@ function stepped(model, jobs) {
     }
     see(model, jobs)
     // the calls in their prompts go with the free ones: the model's step runs a piece of theirs with the others' tokens
-    const free_ones = jobs.filter(j => !j.done && j.ctx && !j.next && (j.prompting || !one_by_one(j)))
+    const alone = j => one_by_one(j) && !model.q.takes_logits
+    const free_ones = jobs.filter(j => !j.done && j.ctx && !j.next && (j.prompting || !alone(j)))
     if (free_ones.length) {
         const got = model.q.step(
             free_ones.map(j => j.ctx),
-            free_ones.map(j => Object.assign({drafts: drafts_of(j)}, j.sampling))
+            free_ones.map(j => take_of(model, j))
         )
         free_ones.forEach((j, i) => outs.set(j, got[i]))
     }

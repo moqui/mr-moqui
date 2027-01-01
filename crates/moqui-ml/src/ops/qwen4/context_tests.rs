@@ -196,6 +196,53 @@ fn a_context_keeps_no_more_than_its_own_rows_of_a_step() {
     }
 }
 
+/// A step that leaves the choice to the caller runs its pending token with the others', and its next step is the one the same
+/// token alone would give; what a step keeps of its drafts ends at the token it goes until.
+#[test]
+fn a_step_leaves_a_choice_to_the_caller() {
+    let (_files, model) = model("choice", true);
+    let greedy = SampleOptions {
+        temperature: 0.0,
+        ..SampleOptions::default()
+    };
+    let started = |ids: &[u32]| {
+        let mut c = model.context(128, 1).unwrap();
+        c.prefill(&model, ids).unwrap();
+        c.accept(&model, 99).unwrap();
+        c
+    };
+    let (mut alone, mut ours, mut other) = (started(&[97, 98]), started(&[97, 98]), started(&[101, 102, 103]));
+    for token in [100, 104, 105] {
+        let logits = Take {
+            logits: true,
+            drafts: 2,
+            ..Take::default()
+        };
+        let got = Context::step_many(
+            &model,
+            &mut [(&mut ours, &greedy, logits), (&mut other, &greedy, Take::from(1))],
+        );
+        let got = got.unwrap();
+        assert!(got[0].is_empty() && !got[1].is_empty());
+        assert_eq!(ours.pending(), None);
+        let (a, b) = (alone.logits(&model).unwrap(), ours.logits(&model).unwrap());
+        let off = a.iter().zip(&b).map(|(a, b)| (a - b).abs()).fold(0., f32::max);
+        assert!(off < 1e-4, "{off} off");
+        alone.accept(&model, token).unwrap();
+        ours.accept(&model, token).unwrap();
+    }
+    assert_eq!(alone.tokens(), ours.tokens());
+
+    assert_eq!(cut(&[5, 6, 7], 3, 8, Some(6)), (1, 6));
+    assert_eq!(
+        cut(&[5, 6, 7], 1, 9, Some(6)),
+        (1, 9),
+        "a draft that was not kept ends nothing"
+    );
+    assert_eq!(cut(&[5, 6], 2, 7, Some(7)), (2, 7));
+    assert_eq!(cut(&[5, 6], 2, 7, None), (2, 7));
+}
+
 /// Text takes the same bits whether the model's file knows of images or not, through pieces, a batch, drafts and a
 /// park, and a file that does not refuses an image.
 #[test]

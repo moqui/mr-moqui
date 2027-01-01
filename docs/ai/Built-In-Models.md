@@ -1071,11 +1071,11 @@ environment name, `moqui_conf__ml__download=auto`):
   and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. Its calls are stepped
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
   `serves_sessions_together_on_gpu`, 160 greedy tokens a reply with two drafts a step): one after another about 105
-  tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8. That is plain text. In a reply held to
-  a response schema the thought is stepped together, undrafted, and each token of the JSON by itself under its mask, so such
-  calls gain little from running at once: 68 tokens a second for one and 70 in all for three (UD-Q4_K_XL's size on CUDA,
-  2027-01-01), against 111 and 139 for plain text. Three at once then take about three times as long each, which a short
-  time limit, as Auto-approve's, may not allow.
+  tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8. That is plain text. A reply held to a
+  response schema drafts in its thought, up to its end, and then goes a token a step, the model run for all the calls at once and
+  each token chosen under its call's mask: 83 tokens a second for one caller and 112 in all for three, against 111 and 136 for plain
+  text (a Qwen4 of UD-Q4_K_XL's size on CUDA, 2027-01-01, about 3,100 tokens of prompt included). Three at once then take over twice as
+  long each, which a short time limit, as Auto-approve's, may not allow.
   A call's prompt runs a piece a step in the same call as the others' tokens (the model's `prefill_chunk`, 512 tokens
   less theirs), so a long prompt holds up no other reply: beside a prompt of 32,800 tokens a streaming reply's longest
   wait was about 0.2 s (it waited the whole prompt, 18 s, when a call's prompt ran whole), and a call stopped in its

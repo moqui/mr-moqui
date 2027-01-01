@@ -644,7 +644,7 @@ fn a_written_image_token_is_no_image() {
 }
 
 /// A reply that begins in a thought is held to its schema from the token after the thought's end on. (That the thought is
-/// taken without drafts, which could go past its end, is not shown: the tiny model's are hardly ever kept.)
+/// drafted no further than its end is not shown: the tiny model's are hardly ever kept.)
 #[test]
 fn a_schema_holds_from_the_thoughts_end() {
     let dir = scratch("thought");
@@ -676,8 +676,8 @@ fn a_schema_holds_from_the_thoughts_end() {
     panic!("{ended} thoughts ended");
 }
 
-/// Calls held to a schema think in the same steps, none of it drafted, and each one's reply is held to the schema by itself
-/// from its own thought's end on.
+/// Calls held to a schema run in the same steps, and each one's reply is held to the schema by itself from its own thought's end
+/// on.
 #[test]
 fn schemas_replies_think_together() {
     let dir = scratch("thoughts");
@@ -700,7 +700,6 @@ fn schemas_replies_think_together() {
             let count = |field: &str| reply["usage"][field].as_u64().unwrap();
             // the thought's tokens came from the shared step, the schema's each from its own mask
             assert_eq!(reply["alone"], count("output") - count("reasoning"), "{reply}");
-            assert_eq!(reply["mtp"]["drafted"], 0, "{reply}");
             let text = reply["text"].as_str().unwrap();
             if let Some((_, after)) = text.split_once('A') {
                 assert!(["\"spam\"", "\"ham\""].contains(&after.trim_start()), "{text:?}");

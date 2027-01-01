@@ -76,6 +76,36 @@ const PAIRS_HELD: usize = 64;
 /// row is read whole.
 const MAX_CANDIDATES: usize = 4096;
 
+/// What a context takes of a step ([`Context::step_many`]); a number alone is the most tokens the block drafts.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Take {
+    /// The most tokens the block drafts.
+    pub drafts: usize,
+    /// The token that ends what the step decides, nothing kept after it: what follows is the caller's to choose, as a schema's
+    /// reply is after a thought's end.
+    pub until: Option<u32>,
+    /// No token decided: the pending one run with the others', for the caller to choose the next from
+    /// [`Context::logits`] and give it ([`Context::accept`]).
+    pub logits: bool,
+}
+
+impl From<usize> for Take {
+    fn from(drafts: usize) -> Self {
+        Take {
+            drafts,
+            ..Take::default()
+        }
+    }
+}
+
+/// The drafts kept of `drafted` and the token after them, cut at the first `until` among them.
+fn cut(drafted: &[u32], kept: usize, after: u32, until: Option<u32>) -> (usize, u32) {
+    match drafted[..kept].iter().position(|t| Some(*t) == until) {
+        Some(at) => (at, drafted[at]),
+        None => (kept, after),
+    }
+}
+
 /// A sequence's states, its tokens and the pending one.
 #[derive(Debug, Clone)]
 pub struct Context {
@@ -585,13 +615,24 @@ impl Context {
     /// A context with a prompt queued ([`Self::queue`]) runs a piece of it in the same call and decides no token (its
     /// tokens are empty): the step's prompt rows are the model's prefill chunk less the other contexts' rows (at least
     /// half the chunk), given to the shortest prompts first. Its first token comes at the step after its prompt's last
-    /// piece, as after [`Self::prefill`].
-    pub fn step_many(model: &Qwen4, steps: &mut [(&mut Context, &SampleOptions, usize)]) -> Result<Vec<Vec<u32>>> {
+    /// piece, as after [`Self::prefill`]. What each takes of the step is its [`Take`].
+    pub fn step_many<T: Copy + Into<Take>>(
+        model: &Qwen4,
+        steps: &mut [(&mut Context, &SampleOptions, T)],
+    ) -> Result<Vec<Vec<u32>>> {
+        let mut steps: Vec<Step<'_>> = steps
+            .iter_mut()
+            .map(|(c, opts, take)| (&mut **c, *opts, (*take).into()))
+            .collect();
+        Self::step_all(model, &mut steps)
+    }
+
+    fn step_all(model: &Qwen4, steps: &mut [Step<'_>]) -> Result<Vec<Vec<u32>>> {
         // What each runs the main model on; the drafting ones' drafts made a round at a time for all of them at once.
         let mut calls: Vec<Option<Call>> = Vec::with_capacity(steps.len());
         let mut drafting: Vec<Drafting> = Vec::new();
         let mut prompting: Vec<usize> = Vec::new();
-        for (at, (c, _, drafts)) in steps.iter_mut().enumerate() {
+        for (at, (c, _, take)) in steps.iter_mut().enumerate() {
             if !c.queued.is_empty() {
                 prompting.push(at);
                 calls.push(Some(Call::Waiting));
@@ -599,7 +640,11 @@ impl Context {
             }
             c.whole()?;
             let room = c.max_len.saturating_sub(c.tokens.len() + 1);
-            let want = (*drafts).min(MAX_DRAFTS).min(room);
+            let want = if take.logits {
+                0
+            } else {
+                take.drafts.min(MAX_DRAFTS).min(room)
+            };
             match (c.pending, c.mtp.as_ref()) {
                 (Some(pending), Some(_)) if want > 0 => {
                     drafting.push(Drafting {
@@ -681,20 +726,16 @@ impl Context {
         .into_iter();
         drop(seqs);
         let mut out = Vec::with_capacity(steps.len());
-        for (((c, opts, _), call), tokens) in steps.iter_mut().zip(calls).zip(&tokens) {
+        for (((c, opts, take), call), tokens) in steps.iter_mut().zip(calls).zip(&tokens) {
             let pass = if tokens.is_some() { ran.next() } else { None };
-            out.push(c.finish(model, opts, call, pass)?);
+            out.push(c.finish(model, opts, *take, call, pass)?);
         }
         Ok(out)
     }
 
     /// The drafting contexts' drafts: the block over each one's unread pairs, then over its last residual and draft
     /// while it wants more, a round for all of them at once; its cache's rows for the drafts dropped after.
-    fn draft(
-        model: &Qwen4,
-        steps: &mut [(&mut Context, &SampleOptions, usize)],
-        drafting: &mut [Drafting],
-    ) -> Result<()> {
+    fn draft(model: &Qwen4, steps: &mut [Step<'_>], drafting: &mut [Drafting]) -> Result<()> {
         let mut first = true;
         loop {
             let active: Vec<usize> = (0..drafting.len())
@@ -773,6 +814,7 @@ impl Context {
         &mut self,
         model: &Qwen4,
         opts: &SampleOptions,
+        take: Take,
         call: Call,
         pass: Option<(Tensor, Tensor)>,
     ) -> Result<Vec<u32>> {
@@ -796,6 +838,9 @@ impl Context {
                     self.tokens.push(*token);
                     self.last_h = Some(last_row(&h)?);
                     self.logits = Some(logits);
+                }
+                if take.logits {
+                    return Ok(Vec::new());
                 }
                 let logits = self
                     .logits
@@ -842,6 +887,7 @@ impl Context {
             };
             (kept, after)
         };
+        let (kept, after) = cut(&drafted, kept, after, take.until);
         model.rollback(&mut self.state, kept + 1)?;
         self.stats.steps += 1;
         self.stats.drafted += drafts;
@@ -868,6 +914,9 @@ impl Context {
 fn last_row(h: &Tensor) -> Result<Tensor> {
     (|| h.narrow(0, h.dim(0)? - 1, 1)?.copy())().op(OP, &[("h", h)])
 }
+
+/// A context of a step, its options and what it takes.
+type Step<'a> = (&'a mut Context, &'a SampleOptions, Take);
 
 /// A drafting context's part of a batched draft ([`Context::draft`]).
 struct Drafting {

@@ -44,7 +44,7 @@ pub mod row_cache;
 pub mod vision;
 
 pub use attention::{Attention, AttentionState};
-pub use context::{Context, Parked};
+pub use context::{Context, Parked, Take};
 pub(crate) use delta_net::{delta_rule, RuleWeights};
 pub use delta_net::{DeltaState, GatedDeltaNet, Projections};
 pub use engram::{EngramTable, ENGRAM_TENSOR};
