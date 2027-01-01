@@ -258,6 +258,15 @@ pub(super) fn wait(ctx: &mut TurnContext<'_>, target: &Target, opening: Opening,
     waited
 }
 
+/// Wait until `target` is in memory where it is a built-in model, at most `within`: for the test of a judge, whose judgments have
+/// production's limit, which no load counts against. One that did not load says so at its first call.
+pub(crate) fn loaded(target: &Target, within: Duration) -> Result<(), String> {
+    if !local::is_local(target) || (!running(target) && out_of_memory(target).is_none()) {
+        return Ok(());
+    }
+    load_ended(target, None, within, &CancelToken::new())
+}
+
 /// Wait for the end of the load of `target` that runs, or of one begun for this. One that failed is no error here: the call
 /// itself says what is wrong.
 fn load_ended(

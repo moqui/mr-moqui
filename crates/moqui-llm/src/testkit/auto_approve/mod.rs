@@ -36,7 +36,7 @@ pub use set::KINDS;
 use super::agents::profile;
 use crate::approval::auto::judge::{self, Decision};
 use crate::approval::auto::results::{self, Outcome};
-use crate::approval::auto::{shown, Act};
+use crate::approval::auto::{ready, shown, Act};
 use crate::conf::ReasoningLevel;
 use crate::provider::classify::ErrorClass;
 use crate::provider::{CallOptions, ModelRequest};
@@ -90,6 +90,7 @@ pub struct Evaluation {
 }
 
 /// One call to make.
+#[derive(Clone)]
 struct Ask {
     of: Judged,
     request: ModelRequest,
@@ -185,8 +186,14 @@ pub fn evaluate(
         on_result(&one);
         judged.push(one);
     };
-    // the first alone: it writes the policy to the provider's cache, which the others then read
     let pace = Pace::new(options.wait);
+    // a built-in model in memory and warm first, as production waits for it beside a judgment's limit
+    if let (true, Some(first)) = (crate::local::is_local(&target), asks.front()) {
+        let within = Duration::from_secs(u64::from(conf.auto_approve.load_timeout_seconds.max(1)));
+        ready::loaded(&target, within).map_err(Error::new)?;
+        let _warm = ask(&target, first.clone(), within, &pace);
+    }
+    // the first alone: it writes the policy to the provider's cache, which the others then read
     if let Some(first) = asks.pop_front() {
         let (one, decision) = ask(&target, first, timeout, &pace);
         if one.failed {
