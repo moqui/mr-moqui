@@ -328,7 +328,7 @@ fn same_attr(left: &MNode, right: &MNode, name: &str) -> bool {
 }
 
 /// The XML files under `dir`, but not the component template's, whose placeholders (`<@package@.@Class@Item>`) are not
-/// XML names.
+/// XML names, nor those of `runtime/tmp`, which a running server or test makes and removes meanwhile.
 fn collect_xml(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -337,7 +337,7 @@ fn collect_xml(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if path.ends_with("components/dev/template") {
+            if path.ends_with("components/dev/template") || path.ends_with("runtime/tmp") {
                 continue;
             }
             collect_xml(&path, out);
