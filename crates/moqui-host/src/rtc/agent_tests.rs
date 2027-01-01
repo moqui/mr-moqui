@@ -1472,9 +1472,15 @@ fn an_agent_is_found_by_its_call_and_leg() {
     });
     let got = |inbox: &Receiver<AgentCommand>| match inbox.try_recv() {
         Ok(AgentCommand::Send(message)) => message,
+        Ok(AgentCommand::See(picture)) => format!("a picture of {}", picture.len()),
         Ok(AgentCommand::Stop) => "stop".to_string(),
         Err(_) => String::new(),
     };
+    assert_eq!(see(calls[0], "agent-key-leg", vec![1, 2, 3]), Ok(()));
+    assert_eq!(
+        (got(&inboxes[0]), got(&inboxes[1])),
+        ("a picture of 3".to_string(), String::new())
+    );
     assert_eq!(send(calls[0], "agent-key-leg", &json!({"type": "clear"})), Ok(()));
     assert_eq!(got(&inboxes[0]), r#"{"type":"clear"}"#);
     stop(calls[1], "agent-key-leg");

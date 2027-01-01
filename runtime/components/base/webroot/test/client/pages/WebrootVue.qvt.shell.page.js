@@ -1201,6 +1201,45 @@ test("the browser's tabs share a user's session token, and a tab of another user
     } finally { moqui.sessionToken = saved; }
 });
 
+test("what waits for a sign-in goes once another tab says that the same user has a session: not by a new token in the 401 itself, nor in a page of the user before", async () => {
+    const saved = { fetch: window.fetch, token: moqui.sessionToken, on: moqui.onSessionToken, error: moqui.handleAjaxError }, tokens = [];
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const until = async (check, what) => { for (let n = 0; n < 400; n++) { if (check()) return; await pause(5); } assert.fail("waited for " + what); };
+    const queue = await moqui.pageQueue.ready();
+    const says = () => queue.waiting("Chore:1").map((one) => one.state).join();
+    let isSignedIn = false;
+    try {
+        moqui.claimUnsent("U1");
+        const vm = makeRoot({ sessionToken: "T1" }, { userId: "U1", ofUserBefore: false, sessionTokenBc: { postMessage() {} } });
+        moqui.onSessionToken = (token) => { if (token !== vm.moquiSessionToken) vm.setSessionToken(token, true); };
+        moqui.handleAjaxError = () => {};
+        window.fetch = async (url, init) => {
+            tokens.push(new Headers(init.headers).get("X-CSRF-Token"));
+            return new Response(isSignedIn ? "{}" : '{"errors":"Not signed in"}', { status: isSignedIn ? 200 : 401, headers: { "Content-Type": "application/json", "X-CSRF-Token": "T" + (tokens.length + 1) } });
+        };
+        queue.TIMES.retryMs = [30];
+        await queue.send({ record: "Chore:1", key: "done", path: "/apps/Chores/done" });
+        await until(() => says() === "held", "it to be held");
+        await pause(150);
+        assert.deepEqual([says(), tokens.length, vm.moquiSessionToken], ["held", 1, "T2"]);
+        vm.ofUserBefore = true;
+        vm.receiveBcCsrfToken({ data: { token: "T2", userId: "U1" } });
+        await pause(150);
+        assert.deepEqual([says(), tokens.length], ["held", 1]);
+        vm.ofUserBefore = false;
+        isSignedIn = true;
+        vm.receiveBcCsrfToken({ data: { token: "T5", userId: "U1" } });
+        await until(() => !says(), "it to go");
+        assert.deepEqual(tokens.slice(1), ["T5"]);
+    } finally {
+        window.fetch = saved.fetch;
+        moqui.sessionToken = saved.token;
+        moqui.onSessionToken = saved.on;
+        moqui.handleAjaxError = saved.error;
+        await moqui.forgetUnsent();
+    }
+});
+
 test("a page tells the other tabs whose session it has as it loads, the one after a login as another user too", () => {
     const sent = [], channels = [];
     const saved = { channel: window.BroadcastChannel, token: moqui.sessionToken, vue: moqui.webrootVue, on: moqui.onSessionToken };

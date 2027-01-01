@@ -54,7 +54,19 @@
     const noL10n = (text) => (dynamic(text) ? S.expandNoL10nExpr(text) : lit(text));
     const expandCode = (text) => (dynamic(text) ? S.expandExpr(text) : lit(text));
 
+    // A visible-when or require-when as a literal, with the visible-when of the field that it names as its child, and so on: a hidden field
+    // counts as empty for the rules that name it (docs/ui/Db-Forms.md). Of a field with several sub-nodes only where each that shows something has one.
+    const whenLit = (when, below = []) => {
+        const form = when.parent && when.parent.parent && when.parent.parent.parent;
+        const named = form && form.children ? form.children.find((kid) => kid.name === "field" && attr(kid, "name") === attr(when, "field")) : null;
+        const subs = named ? named.children.filter((sub) => ["conditional-field", "default-field", "header-field"].includes(sub.name) && !S.widgetless(sub)) : [];
+        const above = subs.length && subs.every((sub) => child(sub, "visible-when")) ? child(subs[0], "visible-when") : null;
+        const kids = above && above !== when && !below.includes(above) ? `,"children":[${whenLit(above, [...below, when])}]` : "";
+        return `{"name":${lit(when.name)},"attrs":${JSON.stringify(when.attrs || {})}${kids}}`;
+    };
+
     const childLit = (node) => {
+        if (node.name === "visible-when" || node.name === "require-when") return whenLit(node);
         const parts = [`"name":${lit(node.name)}`, `"attrs":${JSON.stringify(node.attrs || {})}`];
         if (node.text) parts.push(`"text":${lit(node.text)}`);
         if (node.children.length) parts.push(`"children":[${node.children.map(childLit).join(",")}]`);
@@ -1504,9 +1516,16 @@
         };
 
         // A visible-when or require-when as a template expression: whether it holds for the form's value now (the
-        // operators of mr-xml-form.xsd WhenAttributes); null for an equals with no value, which always holds.
+        // operators of mr-xml-form.xsd WhenAttributes); null for an equals with no value, which always holds. A field that its own
+        // visible-when hides (the child of when, whenLit) counts as empty.
         const whenExpr = (when) => {
             if (!when) return null;
+            const own = ownExpr(when);
+            const above = whenExpr(first(when, "visible-when"));
+            if (!above || !own) return own || above;
+            return ["empty", "not-equals"].includes(at(when, "operator")) ? "(!" + above + "||" + own + ")" : "(" + above + "&&" + own + ")";
+        };
+        const ownExpr = (when) => {
             const operator = at(when, "operator") || "equals";
             const target = fieldRef(at(when, "field"));
             const empty = "(" + target + "==null||" + target + "===''||(Array.isArray(" + target + ")&&!" + target + ".length))";
@@ -2866,7 +2885,7 @@
             const when = child(sub, "visible-when");
             const shows = S.showsOnly(sub) ? (aiOff(field) ? "" : ", null") + ", true" : "";
             return stampCode(field) + js`
-                $v.fieldBox(${when ? bareLit(when) : "null"}, ${style ? noL10n(style) : '""'}, ${!!bigRow}${aiOffArg(field)}${shows});
+                $v.fieldBox(${when ? S.hoist(whenLit(when)) : "null"}, ${style ? noL10n(style) : '""'}, ${!!bigRow}${aiOffArg(field)}${shows});
                 sri.pushContext();
                 try {
                     ${setCode(sub)}
@@ -3046,7 +3065,7 @@
         const style = attr(sub, "container-style");
         const when = child(sub, "visible-when");
         const body = isHidden ? subWidgets(sub) : js`
-            $v.fieldBox(${when ? bareLit(when) : "null"}, ${style ? noL10n(style) : '""'}, false${aiOffArg(field)});
+            $v.fieldBox(${when ? S.hoist(whenLit(when)) : "null"}, ${style ? noL10n(style) : '""'}, false${aiOffArg(field)});
             sri.pushContext();
             try {
                 ${setCode(sub)}

@@ -68,7 +68,7 @@ use self::hearing::HearCmd;
 use self::speaking::Say;
 use self::speech::Voices;
 use self::talking::Talking;
-use super::agent::{message_pcm, pcm_message, IN_RATE, LEAD_BYTE, OUT_RATE};
+use super::agent::{message_pcm, pcm_message, IN_RATE, LEAD_BYTE, OUT_RATE, PICTURE_BYTE};
 use super::transport::{self, ChannelTransport, Msg, Received, Transport};
 use super::voice::{frames_ms, voiced, Gate, Step, MIN_SPEECH, PRE_ROLL_SAMPLES};
 
@@ -227,6 +227,8 @@ pub(crate) type Resolve = Box<dyn FnOnce(&Options) -> Result<Arc<dyn Voices>, Sp
 /// The leg a worker serves, as `startAgent` names it.
 #[derive(Debug, Clone)]
 pub(crate) struct Leg {
+    /// The call's room on this node, by which [`super::watch`] knows it.
+    pub room: String,
     /// The call's `callSessionId`: the `LlmCall` rows' client, `call-agent:<call>`.
     pub call: String,
     /// Whom its model calls count against: the agent user, else the call's host; none for a paired node's call.
@@ -336,6 +338,7 @@ pub(crate) fn open(
                     factory: Arc::clone(&factory),
                     leg: leg.clone(),
                     language: options.language.clone(),
+                    warming: std::sync::Mutex::default(),
                 };
                 talker.check()?;
                 bound = bound.with_talker(Arc::new(talker));
@@ -747,6 +750,11 @@ fn session(mut worker: ChannelTransport, defaults: &Map<String, Json>, resolve: 
     };
     loop {
         match worker.recv_timeout(RECV_WAIT) {
+            Received::Msg(Msg::Binary(bytes)) if bytes.first() == Some(&PICTURE_BYTE) => {
+                if let Some(talking) = &talking {
+                    talking.see(&bytes[1..]);
+                }
+            }
             Received::Msg(Msg::Binary(bytes)) => {
                 let (pcm, lead) = (message_pcm(&bytes), bytes.first() == Some(&LEAD_BYTE));
                 match &mut talking {

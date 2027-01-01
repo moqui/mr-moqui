@@ -56,7 +56,7 @@ const PHONE_LEGS = ['CltPstn', 'CltSipDevice']
 const ASSIST_AGENT = 'assist'
 /** Assist off: the fields of CallCaptions that say it is on (assistStartedDate stays, so a start after it is later). */
 const ASSIST_OFF = { assistOn: 'N', assistLegId: null, assistStartedByUserId: null, assistAddedMember: null, assistNodeId: null,
-  assistLookOn: 'N', assistLive: 'N' }
+  assistLookOn: 'N', assistWatchOn: 'N', assistLive: 'N' }
 
 /** The media protection captions work with: hop-by-hop DTLS-SRTP through the SFU. Anything else is end to end. */
 const SERVER_READABLE = ['', 'dtls-srtp']
@@ -89,6 +89,23 @@ function inCall(session, userId) {
   return answered > 0 ? participant : null
 }
 
+/** Whether Assist watches in the call: only one that talks has a use for pictures. */
+function watches(row) {
+  return row.assistOn === 'Y' && row.assistLive === 'Y' && row.assistWatchOn === 'Y'
+}
+
+/**
+ * The legs Assist may be shown pictures of: of people signed in, on a web page, who did not refuse. A guest's, a phone's and
+ * the phone app's are never watched, nor an agent's.
+ */
+function watchedLegs(callSessionId) {
+  const people = new Set(Array.from(find(PARTICIPANT).condition({ callSessionId, admissionStatusId: 'CasAdmitted' }).list())
+    .filter((p) => p.userId && p.identityKindEnumId === 'CikLocal' && p.roleEnumId !== 'CprGuest' && p.assistWatchOff !== 'Y')
+    .map((p) => p.callParticipantId))
+  return Array.from(find(LEG).condition({ callSessionId, statusId: 'ClsAnswered', legTypeEnumId: 'CltWeb' }).list())
+    .filter((leg) => people.has(leg.callParticipantId)).map((leg) => leg.callLegId)
+}
+
 function state(session) {
   const row = session ? one(CAPTIONS, { callSessionId: session.callSessionId }) : null
   const on = !!row && row.captionsOn === 'Y' && session.statusId !== 'CssEnded'
@@ -101,6 +118,8 @@ function state(session) {
     assist: on && row.assistOn === 'Y',
     // and may look at a shared screen when asked (CallAssistLook.js)
     assistLook: on && row.assistOn === 'Y' && row.assistLookOn === 'Y',
+    // and watches while it talks: the shared screen, else the camera of who speaks
+    assistWatch: on && watches(row),
     // and talks: who calls it by name needs no name after that until they are quiet
     assistLive: on && row.assistOn === 'Y' && row.assistLive === 'Y',
     // a host keeps a transcript (§2.9)
@@ -124,11 +143,12 @@ function voiceSet() {
  * speech worker, which holds them. An edge node that has the call's media answers for its own models when Assist joins.
  */
 function liveSet() {
-  if (!String(ec.factory.getConfValue('calls/agent@url') || '').trim().startsWith('local:')) return false
-  if (!(Number(ec.factory.getConfValue('llm-facade/assist@live-limit')) > 0)) return false
+  if (!String(ec.factory.getConfValue('calls/agent@url') || '').trim().startsWith('local:')) return {}
+  if (!(Number(ec.factory.getConfValue('llm-facade/assist@live-limit')) > 0)) return {}
   const model = ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').parameters({ feature: 'live' })
     .disableAuthz().call() || {}
-  return !!model.available && !!model.local
+  const available = !!model.available && !!model.local
+  return { available, sees: available && model.sees === true }
 }
 
 /** Whether the user is a person from outside (EXTERNAL_USER, as Calls.js tells one): they read captions, and start none. */
@@ -240,6 +260,8 @@ function legJoined({ callSessionId, callLegId }) {
   if (!row || row.captionsOn !== 'Y') return { phonePrompts: [] }
   const leg = callLegId ? one(LEG, { callLegId }) : null
   if (!leg || leg.callSessionId !== callSessionId || leg.statusId !== 'ClsAnswered') return { phonePrompts: [] }
+  // one more that Assist may be shown pictures of
+  if (watches(row)) tellNodeLater(callSessionId)
   return { phonePrompts: noticeLeg(row, leg) }
 }
 
@@ -388,7 +410,7 @@ function startAssist({ callSessionId, live }) {
   if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host turns Assist on in a call')
   if (!session.chatRoomId) return refuse('noRoom', 'Assist answers in the call\'s chat, and this call has none')
   if (!voiceSet()) return refuse('noVoice', 'Assist needs a voice in calls, and calls/agent@url is not set')
-  if (talks && !liveSet()) return refuse('noLive', 'No model on this server can talk in calls')
+  if (talks && !liveSet().available) return refuse('noLive', 'No model on this server can talk in calls')
   const agent = one('moqui.agent.AgentDefinition', { agentId: ASSIST_AGENT })
   if (!agent || agent.disabled === 'Y' || !agent.chatUserId) return refuse('noAssist', 'Assist is not set up on this server')
   const row = one(CAPTIONS, { callSessionId })
@@ -478,6 +500,46 @@ function setAssistLook({ callSessionId, look }) {
   return { captions: state(session) }
 }
 
+/** set#CallAssistWatch: a host lets Assist watch while it talks in the call, or no more. */
+function setAssistWatch({ callSessionId, watch }) {
+  const on = watch === true || watch === 'true' || watch === 'Y'
+  const checked = check(callSessionId, on)
+  if (checked.refusal) return checked.refusal
+  const { session, userId } = checked
+  if (!isHost(session, userId)) return refuse('notAllowed', 'Only a host lets Assist watch')
+  const row = one(CAPTIONS, { callSessionId })
+  if (!row || row.captionsOn !== 'Y' || row.assistOn !== 'Y') return refuse('notListening', 'Turn Assist on in the call first')
+  if (on && (row.assistLive !== 'Y' || !liveSet().sees)) {
+    return refuse('noSight', 'Assist watches only while it talks, with a model that sees')
+  }
+  if ((row.assistWatchOn === 'Y') !== on) {
+    row.set('assistWatchOn', on ? 'Y' : 'N')
+    row.update()
+    pushState(session, state(session))
+    tellNodeLater(callSessionId)
+  }
+  return { captions: state(session) }
+}
+
+/** allow#CallAssistWatch: the user lets Assist watch their own camera and shares in the call, or not. Nobody sets another's. */
+function allowAssistWatch({ callSessionId, allow }) {
+  const session = callSessionId ? one(SESSION, { callSessionId }) : null
+  const participant = session && session.statusId !== 'CssEnded' ? inCall(session, ec.user.userId) : null
+  if (!participant) return refuse('notFound', 'You are not in this call')
+  const off = !(allow === true || allow === 'true' || allow === 'Y')
+  if ((participant.assistWatchOff === 'Y') !== off) {
+    participant.set('assistWatchOff', off ? 'Y' : null)
+    participant.update()
+    tellNodeLater(callSessionId)
+  }
+  return { allowed: !off }
+}
+
+/** The media node is told again once this commits: the notice, and whom Assist may watch. */
+function tellNodeLater(callSessionId) {
+  ec.service.special().name('org.moqui.call.CallCaptionServices.tell#CaptionsNode').parameters({ callSessionId }).registerOnCommit()
+}
+
 /** What the user's call view shows: whether the user may turn captions on (allowed), and whether they are on. */
 function getState({ callSessionId }) {
   const userId = ec.user.userId
@@ -490,13 +552,16 @@ function getState({ callSessionId }) {
   // the Assist button: a host, where captions may be on, with a chat room and a voice
   const host = isHost(session, userId)
   const assistAllowed = mayStart && !!session.chatRoomId && voiceSet() && host
-  const assistLiveAllowed = assistAllowed && liveSet()
+  const live = assistAllowed ? liveSet() : {}
+  const assistLiveAllowed = !!live.available
+  const assistWatchAllowed = !!live.sees
   // the Keep a transcript switch: a host, where captions may be on (§2.9)
   const transcriptAllowed = mayStart && host
   const row = one(CAPTIONS, { callSessionId })
   const consents = current.transcript && row ? myLegs(session, userId).map((leg) => currentConsent(row, leg.callLegId)).filter((c) => c) : []
   return {
-    captions: Object.assign({ allowed: mayStart, assistAllowed, assistLiveAllowed, transcriptAllowed }, current),
+    captions: Object.assign({ allowed: mayStart, assistAllowed, assistLiveAllowed, assistWatchAllowed, transcriptAllowed }, current),
+    myAssistWatch: inCall(session, userId).assistWatchOff !== 'Y',
     assistLooks: ec.resource.script('component://framework/service/org/moqui/call/CallAssistLook.js').taken(callSessionId),
     myTranscriptConsent: consentView(consents),
     reasonCode: reasonCode || (mayStart ? null : 'notAllowed'),
@@ -590,6 +655,7 @@ function startMessage(row, userId) {
     action: 'startCaptions', userId: row.startedByUserId || userId || null, provider: row.providerLabel || '',
     local: row.providerLocal === 'Y', assist: row.assistOn === 'Y',
     assistLive: row.assistOn === 'Y' && row.assistLive === 'Y',
+    assistWatch: watches(row), watchLegs: watches(row) ? watchedLegs(row.callSessionId) : [],
     keep: transcript && !row.transcriptPauseReason, transcript: transcript ? transcriptNotice(row) : null,
   }
 }
@@ -960,7 +1026,7 @@ function setRoomTranscript({ chatRoomId, keep }) {
   return { keep: flag === 'Y' }
 }
 
-const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, setAssistLook, assistLeft, guardedJoined,
+const operations = { start, stop, getState, legJoined, startAssist, stopAssist, setAssistDirector, setAssistLook, setAssistWatch, allowAssistWatch, assistLeft, guardedJoined,
   tellNode,
   startTranscript, stopTranscript, ackTranscript, withdrawTranscript, legAckTranscript, transcriptChange, setRoomTranscript,
   storeCaption }

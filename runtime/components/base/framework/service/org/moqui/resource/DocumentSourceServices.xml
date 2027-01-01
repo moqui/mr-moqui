@@ -41,6 +41,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="startMs" type="Long" default="0"/>
             <parameter name="endMs" type="Long"/>
             <parameter name="withWords" type="Boolean" default="true"/>
+            <parameter name="sound"><description>For a model that hears: always gives the sound of a part of five minutes at most, wordless only
+                where what is said in the film is not in writing; none without it</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="version"/>
@@ -52,12 +54,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="title" allow-html="any"/>
             <parameter name="chapterList" type="List" allow-html="any"><description>Of {startMs, endMs, title}</description></parameter>
             <parameter name="frameList" type="List"><description>As MediaServices.get#VideoFrames has it</description></parameter>
+            <parameter name="soundList" type="List"><description>As MediaServices.get#SoundPart has it</description></parameter>
             <parameter name="wordsKind"/>
             <parameter name="lineList" type="List" allow-html="any"><description>Of {startMs, endMs, text}</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
-            .film(source, {count, startMs, endMs, withWords}))</script></actions>
+            .film(source, {count, startMs, endMs, withWords, sound}))</script></actions>
     </service>
     <service verb="prepare" noun="Film" authz-action="view" allow-remote="false" transaction="ignore">
         <description>As the current user sends a film to an agent, whose tools may only read: keeps what the media helper says of the film, and

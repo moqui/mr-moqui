@@ -70,6 +70,8 @@ pub(crate) const IN_RATE: u32 = 16_000;
 pub(crate) const OUT_RATE: u32 = 24_000;
 /// The first byte of a message with what a leg said before its conversation began; that of all others is the leg, 0.
 pub(crate) const LEAD_BYTE: u8 = 1;
+/// The first byte of a message with a picture's file ([`super::watch`]).
+pub(crate) const PICTURE_BYTE: u8 = 2;
 /// The media rate.
 const ROOM_RATE: u32 = 48_000;
 /// The most frames that wait in the source: what a `clear` cannot take back.
@@ -126,6 +128,8 @@ pub(crate) struct StartOptions {
 /// A command to a running agent.
 enum AgentCommand {
     Send(String),
+    /// A picture's file, for the one it talks with.
+    See(Vec<u8>),
     Stop,
 }
 
@@ -281,6 +285,13 @@ pub(crate) fn send(room: &str, leg: &str, message: &Json) -> Result<(), &'static
     commands
         .send(AgentCommand::Send(message.to_string()))
         .map_err(|_| "notRunning")
+}
+
+/// Shows the agent of `room`'s leg `leg` a picture's file.
+pub(crate) fn see(room: &str, leg: &str, picture: Vec<u8>) -> Result<(), &'static str> {
+    let table = lock(running());
+    let commands = table.get(&LegKey::new(room, leg)).ok_or("notRunning")?;
+    commands.send(AgentCommand::See(picture)).map_err(|_| "notRunning")
 }
 
 /// Stops the agent of `room`'s leg `leg`.
@@ -573,12 +584,16 @@ impl Agent {
     }
 
     /// A worker event of the live voice.
-    fn talks(&mut self, kind: &str, event: &Json) {
+    fn talks(&mut self, room: &str, kind: &str, event: &Json) {
         let Some(live) = &mut self.live else { return };
         let text = |name: &str| event[name].as_str().unwrap_or_default().to_string();
         match kind {
             // one opened again since then goes on
-            "live.ended" if live.ear.as_ref().is_some_and(|(_, n)| event["n"] == *n) => live.ear = None,
+            "live.ended" if live.ear.as_ref().is_some_and(|(_, n)| event["n"] == *n) => {
+                live.ear = None;
+                super::watch::ended(room, &self.leg);
+            }
+            "live.began" => super::watch::began(room, &self.leg, &text("leg")),
             "live.ask" => {
                 if let Some(asks) = &mut live.asks {
                     asks(super::captions::Said {
@@ -621,6 +636,16 @@ impl Agent {
                     if let Some(lead) = lead {
                         let mut bytes = pcm_message(&lead);
                         bytes[0] = LEAD_BYTE;
+                        if self.transport.send(Msg::Binary(bytes)).is_err() {
+                            return "workerClosed".to_string();
+                        }
+                    }
+                    continue;
+                }
+                Ok(AgentCommand::See(picture)) => {
+                    // the built-in worker's alone, which has conversations
+                    if self.live.is_some() {
+                        let bytes = std::iter::once(PICTURE_BYTE).chain(picture).collect();
                         if self.transport.send(Msg::Binary(bytes)).is_err() {
                             return "workerClosed".to_string();
                         }
@@ -684,7 +709,7 @@ impl Agent {
                             self.captions.cleared(self.source.played_frames());
                         }
                         self.captions.event(&event, &self.clock);
-                        self.talks(&kind, &event);
+                        self.talks(room, &kind, &event);
                         if self.events.contains(&kind) {
                             sink.send(event.clone());
                         }
@@ -762,6 +787,7 @@ fn connect(
     }
     if url.starts_with(super::worker::SCHEME) {
         let leg = super::worker::Leg {
+            room: room.to_string(),
             call: options.call.clone(),
             user: options.user.clone(),
             owner: moqui_core::edge::media::room_owner(room),

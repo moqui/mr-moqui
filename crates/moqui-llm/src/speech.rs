@@ -196,6 +196,7 @@ pub fn provider_of(target: &Target) -> SpeechProvider {
     SpeechProvider {
         label: format!("{} ({})", target.endpoint.id, target.model.name),
         local: target.endpoint.local,
+        sees: crate::local::is_local(target) && crate::assist::live::traits_of(target).sees,
         version: format!(
             "{}|{}|{}|{config}|{revision}",
             target.endpoint.id, target.endpoint.url, target.model.name

@@ -458,6 +458,11 @@
             }
         }
 
+        // A picture at a glance: the brightness, 0 to 1, of 192 by 108 cells.
+        function glance(bytes) {
+            return ml.scope(() => ml.read_image(bytes, {width: 192, height: 108, device: "cpu", dtype: "float32"}).mean(1).mul(0.5).add(0.5).flatten().to_array())
+        }
+
         // A sound: the file's bytes (WAV or Ogg Opus) or 16 kHz samples. `every` seconds have a span each, one for all of it
         // with none given. What is over 30 seconds is heard in pieces of that.
         function sound(source, opts) {
@@ -543,6 +548,7 @@
             sees: !!eye,
             hears: !!ear,
             picture,
+            glance,
             sound,
             video,
             features: ear && ear.features,

@@ -254,6 +254,7 @@ fn get_speech_provider(
             ("available".to_string(), Value::Bool(true)),
             ("providerLabel".to_string(), Value::string(provider.label)),
             ("local".to_string(), Value::Bool(provider.local)),
+            ("sees".to_string(), Value::Bool(provider.sees)),
         ]),
         Err(error) => {
             let mut out = refused(&error);

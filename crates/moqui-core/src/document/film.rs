@@ -14,7 +14,8 @@
 
 //! A film as a document: frames of it, each a picture with its time, and what is said in it where that is in writing. The source
 //! service reads it (`DocumentSourceServices.read#Film`), as the media helper alone decodes one; a part of it is chosen with
-//! `timeMs`, and `limit` is how many frames.
+//! `timeMs`, and `limit` is how many frames. A model that hears is given the sound of a part too, where what is said is not in writing
+//! or it asks for it (`view` `sound`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -30,6 +31,8 @@ const FRAMES: u64 = 8;
 const MOST_FRAMES: u64 = 16;
 /// What is said is told in pieces of so many characters, each with its times.
 const PIECE: usize = 500;
+/// The longest part whose sound is given at once (`MediaServices.get#SoundPart`).
+const SOUND_MOST_MS: u64 = 300_000;
 
 /// A film that the caller may read: its size, and the keys it is opened by again.
 #[derive(Clone, Debug, Default)]
@@ -43,15 +46,23 @@ type Told = BTreeMap<String, Value>;
 pub(super) fn read(film: &Film, version: &str, request: &Json, stop: PdfStop) -> Result<ResultPage> {
     let _slot = Permit::take()?;
     let mut doc = opened(film, request, stop)?;
-    let frames = if doc.info || doc.query.is_some() || doc.view == "transcript" || !doc.vision {
-        0
-    } else {
-        request["limit"].as_u64().unwrap_or(FRAMES).clamp(1, MOST_FRAMES)
-    };
+    let frames =
+        if doc.info || doc.query.is_some() || matches!(doc.view.as_str(), "transcript" | "sound") || !doc.vision {
+            0
+        } else {
+            request["limit"].as_u64().unwrap_or(FRAMES).clamp(1, MOST_FRAMES)
+        };
     let mut asked = BTreeMap::from([
         ("source".to_string(), from_json(&film.source)),
         ("count".to_string(), from_json(&json!(frames))),
     ]);
+    if doc.hearing && !doc.info && doc.query.is_none() {
+        match doc.view.as_str() {
+            "sound" => drop(asked.insert("sound".to_string(), Value::string("always"))),
+            "auto" => drop(asked.insert("sound".to_string(), Value::string("wordless"))),
+            _ => {}
+        }
+    }
     if let Some(part) = doc.range["timeMs"].as_array() {
         asked.insert("startMs".to_string(), from_json(&part[0]));
         asked.insert("endMs".to_string(), from_json(&part[1]));
@@ -107,10 +118,14 @@ fn opened(film: &Film, request: &Json, stop: PdfStop) -> Result<Document> {
         case_sensitive: request["caseSensitive"] == true,
         view: request["view"].as_str().unwrap_or("auto").into(),
         vision: request["vision"] != false,
+        hearing: request["hearing"] == true,
         ..Document::default()
     };
-    if !matches!(doc.view.as_str(), "auto" | "image" | "transcript") {
+    if !matches!(doc.view.as_str(), "auto" | "image" | "transcript" | "sound") {
         return Err("invalidView");
+    }
+    if doc.view == "sound" && !doc.hearing && !doc.info {
+        return Err("needsHearing");
     }
     if doc.view == "image" && !doc.vision && !doc.info {
         return Err("needsVision");
@@ -121,6 +136,7 @@ fn opened(film: &Film, request: &Json, stop: PdfStop) -> Result<Document> {
 /// What was read of the film as the parts of the document, in the order of their times.
 fn lay(doc: &mut Document, mut told: Told) -> Result<()> {
     let frames = told.remove("frameList");
+    let sounds = told.remove("soundList");
     let told = to_json(&Value::Map(told.into_iter().collect()));
     match told["reasonCode"].as_str().unwrap_or_default() {
         "" => {}
@@ -141,14 +157,29 @@ fn lay(doc: &mut Document, mut told: Told) -> Result<()> {
     if has_words {
         doc.views.push("transcript");
     }
+    if doc.hearing && told["hasAudio"] == true {
+        doc.views.push("sound");
+    }
     // pictures alone are asked for: a model has to know that something is said, or it tells that nothing is
     let is_mute = doc.view == "image" && !doc.info && doc.query.is_none();
     if is_mute && has_words {
         doc.warn("Something is said in this part or elsewhere in the film: read it with view auto or transcript.");
     }
-    if words == "preparing" {
+    let from = doc.range["timeMs"][0].as_u64().unwrap_or(0);
+    let to = doc.range["timeMs"][1].as_u64().unwrap_or(u64::MAX);
+    let is_long = to
+        .min(told["durationMs"].as_u64().unwrap_or(u64::MAX))
+        .saturating_sub(from)
+        > SOUND_MOST_MS;
+    let is_heard = doc.hearing && told["hasAudio"] == true && !doc.info && doc.query.is_none();
+    let has_sound = matches!(&sounds, Some(Value::List(pieces)) if !pieces.is_empty());
+    if is_heard && doc.view == "auto" && !has_words && is_long {
+        doc.warn(
+            "What is said is not in writing. Hear it before you answer about it: read again now with view sound and a range.timeMs of at most 5 minutes.",
+        );
+    } else if words == "preparing" && !has_sound {
         doc.warn("The film's subtitles are not taken out of it yet. Ask again in a minute for what is said.");
-    } else if !has_words && told["hasAudio"] == true && doc.view != "image" {
+    } else if !has_words && !has_sound && told["hasAudio"] == true && doc.view != "image" {
         doc.warn("What is said is not in writing: the film has no subtitles, and the user made no transcript with Transcribe.");
     }
     if doc.info {
@@ -165,7 +196,6 @@ fn lay(doc: &mut Document, mut told: Told) -> Result<()> {
         return Ok(());
     }
     let mut looks = Vec::new();
-    let from = doc.range["timeMs"][0].as_u64().unwrap_or(0);
     if let Some(Value::List(frames)) = frames {
         for frame in frames {
             let Value::Map(mut frame) = frame else { continue };
@@ -176,11 +206,33 @@ fn lay(doc: &mut Document, mut told: Told) -> Result<()> {
             }
         }
     }
-    let said = if is_mute { &Json::Null } else { &told["lineList"] };
+    let mut heard = Vec::new();
+    if let Some(Value::List(pieces)) = sounds {
+        for piece in pieces {
+            let Value::Map(mut piece) = piece else { continue };
+            let ms = |name: &str| piece.get(name).map(to_json).and_then(|at| at.as_u64()).unwrap_or(0);
+            let times = [ms("startMs"), ms("endMs")];
+            if let Some(Value::Bytes(bytes)) = piece.swap_remove("content") {
+                heard.push((times, bytes));
+            }
+        }
+    }
+    if doc.view == "sound" && heard.is_empty() {
+        return Err(if told["hasAudio"] == true && is_long {
+            "limit"
+        } else {
+            "invalidView"
+        });
+    }
+    let said = if is_mute || doc.view == "sound" {
+        &Json::Null
+    } else {
+        &told["lineList"]
+    };
     let mut lines = pieces(said, if doc.query.is_some() { 0 } else { PIECE })
         .into_iter()
         .peekable();
-    if looks.is_empty() && lines.peek().is_none() && doc.query.is_none() {
+    if looks.is_empty() && heard.is_empty() && lines.peek().is_none() && doc.query.is_none() {
         return Err(match words {
             "preparing" => "busy",
             _ if doc.view == "transcript" => "needsTranscript",
@@ -193,12 +245,19 @@ fn lay(doc: &mut Document, mut told: Told) -> Result<()> {
         });
     }
     let count = looks.len();
+    let mut heard = heard.into_iter().peekable();
     for (at, bytes) in looks {
+        while let Some((times, sound)) = heard.next_if(|(times, _)| times[0] <= at) {
+            hear(doc, times, sound);
+        }
         while let Some((times, text)) = lines.next_if(|(times, _)| times[0] < at) {
             doc.text(json!({"timeMs":times}), &text);
         }
         doc.push(json!({"timeMs":[at, at + 1]}), "image", json!(doc.images.len()));
         doc.images.push((format!("At {}", clock(at)), bytes));
+    }
+    for (times, sound) in heard {
+        hear(doc, times, sound);
     }
     for (times, text) in lines {
         doc.text(json!({"timeMs":times}), &text);
@@ -207,6 +266,12 @@ fn lay(doc: &mut Document, mut told: Told) -> Result<()> {
         doc.warn("The pictures are single moments. For what happens between them, read a part of the film with range.timeMs.");
     }
     Ok(())
+}
+
+fn hear(doc: &mut Document, times: [u64; 2], bytes: Vec<u8>) {
+    doc.push(json!({"timeMs":times}), "sound", json!(doc.sounds.len()));
+    doc.sounds
+        .push((format!("From {} to {}", clock(times[0]), clock(times[1])), bytes));
 }
 
 /// The lines put together to pieces of about `most` characters, with the times they cover, each line after its own time. None of

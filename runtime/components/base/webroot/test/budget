@@ -11,4 +11,6 @@
 # Dec 16, 2026: client raised with the user's agreement to the final ./moq test-framework and test-apps of the data
 # model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 77.4 s measured, the higher of the day's two runs,
 # rounded up. A review of regression vs acceptance is due.
-client = 78
+# Dec 31, 2026: client raised with the user's agreement by the measured share of WebrootPageQueue.spec.js, changes that wait
+# in a page for a network (mr-home plan/impl-home-auto.md, AP1): 6.4 to 6.9 s in focused runs, rounded up.
+client = 85

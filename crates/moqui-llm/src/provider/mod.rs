@@ -53,7 +53,7 @@ mod remote_helper_tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
@@ -308,9 +308,62 @@ pub struct ModelRequest {
     /// The bytes of the history's images as this request's target gets them ([`send::resolve`]); [`call`] reads them.
     /// Without them no image is sent, and each message's text says so.
     pub pictures: Option<Pictures>,
+    /// Sounds that go with this one request and are kept nowhere ([`crate::tools::documents`]).
+    pub sounds: Vec<Sound>,
+}
+
+/// A sound beside a tool's result, for a model that hears ([`Target::hears`]).
+#[derive(Clone, PartialEq)]
+pub struct Sound {
+    /// The call whose result it goes with.
+    pub tool_call_id: String,
+    /// The line it stands under: what it is.
+    pub line: String,
+    /// How many of that result's images come before it.
+    pub after: usize,
+    /// Its file (WAV), as a `data:` URL.
+    pub url: Arc<str>,
+    /// Its file's bytes.
+    pub size: usize,
+}
+
+impl Sound {
+    /// The tokens of one second, about: of the one family of models here that hears, with the tokens around each.
+    const TOKENS_A_SECOND: u64 = 11;
+    /// The bytes of a second of 16 kHz samples.
+    const SECOND: u64 = 32_000;
+
+    pub fn new(tool_call_id: &str, line: String, after: usize, wav: &[u8]) -> Self {
+        Self {
+            tool_call_id: tool_call_id.to_string(),
+            line,
+            after,
+            url: send::Picture::new("audio/wav", wav).data_url().into(),
+            size: wav.len(),
+        }
+    }
+
+    pub fn tokens(&self) -> u64 {
+        // its line, of about 3 characters a token
+        (self.size as u64).div_ceil(Self::SECOND) * Self::TOKENS_A_SECOND + self.line.len() as u64 / 3
+    }
+}
+
+impl std::fmt::Debug for Sound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Sound({} bytes, of {})", self.size, self.tool_call_id)
+    }
 }
 
 impl ModelRequest {
+    /// The sounds that go with message `index`, in order.
+    pub fn sounds_of(&self, index: usize) -> impl Iterator<Item = &Sound> {
+        let id = self.history[index].tool_call_id.as_deref();
+        self.sounds
+            .iter()
+            .filter(move |sound| Some(sound.tool_call_id.as_str()) == id)
+    }
+
     /// The system blocks as one text.
     pub fn system_text(&self) -> String {
         self.system

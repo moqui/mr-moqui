@@ -61,6 +61,8 @@ const TOOL: &str = "delegate";
 const INSTRUCTIONS: &str = "live-voice.md";
 const CALL_INSTRUCTIONS: &str = "live-call.md";
 /// What they say more to a model that sees.
+const CALL_SEES: &str = "live-call-sees.md";
+/// What they say more to a model that sees.
 const SEES: &str = "live-sees.md";
 
 /// Sound comes and is heard at this rate.
@@ -85,6 +87,9 @@ const BEHIND: f64 = 12.0;
 const STALLED: f64 = 30.0;
 /// What was said in a call before its conversation began is heard with it, at most this much.
 const EARLY_SECONDS: usize = 30;
+/// The longest that sound waits for the first picture of a conversation that watches. The question it was opened with was spoken
+/// before it, and would else be answered with nothing seen.
+const FIRST_PICTURE: Duration = Duration::from_millis(1_200);
 /// How long a request at work in a call keeps its conversation open with nobody speaking.
 const WORKING: Duration = Duration::from_secs(120);
 /// The model loads within this.
@@ -144,7 +149,7 @@ pub(super) fn offered(registry: &Registry, limit: u32) -> Option<LiveTraits> {
 }
 
 /// What the model has; nothing said of it is nothing it has.
-fn traits_of(model: &Target) -> LiveTraits {
+pub(crate) fn traits_of(model: &Target) -> LiveTraits {
     crate::local::engine_for(&model.model)
         .ok()
         .and_then(|engine| engine.live(&model.model))
@@ -185,6 +190,8 @@ pub struct Ready {
     model: Target,
     voice: Voice,
     sees: bool,
+    /// Whether pictures come from its beginning on, so that what was said before it is heard with the first of them.
+    watches: bool,
     captions: bool,
     language: Option<String>,
     instructions: String,
@@ -261,6 +268,7 @@ pub fn prepare(start: &Json) -> Result<Ready, DrawerError> {
         model,
         voice,
         sees: traits.sees,
+        watches: false,
         captions,
         language: Some(language).filter(|language| crate::speech::plain_language(language)),
         quiet: Duration::from_secs(u64::from(conf.live_quiet_minutes.max(1)) * 60),
@@ -309,6 +317,8 @@ pub struct InCall<'a> {
     pub name: &'a str,
     pub speaker: &'a str,
     pub language: Option<&'a str>,
+    /// Whether it is given pictures of the call now ([`Ready::sees`] says whether the model can take them).
+    pub watches: bool,
     /// It ends after this long with nothing said.
     pub quiet: Duration,
 }
@@ -328,6 +338,7 @@ pub fn prepare_call(factory: &Arc<ExecutionContextFactory>, who: &InCall<'_>) ->
         return Err(not_available());
     }
     let model = live_model(&quietly(|| llm.registry(&facade))).ok_or_else(not_available)?;
+    let sees = traits_of(&model).sees;
     if let Some(user_id) = who.user_id {
         if let Some(reason) = crate::speech::quota_exceeded(factory, user_id)
             .map_err(|error| DrawerError::new(500, "failed", error.message))?
@@ -343,11 +354,12 @@ pub fn prepare_call(factory: &Arc<ExecutionContextFactory>, who: &InCall<'_>) ->
         model,
         // the call has its own voice, whose words are captioned as they are played
         voice: Voice::Call,
-        sees: false,
+        // the pictures of a call that a host lets it watch (moqui-host rtc/watch.rs)
+        sees,
+        watches: sees && who.watches,
         captions: false,
         language: who.language.map(str::to_string),
-        instructions: prompt_of(factory.framework_dir(), CALL_INSTRUCTIONS, who.name)
-            .replace("{speaker}", &crate::prompt::one_line(who.speaker, 60)),
+        instructions: call_instructions(factory.framework_dir(), who, sees && who.watches),
         quiet: who.quiet,
         limit,
     })
@@ -459,6 +471,7 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
         gone: Arc::clone(&gone),
         stopped,
         notes: Vec::new(),
+        saying: None,
         picture: None,
         reply: None,
         ear: Ear::default(),
@@ -487,12 +500,25 @@ pub fn talk(factory: &Arc<ExecutionContextFactory>, ready: Ready, input: &Receiv
 
 /// The voice's instructions in the drawer, for an assistant called `name`, whose model may see.
 pub(crate) fn instructions(framework: &std::path::Path, name: &str, sees: bool) -> String {
+    with_sight(framework, INSTRUCTIONS, SEES, name, sees)
+}
+
+/// The voice's instructions in a call. One that watches looks at a shared screen itself, and any other asks the agent, which has
+/// its own way to look ([`crate::call_look`]): told of both, it did both.
+fn call_instructions(framework: &std::path::Path, who: &InCall<'_>, watches: bool) -> String {
+    with_sight(framework, CALL_INSTRUCTIONS, CALL_SEES, who.name, watches)
+        .replace("{screen}", if watches { "" } else { ", or a shared screen" })
+        .replace("{speaker}", &crate::prompt::one_line(who.speaker, 60))
+}
+
+/// The prompt `file`, its `{sees}` the text of `more` for a model that sees.
+fn with_sight(framework: &std::path::Path, file: &str, more: &str, name: &str, sees: bool) -> String {
     let more = if sees {
-        format!("{}\n", prompt_of(framework, SEES, name).trim())
+        format!("{}\n", prompt_of(framework, more, name).trim())
     } else {
         String::new()
     };
-    prompt_of(framework, INSTRUCTIONS, name).replace("{sees}\n", &more)
+    prompt_of(framework, file, name).replace("{sees}\n", &more)
 }
 
 fn prompt_of(framework: &std::path::Path, file: &str, name: &str) -> String {
@@ -610,6 +636,8 @@ struct Talk<'a> {
     stopped: Arc<AtomicU64>,
     conversation_id: Option<String>,
     notes: Vec<LiveNote>,
+    /// In a call: the reply being said, until it was heard. It is not quiet while its voice speaks.
+    saying: Option<u64>,
     /// The newest picture, not seen yet.
     picture: Option<Vec<u8>>,
     reply: Option<Reply>,
@@ -641,10 +669,11 @@ impl Talk<'_> {
     /// The conversation to its end; `early` is heard first.
     fn run(&mut self, early: Vec<f32>, input: &Receiver<In>, telling: &Receiver<Told>, over: &AtomicBool) -> End {
         let mut quota = Instant::now();
-        let mut early = Some(early);
+        let mut early = early;
+        let mut unseen = self.ready.watches.then(|| Instant::now() + FIRST_PICTURE);
         let mut lag = Lag::default();
         loop {
-            let mut sound = early.take().unwrap_or_default();
+            let mut sound = std::mem::take(&mut early);
             let mut late = sound.len();
             match input.recv_timeout(Duration::from_millis(200)) {
                 Ok(first) => {
@@ -669,6 +698,11 @@ impl Talk<'_> {
             if lag.is_over(late as f64 / f64::from(HEAR_RATE)) {
                 return ("behind", "This server is too busy to keep up with a conversation now");
             }
+            if unseen.is_some_and(|until| self.picture.is_none() && Instant::now() < until) {
+                early = sound;
+                continue;
+            }
+            unseen = None;
             self.ear.hear(&sound);
             if self.is_quiet() {
                 return ("quiet", "Nothing was said for a while");
@@ -718,7 +752,7 @@ impl Talk<'_> {
 
     /// Whether nothing was said for so long that it is over.
     fn is_quiet(&self) -> bool {
-        let limit = match (self.waiting.is_empty(), self.ready.in_call()) {
+        let limit = match (self.waiting.is_empty() && self.saying.is_none(), self.ready.in_call()) {
             (true, _) => self.ready.quiet,
             (false, true) => self.ready.quiet.max(WORKING),
             (false, false) => return false,
@@ -768,6 +802,7 @@ impl Talk<'_> {
             "heard" => {
                 if let Some(heard) = message["reply"].as_u64() {
                     self.active = Instant::now();
+                    self.saying = self.saying.filter(|reply| *reply > heard);
                     self.notes.push(LiveNote::Heard { heard });
                 }
             }
@@ -868,6 +903,7 @@ impl Talk<'_> {
             }
             LiveEvent::Stop { reply } => {
                 self.stopped.fetch_max(reply, Ordering::SeqCst);
+                self.saying = self.saying.filter(|saying| *saying > reply);
                 if self.reply.as_ref().is_some_and(|now| now.id == reply) {
                     self.finish(false);
                 }
@@ -901,6 +937,9 @@ impl Talk<'_> {
         if self.kept_here() {
             self.end = Some(PRIVATE);
         } else {
+            if self.ready.in_call() {
+                self.saying = Some(reply);
+            }
             self.give(Say::Text(reply, text));
         }
     }

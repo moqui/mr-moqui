@@ -91,7 +91,7 @@ function open(model, options) {
     const {ctx, back} = Q.lend(model)
     try {
         const voice = options && options.silent ? null : voice_of(model)
-        const parts = {ctx, back, tok: model.tok, q: model.q, encoders: model.encoders, voice}
+        const parts = {ctx, back, tok: model.tok, q: model.q, encoders: model.encoders, voice, slices: model.senses.slices}
         return ec.ml.require("lib/minicpm_live.js").open(parts, options)
     } catch (e) {
         back()
@@ -194,6 +194,8 @@ function senses_of(encoders, device, slices) {
 
     return {
         token: encoders.token,
+        // the most a live picture is seen in: a tower on the CPU takes seconds for more than one
+        slices: device === "cpu" ? 1 : slices,
         // it ends its answer to a voice as if it spoke it
         silent: ["<|tts_bos|>", "<|tts_eos|>"],
         parts,

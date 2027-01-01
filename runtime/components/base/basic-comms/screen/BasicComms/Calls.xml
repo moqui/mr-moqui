@@ -59,6 +59,8 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="stopCallAssist" location="component://basic-comms/template/CallTransitions.xml"/>
     <transition-include name="setAssistDirector" location="component://basic-comms/template/CallTransitions.xml"/>
     <transition-include name="setAssistLook" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="setAssistWatch" location="component://basic-comms/template/CallTransitions.xml"/>
+    <transition-include name="allowAssistWatch" location="component://basic-comms/template/CallTransitions.xml"/>
     <transition-include name="answerAssistLook" location="component://basic-comms/template/CallTransitions.xml"/>
     <transition-include name="startCallTranscript" location="component://basic-comms/template/CallTransitions.xml"/>
     <transition-include name="stopCallTranscript" location="component://basic-comms/template/CallTransitions.xml"/>

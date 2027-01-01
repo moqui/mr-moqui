@@ -48,6 +48,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, probe_media)?;
     moqui_core::rust_service!(map, make_thumbnail)?;
     moqui_core::rust_service!(map, get_video_frames)?;
+    moqui_core::rust_service!(map, get_sound_part)?;
     moqui_core::rust_service!(map, transcode_media)?;
     moqui_core::rust_service!(map, get_media_variant)?;
     moqui_core::rust_service!(map, copy_media_without_metadata)?;
@@ -359,6 +360,76 @@ fn frames_asked(parameters: &Parameters) -> Result<FramesAt, String> {
         start_ms,
         end_ms,
     })
+}
+
+/// The length of a piece of [`get_sound_part`]: a model may cite each with its time.
+const PIECE_MS: u64 = 10_000;
+/// The rate of [`super::sound`]'s samples.
+const PCM_RATE: u32 = 16_000;
+
+/// `get#SoundPart`.
+fn get_sound_part(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    let part = number(parameters, "startMs").and_then(|start| Ok((start.unwrap_or(0), number(parameters, "endMs")?)));
+    let (start_ms, end_ms) = match part {
+        Ok((start, Some(end))) if end > start && end - start <= super::SOUND_MOST_MS => (start, end),
+        Ok(_) => {
+            let most = super::SOUND_MOST_MS / 1000;
+            return refuse(
+                "badRequest",
+                &format!("Name a part of at most {most} seconds, startMs to endMs"),
+            );
+        }
+        Err(why) => return refuse("badRequest", &why),
+    };
+    match super::sound(&*factory()?, &source, start_ms, end_ms) {
+        Ok(samples) => {
+            let bytes_in_ms = PCM_RATE as usize * 2 / 1000;
+            let pieces = samples
+                .chunks(PIECE_MS as usize * bytes_in_ms)
+                .enumerate()
+                .map(|(at, piece)| {
+                    let from = start_ms + at as u64 * PIECE_MS;
+                    Value::Map(ValueMap::from_iter([
+                        ("startMs".to_string(), big(from)),
+                        (
+                            "endMs".to_string(),
+                            big(from + (piece.len() / bytes_in_ms).max(1) as u64),
+                        ),
+                        ("content".to_string(), Value::Bytes(wav(piece))),
+                    ]))
+                });
+            Ok(BTreeMap::from([(
+                "soundList".to_string(),
+                Value::List(pieces.collect()),
+            )]))
+        }
+        Err(error) => outcome(&error),
+    }
+}
+
+/// `samples` ([`super::sound`]'s) as a WAV file.
+fn wav(samples: &[u8]) -> Vec<u8> {
+    let size = samples.len() as u32;
+    let mut file = Vec::with_capacity(44 + samples.len());
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&(36 + size).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    // PCM, one channel
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&PCM_RATE.to_le_bytes());
+    file.extend_from_slice(&(PCM_RATE * 2).to_le_bytes());
+    file.extend_from_slice(&2u16.to_le_bytes());
+    file.extend_from_slice(&16u16.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&size.to_le_bytes());
+    file.extend_from_slice(samples);
+    file
 }
 
 /// `transcode#Media`.

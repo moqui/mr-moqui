@@ -2270,6 +2270,7 @@ impl Turn {
                 .map(|smaller| {
                     let mut smaller = ModelRequest {
                         pictures: request.pictures.clone(),
+                        sounds: request.sounds.clone(),
                         ..smaller
                     };
                     closed(closing, &mut smaller);

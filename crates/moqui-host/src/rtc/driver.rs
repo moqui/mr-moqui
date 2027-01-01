@@ -619,6 +619,15 @@ impl Driver<'_> {
                         return;
                     }
                 }
+                if frame["rtc"] == "assistPicture" {
+                    // of a leg connected on the node that sends it, and for nobody else in the call
+                    let leg = frame["from"].as_str().unwrap_or_default();
+                    let node = self.connected.get(&room).and_then(|legs| legs.get(leg));
+                    if node.is_some_and(|node| node.as_ref() == Some(&from)) && !self.origins.contains_key(&room) {
+                        assist_picture(&room, leg, &frame);
+                    }
+                    return;
+                }
                 if frame["rtc"] == "hand" {
                     // a leg node's leg, to the call's node: numbered and told to all; from the call's node: told here
                     let leg = frame["from"].as_str().unwrap_or_default().to_string();
@@ -676,6 +685,7 @@ impl Driver<'_> {
                 self.follows.remove(&room);
                 self.ink.remove(&room);
                 self.origins.remove(&room);
+                super::watch::closed(&room);
                 let legs: Vec<LegKey> = self
                     .routes
                     .keys()
@@ -927,6 +937,20 @@ impl Driver<'_> {
                 }
                 Ok(None)
             }
+            // a picture Assist asked this leg's page for; one nobody asked for is dropped there
+            "assistPicture" => {
+                let is_leg = self.leg_generation(&key) == Some(generation);
+                if is_leg && self.routes.get_mut(&key).is_some_and(|r| r.relayed.take(now)) {
+                    if let Some(origin) = self.origins.get(room) {
+                        // the call's media node, where Assist is, knows what it asked for
+                        let relay = json!({"rtc": op, "from": leg, "what": frame["what"], "jpeg": frame["jpeg"]});
+                        self.send_node(origin, room_frame_body(&self.own, origin, room, None, &relay, None));
+                    } else {
+                        assist_picture(room, leg, frame);
+                    }
+                }
+                return;
+            }
             "mute" | "hand" | "reaction" | "unpublish" => match self.leg_generation(&key) {
                 Some(g) if g == generation => {
                     if self.routes.get_mut(&key).is_some_and(|r| !r.relayed.take(now)) {
@@ -1176,6 +1200,8 @@ impl Driver<'_> {
         };
         let kind = &frame["stage"]["kind"];
         self.sfu.set_presentation(room, screen_leg(frame), *kind == "follow");
+        let shared = frame["stage"]["callLegId"].as_str().filter(|_| *kind == "screen");
+        super::watch::screen(room, shared);
         let members_only = *kind == "browser" && !self.presenter_guests.contains(room);
         self.sfu.set_members_screen_only(room, members_only);
     }
@@ -1384,6 +1410,7 @@ impl Driver<'_> {
                 );
             }
             SfuEvent::ActiveSpeaker { room, leg } => {
+                super::watch::speaker(&room, &leg);
                 self.to_room(&room, None, json!({"rtc": "activeSpeaker", "speaker": &*leg}));
             }
             SfuEvent::Relay { room, node, message } => self.send_relay(&room, &node, &message),
@@ -1504,6 +1531,9 @@ impl Driver<'_> {
             if frame["rtc"] == "assistLook" && frame["action"] == "ask" && frame["leg"].as_str() != Some(&key.leg) {
                 continue;
             }
+            if frame["rtc"] == "assistWatch" && frame["leg"].as_str() != Some(&key.leg) {
+                continue;
+            }
             if frame["rtc"] == "ink"
                 && frame["action"] == "snapshot"
                 && self
@@ -1619,6 +1649,15 @@ pub(super) fn room_frame_body(
     json!({"target": node, "kind": "roomFrame", "from": own, "callSessionId": room,
         "except": except, "frame": frame, "notice": notice.map(|(k, _)| k.as_str()),
         "keep": notice.is_some_and(|(_, keep)| keep)})
+}
+
+/// A page's picture of what Assist watches, to [`super::watch`], which drops one nobody asked for.
+fn assist_picture(room: &str, leg: &str, frame: &Json) {
+    use base64::Engine as _;
+    let text = |name: &str| frame[name].as_str().unwrap_or_default();
+    if let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(text("jpeg")) {
+        super::watch::picture(room, leg, text("what"), jpeg);
+    }
 }
 
 /// What of a leg's `mute`, `hand`, `reaction` or `unpublish` frame goes to the call's other legs (SEC-COM-08): only the
