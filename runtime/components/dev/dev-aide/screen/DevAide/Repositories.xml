@@ -21,7 +21,9 @@ along with this software (see the LICENSE.md file). If not, see
     restart can load them (docs/tools/Component-Deploy.md). A list, so the terminal reaches it.
     Terminal opens a shell on the server in the root's directory (the browser terminal's host session, for a user
     who may). Add hosted root makes a root of a repository of this server's git hosting at a branch (4.10), one the
-    user may update: edited in the Workspace with each Save a commit, never loaded or run. -->
+    user may update: edited in the Workspace with each Save a commit, never loaded or run.
+    Add a directory, as Settings has it, makes a root of any directory that this server reaches, a git repository or
+    not, and Remove takes one that was added out again; its files stay. -->
 <!-- hemp: dev-aide:outline/Repositories -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Repositories" default-menu-index="10" menu-image="sym_o_folder_data" menu-image-type="icon">
@@ -83,6 +85,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="addHosted" from="null"/></default-response></transition>
     <transition name="removeHostedRoot" method="post"><service-call name="org.moqui.devaide.HostedRootServices.delete#HostedRoot" in-map="{rootId: rootId}"/>
         <default-response url="."/></transition>
+    <transition name="addRoot" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.store#Root" in-map="{location: location, label: label}"/>
+        <actions><message type="success">Added ${location}: open it in the Workspace</message></actions>
+        <default-response url="."/></transition>
+    <!-- hemp: dev-aide:outline/Repositories#eadr7 -->
+    <transition name="removeRoot" method="post"><service-call name="org.moqui.devaide.WorkspaceServices.delete#Root" in-map="{location: location}"/>
+        <default-response url="."/></transition>
     <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <parameter name="madeApp"/>
@@ -143,7 +151,9 @@ along with this software (see the LICENSE.md file). If not, see
                         confirmation="Take ${label} out of the Workspace? The repository stays as it is."/></conditional-field>
                 <default-field title="">
                 <link url="/qapps/Terminal" url-type="plain" text="Terminal" link-type="anchor" icon="sym_o_terminal"
-                        parameter-map="{openHost: 'shell', directory: path}" tooltip="Open a terminal here"/></default-field></field>
+                        parameter-map="{openHost: 'shell', directory: path}" tooltip="Open a terminal here"/>
+                <link url="removeRoot" text="Remove" link-type="hidden-form" btn-type="danger" parameter-map="{location: path}" condition="removable &amp;&amp; full"
+                        confirmation="Take ${label} out of the Workspace? Its files stay as they are."/></default-field></field>
         </form-list>
 
         <section name="MadeSection" condition="madeApp"><widgets>
@@ -284,6 +294,15 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="submitButton"><default-field title="Clone"><submit/></default-field></field>
                 </form-single>
                 <label type="p" text="A component got or cloned is listed in Found, not loaded, with Load when it needs no restart."/>
+            </box-body></container-box>
+            <container-box id="DevAddRootBox"><box-header title="Add a directory"/><box-body>
+                <label type="p" text="Any directory that this server reaches, as a root of the Workspace. One that is no git repository is a plain root, with version control off. Nothing in it is loaded or run."/>
+                <!-- hemp: dev-aide:outline/Repositories#eadr7 -->
+                <form-single name="AddRootForm" transition="addRoot">
+                    <field name="location"><default-field title="Directory (full path)"><text-line size="50"/></default-field></field>
+                    <field name="label"><default-field title="Label"><text-line size="20"/></default-field></field>
+                    <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
+                </form-single>
             </box-body></container-box>
         </widgets></section>
     </widgets>

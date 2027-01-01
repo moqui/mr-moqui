@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
             view, 2 edit, 3 manage; canWrite (edit level on a drive that is not read only); canUpload (canWrite, or an
             upload-only share); viaShareId when a share gave the level. drive is the drive's fields with its storage
             (folder, git-db, git-local, git-remote, or disk for a folder of the server, whose files keep no versions),
-            readOnly (a disk one when the conf's disk-root is), and its repository's kind, branch, head and fetch state.
+            readOnly (a disk one when its disk-root or directory is), and its repository's kind, branch, head and fetch state.
             With no user and authorization disabled (a job), or internal with authorization disabled (a public link's
             file drop, which checked its token), the level is manage. A path in the hidden trash folder (.trash) is the
             owner's only: level 0 for anyone else (SEC-FIL-98).
@@ -306,13 +306,31 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <service verb="check" noun="ServerDirectory" type="rust" location="moqui_core::context::server_directory::check_server_directory" authz-action="view" allow-remote="false" read-only="true">
+        <description>The file: location of a directory of this server by its full path, when the server's process can list it, for
+            files that people then read and write there (WikiServices.create#WikiSpace, create#Drive). Else the problem, a message to
+            localize with its ${path} and ${reason}: what the system says of a path that is not there or not to be read (a
+            sandbox's too), a file, and the places that are the server's own: those of the runtime, and a directory
+            with the runtime in it. The caller first asks who may: an answer tells what is on the disk.</description>
+        <in-parameters><parameter name="path" required="true"/></in-parameters>
+        <out-parameters>
+            <parameter name="path"><description>With its links resolved</description></parameter>
+            <parameter name="location"><description>With a / at its end, which says it is a directory whatever its name is</description></parameter>
+            <parameter name="problem"/>
+            <parameter name="problemPath"/>
+            <parameter name="problemReason"/>
+        </out-parameters>
+    </service>
+
     <!-- hemp: framework:process/SaveFile -->
     <service verb="create" noun="Drive">
         <description>A shared drive of the current user (its owner). storage: folder (the database tree, each file with its
             own versions; the default), gitDb (a git repository in the database), gitLocal (a bare git repository on disk
             that can be cloned), disk (admins only: the files of a folder of the server, with no versions, at the
             rootLocation disk://name/folder, whose name is a disk-root of the conf; the folder is made when it is not
-            there and the root may be written), or mirror (admins only: a read-only mirror of remoteUrl, fetched on its
+            there and the root may be written; or those of directory, a full path that this server reaches, for a holder
+            of DATABASE_ADMIN, in place and, with readOnly, never changed: its rootLocation is disk://dir_driveId and no
+            answer has the path), or mirror (admins only: a read-only mirror of remoteUrl, fetched on its
             interval by the fetch_AllGitRepositories_frequent job). A records drive (driveKindEnumId RdkRecords), any explicit
             rootLocation and a git drive's localPath (its repository's place on disk; runtime/git/DRIVE_id when left out)
             are for admins or internal setup (authorization disabled). memberList holds maps of userId or
@@ -324,6 +342,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="storage" default-value="folder"/>
             <parameter name="driveKindEnumId"/>
             <parameter name="rootLocation"/>
+            <parameter name="directory"><description>For storage disk, in place of rootLocation</description></parameter>
+            <parameter name="readOnly" type="Boolean" default="false"><description>With directory: its files are only read</description></parameter>
             <parameter name="quotaBytes" type="Long"/>
             <parameter name="quotaFiles" type="Long"/>
             <parameter name="memberList" type="List"/>
@@ -363,9 +383,22 @@ along with this software (see the LICENSE.md file). If not, see
             if (driveKindEnumId === 'RdkPersonal') { ec.message.addError('A personal drive is made by ensure#PersonalDrive'); return }
             // localPath is a place on the server's disk (a name under runtime/git, or under a root the conf lists), as rootLocation is
             if ((driveKindEnumId === 'RdkRecords' || rootLocation || localPath) && !isAdmin) { ec.message.addError('Only an administrator sets a drive location'); return }
+            // a directory of the server by its path: who may is asked before the disk is, so a refusal says nothing of what is
+            // there; with a user it is asked with authorization off too, as WikiServices.create#WikiSpace does
+            let directoryPath = null
+            if (directory) {
+                if (storage !== 'disk' || rootLocation || driveKindEnumId !== 'RdkShared') {
+                    ec.message.addError(ec.l10n.localize('A drive on a directory has no other storage and no other location')); return }
+                if ((ec.user.userId || !authzOff) && !ec.user.hasPermission('DATABASE_ADMIN')) {
+                    ec.message.addError(ec.l10n.localize('A drive on a directory of this server needs the DATABASE_ADMIN permission')); return }
+                const found = ec.service.sync().name('org.moqui.resource.FileServices.check#ServerDirectory').parameter('path', directory).call()
+                if (found.problem) ec.message.addError(ec.resource.expand(ec.l10n.localize(found.problem), '', {path: found.problemPath, reason: found.problemReason}))
+                if (ec.message.hasError()) return
+                directoryPath = found.path
+            }
             // a folder of the server: named by its disk-root, and there before a drive is made on it
             if (storage === 'folder' && /^disk:/i.test(String(rootLocation || ''))) storage = 'disk'
-            if (storage === 'disk') {
+            if (storage === 'disk' && !directoryPath) {
                 const {clean, pathWithin, hidden, inTrash} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
                 const [, diskRoot, folder] = /^disk:\/\/([A-Za-z0-9_-]+)(?:\/(.*))?$/.exec(String(rootLocation || '')) || []
                 if (!diskRoot || pathWithin(folder) == null || hidden(folder) || inTrash(folder)) {
@@ -389,6 +422,11 @@ along with this software (see the LICENSE.md file). If not, see
             const root = String(ec.factory.getConfValue('resource-facade@drive-root') || 'dbresource://drive').replace(/\/+$/, '')
             if (storage === 'folder') {
                 if (!rootLocation) rootLocation = `${root}/shared/${driveId}`
+            } else if (directoryPath) {
+                const diskRootName = `dir_${String(driveId).replace(/[^A-Za-z0-9_-]/g, '_')}`
+                ec.entity.makeValue('moqui.resource.ResourceDiskRoot').setAll({diskRootName, path: directoryPath, readOnly: readOnly ? 'Y' : 'N',
+                    createdByUserId: ec.user.userId || null, createdDate: ec.user.nowTimestamp}).create()
+                rootLocation = `disk://${diskRootName}`
             } else if (storage !== 'disk') {
                 if (storage === 'mirror' && !remoteUrl) { ec.message.addError('A mirror needs the URL to fetch'); return }
                 repositoryId = `DRIVE_${driveId}`

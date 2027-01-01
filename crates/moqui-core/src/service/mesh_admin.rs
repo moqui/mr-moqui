@@ -2007,6 +2007,8 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "SmithyRunApproval",
     // nontransactional, granting access or running later
     "ResourceDrive",
+    // a directory of the server given for a drive
+    "ResourceDiskRoot",
     "ResourceDriveMember",
     "ResourceShare",
     "ResourceShareDecline",

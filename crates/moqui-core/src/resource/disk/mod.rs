@@ -13,7 +13,7 @@
  */
 
 //! `disk://<root>/<path>`: files in a folder of the server that the conf names (`resource-facade/disk-root`: `name`,
-//! `path`, `read-only`). No Java counterpart. Guide: `docs/data/Revision-Management.md`, "Folders of the server".
+//! `path`, `read-only`), or that an administrator made a drive on ([`DISK_ROOT`]). No Java counterpart. Guide: `docs/data/Revision-Management.md`, "Folders of the server".
 //!
 //! - **The name only.** A location, the database and every message have the root's name, never its path, so each server
 //!   of an installation may have the folder elsewhere, or not at all.
@@ -21,7 +21,7 @@
 //!   symbolic link ([`beneath`]). A link, a device, a socket or a pipe is nothing here: not listed, not opened, and not
 //!   written over. A name that starts with a dot is hidden: neither listed nor opened, but for a drive's own `.trash`,
 //!   which is opened by its path and not listed.
-//! - **Not here.** A root the conf of this server does not name, or whose folder is not there, answers an error of
+//! - **Not here.** A root that neither the conf of this server nor a row names, or whose folder is not there, answers an error of
 //!   [`ErrorKind::Unavailable`] to everything, where a file that is not there is `None` or
 //!   [`ErrorKind::NotFound`]; [`crate::context::ResourceFacade::storage_status`] asks it alone.
 //! - **No versions.** A file's tag is its size, its modification time and, where the file system keeps one, the time its
@@ -45,15 +45,17 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use moqui_lib::node::MNode;
+use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::resource::SizeWalk;
 
 use self::beneath::{is_missing, read_at, Existing, Folder, Kind, Meta, Name};
 use super::source::{ByteSource, Draft, SourceReader};
 use super::walk::{self, FolderRead, WalkPage, WalkProblem, WalkRequest, WalkSource, WalkedFile};
 use crate::context::{
-    ContentAddress, ContentKind, Error, ErrorKind, ExecutionContextFactory, ResourceChangeInfo, ResourceEntry,
-    ResourceStat, StorageStatus,
+    ContentAddress, ContentKind, Error, ErrorKind, ExecutionContext, ExecutionContextFactory, ResourceChangeInfo,
+    ResourceEntry, ResourceStat, StorageStatus,
 };
+use crate::entity::EntityFacade;
 use crate::native::{OpenedFile, ResourceProvider};
 
 /// The scheme of these locations.
@@ -80,7 +82,11 @@ const MAX_SWEPT: usize = 1_000;
 /// How deep the folders are that one delete takes away.
 const CLEAR_DEPTH: usize = 128;
 
-/// A `disk-root` of the conf.
+/// The roots that are no element of the conf: a directory that an administrator gave by its path for a drive
+/// (`org.moqui.resource.FileServices.create#Drive`, `directory`). One with the name of a conf's is not looked at.
+const DISK_ROOT: &str = "moqui.resource.ResourceDiskRoot";
+
+/// A `disk-root` of the conf, or a row of [`DISK_ROOT`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DiskRoot {
     name: String,
@@ -143,6 +149,43 @@ impl DiskRoots {
         }
         Self(roots)
     }
+}
+
+/// The root of a name: the conf's, else the row's. A row that cannot be read or used is logged, and its root is not here.
+fn root_named(factory: &ExecutionContextFactory, name: &str) -> Option<Arc<DiskRoot>> {
+    if let Some(root) = DiskRoots::of(factory).0.get(name) {
+        return Some(Arc::clone(root));
+    }
+    match root_of_row(&factory.entity()?, name) {
+        Ok(root) => root.map(Arc::new),
+        Err(err) => {
+            tracing::error!("the folder of the server {name} cannot be looked up: {err}");
+            None
+        }
+    }
+}
+
+fn root_of_row(entity: &EntityFacade, name: &str) -> Result<Option<DiskRoot>, Error> {
+    // who may use the location is asked by the drive's services, as for a root of the conf
+    let _rows = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let Some(row) = entity
+        .find(DISK_ROOT)?
+        .eq("diskRootName", Value::string(name))
+        .use_cache(true)
+        .one()?
+    else {
+        return Ok(None);
+    };
+    let text = |field: &str| row.get(field).map(to_plain_string).unwrap_or_default();
+    let path = PathBuf::from(text("path"));
+    if !path.is_absolute() {
+        return Err(Error::new("its path is not absolute"));
+    }
+    Ok(Some(DiskRoot {
+        name: name.to_string(),
+        path,
+        read_only: text("readOnly") != "N",
+    }))
 }
 
 /// The error of a root that is not on this server.
@@ -410,7 +453,7 @@ pub struct DiskSpace {
     pub available: u64,
 }
 
-/// The roots that the running conf names, by name.
+/// The roots that the running conf names, by name: those to choose from, without the directories of single drives.
 pub fn disk_roots(factory: &ExecutionContextFactory) -> Vec<DiskRootInfo> {
     DiskRoots::of(factory)
         .0
@@ -431,17 +474,16 @@ pub fn disk_roots(factory: &ExecutionContextFactory) -> Vec<DiskRootInfo> {
         .collect()
 }
 
-/// Whether a location of `disk://` is the folder at another, or in it: by where the two are on the disk, as two roots of the
-/// conf may be one folder, or a link to it. A root that the conf does not name holds nothing.
+/// Whether a location of `disk://` is the folder at another, or in it: by where the two are on the disk, as two roots
+/// may be one folder, or a link to it. A root that is not named here holds nothing.
 ///
 /// # Errors
 ///
 /// When one is no location of this storage.
 pub fn is_within(factory: &ExecutionContextFactory, location: &str, folder: &str) -> Result<bool, Error> {
-    let roots = DiskRoots::of(factory);
     let place = |location: &str| -> Result<Option<PathBuf>, Error> {
         let (name, parts) = parse(location)?;
-        Ok(roots.0.get(name).map(|root| {
+        Ok(root_named(factory, name).map(|root| {
             let below = |top: PathBuf| parts.iter().fold(top, |path, part| path.join(part));
             // a folder that is not there is still in that of its root
             below(root.path.clone())
@@ -458,7 +500,7 @@ pub fn is_within(factory: &ExecutionContextFactory, location: &str, folder: &str
 impl DiskProvider {
     fn root(&self, name: &str) -> Option<Arc<DiskRoot>> {
         let factory = self.factory.upgrade()?;
-        DiskRoots::of(&factory).0.get(name).cloned()
+        root_named(&factory, name)
     }
 
     fn located(&self, location: &str) -> Result<Located, Error> {
@@ -488,7 +530,7 @@ impl DiskProvider {
     fn open_root(at: &Located) -> Result<Folder, Error> {
         Folder::root(&at.root.path).map_err(|err| {
             tracing::warn!(
-                "the folder of resource-facade disk-root {} cannot be opened: {err}",
+                "the folder of the server {} (a resource-facade disk-root, or a drive's directory) cannot be opened: {err}",
                 at.root.name
             );
             not_here(&at.root.name)

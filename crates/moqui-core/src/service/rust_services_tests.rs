@@ -18,6 +18,7 @@ fn registry_keys_are_the_function_paths() {
     let mut keys: Vec<&str> = map.keys().copied().collect();
     keys.sort_unstable();
     let mut expected = vec![
+        "moqui_core::context::server_directory::check_server_directory",
         "moqui_core::document::convert::convert_document",
         "moqui_core::document::preview::preview_document",
         "moqui_core::document::service::info",

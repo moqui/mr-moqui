@@ -494,8 +494,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiSpace == null"><return error="true" message="Space not found"/></if>
             <if condition="!wikiSpace.rootPageLocation"><return error="true" message="This space has no place for its pages (no root page location)"/></if>
             <set field="rootPageLocation" from="wikiSpace.rootPageLocation"/>
-            <set field="spaceRootName" from="rootPageLocation.substring(rootPageLocation.lastIndexOf('/')+1)"/>
-            <if condition="spaceRootName.includes('.')"><set field="spaceRootName" from="spaceRootName.substring(0, spaceRootName.lastIndexOf('.'))"/></if>
+            <set field="spaceRootName" from="rootPageLocation.replace(/\/+$/, '').replace(/^.*\//, '')"/>
+            <if condition="spaceRootName.includes('.') &amp;&amp; !rootPageLocation.endsWith('/')"><set field="spaceRootName" from="spaceRootName.substring(0, spaceRootName.lastIndexOf('.'))"/></if>
 
             <!-- get the ResourceReferences: the page's file at its exact path, not a page of that name elsewhere -->
             <set field="rootPageRef" from="ec.resource.getLocationReference(wikiSpace.rootPageLocation)"/>
@@ -1028,8 +1028,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiSpace == null"><return error="true" message="Space not found"/></if>
             <if condition="!wikiSpace.rootPageLocation"><return error="true" message="This space has no place for its pages (no root page location)"/></if>
             <set field="rootPageLocation" from="wikiSpace.rootPageLocation"/>
-            <set field="spaceRootName" from="rootPageLocation.substring(rootPageLocation.lastIndexOf('/')+1)"/>
-            <if condition="spaceRootName.includes('.')"><set field="spaceRootName" from="spaceRootName.substring(0, spaceRootName.lastIndexOf('.'))"/></if>
+            <set field="spaceRootName" from="rootPageLocation.replace(/\/+$/, '').replace(/^.*\//, '')"/>
+            <if condition="spaceRootName.includes('.') &amp;&amp; !rootPageLocation.endsWith('/')"><set field="spaceRootName" from="spaceRootName.substring(0, spaceRootName.lastIndexOf('.'))"/></if>
             <if condition="parentPath == spaceRootName"><set field="parentPath" from="null"/></if>
             <if condition="parentWikiPageId">
                 <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="parentWikiPage">
@@ -1258,7 +1258,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A space with its root page and members. Its storage is chosen here, as a drive's is: database files
             (rootPageDirectory, dbresource://WikiSpace by default), or with repositoryKind a version-controlled space in a
             git repository made for it (make#WikiSpaceStorage: db in the database, local on disk, remote a read-only
-            mirror of remoteUrl for administrators), rooted at git://repositoryId. The creating user gets a WikiSpaceUser
+            mirror of remoteUrl for administrators), rooted at git://repositoryId, or with directory the files of a
+            directory of this server, in place (a folder space: docs/data/Revision-Management.md), for a holder of
+            DATABASE_ADMIN; no root page is written there. The creating user gets a WikiSpaceUser
             row with view, update and admin, so a space with restrictView or restrictUpdate is theirs to open up;
             memberList adds others ({userId, allowView, allowUpdate, allowAdmin}, view by default).</description>
         <in-parameters>
@@ -1269,6 +1271,8 @@ along with this software (see the LICENSE.md file). If not, see
             </parameter>
             <parameter name="rootPageDirectory" default-value="dbresource://WikiSpace"/>
             <parameter name="wikiType" default-value="md"/>
+            <parameter name="directory"><description>The full path of a directory that this server reaches, as the space's
+                root; not with repositoryKind or rootPageLocation</description></parameter>
             <parameter name="repositoryKind"><description>db, local or remote: a git repository for the space (see
                 make#WikiSpaceStorage); empty for rootPageDirectory as given</description></parameter>
             <parameter name="repositoryId"><description>Default WIKI_wikiSpaceId; an existing repository of this id is used as it is</description></parameter>
@@ -1292,7 +1296,19 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- the root page's type from the fixed list, a script type only for a holder of DATABASE_ADMIN, and a root page
                 location given is a page file of such a type (SEC-SCR-81) -->
             <if condition="!wikiType"><set field="wikiType" value="md"/></if>
-            <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType, location:(rootPageLocation || null)}"/>
+            <!-- a directory of the server: who may is asked before the disk is, so a refusal says nothing of what is there
+                (Wiki.eecas.xml asks the same of the location); with a user it is asked with authorization off too -->
+            <if condition="directory">
+                <if condition="repositoryKind || rootPageLocation"><return error="true" message="A space on a directory has no repository and no other root page location"/></if>
+                <if condition="(ec.user.userId || !ec.artifactExecution.authzDisabled()) &amp;&amp; !ec.user.hasPermission('DATABASE_ADMIN')">
+                    <return error="true" message="A space on a directory of this server needs the DATABASE_ADMIN permission"/></if>
+                <service-call name="org.moqui.resource.FileServices.check#ServerDirectory" in-map="{path:directory}" out-map="directoryOut"/>
+                <if condition="directoryOut.problem"><script>ec.message.addError(ec.resource.expand(ec.l10n.localize(directoryOut.problem), '',
+                    {path: directoryOut.problemPath, reason: directoryOut.problemReason}))</script></if>
+                <if condition="ec.message.hasError()"><return/></if>
+                <set field="rootPageLocation" from="directoryOut.location"/>
+            </if>
+            <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType, location:(directory ? null : rootPageLocation || null)}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="readOnlyStorage" from="false"/>
             <set field="newMirror" from="false"/>
@@ -1319,8 +1335,9 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="newMirror"><script>ec.artifactExecution.runAsSystem(() => ec.service.special()
                 .name('org.moqui.git.GitServices.fetch#NewMirror').parameters({repositoryId, remoteUrl, rootPageLocation}).runOnCommit())</script></if>
 
-            <!-- create a root page if no file exists at the given location (a mirror is read only: its pages are the remote's) -->
-            <set field="rootPageReference" from="newMirror ? null : ec.resource.getLocationReference(rootPageLocation)"/>
+            <!-- create a root page if no file exists at the given location (a mirror is read only: its pages are the remote's;
+                a directory is there, its README.md too or not) -->
+            <set field="rootPageReference" from="newMirror || directory ? null : ec.resource.getLocationReference(rootPageLocation)"/>
             <if condition="rootPageReference != null &amp;&amp; !rootPageReference.exists">
                 <if condition="readOnlyStorage"><then>
                     <message type="warning">The mirror has no root page at ${rootPageLocation} yet; it is read from the repository after a fetch</message>
@@ -2973,7 +2990,7 @@ along with this software (see the LICENSE.md file). If not, see
                     return fail('You may not add pages to that space')
 
                 // the page file at its exact path (not a file of that name elsewhere), and where it goes
-                const rootDirOf = (space) => String(space.rootPageLocation).replace(/\.[^/.]*$/, '')
+                const rootDirOf = (space) => String(space.rootPageLocation).replace(/\.[^/.]*$/, '').replace(/\/+$/, '')
                 const fileAt = (dirLocation, name) => {
                     const dir = ec.resource.getLocationReference(dirLocation)
                     if (!dir.exists || !dir.isDirectory()) return null

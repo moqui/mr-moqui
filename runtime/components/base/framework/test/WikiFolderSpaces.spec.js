@@ -27,8 +27,8 @@ function asSystem(run) {
     }
 }
 // a call as the user, with the services' own authorization off (the apps' screens give it): the wiki's rules still hold
-function invokeAs(verb, parameters) {
-    ec.user.internalLoginUser("spec.wf.user")
+function invokeAs(verb, parameters, username = "spec.wf.user") {
+    ec.user.internalLoginUser(username)
     const wasDisabled = ec.artifactExecution.disableAuthz()
     try {
         const result = ec.service.sync().name(W + verb).parameters(parameters).call() || {}
@@ -45,6 +45,17 @@ const put = (path, text) => asSystem(() => ec.resource.getLocationReference(`${D
 const textAt = (path) => asSystem(() => {
     const ref = ec.resource.getLocationReference(`${DIR}/${path}`)
     return ref.exists ? ref.getText() : null
+})
+// a directory by its full path, outside the runtime's own places, with a dot in its name as a git wiki's clone has
+const PLACE = "spec-wiki-place"
+const PLACED = "SPWFPLC"
+const placePath = String(ec.factory.getRuntimePath()).replace(/\/+$/, "") + "/" + PLACE
+const placeText = (path) => asSystem(() => {
+    const ref = ec.resource.getLocationReference(`file:${placePath}/${path}`)
+    return ref.exists ? ref.getText() : null
+})
+const removePlace = () => asSystem(() => {
+    if (ec.resource.getLocationReference("runtime://" + PLACE).exists) ec.resource.makeChangeSet("runtime://").delete(PLACE).commit(null)
 })
 const removeDir = () => asSystem(() => {
     if (ec.resource.getLocationReference(DIR).exists) ec.resource.makeChangeSet("runtime://tmp").delete("spec-wiki-folder").commit(null)
@@ -89,6 +100,7 @@ spec({
     },
     cleanupSpec() {
         removeDir()
+        removePlace()
         asSystem(() => ec.service.sync().name("org.moqui.git.GitServices.delete#GitRepository").parameters({repositoryId: DISK}).call())
         ec.message.clearErrors()
     }
@@ -249,5 +261,50 @@ feature("a page keeps its record while the disk of its file is away, and is dele
         saved == ["", ""] && before == 1
         away.error != "" && away.records == 1
         back.error == "" && back.records == 0
+    }
+})
+
+// the full path is the user's, so who may is asked first: a refusal is the same whether the directory is there or not
+feature("a space is made on a directory by its full path, by a holder of DATABASE_ADMIN alone, and its files are left as they were", {
+    when() {
+        const dir = placePath + "/spec.wiki"
+        asSystem(() => {
+            ec.resource.getLocationReference(`file:${dir}/README.md`).putText("# Their home\n")
+            ec.resource.getLocationReference(`file:${dir}/sub/One.md`).putText("# One\n")
+        })
+        // the administrator holds the permission, and is the space's one member
+        const admin = (verb, parameters) => invokeAs(verb, {wikiSpaceId: PLACED, ...parameters}, "john.doe")
+        const make = (more) => admin("create#WikiSpace", {description: "Spec place", ...more})
+        const refused = [dir, placePath + "/none"].map((directory) => invokeAs("create#WikiSpace", {wikiSpaceId: PLACED, directory}).error)
+        const runtime = String(ec.factory.getRuntimePath())
+        const bad = {missing: placePath + "/none", file: dir + "/README.md", relative: "docs", conf: runtime + "/conf", around: "/"}
+        const problems = Object.fromEntries(Object.entries(bad).map(([key, directory]) => [key, make({directory}).error]))
+        const both = make({directory: dir, repositoryKind: "db"}).error
+        const rows = asSystem(() => ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", PLACED).useCache(false).count())
+        const made = make({directory: dir, restrictView: "Y", restrictUpdate: "Y"})
+        const info = admin("get#WikiPageInfo", {pagePath: ""})
+        const home = placeText("spec.wiki/README.md")
+        const pages = Array.from(admin("get#WikiPageChildren", {pagePath: ""}).childPageInfoList || []).map((child) => child.pageName)
+        const saved = [[PLACED, null], ["New", "sub"]].map(([pageName, parentPath]) =>
+            admin("update#WikiPage", {pageName, parentPath, wikiType: "md", pageText: "# " + pageName + "\n"}).error)
+        const moved = admin("move#WikiPage", {wikiPageId: admin("get#WikiPageInfo", {pagePath: "sub/New"}).wikiPageId,
+            toParentPath: "", toPageName: "Newer"}).error
+        return {refused, problems, both, rows, made, info, home, pages, saved, moved,
+            access: admin("get#WikiPageAccess"),
+            texts: ["README.md", "Newer.md", "sub/New.md", "sub/One.md"].map((path) => placeText("spec.wiki/" + path))}
+    },
+    then(r) {
+        r.refused[0].includes("A space on a directory of this server needs") && r.refused[1] == r.refused[0]
+        r.problems.missing.includes(placePath + "/none: ")
+        r.problems.file.includes("is not a directory")
+        r.problems.relative.includes("full path")
+        r.problems.conf.includes("server's own") && r.problems.around.includes("server's own files")
+        r.both.includes("no repository") && r.rows == 0
+        r.made.error == "" && r.made.rootPageLocation == `file:${placePath}/spec.wiki/`
+        r.info.error == "" && r.info.folderPage && r.info.pageName == "spec.wiki" && r.info.pagePath == ""
+        r.home == "# Their home\n" && r.pages == ["sub"]
+        r.access.storage == "files" && r.access.canAdmin && r.access.canUpdate
+        r.saved == ["", ""] && r.moved == ""
+        r.texts == ["# " + PLACED + "\n", "# New\n", null, "# One\n"]
     }
 })

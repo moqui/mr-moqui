@@ -6,6 +6,8 @@
 const F = "org.moqui.resource.FileServices."
 const T = "org.moqui.resource.TrashServices."
 const DISK = "runtime://tmp/spec-disk"
+// a directory outside the runtime's own places, given by its path
+const PLACE = "spec-drive-place"
 const ROOT = "resource-facade/disk-root[specdisk]@"
 const userId = "SPEC_DISK_USER"
 const made = []
@@ -59,6 +61,9 @@ spec({
     cleanupSpec() {
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
+        for (const driveId of made)
+            ec.entity.find("moqui.resource.ResourceDiskRoot").condition("diskRootName", "dir_" + driveId).deleteAll()
+        if (ec.resource.getLocationReference("runtime://" + PLACE).exists) ec.resource.makeChangeSet("runtime://").delete(PLACE).commit(null)
         for (const name of ["ResourceTrash", "ResourceRecent", "ResourceDriveMember", "ResourceDrive"])
             for (const driveId of made) ec.entity.find("moqui.resource." + name).condition("driveId", driveId).deleteAll()
         ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "SPEC_DISK").deleteAll()
@@ -96,6 +101,48 @@ feature("a drive is made on a root of this server, by an administrator alone", {
         file.error.includes("Folder not found")
         user.error == "Only an administrator sets a drive location"
         roots.length == 1 && roots[0].location == "disk://specdisk" && roots[0].available == true && roots[0].path == null
+    }
+})
+
+feature("a drive is made on a directory by its path, which only a holder of DATABASE_ADMIN names and no answer has", {
+    when() {
+        const path = ec.factory.getRuntimePath() + "/" + PLACE
+        ec.resource.getLocationReference(`runtime://${PLACE}/notes/one.txt`).putText("there before")
+        const onPath = more => drive(null, {directory: path, ...more})
+        const member = [{userId, permissionEnumId: "RdpView"}]
+        const open = onPath({memberList: member})
+        const shut = onPath({readOnly: true})
+        const upload = (driveId, name) => invoke(F + "upload#Resource", {driveId, fileList: ["new"], relativePathList: [name]})
+        const text = name => {
+            const ref = ec.resource.getLocationReference(`runtime://${PLACE}/${name}`)
+            return ref.exists ? ref.getText() : null
+        }
+        const out = {open, shut, names: names(open.driveId), wrote: upload(open.driveId, "notes/two.txt").error, two: text("notes/two.txt"),
+            refused: upload(shut.driveId, "notes/three.txt").error, three: text("notes/three.txt"),
+            readOnly: [open, shut].map(made => invoke(F + "get#DriveAccess", {driveId: made.driveId}).drive.readOnly),
+            sameFolder: ec.resource.isDiskWithin(open.rootLocation + "/notes", shut.rootLocation),
+            listed: ec.resource.getDiskRoots().some(root => root.name.startsWith("dir_")),
+            shown: JSON.stringify(invoke(F + "get#DriveAccess", {driveId: open.driveId})).includes(PLACE),
+            missing: drive(null, {directory: path + "/none"}), file: drive(null, {directory: path + "/notes/one.txt"}),
+            own: drive(null, {directory: ec.factory.getRuntimePath() + "/conf"}), around: drive(null, {directory: ec.factory.getRuntimePath()}),
+            both: drive("disk://specdisk/films", {directory: path})}
+        ec.user.internalLoginUser("spec.disk")
+        const levels = invoke(F + "get#DriveAccess", {driveId: open.driveId})
+        out.viewer = [levels.level, levels.canWrite, names(open.driveId).join()].join()
+        ec.artifactExecution.enableAuthz()
+        out.others = [path, path + "/none"].map(directory => drive(null, {directory}).error)
+        return out
+    },
+    then({open, shut, names, wrote, two, refused, three, readOnly, sameFolder, listed, shown, missing, file, own, around, both, viewer, others}) {
+        open.error == "" && shut.error == "" && open.rootLocation == "disk://dir_" + open.driveId
+        names.join() == "notes" && wrote == "" && two == "new"
+        refused != "" && three == null && readOnly.join() == "false,true"
+        sameFolder == true && listed == false && shown == false
+        missing.error.includes("/none: ") && file.error.includes("is not a directory")
+        own.error.includes("is the server's own") && around.error.includes("holds the server's own files")
+        both.error.includes("no other location")
+        viewer == "1,false,notes"
+        others.every(error => error == "A drive on a directory of this server needs the DATABASE_ADMIN permission") == true
     }
 })
 

@@ -12,7 +12,8 @@
 //                              system finds Restricted.md for restricted), else null
 // A folder space (docs/data/Revision-Management.md, Folder spaces) has a directory as its root page location: the root
 // page and each plain subdirectory (one no file page names) are folder pages, whose text is the README.md in the folder:
-//   isFolderRoot(rootLocation) the root is a directory: a location whose last segment has no extension, but no file
+//   isFolderRoot(rootLocation) the root is a directory: a location whose last segment has no extension, or one with a / at
+//                              its end (my.wiki/, as create#WikiSpace's directory gives it), but no file
 //   isReadme(fileName)         the file is a folder's text (README.md, any case)
 //   folderText(dirLocation)    the reference of a folder page: its README.md, there or not, with matchingDirectoryLocation
 //                              the folder, so findMatchingDirectory, getChildren and getChild('_attachments') are the folder's
@@ -79,9 +80,11 @@ function pageOfFile(wikiSpaceId, filePagePath, exceptWikiPageId) {
 }
 
 function isFolderRoot(rootLocation) {
-    const location = String(rootLocation == null ? "" : rootLocation).replace(/\/+$/, "")
+    const given = String(rootLocation == null ? "" : rootLocation)
+    const location = given.replace(/\/+$/, "")
     // a root page file has an extension: no lookup for it (a get#WikiPageFile is made for every page read)
-    if (!location || location.includes("#") || location.substring(location.lastIndexOf("/") + 1).includes(".")) return false
+    if (!location || location.includes("#")) return false
+    if (given === location && location.substring(location.lastIndexOf("/") + 1).includes(".")) return false
     const ref = ec.resource.getLocationReference(location)
     return !ref.exists || !!ref.directory
 }
@@ -154,7 +157,8 @@ function freePageName(wikiSpaceId, parentPath, name) {
     const space = ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", wikiSpaceId).useCache(true).one()
     const root = String(space?.rootPageLocation || "")
     // update#WikiPage takes these for the space's home page, as a page's name or its parent's
-    const homeNames = [wikiSpaceId, root.replace(/\/+$/, "").replace(/^.*\//, "").replace(/\.[^.]*$/, "")]
+    const rootName = root.replace(/\/+$/, "").replace(/^.*\//, "")
+    const homeNames = [wikiSpaceId, root.endsWith("/") ? rootName : rootName.replace(/\.[^.]*$/, "")]
     const folder = isFolderRoot(root)
     const isTaken = name => {
         if (homeNames.includes(name) || (folder && name.toLowerCase() === "readme")) return true

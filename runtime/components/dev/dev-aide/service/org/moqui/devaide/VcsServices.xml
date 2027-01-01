@@ -629,7 +629,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="list" noun="Repositories" authz-action="view" type="rust" location="dev_aide::repos::list_repositories" allow-remote="false" read-only="true">
         <description>Every root with its kind, whether it is upstream (no site component in it), its components, branch,
-            the branch it tracks (tracking), ahead and behind, changes and last fetch.</description>
+            the branch it tracks (tracking), ahead and behind, changes and last fetch; removable, whether it is a root only
+            because it was added (store#Root), so that delete#Root takes it out.</description>
         <out-parameters>
             <parameter name="repositories" type="List"/>
             <parameter name="gitAvailable" type="Boolean"/>

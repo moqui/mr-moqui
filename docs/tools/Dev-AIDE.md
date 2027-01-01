@@ -647,8 +647,9 @@ The same buffers, Save, checks and approvals serve two arrangements.
 `line`, `view` and `artifact`, so a link opens a file at its line in a view. The shell's app drawer is closed while it
 is the page.
 
-- The **roots** are the repositories and directories of the loaded components, and any directory added in Settings ›
-  Add a directory. A root that is not a git repository has the same layout with version control off and a "Not a git
+- The **roots** are the repositories and directories of the loaded components, and any directory added in
+  Repositories or Settings › Add a directory, by its full path. The server's process has to reach it: one it has no right
+  to, or that the desktop app's sandbox keeps from it, is refused with what the system says. A root that is not a git repository has the same layout with version control off and a "Not a git
   repository" chip. A root may be read only (Settings › Roots): no file of it is saved, made, moved or deleted from
   here, a change of it is not discarded, and git goes on (stage, commit, switch a branch, pull and push, which change
   files too).
@@ -728,7 +729,10 @@ tabs of a git root:
 the branch it tracks, ahead and behind, changes and last fetch; **Fetch all** and **Pull all** go root by root, a failure a message for its root while
 the others go on, and Pull all says how many extensions and HEMP links the pulls broke (`moqui check --hemp` lists
 the links). **Get a component** runs `./moq component-get` (where the runtime has `moq`), **Clone a URL** clones
-into `runtime/components/addon`, `dev` or `test`, and a component that needs no restart is offered **Load now**.
+into `runtime/components/addon`, `dev` or `test`, and a component that needs no restart is offered **Load now**. **Add a directory** makes a root of any directory
+the server reaches, for the full tier (an administrator's for one outside the runtime and the roots there are); one that is
+no git repository has the kind plain, and Fetch all and Pull all pass it over. **Remove** on its row takes an added
+directory out of the roots, and leaves its files.
 
 ## Live reload, restart and rebuild
 

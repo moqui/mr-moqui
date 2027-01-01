@@ -32,7 +32,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use crate::audit::{self, Write};
-use crate::roots::RootKind;
+use crate::roots::{self, Root, RootKind};
 use crate::tier::Tier;
 use crate::workspace::{flag, json_value, text, Context};
 
@@ -71,7 +71,7 @@ fn list_repositories(
         .map(|root| {
             let mut row = json!({
                 "rootId": root.id, "label": root.label, "kind": root.kind, "upstream": root.upstream,
-                "developed": root.developed, "path": root.path.display().to_string(),
+                "developed": root.developed, "path": root.path.display().to_string(), "removable": removable(&context, root),
                 "components": root.components.iter().map(|component| component.name.as_str()).collect::<Vec<_>>().join(", "),
             });
             if root.kind == RootKind::Git && git_available {
@@ -99,6 +99,19 @@ fn list_repositories(
     out.insert("gitAvailable".into(), Value::Bool(git_available));
     out.insert("moqAvailable".into(), Value::Bool(moq(&context).is_some()));
     Ok(out)
+}
+
+/// Whether the root is there only because it was added (`store#Root`), so that taking its row away takes it out: not one
+/// that the instance found, nor one of the conf, whose row is only what was set of it, nor a session's worktree, which its
+/// session ends.
+fn removable(context: &Context, root: &Root) -> bool {
+    let same = |path: &Path| path.canonicalize().is_ok_and(|path| path == root.path);
+    root.kind != RootKind::Hosted
+        && !root.discovered
+        && root.worktree_of.is_none()
+        && !context.settings.roots.iter().any(|(location, _)| same(location))
+        && !same(&context.factory.runtime_dir().join("conf"))
+        && roots::root_row(&context.facade, &root.path).is_some()
 }
 
 /// A network command run on every git root with an upstream, each by itself: its answer or its error in a row.

@@ -202,13 +202,20 @@ wiki services are below, "Wiki pages".
 ## Folders of the server
 
 `disk://<root>/<path>` is a file in a folder of the server, for files that are too many or too large to keep in the
-database, or that other programs put there: a film collection, a photo archive on a NAS share. The conf names each folder
-and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
+database, or that other programs put there: a film collection, a photo archive on a NAS share. The conf names each folder,
+or a drive is made on a directory by its path, and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
 
 ```xml
 <resource-facade><disk-root name="video" path="/srv/video" read-only="false"/></resource-facade>
 ```
 
+- **A directory for one drive.** An administrator can also give a path for a single drive, with no conf: `create#Drive` with
+  `storage` `disk` and `directory`, and `readOnly` for one whose files are never changed (Commons › Files › Drives, **Add a
+  directory**). It needs `DATABASE_ADMIN`, asked before the disk is looked at. Any directory that the server's process reaches
+  will do, but the runtime's own places (its conf, database, logs and the like) and a directory with the runtime in it; what it
+  cannot reach, outside a sandbox too, is refused with the system's reason. The path is kept in a `ResourceDiskRoot` row, and
+  the drive's location is `disk://dir_<driveId>`. Every server of a cluster looks for it at the same path; a `disk-root` of that
+  name in the conf comes first. `getDiskRoots()` does not list it.
 - **The name, never the path.** Locations, rows and messages have the root's name, so each server may have the folder
   elsewhere. `read-only` is true unless it is set to `false`; every change is then refused: "This storage is read only:
   video".
@@ -236,8 +243,8 @@ and none ships ([Run-Deploy](../Run-Deploy.md#folders-of-the-server)):
 |---|---|
 | `ec.resource.getStorageStatus(location)` | `{available, readOnly, message}` of the storage behind a location, not of its file; `message` is for the user, null when it is available. Other storage is always available |
 | `ec.resource.getUnlisted(location, most)` | What a listing of a folder leaves out, `[{name, reason}]`, at most `most` (100): hidden names, links, special files, names that are not UTF-8. Empty on other storage |
-| `ec.resource.isStorageReadOnly(location)` | Its `readOnly`, from the conf alone: it does not wait on a disk that does not answer |
-| `ec.resource.getDiskRoots()` | `[{name, location, readOnly, available, totalBytes, availableBytes}]`, by name, with no path; the bytes are of the disk, null where the folder is away |
+| `ec.resource.isStorageReadOnly(location)` | Its `readOnly`, from its conf or row alone: it does not wait on a disk that does not answer |
+| `ec.resource.getDiskRoots()` | The conf's roots, `[{name, location, readOnly, available, totalBytes, availableBytes}]`, by name, with no path; the bytes are of the disk, null where the folder is away |
 | `ec.resource.isDiskWithin(location, folder)` | Whether a `disk://` location is that folder of the server, or in it, by where the two are on the disk |
 
 The code is `crates/moqui-core/src/resource/disk`. `file://` locations are as they were.
@@ -366,7 +373,7 @@ root location with an owner, members and a quota:
 |---|---|---|
 | Personal (`RdkPersonal`, made on first use by `ensure#PersonalDrive`, and [never for an account from outside](../security/Attack-Surface-Files.md#an-account-from-outside)) and folder drives (`RdkShared`, storage `folder`) | `dbresource://drive/personal/<userId>`, `dbresource://drive/shared/<driveId>`; the `resource-facade@drive-root` setting moves `dbresource://drive` (a setting, not a user preference) | Each file's own, as history rows |
 | Version-controlled (storage `gitDb` or `gitLocal`) | `git://DRIVE_<driveId>/`, a `GitRepository` of kind `db` or `local` made with the drive | Commits |
-| On a folder of the server (`RdkShared`, storage `disk`, admins only) | `disk://<root>/<folder>`, given as `rootLocation` ([Folders of the server](#folders-of-the-server)) | None |
+| On a folder of the server (`RdkShared`, storage `disk`, admins only) | `disk://<root>/<folder>`, given as `rootLocation`, or `disk://dir_<driveId>` for a `directory` given by its path ([Folders of the server](#folders-of-the-server)) | None |
 | Mirror (`RdkMirror`, storage `mirror`, admins only) | `git://DRIVE_<driveId>/` over a `remote` repository, fetched by `fetch_AllGitRepositories_frequent` | Commits; read only |
 | Records (`RdkRecords`, set up by an application) | Its record attachment tree, for example `dbresource://mantle/content` | As stored |
 
@@ -385,7 +392,7 @@ nothing, also when something new is at its path: a restore brings them back, and
 (`resource/Shares.js`). A write over a file keeps them: an upload is a new version of it, and a WebDAV move or copy over it,
 as a program that saves by a temporary file makes, leaves them with the path (`keep#ReplacedShares`). A file removed under the
 drive's services, by a git push to the drive's repository or in the file manager on storage other than the database, does not go
-to the trash: its shares stay and give nothing until a file is at the path again, so end those meant for that file alone. A mirror, an archived drive and one on a `disk-root` that is read only are read only. What
+to the trash: its shares stay and give nothing until a file is at the path again, so end those meant for that file alone. A mirror, an archived drive and one on a `disk-root` or directory that is read only are read only. What
 the user cannot reach is "not found". `get#DriveAccess` answers the level, and every service asks it, so a records drive's
 rule (below) holds for every caller.
 
@@ -555,8 +562,8 @@ upload, or one the user has here, by its `fileSource`.
 
 ### Folder spaces
 
-A space whose `rootPageLocation` is a directory (a location whose last segment has no extension and that is no file,
-`WikiPageName.js` `isFolderRoot`) is a folder space: a tree of files on the server, read and written in place. Its root
+A space whose `rootPageLocation` is a directory (a location whose last segment has no extension, or one that ends with
+`/`, as `file:/srv/project.wiki/`, and that is no file, `WikiPageName.js` `isFolderRoot`) is a folder space: a tree of files on the server, read and written in place. Its root
 page and each subdirectory no file page names (`archive/` with no `archive.md`) are folder pages, whose text is the
 `README.md` in the folder. A folder page's reference is that `README.md`, there or not, with `matchingDirectoryLocation`
 set to the folder, so its children and `_attachments` are the folder's; the page exists when its folder does
@@ -566,6 +573,12 @@ folder's page; a folder page's links are from the page itself, since its text is
 files of a page type, not binaries or dot files, then the folders. A folder page is not moved, and a folder space is
 not cloned. Writes are refused when the space's folder is not there. The storage is `files` (Knowledge says "Files on
 the server").
+
+`create#WikiSpace` with `directory`, the full path of a directory, makes one on any directory the server's process reaches,
+for a holder of `DATABASE_ADMIN` (Knowledge › Spaces › New space offers it to them, for members only unless they open
+it). It writes nothing there: the directory's `README.md` is the home page, or there is none until a save. A path that is not there or may not be read, one the desktop app's sandbox
+keeps from it too, is refused with what the system says, and so are the server's own places (the runtime's conf, database,
+logs, and the like) and a directory with the runtime in it (`FileServices.check#ServerDirectory`).
 
 The demo data mounts mr-moqui's `plans/` (`PLANS_MOQUI`, `runtime://../plans`, in the framework's
 `WikiPlansDemoData.xml`) and each add-on's `plan/` (`PLANS_BOSS`, `component://mr-boss/plan`, in the add-on's own
@@ -587,7 +600,7 @@ The page's HTML is kept by location without a base, so it is converted again for
 | Service | |
 |---|---|
 | `update#WikiPage(wikiSpaceId, pagePath or wikiPageId, pageName, parentPath or parentWikiPageId, pageText, versionNote)` | A new version with its note and a `WikiPageHistory` row; a new name or parent is a `move#WikiPage`. A path that is only the alias of a moved page is a new page there |
-| `create#WikiSpace(..., repositoryKind, memberList)`, `clone#WikiSpace(baseWikiSpaceId, ..., repositoryKind, copyHistory)` | Above, "Wiki spaces on git"; the creator administers the space. A clone with history replays every version (below); without, each page once; a page the user may not view is left out with those under it, and a message says how many |
+| `create#WikiSpace(..., repositoryKind or directory, memberList)`, `clone#WikiSpace(baseWikiSpaceId, ..., repositoryKind, copyHistory)` | Above, "Wiki spaces on git"; the creator administers the space. A clone with history replays every version (below); without, each page once; a page the user may not view is left out with those under it, and a message says how many |
 | `move#WikiPage(wikiPageId, toWikiSpaceId, toParentPath or toParentWikiPageId, toPageName, versionNote)` | The page with its child pages and attachments, each one the user may update. On the same storage the files move (the database tree keeps the history rows; on git one commit, which the history follows); into other storage `copy#WikiPageFiles` replays each file's versions oldest first, one change set each by the version's own author at its own date (`.author`, above) with a note naming where it came from, then the old files go. The rows keep their ids (history, categories, users, comments and reviews stay); a replay renames their version names; a `WikiPageHistory` row records the move with `oldWikiSpaceId` and `oldPagePath`, and a `WikiPageAlias` at the old path keeps links to it working |
 | `delete#WikiPage(wikiPageId, or wikiSpaceId and pagePath, deleteAttachments)` | The page's file and directory and its rows: aliases, categories, history, users, its links (other pages' links to it stay, to a page not there), reviews, and a child record's parent; a record without a file goes too. Not a root page, a page with child pages or Wiki Blog references, or one with attachments without `deleteAttachments`. Another component's joins go through its SECA (Mantle's comment, task and request joins and followers) |
 | `set#PublishedVersion(wikiPageId, publishedVersionName)` | The version `get#PublishedWikiPageText` reads, one of the page's versions (a unique commit prefix is kept in full); empty unpublishes. An approved review publishes its own version |

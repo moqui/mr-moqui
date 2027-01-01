@@ -35,27 +35,9 @@ pub fn is_hidden(name: &str) -> bool {
     HIDDEN.iter().any(|hidden| name.eq_ignore_ascii_case(hidden))
 }
 
-/// The runtime directories and files no root may reach, relative to the runtime directory: the database and its saved
-/// copies (`save`), the logs, the transaction log, temporary files, the generated secrets (`.env`, and any copy of it
-/// beside it, [`ENV_PREFIX`]), the certificates, the SFTP root, what terminals showed (`terminal`, which only its owner
-/// plays), the repositories the server keeps and the exports of drives and repositories (`git`, `git-export`,
-/// `drive-export`, which have readers of their own), and the installed programs (`install`, `opensearch`).
-pub const DENIED_RUNTIME: &[&str] = &[
-    "db",
-    "log",
-    "txlog",
-    "tmp",
-    ".env",
-    "cert",
-    "save",
-    "sftp",
-    "terminal",
-    "git",
-    "git-export",
-    "drive-export",
-    "install",
-    "opensearch",
-];
+/// The runtime directories and files no root may reach, relative to the runtime directory, and any copy of `.env` beside
+/// it ([`ENV_PREFIX`]).
+pub use moqui_core::context::PRIVATE_RUNTIME as DENIED_RUNTIME;
 
 /// A name at the top of the runtime that starts so is the secrets file or a copy of it (`.env.bak`, `.env.local`).
 pub const ENV_PREFIX: &str = ".env";
