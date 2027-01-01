@@ -228,7 +228,7 @@ breadcrumbs' subscreen menus and the screen history, and as an `i` with the clas
 pagination, expansion items) are its `material-symbols-outlined` icon set, set when the app is created. The cells of a `field-row` are `col-xs-12 col-sm-6`
 (two fields side by side from 600px, stacked below), `col-sm-4` for three fields and `col-sm-3` for four.
 
-`.m-touch` on a link, or on a container of links, makes the control 48 px high on a phone and leaves it as it is on a wider screen: for a
+`.m-touch` on a link, or on a container of links, radios or checks, makes the control 48 px high on a phone and leaves it as it is on a wider screen: for a
 switch or a row of choices that is used with a thumb. Two small classes of the style guide are in the same sheet: `.m-muted` for a caption (`grey-7`, and `grey-5` under `body--dark`), and `.m-tonal` on a
 `q-chip` or `q-badge` for the tint of `.m-btn-tonal` (a status chip is `q-chip dense square class="m-tonal text-positive"`: the tint follows the text
 color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class would cover it; primary without one). A list's row selection column is
