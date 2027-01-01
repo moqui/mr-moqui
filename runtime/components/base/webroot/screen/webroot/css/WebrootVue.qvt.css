@@ -1505,6 +1505,8 @@ body.m-density-handheld .q-header .q-toolbar { min-height:48px; }
 /* style="m-photo" on an image: a photo fills the box its width and height give it, cut to it and never pulled out of shape; with one
    of them it keeps its own shape. m-photo-wide: as wide as what it is in, as the cards of a grid have it; m-photo-none: the same place where there is no photo. */
 .m-photo { object-fit:cover; border-radius:8px; max-width:100%; vertical-align:middle; }
+/* a column of a list is as wide as the photo, and a long name beside it takes nothing of that */
+.q-table .m-photo { max-width:none; }
 .m-photo-wide { display:block; width:100%; }
 .m-photo-none { display:flex; align-items:center; justify-content:center; height:150px; border:1px solid var(--m-border); color:var(--m-muted); }
 /* style="m-touch" on a link or a container, a radio and a check in it too: a control a thumb finds, 48 px high on a phone and as the others elsewhere */
